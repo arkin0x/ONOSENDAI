@@ -15,6 +15,7 @@
  * none left and no can, the barrels only turn.
  */
 
+import { padBlockAt, withPadBlocks } from '../lib/ships/workPad'
 import { GATLING_RANGE, GATLING_RATE, HitTally, coilDir, coilHalfAngle, roundsFor } from '../lib/ships/gatling'
 import { gunFx, noteTracer, seatGun, turnGun } from '../lib/ships/seatWeapon'
 import { blockBreak, gunHit, gunHold, gunRound, preloadGunSounds } from '../lib/ships/sound/gatlingSound'
@@ -58,9 +59,9 @@ function kOfCell(s: TerrainSession, c: readonly number[]): number {
 
 /** The aim as it stands: how far the block under it is, and whether it resists (for the reticle). */
 function aimNow(s: TerrainSession, eye: readonly number[], look: readonly number[]): void {
-  const hit = raycast([eye[0], eye[1], eye[2]], [look[0], look[1], look[2]], GATLING_RANGE, aimTest((i, j, k) => s.world.blockCs(i, j, k)))
+  const hit = raycast([eye[0], eye[1], eye[2]], [look[0], look[1], look[2]], GATLING_RANGE, aimTest(withPadBlocks(s)))
   gunFx.aim.distance = hit ? hit.distance : null
-  gunFx.aim.resists = !!hit && strikeResists(hit.cell, s)
+  gunFx.aim.resists = !!hit && (padBlockAt(s, ...hit.cell) > 0 || strikeResists(hit.cell, s))
 }
 
 /** One round, now, along the aim. Whether it struck a block. */
@@ -72,7 +73,8 @@ function fireOne(s: TerrainSession, eye: readonly number[], look: readonly numbe
   const ux = -look[1] * look[0], uy = 1 - look[1] * look[1], uz = -look[1] * look[2]
   const ul = Math.hypot(ux, uy, uz) || 1
   for (let a = 0; a < 3; a++) from[a] = eye[a] + 0.5 + look[a] * MUZZLE_AHEAD - ([ux, uy, uz][a] / ul) * MUZZLE_DOWN
-  const read = (i: number, j: number, k: number): number => s.world.blockCs(i, j, k)
+  // A ship's WORK PAD's blocks stop a round and resist it (lib/ships/workPad.ts): MINE takes them back, nothing else.
+  const read = withPadBlocks(s)
   const hit = raycast([eye[0], eye[1], eye[2]], [dir[0], dir[1], dir[2]], GATLING_RANGE, aimTest(read))
   const reach = hit ? hit.distance : GATLING_RANGE
   for (let a = 0; a < 3; a++) to[a] = eye[a] + 0.5 + dir[a] * reach
@@ -82,7 +84,7 @@ function fireOne(s: TerrainSession, eye: readonly number[], look: readonly numbe
   gunHit(hit.distance, now)
   const c = hit.cell
   // Out of the ring you publish from, in a chunk you cannot build in, or someone else's block: it takes nothing.
-  if (strikeGate(s)(c) || strikeResists(c, s)) return true
+  if (padBlockAt(s, c[0], c[1], c[2]) > 0 || strikeGate(s)(c) || strikeResists(c, s)) return true
   const id = s.world.blockCs(c[0], c[1], c[2])
   if (tally.hit(`${c[0]},${c[1]},${c[2]}`, roundsFor(id, kOfCell(s, c)))) {
     // It breaks loose: a burst of small pieces in its colour where it stood (lib/ships/brawler/blockBurst.ts).

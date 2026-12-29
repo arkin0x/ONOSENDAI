@@ -1,14 +1,21 @@
 /**
  * workPad.ts - a ship's WORK PAD (owner, 2026-12-28, final: "a 16 x 16 block HOLOGRAM floor like floating glass, with
- * floating metal guards around its edge. A virtual 'works anywhere' vibe"; shipDef.ts ShipKind pad). The store is
- * store/useSeatUtility.ts, the look scene/UtilityFx.tsx.
+ * floating metal guards around its edge. A virtual 'works anywhere' vibe"; shipDef.ts ShipKind pad). The rework after
+ * flying slice 2 (owner, 2026-12-29: "Deploying the workpad freezes the ship, puts your avatar on the workpad. Returning
+ * to the ship (tap hotbar) puts you back in, but you need to stow the workpad to move"). The store is
+ * store/workPadStore.ts, the look scene/UtilityFx.tsx and scene/ParkedShip.tsx.
  *
- * - Its toggle shows only while the ship is LANDED: still, with a solid block under its gibson (shipLanded).
- * - Set down, the pad is the layer of gibsons under the ship, side x side round it, square to down. It is SOLID to WALK
- *   (padWallItem: one box, a wall of WALK's own like STAY IN THIS CHUNK's), so you can step out and walk on it and
- *   smash blueprints from it.
- * - LOCAL ONLY: this device's, never kept, never published (others seeing a parked ship needs a new published kind and
- *   the owner's OK on its spec). Toggled off, or TERRAIN left, it folds away.
+ * Everything here is plain: no store, no scene. Cells are field cells (cs offsets from the field's origin).
+ *
+ * | Part | What it is |
+ * |---|---|
+ * | the floor | the layer of gibsons under the ship's gibson, side x side round it, square to down (padBox); the glass is drawn on its top face, a hair above it (PAD_RAISE) |
+ * | the area | the floor and the side gibsons above it (side x side x side): what is the pad's, where its blocks stand, and what you walk out of |
+ * | room | the layer the ship stands in and the ROOM_LAYERS - 1 over it free of blocks, and every block the pad holds free to stand where it goes (padRoom). Blocks under the floor never matter: it deploys anywhere |
+ * | the wall | one solid box for WALK under the glass, and a cube for each block the pad holds (padWallItem) |
+ * | blocks | the pad's own (owner, RULED 2026-12-29: "blocks the pad holds itself"): kept as a layout in the pad's own axes (PadLayout), never in the chunks, never published |
+ * | where you stand | a hop back from the cockpit, behind the ship's tail, on the floor (padSpot) |
+ * | calling the ship | where you stand, with room for its hull round you (shipRoom); never a search for room elsewhere (owner, 2026-12-29: "no") |
  */
 
 import { newShard, type ShardModel, type ShardVertex } from 'sno-core/shards'
@@ -18,7 +25,34 @@ import type { AxisDirection } from '../space'
 /** The pad as set down: its floor's gibsons, field cells, low and high corners (inclusive), and its down. */
 export interface PadBox { lo: [number, number, number]; hi: [number, number, number]; down: AxisDirection }
 
+/**
+ * The blocks a pad holds, in its own axes (padAxes): u along the first other axis, v along the second, h up from the
+ * floor (0 the layer the ship stands in), each from the pad's low corner, and the block. Flat: u, h, v, id, four a
+ * block. `t` is when it last changed (ms since 1970): of two copies the later wins (lib/inventoryRecord.ts).
+ */
+export interface PadLayout { t: number; b: number[] }
+
 const AXES = { x: 0, y: 1, z: 2 } as const
+
+/** How far the glass is drawn over the floor's top face, in gibsons: clear of the block tops it lies on, so it never tears against them. WALK's floor is there too (padWallItem), so the feet stand on the glass. */
+export const PAD_RAISE = 0.025
+/** How high the pilot's eye stands over the feet, in gibsons: written by your avatar as you sit (scene/Avatar.tsx), what a ship left on its pad is drawn round (scene/ships/ParkedShip.tsx). */
+export const parkedEye = { eye: 1.5 }
+
+/** The layers that must be free of blocks to set a pad down: the ship's own and the two over it. */
+export const ROOM_LAYERS = 3
+/** How far behind the ship you are stood when it is set down, in gibsons: clear of its tail (4.3 units at 0.68). */
+export const SPOT_BACK = 4
+/** The room calling the ship needs round you: this many gibsons each way level, and this many layers up from your own. */
+export const SHIP_ROOM_HALF = 2
+export const SHIP_ROOM_UP = 3
+
+/** The pad's axes: `a` the down axis, `b` and `c` the other two in order, and which way is up along `a`. */
+export function padAxes(down: AxisDirection): { a: 0 | 1 | 2; b: 0 | 1 | 2; c: 0 | 1 | 2; up: 1 | -1 } {
+  const a = AXES[down.axis]
+  const [b, c] = ([0, 1, 2] as const).filter((i) => i !== a) as Array<0 | 1 | 2>
+  return { a, b, c, up: down.dir < 0 ? 1 : -1 }
+}
 
 /** The pad under a ship at `cell`, `side` gibsons a side, square to `down`: the layer just under its gibson. */
 export function padBox(cell: readonly number[], down: AxisDirection, side: number): PadBox {
@@ -33,13 +67,149 @@ export function padBox(cell: readonly number[], down: AxisDirection, side: numbe
   return { lo, hi, down }
 }
 
+/** How many gibsons a side a pad is. */
+export const padSide = (p: PadBox): number => { const { b } = padAxes(p.down); return p.hi[b] - p.lo[b] + 1 }
+
 /** Whether a gibson is in the pad's floor. */
 export const onPad = (p: PadBox, x: number, y: number, z: number): boolean =>
   x >= p.lo[0] && x <= p.hi[0] && y >= p.lo[1] && y <= p.hi[1] && z >= p.lo[2] && z <= p.hi[2]
 
+/** A cell of the pad's area by its own axes (u, h, v: PadLayout). */
+export function padCell(p: PadBox, u: number, h: number, v: number): [number, number, number] {
+  const { a, b, c, up } = padAxes(p.down)
+  const out: [number, number, number] = [0, 0, 0]
+  out[a] = p.lo[a] + up * (h + 1)
+  out[b] = p.lo[b] + u
+  out[c] = p.lo[c] + v
+  return out
+}
+
+/** A field cell in the pad's own axes (u, h, v), or null when it is outside the pad's area (the floor and `side` layers over it). */
+export function padLocal(p: PadBox, x: number, y: number, z: number): [number, number, number] | null {
+  const { a, b, c, up } = padAxes(p.down)
+  const cell = [x, y, z]
+  const side = padSide(p)
+  const u = cell[b] - p.lo[b], v = cell[c] - p.lo[c], h = (cell[a] - p.lo[a]) * up - 1
+  if (u < 0 || u >= side || v < 0 || v >= side || h < 0 || h >= side) return null
+  return [u, h, v]
+}
+
+/** Whether a field cell is in the pad's area (the floor and the side gibsons above it): leaving it leaves the ship and pad behind. */
+export const inPadArea = (p: PadBox, x: number, y: number, z: number): boolean => padLocal(p, x, y, z) !== null
+
+/** Each block of a layout: its u, h, v and id. Malformed entries are skipped. */
+export function* layoutBlocks(l: PadLayout | null | undefined, side = 16): Generator<[number, number, number, number]> {
+  const b = l?.b ?? []
+  for (let i = 0; i + 3 < b.length; i += 4) {
+    const u = b[i], h = b[i + 1], v = b[i + 2], id = b[i + 3]
+    if (![u, h, v, id].every(Number.isInteger) || u < 0 || u >= side || h < 0 || h >= side || v < 0 || v >= side || id <= 0 || id > 255) continue
+    yield [u, h, v, id]
+  }
+}
+
+/** A layout as read from anywhere, or null: a time and whole numbers four a block, each in the pad, at most one block a cell. */
+export function validLayout(o: unknown, side = 16): PadLayout | null {
+  if (!o || typeof o !== 'object') return null
+  const { t, b } = o as { t?: unknown; b?: unknown }
+  if (typeof t !== 'number' || !Number.isFinite(t) || t < 0 || !Array.isArray(b)) return null
+  const seen = new Set<number>()
+  const out: number[] = []
+  for (const [u, h, v, id] of layoutBlocks({ t, b: b as number[] }, side)) {
+    const k = (u * side + h) * side + v
+    if (seen.has(k)) continue
+    seen.add(k)
+    out.push(u, h, v, id)
+  }
+  return { t, b: out }
+}
+
+/** The layout with the block at (u, h, v) set to `id` (0 takes it away), stamped `t`. */
+export function layoutWith(l: PadLayout | null | undefined, u: number, h: number, v: number, id: number, t: number): PadLayout {
+  const out: number[] = []
+  for (const [bu, bh, bv, bid] of layoutBlocks(l)) if (bu !== u || bh !== h || bv !== v) out.push(bu, bh, bv, bid)
+  if (id > 0) out.push(u, h, v, id)
+  return { t, b: out }
+}
+
+/** The block a layout holds at (u, h, v), or 0. */
+export function layoutAt(l: PadLayout | null | undefined, u: number, h: number, v: number): number {
+  for (const [bu, bh, bv, id] of layoutBlocks(l)) if (bu === u && bh === h && bv === v) return id
+  return 0
+}
+
+/** How many blocks a layout holds. */
+export const layoutCount = (l: PadLayout | null | undefined): number => [...layoutBlocks(l)].length
+
+/** A lookup of a pad's blocks by field cell, for the many reads a frame makes: 0 where it holds none. */
+export function padReader(p: PadBox, l: PadLayout | null | undefined): (x: number, y: number, z: number) => number {
+  const side = padSide(p)
+  const cells = new Map<number, number>()
+  for (const [u, h, v, id] of layoutBlocks(l, side)) cells.set((u * side + h) * side + v, id)
+  if (!cells.size) return () => 0
+  return (x, y, z) => {
+    const at = padLocal(p, x, y, z)
+    return at ? cells.get((at[0] * side + at[1]) * side + at[2]) ?? 0 : 0
+  }
+}
+
+/**
+ * Whether a pad fits where it would be set down (owner, RULED 2026-12-29: "no room, no pad"): every gibson of the
+ * ROOM_LAYERS over the floor free of blocks, and every block it holds free to stand where it goes. What is under the
+ * floor never matters.
+ */
+export function padRoom(p: PadBox, solidAt: (x: number, y: number, z: number) => boolean, l?: PadLayout | null): boolean {
+  const side = padSide(p)
+  for (let h = 0; h < ROOM_LAYERS; h++) for (let u = 0; u < side; u++) for (let v = 0; v < side; v++) if (solidAt(...padCell(p, u, h, v))) return false
+  for (const [u, h, v] of layoutBlocks(l, side)) if (h >= ROOM_LAYERS && solidAt(...padCell(p, u, h, v))) return false
+  return true
+}
+
+/** The level axis a forward direction leans along most (cyberspace x, y, z), across `down`, and which way. */
+export function levelAxis(fwd: readonly number[], down: AxisDirection): { i: 0 | 1 | 2; dir: 1 | -1 } {
+  const a = AXES[down.axis]
+  let best: 0 | 1 | 2 = a === 0 ? 2 : 0
+  for (const i of [0, 1, 2] as const) if (i !== a && Math.abs(fwd[i] ?? 0) > Math.abs(fwd[best] ?? 0)) best = i
+  return { i: best, dir: (fwd[best] ?? 0) < 0 ? -1 : 1 }
+}
+
+/**
+ * Where you stand on a pad just set down: SPOT_BACK gibsons behind the ship's gibson along its level heading, in the
+ * layer it stands in, or the nearest gibson of that layer to there with room to stand (it and the one over it free).
+ */
+export function padSpot(p: PadBox, ship: readonly number[], fwd: readonly number[], free: (x: number, y: number, z: number) => boolean): [number, number, number] {
+  const back = levelAxis(fwd, p.down)
+  const want: [number, number, number] = [ship[0], ship[1], ship[2]]
+  want[back.i] -= back.dir * SPOT_BACK
+  const at = padLocal(p, ...want) ?? padLocal(p, ship[0], ship[1], ship[2]) ?? [0, 0, 0]
+  const side = padSide(p)
+  const roomy = (u: number, v: number): boolean => free(...padCell(p, u, 0, v)) && free(...padCell(p, u, 1, v))
+  for (let r = 0; r < side; r++) {
+    for (let du = -r; du <= r; du++) for (let dv = -r; dv <= r; dv++) {
+      if (Math.max(Math.abs(du), Math.abs(dv)) !== r) continue
+      const u = at[0] + du, v = at[2] + dv
+      if (u < 0 || v < 0 || u >= side || v >= side) continue
+      const cell = padCell(p, u, 0, v)
+      if (cell[0] === ship[0] && cell[1] === ship[1] && cell[2] === ship[2]) continue
+      if (roomy(u, v)) return cell
+    }
+  }
+  return padCell(p, at[0], 0, at[2])
+}
+
+/** Whether there is room round you for the ship called to you: the box SHIP_ROOM_HALF each way level, SHIP_ROOM_UP layers up from yours, free of blocks. */
+export function shipRoom(cell: readonly number[], down: AxisDirection, solidAt: (x: number, y: number, z: number) => boolean): boolean {
+  const { a, b, c, up } = padAxes(down)
+  const at = [0, 0, 0]
+  for (let h = 0; h < SHIP_ROOM_UP; h++) for (let i = -SHIP_ROOM_HALF; i <= SHIP_ROOM_HALF; i++) for (let j = -SHIP_ROOM_HALF; j <= SHIP_ROOM_HALF; j++) {
+    at[a] = cell[a] + up * h; at[b] = cell[b] + i; at[c] = cell[c] + j
+    if (solidAt(at[0], at[1], at[2])) return false
+  }
+  return true
+}
+
 /**
  * Whether a ship at `cell` is landed: still (`speed` under a tenth of a gibson a second) with a solid gibson right under
- * it, along `down`.
+ * it, along `down`. (No longer asked before a pad is set down: it deploys anywhere.)
  */
 export function shipLanded(cell: readonly number[], down: AxisDirection, speed: number, solidAt: (x: number, y: number, z: number) => boolean): boolean {
   if (!(Math.abs(speed) < 0.1)) return false
@@ -55,18 +225,13 @@ function vertex(x: number, y: number, z: number): ShardVertex {
   return t.some((v) => v !== 0) ? { p, t, c: [1, 1, 1] } : { p, c: [1, 1, 1] }
 }
 
-/** Where the pad's wall is placed from its floor's low corner, gibsons: its region (height 5) holds the pad and room round it. */
+/** Where the pad's wall is placed from its floor's low corner, gibsons: its region (height 5, 32 a side) holds the pad, its area and room round it. */
 export const PAD_WALL_SHIFT = 8
 
-/**
- * The pad as one solid box in model coordinates (`size` gibsons along each axis from `from`), its six faces wound as a
- * solid cell's are (lib/terrain/walls.ts cubeShard, lib/terrain/chunkWall.ts stayHull), facing out.
- */
-export function padShard(from: readonly number[], size: readonly number[]): ShardModel {
+/** A solid box's six faces in model coordinates, `size` gibsons along each axis from cell `from`, wound as a solid cell's are (lib/terrain/walls.ts cubeShard), facing out. */
+function boxFaces(from: readonly number[], size: readonly number[], vertices: ShardVertex[], faces: Array<[number, number, number]>): void {
   const [x0, y0, z0] = [from[0] - 0.5, from[1] - 0.5, from[2] - 0.5]
   const [x1, y1, z1] = [x0 + size[0], y0 + size[1], z0 + size[2]]
-  const vertices: ShardVertex[] = []
-  const faces: Array<[number, number, number]> = []
   const quad = (q: number[][]): void => {
     const n = vertices.length
     for (const v of q) vertices.push(vertex(v[0], v[1], v[2]))
@@ -78,25 +243,82 @@ export function padShard(from: readonly number[], size: readonly number[]): Shar
   quad([[x0, y0, z0], [x1, y0, z0], [x1, y0, z1], [x0, y0, z1]])
   quad([[x0, y0, z1], [x1, y0, z1], [x1, y1, z1], [x0, y1, z1]])
   quad([[x0, y0, z0], [x0, y1, z0], [x1, y1, z0], [x1, y0, z0]])
+}
+
+/**
+ * The pad as one solid box in model coordinates (`size` gibsons along each axis from `from`), and a unit cube for each
+ * of `cubes` (model cells): solid to walk on and to build against.
+ */
+export function padShard(from: readonly number[], size: readonly number[], cubes: ReadonlyArray<readonly number[]> = []): ShardModel {
+  const vertices: ShardVertex[] = []
+  const faces: Array<[number, number, number]> = []
+  boxFaces(from, size, vertices, faces)
+  for (const c of cubes) boxFaces(c, [1, 1, 1], vertices, faces)
   return { ...newShard('Work pad'), unit: 0, extent: 64, mode: 'solid', vertices, faces, up: false, spin: 0, extra: { constrain: 'all' } }
 }
 
 /**
  * The pad as one of WALK's walls: placed PAD_WALL_SHIFT gibsons below its floor's low corner (absolute, `origin` the
- * field's), region height 5. Mine, so trusted; never a block of the field.
+ * field's), region height 5, with a cube for each block it holds. Mine, so trusted; never a block of the field.
  */
-export function padWallItem(p: PadBox, origin: { x: bigint; y: bigint; z: bigint }, plane: number): WallItem {
+export function padWallItem(p: PadBox, origin: { x: bigint; y: bigint; z: bigint }, plane: number, l?: PadLayout | null): WallItem {
   const s = PAD_WALL_SHIFT
   const size = [p.hi[0] - p.lo[0] + 1, p.hi[1] - p.lo[1] + 1, p.hi[2] - p.lo[2] + 1]
+  const cubes: Array<[number, number, number]> = []
+  for (const [u, h, v] of layoutBlocks(l, padSide(p))) {
+    const c = padCell(p, u, h, v)
+    cubes.push([c[0] - p.lo[0] + s, c[1] - p.lo[1] + s, c[2] - p.lo[2] + s])
+  }
+  // Its top PAD_RAISE over the floor layer's face, where the glass is drawn (scene/UtilityFx.tsx): the feet stand on the glass.
+  const from = [s, s, s]
+  const a = AXES[p.down.axis]
+  size[a] += PAD_RAISE
+  if (p.down.dir > 0) from[a] -= PAD_RAISE
   return {
-    key: `workpad:${p.lo.join(',')}`,
+    key: `workpad:${p.lo.join(',')}:${l?.t ?? 0}`,
     at: { x: origin.x + BigInt(p.lo[0] - s), y: origin.y + BigInt(p.lo[1] - s), z: origin.z + BigInt(p.lo[2] - s) },
     height: 5,
     plane: plane as WallItem['plane'],
-    shard: padShard([s, s, s], size),
+    shard: padShard(from, size, cubes),
     mine: true,
   }
 }
 
-/** The pad set down now, as WALK's wall, and the field it was set down in (store/useSeatUtility.ts writes it; useTerrain's walls read it). */
-export const padWall: { item: WallItem | null; field: unknown } = { item: null, field: null }
+/**
+ * The pad set down now, for the field it is in (store/workPadStore.ts writes it): WALK's wall (useTerrain's walls read
+ * it), the field it was worked out for, and its blocks by field cell (the cursor, SMASH, MINE and PLACE read them).
+ */
+export const padWall: { item: WallItem | null; field: unknown; block: ((x: number, y: number, z: number) => number) | null; floor: PadBox | null } = { item: null, field: null, block: null, floor: null }
+
+/** The block the pad set down in field `s` holds at a cell, or 0. */
+export const padBlockAt = (s: unknown, x: number, y: number, z: number): number => (padWall.field === s && padWall.block ? padWall.block(x, y, z) : 0)
+
+/** What the cursor meets of the pad as it aims (stone, 1, for the floor's own gibsons: the glass stops it, so a block can be placed on it). */
+export const PAD_FLOOR_AIM = 1
+
+/** What the cursor meets of the pad set down in field `s` at a cell: a block it holds, its floor, or 0. Only where the field's own cell is open. */
+export function padAimAt(s: unknown, x: number, y: number, z: number): number {
+  if (padWall.field !== s) return 0
+  const f = padWall.floor
+  if (f && onPad(f, x, y, z)) return PAD_FLOOR_AIM
+  return padWall.block ? padWall.block(x, y, z) : 0
+}
+
+/** A field's blocks as the cursor, SMASH and the craft pieces read them: the pad's blocks over the field's own. */
+export function withPadBlocks(s: { world: { blockCs: (x: number, y: number, z: number) => number } }): (x: number, y: number, z: number) => number {
+  return (x, y, z) => padBlockAt(s, x, y, z) || s.world.blockCs(x, y, z)
+}
+
+/** A cell of a pad set down: the ship whose pad it is (its kind's id, the bag's key for its layout), and the cell in the pad's own axes. */
+export interface PadSpot { kind: string; u: number; h: number; v: number }
+
+/**
+ * What the field's own code asks of the pad (store/workPadStore.ts answers; lib and store modules below it import
+ * nothing of the store): whether a cell is in the area of the pad set down in field `s`, for PLACE, MINE and a smash.
+ */
+export const padHooks = {
+  area: null as ((s: unknown, x: number, y: number, z: number) => PadSpot | null) | null,
+}
+
+/** The cell of the pad set down in field `s`, or null where there is none. */
+export const padAreaAt = (s: unknown, x: number, y: number, z: number): PadSpot | null => padHooks.area?.(s, x, y, z) ?? null

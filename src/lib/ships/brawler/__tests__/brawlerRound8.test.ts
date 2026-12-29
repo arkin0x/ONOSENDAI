@@ -22,26 +22,31 @@ import { DASH_SNAP, DASH_WAIT_S, PATH_FLOATS, dashTime, endOf, frameOf, planFlig
 
 beforeAll(() => setBrawlerDataForTest(packed as never))
 afterAll(() => setBrawlerDataForTest(null))
-beforeEach(() => { resetSplay(); fillRack() })
+beforeEach(() => { resetSplay(); fillRack(); brawlerSeat.hand = 1 })
 
 const DT = 0.01
 const EYE_AT = [10.5, 20.5, 30.5]
 
-/** A seat at rest on an upright phone, looking along -Z, the camera at EYE_AT (a cell a scene unit). */
-function seatView(): SeatView {
+/**
+ * A seat at rest on an upright phone, the camera at EYE_AT (a cell a scene unit) looking along the scene's -Z. `mirror`:
+ * the field drawn as the game draws it, cell Z outward (game/GameView.tsx AXES), so the look in cells is +Z.
+ */
+function seatView(mirror = false): SeatView {
   const rig = new Matrix4().makeRotationX(BRAWLER_DIP_UPRIGHT).multiply(new Matrix4().makeTranslation(-BRAWLER_EYE[0], -BRAWLER_EYE[1], -BRAWLER_EYE[2]))
-  return { rig, place: SEAT_UPRIGHT, shape: tubeMissileShape(), view: new Matrix4().makeTranslation(-EYE_AT[0], -EYE_AT[1], -EYE_AT[2]), field: 1 }
+  const view = new Matrix4().makeScale(1, 1, mirror ? -1 : 1).multiply(new Matrix4().makeTranslation(-EYE_AT[0], -EYE_AT[1], -EYE_AT[2]))
+  return { rig, place: SEAT_UPRIGHT, shape: tubeMissileShape(), view, field: 1 }
 }
 
 /** One launch from the seat at `now` toward a target `ahead` cells along the look, offset sideways by `off`. */
-function launch(side: 1 | -1, now: number, seed: number, ahead = 30, off = 0): Float32Array {
+function launch(side: 1 | -1, now: number, seed: number, ahead = 30, off = 0, mirror = false): Float32Array {
   brawlerSeat.place = SEAT_UPRIGHT
   brawlerSeat.dip = BRAWLER_DIP_UPRIGHT
-  const f = frameOf([0, 0, -1])
+  const z = mirror ? 1 : -1
+  const f = frameOf([0, 0, z])
   const p0 = [0, 0, 0], dir = [0, 0, 0]
   brawlerLaunch(EYE_AT, f, side, now, p0, dir)
   const out = new Float32Array(PATH_FLOATS)
-  planFlight(out, 0, { p0, p3: [EYE_AT[0] + off, EYE_AT[1] - 1, EYE_AT[2] - ahead], frame: f, side, launchS: 0, seed, lead: 3, leadDir: dir, tube: lastTube(side), splay: lastLaunchSplay() })
+  planFlight(out, 0, { p0, p3: [EYE_AT[0] + off, EYE_AT[1] - 1, EYE_AT[2] + z * ahead], frame: f, side, launchS: 0, seed, lead: 3, leadDir: dir, tube: lastTube(side), splay: lastLaunchSplay() })
   return out
 }
 
@@ -119,12 +124,33 @@ describe('round 8: the launchers swing out while LAUNCH is held', () => {
 })
 
 describe('round 8: a seat missile never jumps', () => {
+  it('starts in the world where its tube is drawn, the field mirrored or not (the jump across the screen)', () => {
+    for (const mirror of [false, true]) for (const side of [1, -1] as const) {
+      const view = seatView(mirror)
+      const at0 = (hand: 1 | -1): number => {
+        brawlerSeat.hand = hand
+        fillRack()
+        const p = launch(side, 0, 31, 30, 0, mirror)
+        // The world's place at launch in the eye's space, and where the seat's pass draws it then (the tube).
+        const w = new Vector3(p[0], p[1], p[2]).applyMatrix4(view.view), d = [0, 0, 0]
+        seatDrawn(p, 0, 0, view, d)
+        return Math.hypot(w.x - d[0], w.y - d[1], w.z - d[2])
+      }
+      expect(at0(mirror ? -1 : 1)).toBeLessThan(0.1)
+      // Before the fix (R taken as the screen's right in a mirrored field): the flight began at the other launcher.
+      if (mirror) expect(at0(1)).toBeGreaterThan(2)
+    }
+  })
+
   for (const splay of [0, 1]) for (const side of [1, -1] as const) {
     it(`steps no further than its speed allows, splay ${splay}, side ${side}, every tube`, () => {
       if (splay) holdSplay(true, -SPLAY_MS)
-      const view = seatView()
       for (let k = 0; k < 7; k++) {
-        const p = launch(side, 0, 1000 + k * 37 + side, 20 + 5 * k, (k - 3) * 1.5)
+        // Every other one in a field drawn mirrored, as the game draws it.
+        const mirror = k % 2 === 1
+        brawlerSeat.hand = mirror ? -1 : 1
+        const view = seatView(mirror)
+        const p = launch(side, 0, 1000 + k * 37 + side, 20 + 5 * k, (k - 3) * 1.5, mirror)
         settle(p, 0)
         const r = check(p, view)
         expect(r.steps).toBeGreaterThan(40)

@@ -20,6 +20,7 @@
  * | asking | nothing in WALK | what shipWish asked for this frame, gibsons a second: what the fuel is worked out from |
  * | wall | walkFluid substep | a grid line this machine cannot cross: met as a wall, before the step is taken |
  * | onStop | useWalk stop | the walk stopped (a step that did not land, STOP): the throttle goes to zero |
+ * | frozen | walkFluid wishNow | its WORK PAD is set down (store/workPadStore.ts): nothing it asks moves it, until the pad is stowed |
  *
  * Not seated, nothing here is read and WALK is exactly what it was.
  */
@@ -56,6 +57,8 @@ export const shipDrive = {
   onStop: null as (() => void) | null,
   /** GRAVITY switched while seated (it is held off in a ship): the choice to go back to on getting out. */
   onGravity: null as ((on: boolean) => void) | null,
+  /** Its WORK PAD is set down (store/workPadStore.ts): it cannot fly or thrust until the pad is stowed. */
+  frozen: false,
 }
 
 /** Everything back to "no ship": for getting out, and for tests. */
@@ -71,4 +74,5 @@ export function resetShipDrive(): void {
   shipDrive.decel = 0
   shipDrive.cap = Infinity
   shipDrive.asking = 0
+  shipDrive.frozen = false
 }

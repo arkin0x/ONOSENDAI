@@ -33,7 +33,7 @@ import { SeatWeaponTools } from '../../../../terrain/TerrainView'
 import { BRAWLER, SAILFIN } from '../../shipDef'
 import { beamPulls, cosHalfOf, gatherBeam, inGatherCone } from '../../gatherBeam'
 import { chargeShare, escapeThrough, freeAt, sealedIn, ultraOffsets, ultraTargets } from '../../ultrasurvey'
-import { padBox, padShard, padWallItem, shipLanded } from '../../workPad'
+import { PAD_RAISE, padBox, padShard, padWallItem, shipLanded } from '../../workPad'
 import { tapFolds } from '../../splitMenu'
 import { FLUID_PAUSE_AT } from '../../../fluidWalk'
 import { useShip } from '../../../../store/useShip'
@@ -192,17 +192,20 @@ describe('the WORK PAD', () => {
     expect(w.at).toEqual({ x: 100n + 2n - 8n, y: 200n + 19n - 8n, z: 300n + 22n - 8n })
     expect(w.shard.faces).toHaveLength(12)
     expect(w.shard.extra).toEqual({ constrain: 'all' })
+    // Its top a hair over the floor layer's face, where the glass is drawn: the feet stand on the glass.
+    // (Model gibsons are cell-centred, a vertex's fine part in 120ths.)
+    const tops = w.shard.vertices.map((v) => v.p[1] + (v.t?.[1] ?? 0) / 120)
+    expect(Math.max(...tops)).toBeCloseTo(8 + 0.5 + PAD_RAISE, 6)
     const top = padShard([0, 0, 0], [16, 1, 16]).vertices.filter((v) => v.p[1] === 0 && v.t?.[1] === 60)
     expect(top.length).toBeGreaterThan(0)
   })
-  it('its toggle sets it down only while landed, and folds it away', () => {
+  it('its toggle does nothing out of a field, and stows a pad set down', () => {
     seat(true)
     expect(toggleWorkPad()).toBe(false)
-    expect(useWorkPad.getState().pad).toBeNull()
-    // A pad up folds whether landed or not.
-    useWorkPad.setState({ pad: padBox([0, 0, 0], down, 16) })
+    expect(useWorkPad.getState().placed).toBeNull()
+    useWorkPad.setState({ placed: { kind: BRAWLER.id, at: { x: 0n, y: 0n, z: 0n }, plane: 0, down, fwd: [0, 0, -1], side: 16 } })
     expect(toggleWorkPad()).toBe(true)
-    expect(useWorkPad.getState().pad).toBeNull()
+    expect(useWorkPad.getState().placed).toBeNull()
   })
 })
 
@@ -219,7 +222,6 @@ describe('UTILITY splits where it stands, as WEAPON does', () => {
       expect(all()).not.toContain('GATHER')
       // No plain SURVEY: the Brawler's only survey is ULTRASURVEY, and only once UTILITY is open.
       expect(all()).not.toContain('SURVEY')
-      expect(all()).not.toContain('WORK PAD')
       tap(byClass(m, 'terrain-act--utility')!)
       await settled()
       expect(useUtilityMenu.getState().open).toBe(true)
@@ -240,7 +242,7 @@ describe('UTILITY splits where it stands, as WEAPON does', () => {
     } finally { await m.unmount() }
   })
 
-  it('opening UTILITY folds WEAPON, and the WORK PAD shows only while landed', async () => {
+  it('opening UTILITY folds WEAPON, and the WORK PAD shows in the seat until it is set down', async () => {
     seat(true)
     const m = await mount(createElement(SeatWeaponTools, { holds: BRAWLER.weapon!, utility: BRAWLER.utility! }))
     try {
@@ -254,10 +256,10 @@ describe('UTILITY splits where it stands, as WEAPON does', () => {
       expect(useWeaponMenu.getState().open).toBe(false)
       expect(useUtilityMenu.getState().open).toBe(true)
       useUtilityMenu.setState({ open: false })
-      useWorkPad.setState({ landed: true })
       await settled()
       expect(m.all().map((h) => textOf(h)).join(' ')).toContain('WORK PAD')
-      useWorkPad.setState({ landed: false })
+      // Set down, the throttle is STOW WORKPAD: no second control for it here.
+      useWorkPad.setState({ placed: { kind: BRAWLER.id, at: { x: 0n, y: 0n, z: 0n }, plane: 0, down: { axis: 'y', dir: -1 }, fwd: [0, 0, -1], side: 16 } })
       await settled()
       expect(m.all().map((h) => textOf(h)).join(' ')).not.toContain('WORK PAD')
     } finally { await m.unmount() }
@@ -288,5 +290,22 @@ describe('ULTRASURVEY on the HUD', () => {
       expect(cubes.filter((h) => String(h.props.className).includes('is-before'))).toHaveLength(1)
       expect(m.all().map((h) => textOf(h)).join(' ')).toContain('25')
     } finally { await m.unmount() }
+  })
+  it('stays hidden in a HUD mounted after an ULTRASURVEY finished, as a change of view mounts one (owner, 2026-12-29)', async () => {
+    const { UltraHud } = await import('../../../../hud/UltraHud')
+    const { ULTRA_CELL } = await import('../../../../store/useSeatUtility')
+    seat(true)
+    const cells = new Array(27).fill(ULTRA_CELL.done)
+    // A burst a minute ago, its last survey landed: the store keeps when it finished.
+    useUltra.setState({ since: null, left: 0, cells, burstAt: performance.now() - 60_000 })
+    expect(useUltra.getState().doneAt).not.toBeNull()
+    useUltra.setState({ doneAt: performance.now() - 50_000 })
+    const m = await mount(createElement(UltraHud))
+    try {
+      expect(m.all().filter((h) => String(h.props.className ?? '').includes('ultra-hud'))).toHaveLength(0)
+    } finally { await m.unmount() }
+    // A new charge clears it again.
+    useUltra.setState({ since: performance.now(), burstAt: null })
+    expect(useUltra.getState().doneAt).toBeNull()
   })
 })

@@ -161,7 +161,7 @@ export const SAILFIN: ShipKind = {
  * forward does (owner, 2026-12-28), and spring back to 0; up and down keep `thrust` (7). Its afterburner is the slowest to come on.
  *
  * Its blueprint is the game's own from day one, as the Sailfin's is (owner, 2026-12-28): shown by crafting any of the
- * materials it asks for. 68 blocks round one Singularity core (brawlerRecipe.ts; the recipe is the coordinator's call).
+ * materials it asks for. 164 blocks round one Singularity core, 11 wide, 5 high, 12 long (brawlerRecipe.ts; the owner's, 2026-12-29).
  */
 export const BRAWLER: ShipKind = {
   id: 'brawler',
@@ -170,8 +170,8 @@ export const BRAWLER: ShipKind = {
   cardId: 'game:ship-brawler',
   about: 'A heavy armoured ship on a Singularity core. Your swarm pod fires from its two launchers.',
   recipe: BRAWLER_BUILD,
-  keyHex: '235617663dc7dd4d99a86a368b994bf1d7f72e7fbc64123fdf217f80eeb6c4ab',
-  lookup: '7b1de3dd9d723347e011e3ddbdd59939a20c1e5794c399ab5dfa5243bc37be3e',
+  keyHex: '0f234677083096a36a11f08d7aa0eee7874adcba6cb54a2c610409328c88bfde',
+  lookup: '25a6c009aa01014d2e6f4682ab0682c3bd76eb24865115cd8f27deed26de00cc',
   unlock: [],
   steps: [0, 7, 8, 12, 16],
   burn: 24,

@@ -171,6 +171,23 @@ export function shipLineHolds(from: Position, to: Position): boolean {
   return !useCyberspace.getState().walkCrosses(from, to)
 }
 
+/**
+ * What a ship's WORK PAD asks of the seat (store/workPadStore.ts answers; this store imports nothing of it). With its
+ * pad set down a ship stays where it is (owner, 2026-12-29): sitting in it puts you back in its cockpit, and getting out
+ * puts you back on its pad; walked away from it, sitting in it stows the pad and brings the ship to you, or says why not.
+ */
+export const seatHooks = {
+  /** Before sitting in `kind`: false keeps you out (and has said why). */
+  mayBoard: null as ((kind: ShipKind) => boolean) | null,
+  /** Just sat in `kind`. */
+  boarded: null as ((kind: ShipKind) => void) | null,
+  /** Just got out of `kind`. */
+  left: null as ((kind: ShipKind) => void) | null,
+}
+
+/** Whether the ship you sit in may not move: its WORK PAD is set down (lib/ships/drive.ts frozen). Nothing asks the throttle then, so nothing flies on once it is stowed. */
+const frozen = (): boolean => shipDrive.seated && shipDrive.frozen
+
 /** Whether a ship can be sat in now: TERRAIN open, walking, at your own head. */
 export function canSit(): boolean {
   const cs = useCyberspace.getState()
@@ -181,6 +198,7 @@ export function canSit(): boolean {
 export function enterShip(kind: ShipKind): boolean {
   if (useShip.getState().seated) exitShip()
   if (!canSit() || shipInHand()?.id !== kind.id) return false
+  if (seatHooks.mayBoard && !seatHooks.mayBoard(kind)) return false
   // Nothing held on foot is flown on: a W still down would otherwise be read as a push.
   holdReleaseAll()
   gravityWas = useWalk.getState().gravity
@@ -201,6 +219,7 @@ export function enterShip(kind: ShipKind): boolean {
   writeFlight(0)
   try { shipLook(kind.id).sound?.enter() } catch { /* a sound that fails never keeps you out */ }
   startFrames()
+  seatHooks.boarded?.(kind)
   return true
 }
 
@@ -237,6 +256,7 @@ export function exitShip(): void {
   stopFrames()
   writeFlight(0)
   try { shipLook(kind.id).sound?.exit() } catch { /* nothing to do */ }
+  seatHooks.left?.(kind)
 }
 
 /** The ship in the chosen slot: out if you sit in it, else in. What a tap on its slot does (terrain/Hotbar.tsx tapSlot). */
@@ -250,7 +270,7 @@ export function toggleShip(): void {
 /** The throttle to step `n` (kept inside the kind's steps). The afterburner and back thrust are let go. */
 export function setThrottle(n: number): void {
   const s = useShip.getState()
-  if (!s.seated) return
+  if (!s.seated || frozen()) return
   const step = Math.max(0, Math.min(s.seated.steps.length - 1, Math.round(n)))
   // A step set lets go of the analog band: the lever is on the step (lib/ships/analogThrottle.ts).
   clearBand()
@@ -268,7 +288,7 @@ export function stepThrottle(by: 1 | -1): void {
 /** The analog lever to `ease` (0 to 1 of the band under the first step), at step 0. Only a kind with a band. */
 export function setEase(ease: number): void {
   const s = useShip.getState()
-  if (!s.seated?.analog) return
+  if (!s.seated?.analog || frozen()) return
   const e = Number.isFinite(ease) ? Math.max(0, Math.min(1, ease)) : 0
   if (s.step === 0 && !s.burn && !s.reverse && Math.abs(e - s.ease) < 1e-4) return
   useShip.setState({ step: 0, burn: false, reverse: false, ease: e })
@@ -280,6 +300,7 @@ export function setEase(ease: number): void {
  * band that keeps easing up while held and locks the first step after its lockMs (lib/ships/analogThrottle.ts).
  */
 export function throttleUp(now: number = performance.now()): void {
+  if (frozen()) return
   const s = useShip.getState()
   const a = s.seated?.analog
   // Let go a moment ago from a hold: a repeat sent as a let go and a press, the same hold going on.
@@ -301,6 +322,7 @@ export function throttleUp(now: number = performance.now()): void {
  * band: the lever drops from the band's top and springs back to 0.
  */
 export function throttleDown(now: number = performance.now()): void {
+  if (frozen()) return
   const s = useShip.getState()
   if (!s.seated?.analog || s.step !== 1 || s.burn || s.reverse) { stepThrottle(-1); return }
   setThrottle(0)
@@ -379,7 +401,7 @@ function axesFrame(now: number): void {
 /** The afterburner held or let go: let go, the throttle is the step it was on. */
 export function holdBurn(on: boolean): void {
   const s = useShip.getState()
-  if (!s.seated || s.burn === on || (on && shipFuel.empty)) return
+  if (!s.seated || s.burn === on || (on && (shipFuel.empty || frozen()))) return
   useShip.setState({ burn: on, reverse: on ? false : s.reverse })
   apply()
 }
@@ -387,7 +409,7 @@ export function holdBurn(on: boolean): void {
 /** Back thrust held or let go. */
 export function holdReverse(on: boolean): void {
   const s = useShip.getState()
-  if (!s.seated || s.reverse === on) return
+  if (!s.seated || s.reverse === on || (on && frozen())) return
   useShip.setState({ reverse: on, burn: on ? false : s.burn })
   apply()
 }
@@ -403,7 +425,7 @@ export const shipThumb = { on: false }
  * strafe"). LOOK, or the mouse, turns the ship. So a thumb held through a press of VIEW goes on sliding, unchanged.
  */
 export function pushSide(x: number): void {
-  push = useShip.getState().seated ? Math.max(-1, Math.min(1, x)) : 0
+  push = useShip.getState().seated && !frozen() ? Math.max(-1, Math.min(1, x)) : 0
   shipDrive.side = push
 }
 

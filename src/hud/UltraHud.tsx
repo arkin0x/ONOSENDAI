@@ -59,13 +59,10 @@ export function UltraHud(): JSX.Element | null {
   const burstAt = useUltra((s) => s.burstAt)
   const holdMs = useShip((s) => s.seated?.ultrasurvey?.holdMs ?? 10_000)
   const [now, setNow] = useState(() => performance.now())
-  const [doneAt, setDoneAt] = useState<number | null>(null)
+  // Done: when the last survey landed after a burst, from the store, so a HUD mounted later (a change of view) sees an
+  // old finish as old and stays hidden.
+  const doneAt = useUltra((s) => s.doneAt)
   const busy = since !== null || left > 0
-  // Done: the last survey landed after a burst.
-  useEffect(() => {
-    if (since === null && left === 0 && burstAt !== null) setDoneAt((d) => d ?? performance.now())
-    else setDoneAt(null)
-  }, [since, left, burstAt])
   const fading = doneAt !== null && now - doneAt < HOLD_MS + FADE_MS
   const pulsing = burstAt !== null && now - burstAt < PULSE_MS
   const live = busy || fading || pulsing

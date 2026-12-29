@@ -711,6 +711,40 @@ export const useWalk = create<WalkState>((set, get) => ({
 }))
 
 /**
+ * The walker set down at `to` at once, on this screen (a ship's WORK PAD: store/workPadStore.ts; owner, 2026-12-29:
+ * "deploying the workpad ... puts your avatar on the workpad"): the view glides there as onto any new anchor
+ * (store/walkFluid.ts glideOnto), and the chain catches up through the walk's own open segment, as any step does
+ * (movement anchoring). The segment is not closed for stillness: it goes out with the next step you take (the owner,
+ * 2026-12-29: "publish that hop once the avatar starts moving"), or the next closing of the walk's (a switch out of
+ * WALK, the page hidden). Set down where the open segment began, nothing is owed: it goes. No new kind of event: a
+ * hop like any walk's. False when not walking at your own head.
+ */
+export function placeWalker(to: Position): boolean {
+  const cs = useCyberspace.getState()
+  if (!cs.walking || !cs.atHead()) return false
+  const from = walkFrom()
+  if (samePosition(from, to)) return true
+  forgetWaitingMove()
+  clearSettle()
+  dropFall()
+  dropRide()
+  const items = wallItemsAt(cs.plane, to)
+  const { open } = useWalk.getState()
+  if (open && samePosition(open.from, to)) useWalk.setState({ open: null })
+  else if (open && segmentGrows(open, to, cs.plane, items)) useWalk.setState({ open: { ...open, end: { ...to } } })
+  else {
+    if (open) closeOpen()
+    const d = { x: to.x - from.x, y: to.y - from.y, z: to.z - from.z }
+    const abs = (v: bigint): bigint => (v < 0n ? -v : v)
+    const axis: AxisName = abs(d.x) >= abs(d.y) && abs(d.x) >= abs(d.z) ? 'x' : abs(d.y) >= abs(d.z) ? 'y' : 'z'
+    openSegment(from, to, { axis, dir: d[axis] < 0n ? -1 : 1 }, null, items, null)
+    pump()
+  }
+  useCyberspace.setState({ cursor: { ...to } })
+  return true
+}
+
+/**
  * What a fluid WALK crossing did (fluidCross): moved one step, from where
  * to where; held by a wall (`by`) or by the edge safety; or waiting for
  * walls on their way, to be asked again next frame.

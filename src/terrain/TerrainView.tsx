@@ -41,7 +41,7 @@ import { SwarmProfileChips } from './SwarmProfileChips'
 import { useSwarmProfile } from '../lib/swarm/swarmProfiles'
 import { holdLaunch, useSwarm } from '../store/useSwarm'
 import '../store/seatGun'
-import { foldUtilityOnTap, holdGather, holdUltra, releaseGather, releaseUltra, seatUtilityHas, toggleUtilityMenu, toggleWorkPad, useGather, useUltra, useUtilityMenu, useWorkPad } from '../store/useSeatUtility'
+import { foldUtilityOnTap, holdGather, holdUltra, releaseGather, releaseUltra, seatUtilityHas, stowWorkPad, toggleUtilityMenu, toggleWorkPad, useGather, useUltra, useUtilityMenu, useWorkPad } from '../store/useSeatUtility'
 import type { UtilityHold } from '../lib/ships/shipDef'
 import { UltraHud } from '../hud/UltraHud'
 import { GUN_SPINUP_MS, foldWeaponOnTap, holdFire, releaseFire, seatHas, seatPodReady, seatWeapon, toggleWeaponMenu, useSeatGun, useWeaponMenu } from '../store/useSeatWeapon'
@@ -331,9 +331,11 @@ export function ShipKeysChip(): JSX.Element | null {
   const burn = useShip((s) => s.burn)
   // An empty tank: the steps go dark in the gauge's red, those up to the step asked for a little less dark.
   const empty = useShip((s) => s.empty)
+  // Its WORK PAD set down (store/workPadStore.ts): the chip, its shape and size as ever, is STOW WORKPAD (E), and a click stows it.
+  const padOut = useWorkPad((s) => !!kind && s.placed?.kind === kind.id)
   if (!kind) return null
-  return (
-    <span className={`terrain-gravity terrain-shipkeys chamfered${burn ? ' is-burn' : ''}${empty ? ' is-empty' : ''}`} role="status" aria-label={`Throttle ${burn ? 'afterburner' : step}`}>
+  const inside = (
+    <>
       <span className="terrain-shipkeys__pips" aria-hidden>{kind.steps.slice(1).map((_, i) => <span key={i} className={empty ? (i < step ? 'is-kept' : '') : i < step || burn ? 'is-lit' : ''} />)}</span>
       {/* The key names: all of them where the chip has room beside the hotbar, none where it stands over it (styles.css). */}
       <span className="terrain-shipkeys__keys">
@@ -342,6 +344,21 @@ export function ShipKeysChip(): JSX.Element | null {
         <span className="terrain-shipkeys__gap" />STOP<Key>X</Key>
       </span>
       <ShipRefuel chip />
+    </>
+  )
+  // The throttle's own insides held unseen, so the chip keeps its size exactly, with STOW WORKPAD over them.
+  if (padOut) return (
+    <button
+      type="button" className="terrain-gravity terrain-shipkeys terrain-shipkeys--stow chamfered" aria-keyshortcuts="E" aria-label="Stow work pad (E)" title="Stow work pad (E)"
+      onClick={(e) => { e.currentTarget.blur(); stowWorkPad() }}
+    >
+      <span className="terrain-shipkeys__ghost" aria-hidden>{inside}</span>
+      <span className="terrain-shipkeys__stow"><Grid3x3 size={14} strokeWidth={2.25} aria-hidden />STOW WORKPAD<Key>E</Key></span>
+    </button>
+  )
+  return (
+    <span className={`terrain-gravity terrain-shipkeys chamfered${burn ? ' is-burn' : ''}${empty ? ' is-empty' : ''}`} role="status" aria-label={`Throttle ${burn ? 'afterburner' : step}`}>
+      {inside}
     </span>
   )
 }
@@ -1571,8 +1588,7 @@ export function SeatWeaponTools({ holds, utility = [] }: { holds: readonly Weapo
   const gathering = useGather((s) => s.held)
   const charging = useUltra((s) => s.since !== null)
   const ultraMs = useShip((s) => s.seated?.ultrasurvey?.holdMs ?? 10_000)
-  const landed = useWorkPad((s) => s.landed)
-  const padUp = useWorkPad((s) => s.pad !== null)
+  const padUp = useWorkPad((s) => s.placed !== null && s.placed.kind === useShip.getState().seated?.id)
   // Open, a tap anywhere but GATHER or ULTRASURVEY folds them back into UTILITY (the same rule as WEAPON's).
   useEffect(() => {
     if (!uOpen || typeof window === 'undefined') return
@@ -1580,11 +1596,12 @@ export function SeatWeaponTools({ holds, utility = [] }: { holds: readonly Weapo
     window.addEventListener('pointerdown', tap, true)
     return () => window.removeEventListener('pointerdown', tap, true)
   }, [uOpen])
-  // The WORK PAD toggle: only while landed, or while its pad is set down (so it can always be folded); never under a split.
-  const padShown = (landed || padUp) && !open && !uOpen && utility.length > 0
+  // The WORK PAD: set down anywhere there is room (store/workPadStore.ts); never under a split. While it is out the
+  // throttle is STOW WORKPAD, so it is not shown twice.
+  const padShown = !padUp && !open && !uOpen && utility.length > 0
   // WEAPON over UTILITY, each splitting where it stands into the two slots they share (owner, 2026-12-28): WEAPON's FIRE
   // in its place and LAUNCH sliding down over UTILITY; UTILITY's GATHER in its place and ULTRASURVEY sliding up over
-  // WEAPON. One open hides the other; a tap elsewhere folds either back. The WORK PAD beside UTILITY while landed.
+  // WEAPON. One open hides the other; a tap elsewhere folds either back. The WORK PAD beside UTILITY until it is set down.
   return (
     <div className={`terrain-tools terrain-tools--weapon${open ? ' is-split' : ''}${uOpen ? ' is-usplit' : ''}`} role="group" aria-label="Weapon">
       <span className="terrain-tools__slot terrain-tools__slot--smash">

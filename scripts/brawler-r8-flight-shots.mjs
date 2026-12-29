@@ -3,7 +3,7 @@
 // Its drawn middle every step (src/lib/ships/brawler/seatTrace.ts, the shader's sums) into a CSV.
 // node brawler-r8-flight-shots.mjs <url> <out>   MODE=all (default), splay, one, five or gun; LATE=30 ms on every timer
 import { chromium } from 'playwright'
-import { mkdirSync } from 'node:fs'
+import { mkdirSync, writeFileSync } from 'node:fs'
 import { generateSecretKey, getPublicKey, nip19 } from 'nostr-tools'
 
 const URL = (process.argv[2] ?? 'http://localhost:5327/').replace(/\/?$/, '/')
@@ -23,7 +23,11 @@ await ctx.routeWebSocket(/.*/, (ws) => {
 const page = await ctx.newPage()
 page.setDefaultTimeout(120_000); page.setDefaultNavigationTimeout(120_000)
 page.on('pageerror', (e) => console.log(`page error: ${e.message}`))
-const sk = generateSecretKey(); const pk = getPublicKey(sk); const ns = nip19.nsecEncode(sk)
+// A throwaway key, the same every session (KEYSEED), so each session sits in the same place: a run split into windows
+// of frames sees one flight. It never signs anything that leaves (every socket is answered here).
+const seed = Number(process.env.KEYSEED ?? 7)
+const sk = process.env.KEYSEED === 'random' ? generateSecretKey() : new Uint8Array(32).map((_, i) => (i * 37 + seed * 11 + 1) & 255)
+const pk = getPublicKey(sk); const ns = nip19.nsecEncode(sk)
 await page.addInitScript(([pk, ns]) => {
   try { localStorage.setItem('onosendai:live', '0'); localStorage.setItem('onosendai:nsec', ns); localStorage.setItem('onosendai:signer', JSON.stringify({ kind: 'local', pubkey: pk, nsec: ns })) } catch {}
   // The virtual clock: null runs on the real one.
@@ -90,13 +94,19 @@ const wall = await page.evaluate(async (W) => {
   const t = await import('/src/store/useTerrain.ts'), c = (await import('/src/lib/terrain/terrainCursor.ts')).terrainCursor
   await new Promise((r) => setTimeout(r, 300))
   const s = t.terrainSession, e = c.eye, l = c.look
-  if (s && e && l) {
-    const fl = Math.hypot(l[0], l[2]) || 1
-    const at = s.world.locate(Math.round(e[0] + (l[0] / fl) * W), Math.round(e[1]), Math.round(e[2] + (l[2] / fl) * W))
-    if (at.slot && !at.slot.surveyed) { await t.useTerrain.getState().survey(at.slot.key); await new Promise((r) => setTimeout(r, 2500)) }
-  }
+  // Every chunk the wall would stand in surveyed first (its middle and both ends), then the wall; nearer if none.
   let n = 0
-  for (let k = 0; k < 4 && !n; k++) { n = t.useTerrain.getState().testWall(W); if (!n) await new Promise((r) => setTimeout(r, 1500)) }
+  for (const d of [W, W - 8, W + 8, W - 14]) {
+    if (s && e && l) {
+      const fl = Math.hypot(l[0], l[2]) || 1, fx = l[0] / fl, fz = l[2] / fl
+      for (const w of [0, -8, 8]) {
+        const at = s.world.locate(Math.round(e[0] + fx * d - fz * w), Math.round(e[1]), Math.round(e[2] + fz * d + fx * w))
+        if (at.slot && !at.slot.surveyed) { await t.useTerrain.getState().survey(at.slot.key); await new Promise((r) => setTimeout(r, 1500)) }
+      }
+    }
+    for (let k = 0; k < 3 && !n; k++) { n = t.useTerrain.getState().testWall(d); if (!n) await new Promise((r) => setTimeout(r, 1000)) }
+    if (n) return `${n} at ${d}`
+  }
   return n
 }, WALL)
 console.log(`wall ${wall}`)
@@ -107,9 +117,10 @@ console.log(`pod ${JSON.stringify(docked)}`)
 
 const frames = (n) => page.evaluate((n) => new Promise((r) => { let k = 0; const f = () => (++k >= n ? r() : requestAnimationFrame(f)); requestAnimationFrame(f) }), n)
 // One step: the clock to T, its timers run, a frame drawn at T, then where each traced missile is drawn.
-const step = (T, slots) => page.evaluate(async ([T, slots]) => {
+const step = (T, slots, draw = true) => page.evaluate(async ([T, slots, draw]) => {
   window.__flush(T)
-  await new Promise((r) => requestAnimationFrame(() => r()))
+  // Drawn, and the canvas read in the same frame, after the scene's own frame (its callback was asked for first).
+  const png = draw ? await new Promise((r) => requestAnimationFrame(() => r(window.__gl.domElement.toDataURL('image/png')))) : null
   const tr = await import('/src/lib/ships/brawler/seatTrace.ts'), sw = await import('/src/store/useSwarm.ts'), fl = await import('/src/lib/swarm/swarmFlight.ts')
   const ls = await import('/src/lib/ships/brawler/launch.ts'), tm = await import('/src/lib/ships/brawler/tubeMissiles.ts'), sp = await import('/src/lib/ships/brawler/splay.ts')
   const cam = window.__camera, fx = window.__scene.getObjectByName('swarm-fx')
@@ -129,32 +140,37 @@ const step = (T, slots) => page.evaluate(async ([T, slots]) => {
     const speed = Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]) / 1e-3
     rows.push([name, slot, +(t * 1000).toFixed(1), vis ? 1 : 0, ...e.map((x) => +x.toFixed(4)), ...w.map((x) => +x.toFixed(4)), ...q.map((x) => +x.toFixed(4)), +speed.toFixed(3), +(P[at + 7] * 1000).toFixed(1), +(fl.endOf(P, at) * 1000).toFixed(1), +P[at + 23].toFixed(4), +P[at + 27].toFixed(3), +sp.splayAt(T).toFixed(3)])
   }
-  return { rows }
-}, [T, slots])
+  return { rows, png }
+}, [T, slots, draw])
 const launch = (T) => page.evaluate(async (T) => {
   const sw = await import('/src/store/useSwarm.ts')
   const ok = sw.launchOne(T)
   return { ok, slot: (sw.swarmPool.next + sw.swarmPool.size - 1) % sw.swarmPool.size }
 }, T)
 const splay = (out, T) => page.evaluate(async ([out, T]) => { (await import('/src/lib/ships/brawler/splay.ts')).holdSplay(out, T) }, [out, T])
-const shot = (name) => page.screenshot({ path: `${OUT}/${name}.png`, timeout: 90000 })
+// Straight from the compositor (CDP, optimised for speed): page.screenshot took 3 to 11 s a frame here.
+const cdp = await page.context().newCDPSession(page)
+const shot = async (name) => { const { data } = await cdp.send('Page.captureScreenshot', { format: 'png', optimizeForSpeed: true }); writeFileSync(`${OUT}/${name}.png`, Buffer.from(data, 'base64')) }
+// The scene's canvas as drawn (what the frames show; no page text over it): far quicker here than a page capture.
+const save = (name, url) => { if (url) writeFileSync(`${OUT}/${name}.png`, Buffer.from(url.slice(url.indexOf(',') + 1), 'base64')) }
+const grab = async (name) => save(name, await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => r(window.__gl.domElement.toDataURL('image/png'))))))
 const pad = (n) => String(Math.round(n)).padStart(4, '0')
-const HEAD = 'missile,slot,t_ms,visible,eye_x,eye_y,eye_z,world_x,world_y,world_z,path_x,path_y,path_z,speed_cps,tf_ms,end_ms,dash,splay_at_launch,splay_now'
-const { writeFileSync } = await import('node:fs')
+const HEAD = 'missile,slot,t_ms,visible,eye_x,eye_y,eye_z,world_x,world_y,world_z,path_x,path_y,path_z,speed_cps,tf_ms,end_ms,dash,splay_at_launch,splay_now,drawn'
+const FROM = Number(process.env.FROM || 0), UPTO = Number(process.env.UPTO || 1e9)
 
 let T = await page.evaluate(() => { window.__vt = window.__real(); return window.__vt })
 await frames(3)
 await page.evaluate((L) => { window.__late = L }, LATE)
 const t0 = Date.now()
-const wanted = (m) => MODE === 'all' || MODE === m
+const wanted = (m) => MODE === 'all' || MODE.split(',').includes(m)
 
 // The launchers swing out as LAUNCH is held, and back when it is let go: a frame every 50 ms.
 const splayShots = async (label) => {
   await splay(true, T)
-  for (let k = 0; k <= 10; k++) { await step(T + k * 50, []); await shot(`${TAG}-splay-${label}-out-${pad(k * 50)}ms`) }
+  for (let k = 0; k <= 10; k++) save(`${TAG}-splay-${label}-out-${pad(k * 50)}ms`, (await step(T + k * 50, [])).png)
   T += 600
   await splay(false, T)
-  for (let k = 0; k <= 10; k++) { await step(T + k * 50, []); await shot(`${TAG}-splay-${label}-back-${pad(k * 50)}ms`) }
+  for (let k = 0; k <= 10; k++) save(`${TAG}-splay-${label}-back-${pad(k * 50)}ms`, (await step(T + k * 50, [])).png)
   T += 600
 }
 
@@ -174,16 +190,21 @@ const salvo = async (label, launches) => {
       info.push({ i, at: k * STEP, ...r })
       if (r.ok) slots.push([i + 1, r.slot])
     }
-    const r = await step(now, slots)
+    // Frames FROM to UPTO (ms after the first launch) drawn and taken; the rest only stepped (a session's share).
+    const take = k * STEP >= FROM && k * STEP <= UPTO
+    const a = Date.now()
+    const r = await step(now, slots, take)
     if (r.err) { console.log(r.err); break }
-    rows.push(...r.rows)
-    await shot(`${TAG}-${label}-${pad(k * STEP)}ms`)
+    rows.push(...r.rows.map((row) => [...row, take ? 1 : 0]))
+    const b = Date.now()
+    if (take) save(`${TAG}-${label}-${pad(k * STEP)}ms`, r.png)
+    if (take && (k % 10 === 0)) console.log(`${label} ${k * STEP} ms: step ${b - a} ms, shot ${Date.now() - b} ms`)
     const done = k * STEP > last && r.rows.length && r.rows.every((row) => row[2] > row[15] + 50)
     if (done || k > 400) { T = now + 200; break }
   }
   await splay(false, T)
   console.log(`${label} launches ${JSON.stringify(info)}`)
-  writeFileSync(`${OUT}/${TAG}-${label}-trace.csv`, [HEAD, ...rows.map((r) => r.join(','))].join('\n') + '\n')
+  writeFileSync(`${OUT}/${TAG}-${label}-trace${process.env.FROM ? `-from${FROM}` : ''}.csv`, [HEAD, ...rows.map((r) => r.join(','))].join('\n') + '\n')
   console.log(`${label} rows ${rows.length}, ${Date.now() - t0} ms so far`)
 }
 
@@ -203,8 +224,8 @@ if (wanted('gun')) {
   await page.evaluate(() => { window.__vt = null; window.__late = 0 })
   await page.evaluate(async () => { (await import('/src/store/useSeatWeapon.ts')).holdFire() })
   await page.waitForTimeout(3600)
-  for (let k = 0; k < 4; k++) { await shot(`${TAG}-gatling-coil-seat-${k + 1}`); await page.waitForTimeout(250) }
-  await shot(`${TAG}-fragments-grey-seat`)
+  for (let k = 0; k < 4; k++) { await grab(`${TAG}-gatling-coil-seat-${k + 1}`); await page.waitForTimeout(250) }
+  await grab(`${TAG}-fragments-grey-seat`)
   await page.evaluate(async () => { (await import('/src/store/useSeatWeapon.ts')).releaseFire() })
   await page.keyboard.press('KeyV')
   const outside = await page.evaluate(async () => {
@@ -215,14 +236,14 @@ if (wanted('gun')) {
   console.log(`outside ${outside}`)
   await page.waitForTimeout(1500)
   await page.evaluate(async () => { (await import('/src/lib/ships/brawler/splay.ts')).holdSplay(true, performance.now()) })
-  for (let k = 0; k < 3; k++) { await page.waitForTimeout(150); await shot(`${TAG}-splay-outside-out-${k + 1}`) }
+  for (let k = 0; k < 3; k++) { await page.waitForTimeout(150); await grab(`${TAG}-splay-outside-out-${k + 1}`) }
   await page.waitForTimeout(400)
   await page.evaluate(async () => { (await import('/src/store/useSeatWeapon.ts')).holdFire() })
   await page.waitForTimeout(3600)
-  for (let k = 0; k < 3; k++) { await shot(`${TAG}-gatling-coil-outside-${k + 1}`); await page.waitForTimeout(250) }
-  await shot(`${TAG}-fragments-grey-outside`)
+  for (let k = 0; k < 3; k++) { await grab(`${TAG}-gatling-coil-outside-${k + 1}`); await page.waitForTimeout(250) }
+  await grab(`${TAG}-fragments-grey-outside`)
   await page.evaluate(async () => { (await import('/src/store/useSeatWeapon.ts')).releaseFire(); (await import('/src/lib/ships/brawler/splay.ts')).holdSplay(false, performance.now()) })
-  for (let k = 0; k < 3; k++) { await page.waitForTimeout(150); await shot(`${TAG}-splay-outside-back-${k + 1}`) }
+  for (let k = 0; k < 3; k++) { await page.waitForTimeout(150); await grab(`${TAG}-splay-outside-back-${k + 1}`) }
 }
 console.log(`frames took ${Date.now() - t0} ms`)
 await page.evaluate(() => { window.__vt = null })

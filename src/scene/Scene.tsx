@@ -138,7 +138,7 @@ import { TerrainLayer } from './TerrainLayer'
 import { ShipCockpitLayer } from './ShipCockpitLayer'
 import { shipThumb, useShip } from '../store/useShip'
 import { rearShare, shipReach, shipViewShare } from '../lib/ships/outside'
-import { atFullReverse, rearSwing } from '../lib/ships/rearView'
+import { atFullReverse, rearMaySwing, rearSwing } from '../lib/ships/rearView'
 import { shipFlight } from '../lib/ships/flight'
 import { shipDrive } from '../lib/ships/drive'
 import { FarTerrain } from './FarTerrain'
@@ -1875,8 +1875,9 @@ export function Rig(): JSX.Element {
       const body = Math.max(ship ? shipReach(ship.id) : 0, avatarReach(tryEyeFor(s.focusPubkey()) ?? useAvatars.getState().shards[s.focusPubkey()] ?? null) / 2 ** s.scaleExp)
       room.frame(s.axes(), s.plane, s.cursor, [gx, gy, gz])
       // The rear view (lib/ships/rearView.ts): seated, behind the ship, at full reverse for a moment, the camera swings
-      // round in front of it; the same for every ship. Never in first person: only here, with VIEW behind you.
-      const swing = rearSwing.frame(handDt, !!ship && atFullReverse(ship, shipFlight, shipDrive.cap), on && !!ship)
+      // round in front of it; the same for every ship. Never in first person: only here, with VIEW behind you. Never with
+      // the ship held by its WORK PAD (shipDrive.frozen), nor stood on the pad (not seated).
+      const swing = rearSwing.frame(handDt, !!ship && atFullReverse(ship, shipFlight, shipDrive.cap), rearMaySwing(!!ship, on, shipDrive.seated && shipDrive.frozen))
       followCam.apply(state.camera, {
         on,
         dt: handDt,

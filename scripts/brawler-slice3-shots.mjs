@@ -7,6 +7,7 @@
  *   s3-rearcam-behind   VIEW behind the Brawler, backing but not yet at full reverse
  *   s3-rearcam-front    full reverse held: the camera swung round in front of the nose, looking back past it
  *   s3-rearcam-back     back thrust let go: swung back behind
+ *   s3-rearcam-pad      the WORK PAD set down, back in the seat (frozen), VIEW behind, back thrust asked: no swing
  *   s3-rearcam-sailfin  the Sailfin at full reverse: the same swing, every ship
  * SHOT_SCREEN picks one screen (390x844 or 1440x900). In LOCAL with a throwaway key; every socket is answered here,
  * so nothing reaches a relay.
@@ -164,6 +165,39 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || process.e
     await page.waitForTimeout(2500)
   }
   await rear('brawler')
+
+  // THE WORK PAD (owner, 2026-12-29: with it set down the ship cannot thrust): stood on it, and back in the seat with the
+  // ship frozen, the rear view never swings, back thrust asked or not.
+  await page.evaluate(async () => {
+    const t = await import('/src/store/useTerrain.ts'), s = t.terrainSession
+    const at = t.offsetOf(s, t.headNow())
+    for (let x = -18; x <= 18; x++) for (let y = -18; y <= 18; y++) for (let z = -18; z <= 18; z++) s.world.setCs(at[0] + x, at[1] + y, at[2] + z, 0)
+    s.version++
+    t.useTerrain.setState({})
+  })
+  await page.waitForTimeout(800)
+  const padState = () => page.evaluate(async () => {
+    const w = await import('/src/store/workPadStore.ts'), sh = await import('/src/store/useShip.ts'), d = await import('/src/lib/ships/drive.ts'), r = await import('/src/lib/ships/rearView.ts')
+    return { seated: sh.useShip.getState().seated?.id ?? null, placed: !!w.useWorkPad.getState().placed, frozen: d.shipDrive.frozen, swing: r.rearSwing.share }
+  })
+  const deployed = await page.evaluate(async () => (await import('/src/store/workPadStore.ts')).toggleWorkPad())
+  await page.waitForTimeout(2500)
+  let ps = await padState()
+  check(name, 'the WORK PAD set down: on foot, on the pad', deployed && ps.placed && !ps.seated, JSON.stringify(ps))
+  await page.evaluate(async () => { (await import('/src/store/followView.ts')).openFollow(); (await import('/src/store/useShip.ts')).holdReverse(true) })
+  await page.waitForTimeout(2000)
+  ps = await padState()
+  check(name, 'stood on the pad: no swing', ps.swing === 0, JSON.stringify(ps))
+  const back = await sit('brawler')
+  await page.evaluate(async () => { (await import('/src/store/followView.ts')).openFollow() })
+  await page.waitForTimeout(2000)
+  await page.evaluate(async () => { (await import('/src/store/useShip.ts')).holdReverse(true) })
+  await page.waitForTimeout(2500)
+  ps = await padState()
+  await shot('rearcam-pad')
+  check(name, 'back in the seat with the pad down: frozen, no swing', back === 'brawler' && ps.frozen && ps.swing === 0, JSON.stringify(ps))
+  await page.evaluate(async () => { (await import('/src/store/useShip.ts')).holdReverse(false); (await import('/src/store/workPadStore.ts')).stowWorkPad(); (await import('/src/store/followView.ts')).closeFollow() })
+  await page.waitForTimeout(1500)
   const sail = await sit('sailfin')
   check(name, 'seated in the Sailfin', sail === 'sailfin', sail)
   if (sail === 'sailfin') await rear('sailfin')

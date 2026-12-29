@@ -8,7 +8,7 @@
 
 import { describe, expect, it } from 'vitest'
 import { PerspectiveCamera, Quaternion, Vector3 } from 'three'
-import { RearSwing, atFullReverse, reverseTop } from '../rearView'
+import { RearSwing, atFullReverse, rearMaySwing, reverseTop } from '../rearView'
 import { BRAWLER, SAILFIN, SKIFF, SHIP_KINDS } from '../shipDef'
 import { REAR_VIEW } from '../../followSettings'
 import { FollowCam, type FollowFrame } from '../../../scene/followCam'
@@ -80,6 +80,23 @@ describe('the swing\'s timing (coordinator\'s defaults)', () => {
     run(s, 1.2, true)
     expect(s.frame(DT, true, false)).toBe(0)
     expect(run(s, 0.3, true)).toBe(0)
+  })
+})
+
+describe('the WORK PAD (owner, 2026-12-29: with the pad set down the ship cannot thrust)', () => {
+  it('never swings while the ship is held by its pad, nor stood on the pad, and an earlier swing goes at once', () => {
+    expect(rearMaySwing(true, true, false)).toBe(true)
+    // Back in the cockpit with the pad down: frozen.
+    expect(rearMaySwing(true, true, true)).toBe(false)
+    // Stood on the pad: on foot, not seated.
+    expect(rearMaySwing(false, true, false)).toBe(false)
+    // First person.
+    expect(rearMaySwing(true, false, false)).toBe(false)
+    const s = new RearSwing()
+    expect(run(s, 1.2, true, rearMaySwing(true, true, false))).toBe(1)
+    // The pad set down while swung: back behind on the next frame, and held there even with back thrust still read as full.
+    expect(s.frame(DT, true, rearMaySwing(true, true, true))).toBe(0)
+    expect(run(s, 2, true, rearMaySwing(true, true, true))).toBe(0)
   })
 })
 

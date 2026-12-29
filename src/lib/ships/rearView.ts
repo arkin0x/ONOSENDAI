@@ -30,6 +30,14 @@ export function atFullReverse(kind: Pick<ShipKind, 'analog' | 'steps' | 'thrust'
   return !!f.reverse && top > 0 && -(f.forward ?? 0) >= top * REAR_VIEW.share
 }
 
+/**
+ * Whether the camera may swing at all: seated, VIEW behind you, and the ship free to fly. A ship held by its WORK PAD
+ * (lib/ships/drive.ts frozen: it cannot thrust) never swings it; stood on the pad you are not seated, so neither.
+ */
+export function rearMaySwing(seated: boolean, behind: boolean, frozen: boolean): boolean {
+  return seated && behind && !frozen
+}
+
 const smooth01 = (t: number): number => t * t * (3 - 2 * t)
 
 /** The swing as it eases: 0 behind the ship, 1 in front of it. One a camera. */

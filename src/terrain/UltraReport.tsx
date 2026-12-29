@@ -9,7 +9,7 @@
  * It is the field survey card (terrain/SurveyCard.tsx): the same paper, ink, rows, sections and close, in its state
  * (terrain/surveyCardState.ts useSurveyCard `report`), counted from each chunk's own card (lib/terrain/ultraReport.ts).
  *   - The cubes: the side x side x side chunks round you, seen from above at an angle (hud/chunkCube.ts, the shape of
- *     the HUD's cluster), each scanned one lit, each not yet scanned dark, yours edged in white; beside them how many
+ *     the HUD's cluster, turned so every chunk stands apart), each scanned one lit, each not yet scanned dark, yours edged in white; beside them how many
  *     are surveyed.
  *   - FINDS: one row for each find in each chunk, never summed: a small copy of the cubes with only its chunk lit, the
  *     find's own row, and the star that saves that chunk (store/starredChunks.ts, the card's own star). A tap on the
@@ -24,7 +24,7 @@ import { useEffect, useState } from 'react'
 import { SatelliteDish, Star } from 'lucide-react'
 import { ModalClose } from '../hud/ui/ModalClose'
 import { Stacked, useModalStack } from '../hud/modalStack'
-import { cubesBox, cubesOf } from '../hud/chunkCube'
+import { REPORT_VIEW, cubesBox, cubesOf } from '../hud/chunkCube'
 import { useTerrain } from '../store/useTerrain'
 import { useShip } from '../store/useShip'
 import { useStarredChunks } from '../store/starredChunks'
@@ -37,8 +37,8 @@ import { keyLabel } from '../store/seatKeys'
 export type CubeLook = 'lit' | 'dark' | 'none'
 
 /** The cubes' sizes: the report's large picture and a FIND's small one (side, and the step between cubes). */
-const BIG = { u: 16, step: 21 }
-const SMALL = { u: 13, step: 16 }
+const BIG = { u: 15, step: 23 }
+const SMALL = { u: 13, step: 18 }
 
 /**
  * The side x side x side chunks as cubes: `looks` by cell (lit, dark or none), `here` edged in white, `pick` the one
@@ -46,9 +46,9 @@ const SMALL = { u: 13, step: 16 }
  */
 export function ChunkCubes({ side, looks, here, pick, small = false }: { side: number; looks?: readonly CubeLook[]; here?: number; pick?: number; small?: boolean }): JSX.Element {
   const { u, step } = small ? SMALL : BIG
-  const cubes = cubesOf(side, u, step)
+  const cubes = cubesOf(side, u, step, REPORT_VIEW)
   return (
-    <svg className={`ureport-cubes${small ? ' is-small' : ''}`} viewBox={cubesBox(side, u, step, 3)} aria-hidden>
+    <svg className={`ureport-cubes${small ? ' is-small' : ''}`} viewBox={cubesBox(side, u, step, 3, REPORT_VIEW)} aria-hidden>
       {cubes.map((c) => {
         const look = pick !== undefined ? (c.i === pick ? 'pick' : 'faint') : looks?.[c.i] ?? 'none'
         return (

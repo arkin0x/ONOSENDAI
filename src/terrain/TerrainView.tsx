@@ -1632,6 +1632,23 @@ export function SeatWeaponTools({ holds, utility = [], theme, keys = {} }: { hol
     onPointerLeave: (e: ReactPointerEvent<HTMLButtonElement>) => { if (!holdLookHeld(e.pointerId)) stop() },
     onPointerCancel: () => stop(),
   })
+  // ULTRASURVEY's button: held, it charges as the other holds do; a tap (let go within ULTRA_TAP_MS, the finger never
+  // dragged to look) opens the report for the chunks round you (owner, 2026-12-29: phones have no H).
+  const ultraLooked = useRef(false)
+  const ultraUp = (): void => { if (releaseUltra() && !ultraLooked.current) { closeUtilityMenu(); openReportHere() } }
+  const ultraHeld = {
+    onPointerDown: (e: ReactPointerEvent<HTMLButtonElement>) => {
+      e.preventDefault(); e.stopPropagation()
+      if (!holdLooks(e)) try { e.currentTarget.releasePointerCapture(e.pointerId) } catch { /* not captured */ }
+      if (weaponsRest()) return
+      ultraLooked.current = false
+      holdLook(e, e.currentTarget, { up: ultraUp, looked: () => { ultraLooked.current = true }, cancel: () => { releaseUltra() } })
+      holdUltra()
+    },
+    onPointerUp: ultraUp,
+    onPointerLeave: (e: ReactPointerEvent<HTMLButtonElement>) => { if (!holdLookHeld(e.pointerId)) releaseUltra() },
+    onPointerCancel: () => { releaseUltra() },
+  }
   const way = (h: WeaponHold): SplitWay => splitWay(HARDPOINT_MENU, h) ?? 'down'
   const hold = (h: WeaponHold): JSX.Element | null => {
     if (!shown || !holds.includes(h)) return null
@@ -1693,9 +1710,7 @@ export function SeatWeaponTools({ holds, utility = [], theme, keys = {} }: { hol
             className={`${cls} terrain-act--ultra${charging ? ' is-holding' : ''}`}
             style={{ ['--hold-ms' as string]: `${ultraMs}ms` }}
             {...noCallout}
-            {...held(holdUltra, () => { releaseUltra() })}
-            // A tap: the report for the chunks round you (owner, 2026-12-29: phones have no H); held, it charges.
-            onPointerUp={() => { if (releaseUltra()) { closeUtilityMenu(); openReportHere() } }}
+            {...ultraHeld}
             title={`Ultrasurvey${hint('ultrasurvey')}`}
             aria-label={`Hold to ultrasurvey${hint('ultrasurvey')}`}
           >

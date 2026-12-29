@@ -36,6 +36,9 @@ const AXES = { x: 0, y: 1, z: 2 } as const
 
 /** How far the glass is drawn over the floor's top face, in gibsons: clear of the block tops it lies on, so it never tears against them. WALK's floor is there too (padWallItem), so the feet stand on the glass. */
 export const PAD_RAISE = 0.025
+/** How high the pilot's eye stands over the feet, in gibsons: written by your avatar as you sit (scene/Avatar.tsx), what a ship left on its pad is drawn round (scene/ships/ParkedShip.tsx). */
+export const parkedEye = { eye: 1.5 }
+
 /** The layers that must be free of blocks to set a pad down: the ship's own and the two over it. */
 export const ROOM_LAYERS = 3
 /** How far behind the ship you are stood when it is set down, in gibsons: clear of its tail (4.3 units at 0.68). */

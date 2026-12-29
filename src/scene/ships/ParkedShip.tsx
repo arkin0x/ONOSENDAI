@@ -13,16 +13,13 @@ import { useFrame } from '@react-three/fiber'
 import { Group, Matrix4, Vector3, type Object3D } from 'three'
 import { shipOutside } from '../../lib/ships/outside'
 import { prepareShip, useShipReady } from '../../lib/ships/ready'
-import { PAD_RAISE, padAxes } from '../../lib/ships/workPad'
+import { PAD_RAISE, padAxes, parkedEye } from '../../lib/ships/workPad'
 import { offsetOf, terrainSession } from '../../store/useTerrain'
 import { useCyberspace } from '../../store/useCyberspace'
 import { useShip } from '../../store/useShip'
 import { useWorkPad } from '../../store/workPadStore'
 import { MAX_SCALE, drawnScale, fieldMatrix } from '../TerrainLayer'
 import type { ViewAxes, Position } from '../../lib/space'
-
-/** How high the pilot's eye stands over the feet, in gibsons: written by your avatar as you sit (scene/Avatar.tsx), what the parked hull is drawn round. */
-export const parkedEye = { eye: 1.5 }
 
 const hulls = new Map<string, Object3D | null>()
 /** The parked hull of a kind, made once, once its whole hull is ready. */

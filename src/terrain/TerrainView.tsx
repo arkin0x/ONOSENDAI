@@ -153,6 +153,7 @@ import { useStarredChunks } from '../store/starredChunks'
 import { closeSavedChunks, toggleSavedChunks, useSavedChunksUi } from './savedChunksUi'
 import { TerrainDock } from './TerrainDock'
 import { HotbarSlots, tapSlot } from './Hotbar'
+import { useStowPulse } from '../hud/ShipThrottle'
 import { mainPlacing } from '../store/mainPlace'
 import { useNudge } from '../store/nudge'
 import { HudLine } from './HudLine'
@@ -336,6 +337,8 @@ export function ShipKeysChip(): JSX.Element | null {
   const empty = useShip((s) => s.empty)
   // Its WORK PAD set down (store/workPadStore.ts): the chip, its shape and size as ever, is STOW WORKPAD (E), and a click stows it.
   const padOut = useWorkPad((s) => !!kind && s.placed?.kind === kind.id)
+  // W or S pressed meanwhile: a short pulse, as on the plate in the throttle's place (hud/ShipThrottle.tsx).
+  const pulse = useStowPulse(padOut)
   if (!kind) return null
   const inside = (
     <>
@@ -352,7 +355,7 @@ export function ShipKeysChip(): JSX.Element | null {
   // The throttle's own insides held unseen, so the chip keeps its size exactly, with STOW WORKPAD over them.
   if (padOut) return (
     <button
-      type="button" className="terrain-gravity terrain-shipkeys terrain-shipkeys--stow chamfered" aria-keyshortcuts="E" aria-label="Stow work pad (E)" title="Stow work pad (E)"
+      key={pulse.key} type="button" className={`terrain-gravity terrain-shipkeys terrain-shipkeys--stow chamfered${pulse.on ? ' is-pulse' : ''}`} aria-keyshortcuts="E" aria-label="Stow work pad (E)" title="Stow work pad (E)"
       onClick={(e) => { e.currentTarget.blur(); stowWorkPad() }}
     >
       <span className="terrain-shipkeys__ghost" aria-hidden>{inside}</span>

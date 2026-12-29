@@ -465,8 +465,8 @@ function WildDetails({ id, card = false }: { id: string; card?: boolean }): JSX.
   const at = useRef<HTMLSpanElement>(null)
   useEffect(() => { if (!card) showDetails(at.current) }, [card])
   // No TARGET in them: the well's row has it, beside DETAILS.
-  if (card) return <div className="hudplate chamfered welllist__card" role="region" aria-label="Wild well details"><WellDetails id={id} mark={mark} now={now} artPx={CARD_ART_PX} target={false} /></div>
-  return <span ref={at} className="welllist__details"><WellDetails id={id} mark={mark} now={now} target={false} /></span>
+  if (card) return <div className="hudplate chamfered welllist__card" role="region" aria-label="Wild well details"><WellDetails id={id} mark={mark} now={now} artPx={CARD_ART_PX} target={false} speed="live" /></div>
+  return <span ref={at} className="welllist__details"><WellDetails id={id} mark={mark} now={now} target={false} speed="live" /></span>
 }
 
 /**

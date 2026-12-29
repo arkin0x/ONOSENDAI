@@ -55,7 +55,11 @@ import { PAD_FULL, PAD_MAX_BLOCKS, layoutCount, layoutWith, padCell, type PadLay
 import { padWall, padLocal, type PadBox } from '../../lib/ships/workPad'
 import { fallState, tickFall } from '../useWalk'
 import { wallsBuilt } from '../walkWalls'
-import { loadPlace } from '../workPadStore'
+import { NO_ROOM_PAD, loadPlace } from '../workPadStore'
+import { walkFacing } from '../../lib/walkEye'
+import { takeWalkFace } from '../../lib/walkLook'
+import { BRAWLER as SHIP } from '../../lib/ships/shipDef'
+import { inPadArea, padBack } from '../../lib/ships/workPad'
 import { escapeState } from '../../lib/ships/ultrasurvey'
 import { chunkKey, chunkOf } from '../../lib/terrain/coords'
 import { withShip } from '../../lib/terrain/terrainDb'
@@ -77,14 +81,14 @@ const settled = (): void => {
   useCyberspace.setState({ position: at, anchor: at })
 }
 
-/** TERRAIN open round HEAD, a wide room dug round you, WALK on, the Brawler on the bar and chosen. */
+/** TERRAIN open round HEAD, a wide room dug round you (room for the pad behind the ship whichever way it points), WALK on, the Brawler on the bar and chosen. */
 async function ready(): Promise<void> {
   await T().enter()
   const key = chunkKey(chunkOf(HEAD.x, HEAD.y, HEAD.z, 0))
   if (!terrainSession!.world.slotByKey(key)?.surveyed) await T().survey(key)
   const s = terrainSession!
   const at = here()
-  for (let x = -12; x <= 12; x++) for (let y = -3; y <= 8; y++) for (let z = -12; z <= 12; z++) s.world.setCs(at[0] + x, at[1] + y, at[2] + z, 0)
+  for (let x = -24; x <= 24; x++) for (let y = -3; y <= 8; y++) for (let z = -24; z <= 24; z++) s.world.setCs(at[0] + x, at[1] + y, at[2] + z, 0)
   s.version++
   useWalk.getState().enter()
   const inv = withShip({ ...T().inventory, counts: { ...T().inventory.counts, 1: 600 } }, BRAWLER, 'granted')
@@ -242,7 +246,7 @@ describe('standing on the work pad with GRAVITY on', () => {
     await T().enter()
     const s = terrainSession!
     const c = offsetOf(s, HEAD)
-    for (let x = -12; x <= 12; x++) for (let y = -3; y <= 8; y++) for (let z = -12; z <= 12; z++) s.world.setCs(c[0] + x, c[1] + y, c[2] + z, 0)
+    for (let x = -24; x <= 24; x++) for (let y = -3; y <= 8; y++) for (let z = -24; z <= 24; z++) s.world.setCs(c[0] + x, c[1] + y, c[2] + z, 0)
     s.version++
     useWalk.setState({ gravity: true })
     useWalk.getState().enter()
@@ -253,5 +257,82 @@ describe('standing on the work pad with GRAVITY on', () => {
     useWalk.getState().press('left')
     expect(fallState()).toBeNull()
     expect(onIt()?.[1]).toBe(0)
+  })
+})
+
+describe('where it is set down: out the back of the ship, the hull outside its guards (owner, 2026-12-29)', () => {
+  const deg = (d: number): { x: number; y: number; z: number } => ({ x: Math.sin((d * Math.PI) / 180), y: 0, z: -Math.cos((d * Math.PI) / 180) })
+  afterEach(() => { walkFacing.valid = false; walkFacing.forward = { x: 0, y: 0, z: -1 } })
+
+  for (const d of [0, 30, 60]) {
+    it(`turned ${d} degrees: behind it (the grid way nearest its back), you by its edge nearest the ship, facing in, the ship outside`, async () => {
+      await seated()
+      walkFacing.valid = true
+      walkFacing.forward = deg(d)
+      const ship = here()
+      expect(toggleWorkPad()).toBe(true)
+      const p = pad()
+      const back = padBack([deg(d).x, deg(d).y, deg(d).z], p.down)
+      expect(back).toEqual(d < 45 ? { i: 2, dir: 1 } : { i: 0, dir: -1 })
+      // Every cell of the pad's area is past the ship along that way, by more than the hull's reach.
+      const near = back.dir > 0 ? p.lo[back.i] - ship[back.i] : ship[back.i] - p.hi[back.i]
+      expect(near - 0.5).toBeGreaterThan(SHIP.pad!.hull)
+      for (let h = 0; h < 3; h++) expect(inPadArea(p, ship[0], ship[1] + h, ship[2])).toBe(false)
+      // You: on its floor, one row in from the edge nearest the ship, across from it.
+      const you = here()
+      expect(onIt()?.[1]).toBe(0)
+      expect(Math.abs(you[back.i] - ship[back.i])).toBe(near + 1)
+      // Facing into the pad: the facing asked of the view (taken through plain axes, it points back at the camera).
+      const t = takeWalkFace({ right: { axis: 'x', dir: 1 }, up: { axis: 'y', dir: 1 }, out: { axis: 'z', dir: 1 } })!
+      expect(Math.sign(-t[back.i])).toBe(back.dir)
+      // Between it and the ship is not leaving it.
+      expect(onPadArea()).toBe(true)
+    })
+  }
+
+  it('the room check is made where it goes: a block there, no pad (one line, nothing moves); a block where it used to go round the ship, no matter', async () => {
+    await seated()
+    walkFacing.valid = true
+    walkFacing.forward = deg(0)
+    const s = terrainSession!
+    const ship = here()
+    const from = { ...useCyberspace.getState().cursor }
+    // In front of the ship, where a pad centred on it stood: no longer in the way.
+    s.world.setCs(ship[0], ship[1], ship[2] - 5, 1)
+    // Behind it, in the new pad's second layer.
+    const behind: [number, number, number] = [ship[0] + 3, ship[1] + 1, ship[2] + 12]
+    s.world.setCs(...behind, 1)
+    s.version++
+    useTerrain.setState({ message: null })
+    expect(toggleWorkPad()).toBe(false)
+    expect(T().message).toBe(NO_ROOM_PAD)
+    expect(useWorkPad.getState().placed).toBeNull()
+    expect(same(useCyberspace.getState().cursor, from)).toBe(true)
+    s.world.setCs(...behind, 0)
+    s.version++
+    expect(toggleWorkPad()).toBe(true)
+    expect(useWorkPad.getState().placed).not.toBeNull()
+  })
+
+  it('its blocks come out the same way round the pad wherever it goes, whichever way the ship points', async () => {
+    await seated()
+    walkFacing.valid = true
+    walkFacing.forward = deg(0)
+    expect(toggleWorkPad()).toBe(true)
+    putBlocks([[2, 3, 4], [10, 5, 1]])
+    const a = pad()
+    const readA = [padWall.block!(...padCell(a, 2, 3, 4)), padWall.block!(...padCell(a, 10, 5, 1))]
+    // Back in the seat, stowed, turned 60 degrees, out again.
+    useTerrain.setState({ inventory: { ...T().inventory, slot: 0 } })
+    settled()
+    expect(enterShip(SHIP)).toBe(true)
+    stowWorkPad()
+    walkFacing.valid = true
+    walkFacing.forward = deg(60)
+    expect(toggleWorkPad()).toBe(true)
+    const b = pad()
+    expect(b.lo).not.toEqual(a.lo)
+    expect([padWall.block!(...padCell(b, 2, 3, 4)), padWall.block!(...padCell(b, 10, 5, 1))]).toEqual(readA)
+    expect(readA.every((id) => id > 0)).toBe(true)
   })
 })

@@ -6,12 +6,12 @@
  *
  * | What happens | The pad, the ship and you |
  * |---|---|
- * | WORK PAD (E) in the seat, room for it | the ship stops where it is, in flight too; the pad is under it; you are stood on it behind the ship's tail, on foot (the backward hop is the walk's open segment, out with your first step: store/useWalk.ts placeWalker) |
+ * | WORK PAD (E) in the seat, room for it | the ship stops where it is, in flight too; the pad is set out behind it, square to the grid, the hull outside its guards (lib/ships/workPad.ts padBehind); you are stood on it by its edge nearest the ship, facing into it, on foot (the backward hop is the walk's open segment, out with your first step: store/useWalk.ts placeWalker) |
  * | no room | nothing: the field's line says so (owner, RULED 2026-12-29: "no room, no pad") |
  * | the ship's hotbar slot, on the pad (in its 16 x 16 x 16 area) | back in its cockpit: it cannot fly or thrust (lib/ships/drive.ts frozen), and the throttle is STOW WORKPAD (E) |
  * | STOW WORKPAD | the pad goes, with its blocks; the throttle is back |
  * | out of the seat with the pad set down | back on the pad behind the ship |
- * | walked out of its area | the ship and pad stay where they are |
+ * | walked out of its area and the way back to the ship (padReach) | the ship and pad stay where they are |
  * | the ship's slot then | the pad is stowed and the ship is where you are, in its seat; or, with no room round you for it, the line says so and nothing moves (owner, 2026-12-29: no search for room elsewhere) |
  * | a reload, TERRAIN left, another field | the ship and pad stay where you left them, on this device (kept per identity, `onosendai:workpad:<pubkey>`) |
  *
@@ -26,7 +26,7 @@
 
 import { create } from 'zustand'
 import type { Position, AxisDirection } from '../lib/space'
-import { padBox, padHooks, padLocal, padReader, padRoom, padSpot, padWall, padWallItems, shipRoom, levelAxis, type PadBox, type PadLayout } from '../lib/ships/workPad'
+import { nearPad, padBack, padBehind, padHooks, padLocal, padReader, padRoom, padSpot, padWall, padWallItems, shipRoom, levelAxis, type PadBox, type PadLayout } from '../lib/ships/workPad'
 import { padSound } from '../lib/ships/sound/utilitySounds'
 import { shipDrive } from '../lib/ships/drive'
 import { shipKind, type ShipKind } from '../lib/ships/shipDef'
@@ -111,8 +111,9 @@ const posOf = (s: Pick<TerrainSession, 'world'>, c: readonly number[]): Position
 
 /** The pad set down, in field `s`, or null. */
 export function padIn(s: TerrainSession | null = terrainSession, p: PadPlace | null = useWorkPad.getState().placed): PadBox | null {
-  if (!s || !p || s.plane !== p.plane) return null
-  return padBox(cellIn(s, p.at), p.down, p.side)
+  const hull = p ? shipKind(p.kind)?.pad?.hull : undefined
+  if (!s || !p || s.plane !== p.plane || hull === undefined) return null
+  return padBehind(cellIn(s, p.at), p.down, p.fwd, { side: p.side, hull })
 }
 
 /** The blocks the pad of ship `kind` holds, as your bag keeps them. */
@@ -176,11 +177,15 @@ padHooks.area = (s, x, y, z) => {
 /** Your gibson in the field on screen, or null. */
 const youIn = (s: TerrainSession): [number, number, number] => offsetOf(s, headNow())
 
-/** Whether you stand in the pad's area (its floor and the 16 gibsons over it): out of it, the ship and pad are left behind. */
+/**
+ * Whether you are by the pad: in its area (its floor and the 16 gibsons over it) or on the way across to its ship
+ * (lib/ships/workPad.ts padReach). Out of that, the ship and pad are left behind.
+ */
 export function onPadArea(): boolean {
   const s = terrainSession
-  const box = padIn(s)
-  return !!s && !!box && padLocal(box, ...youIn(s)) !== null
+  const p = useWorkPad.getState().placed
+  const box = padIn(s, p)
+  return !!s && !!p && !!box && nearPad(box, cellIn(s, p.at), ...youIn(s))
 }
 
 /** The ship's level heading now (cyberspace x, y, z, unit, across `down`): what it points along on its pad. */
@@ -196,7 +201,15 @@ function levelHeading(down: AxisDirection): [number, number, number] {
   return out
 }
 
-/** Where you are stood on the pad: behind the ship, on a gibson free of blocks (the field's and the pad's). */
+/** Facing into the pad from its edge nearest the ship: the way it was set out (lib/ships/workPad.ts padBack). */
+function faceIntoPad(p: PadPlace): void {
+  const back = padBack(p.fwd, p.down)
+  const f = { x: 0, y: 0, z: 0 }
+  f[(['x', 'y', 'z'] as const)[back.i]] = back.dir
+  faceWalkToward(f)
+}
+
+/** Where you are stood on the pad: by its edge nearest the ship, on a gibson free of blocks (the field's and the pad's). */
 function spotOn(s: TerrainSession, p: PadPlace, box: PadBox): [number, number, number] {
   const free = (x: number, y: number, z: number): boolean => !isSolid(s.world.blockCs(x, y, z)) && !(padWall.field === s && padWall.block?.(x, y, z))
   return padSpot(box, cellIn(s, p.at), p.fwd, free)
@@ -226,19 +239,21 @@ function deployWorkPad(k: ShipKind): boolean {
   if (useWorkPad.getState().placed && useWorkPad.getState().placed?.kind !== k.id) setPlaced(null)
   const down = walkDown()
   const cell = youIn(s)
-  const box = padBox(cell, down, k.pad.side)
+  const fwd = levelHeading(down)
+  // Out the back of the ship, or off to the side nearest its back, clear of its hull; room there or no pad (no search).
+  const box = padBehind(cell, down, fwd, k.pad)
   const layout = padLayoutOf(k.id)
   if (!padRoom(box, (x, y, z) => isSolid(s.world.blockCs(x, y, z)), layout)) { say(NO_ROOM_PAD); return false }
-  const place: PadPlace = { kind: k.id, at: posOf(s, cell), plane: s.plane, down: { axis: down.axis, dir: down.dir }, fwd: levelHeading(down), side: k.pad.side }
+  const place: PadPlace = { kind: k.id, at: posOf(s, cell), plane: s.plane, down: { axis: down.axis, dir: down.dir }, fwd, side: k.pad.side }
   setPlaced(place)
   const spot = posOf(s, spotOn(s, place, box))
   // The hop onto it a WALK step would not make (past this machine's reach, across a line it cannot cross): not set down.
   if (!walkerPlaceable(spot)) { setPlaced(null); say(NO_HOP_PAD); return false }
   // In flight too: it stops where it is (owner's default, 2026-12-29), nothing flying on.
   allStop()
-  // Stood on it behind the ship, facing it, while still seated (gravity held off), then out: gravity comes back on a floor.
+  // Stood on it by its edge nearest the ship, facing into it, while still seated (gravity held off), then out: gravity comes back on a floor.
   placeWalker(spot)
-  faceWalkToward({ x: place.fwd[0], y: place.fwd[1], z: place.fwd[2] })
+  faceIntoPad(place)
   exitShip()
   // The ship is no longer in hand (owner, 2026-12-29): it is part of the pad, standing where it is. Its slot again is the way back in.
   handOff()

@@ -58,14 +58,14 @@ const settled = (): void => {
   useCyberspace.setState({ position: at, anchor: at })
 }
 
-/** TERRAIN open round HEAD, a wide room dug round you, WALK on, the Brawler on the bar and chosen. */
+/** TERRAIN open round HEAD, a wide room dug round you (room for the pad behind the ship whichever way it points), WALK on, the Brawler on the bar and chosen. */
 async function ready(): Promise<void> {
   await T().enter()
   const key = chunkKey(chunkOf(HEAD.x, HEAD.y, HEAD.z, 0))
   if (!terrainSession!.world.slotByKey(key)?.surveyed) await T().survey(key)
   const s = terrainSession!
   const at = here()
-  for (let x = -12; x <= 12; x++) for (let y = -3; y <= 8; y++) for (let z = -12; z <= 12; z++) s.world.setCs(at[0] + x, at[1] + y, at[2] + z, 0)
+  for (let x = -24; x <= 24; x++) for (let y = -3; y <= 8; y++) for (let z = -24; z <= 24; z++) s.world.setCs(at[0] + x, at[1] + y, at[2] + z, 0)
   s.version++
   useWalk.getState().enter()
   const inv = withShip({ ...T().inventory, counts: { ...T().inventory.counts, 1: 600 } }, BRAWLER, 'granted')

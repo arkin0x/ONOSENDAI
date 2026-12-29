@@ -57,7 +57,7 @@ describe('the Brawler\'s kind: UTILITY, GATHER, ULTRASURVEY and the WORK PAD are
     expect(BRAWLER.utility).toEqual(['gather', 'ultrasurvey', 'workpad'])
     expect(BRAWLER.gather).toEqual({ deg: 30, reach: 24 })
     expect(BRAWLER.ultrasurvey).toEqual({ holdMs: 10_000, side: 3 })
-    expect(BRAWLER.pad).toEqual({ side: 16 })
+    expect(BRAWLER.pad).toEqual({ side: 16, hull: 3.75 })
     expect(SAILFIN.utility).toBeUndefined()
     expect(SAILFIN.pad).toBeUndefined()
   })

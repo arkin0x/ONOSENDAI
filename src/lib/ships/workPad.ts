@@ -9,12 +9,12 @@
  *
  * | Part | What it is |
  * |---|---|
- * | the floor | the layer of gibsons under the ship's gibson, side x side round it, square to down (padBox); the glass is drawn on its top face, a hair above it (PAD_RAISE) |
- * | the area | the floor and the side gibsons above it (side x side x side): what is the pad's, where its blocks stand, and what you walk out of |
+ * | the floor | the layer of gibsons under the ship's gibson, side x side, square to the grid and to down, set out behind the ship (padBehind: owner, 2026-12-29, "deployed out the back of the ship, or off to one side if the ship is turned somewhat ... the ship should be outside the cordons"); the glass is drawn on its top face, a hair above it (PAD_RAISE) |
+ * | the area | the floor and the side gibsons above it (side x side x side): what is the pad's, and where its blocks stand. What you walk out of is that and the way back to the ship (padReach) |
  * | room | the layer the ship stands in and the ROOM_LAYERS - 1 over it free of blocks, and every block the pad holds free to stand where it goes (padRoom). Blocks under the floor never matter: it deploys anywhere |
  * | the wall | WALK's: the floor as a solid slab under the glass, and a cube for each block the pad holds, cut into one wall for each aligned 32-cube it reaches (padWallItems), given to WALK as its extra solids (store/walkWalls.ts setExtraWalls) |
  * | blocks | the pad's own (owner, RULED 2026-12-29: "blocks the pad holds itself"): kept as a layout in the pad's own axes (PadLayout), never in the chunks, never published |
- * | where you stand | a hop back from the cockpit, behind the ship's tail, on the floor (padSpot) |
+ * | where you stand | on the floor by its edge nearest the ship, facing into the pad (padSpot) |
  * | calling the ship | where you stand, with room for its hull round you (shipRoom); never a search for room elsewhere (owner, 2026-12-29: "no") |
  */
 
@@ -50,8 +50,10 @@ export const PAD_FULL = 'The work pad is full.'
 
 /** The layers that must be free of blocks to set a pad down: the ship's own and the two over it. */
 export const ROOM_LAYERS = 3
-/** How far behind the ship you are stood when it is set down, in gibsons: clear of its tail (4.3 units at 0.68). */
-export const SPOT_BACK = 4
+/** The clear gibsons between the hull's reach (ShipKind pad.hull) and the pad's near edge, so the hull stands outside the guards. */
+export const PAD_GAP = 1
+/** How far in from the pad's edge nearest the ship you are stood when it is set down: one row, off the guards. */
+export const SPOT_IN = 1
 /** The room calling the ship needs round you: this many gibsons each way level, and this many layers up from your own. */
 export const SHIP_ROOM_HALF = 2
 export const SHIP_ROOM_UP = 3
@@ -74,6 +76,63 @@ export function padBox(cell: readonly number[], down: AxisDirection, side: numbe
     hi[i] = cell[i] - half + side - 1
   }
   return { lo, hi, down }
+}
+
+/**
+ * Which way a pad goes from its ship: the level grid direction (of the four across `down`) nearest the ship's back, from
+ * its level heading `fwd` (owner, 2026-12-29: "out the back of the ship, or off to one side if the ship is turned
+ * somewhat"). `i` the axis, `dir` the way along it.
+ */
+export function padBack(fwd: readonly number[], down: AxisDirection): { i: 0 | 1 | 2; dir: 1 | -1 } {
+  const ahead = levelAxis(fwd, down)
+  return { i: ahead.i, dir: ahead.dir > 0 ? -1 : 1 }
+}
+
+/** How many gibsons from the ship's gibson to the pad's nearest row: past the hull's reach `hull` and PAD_GAP (each cell spans half a gibson either side). */
+export const padClear = (hull: number): number => Math.ceil(hull + PAD_GAP + 0.5)
+
+/**
+ * The pad of a ship at `cell` heading `fwd`, `side` gibsons a side, square to the grid and to `down`: the layer just
+ * under the ship's gibson, set out behind it (padBack) with its nearest row padClear(hull) gibsons away, centred on the
+ * ship across that way. The ship's hull (reaching `hull` gibsons round its gibson, whichever way it is turned) stands
+ * outside the pad and its guards.
+ */
+export function padBehind(cell: readonly number[], down: AxisDirection, fwd: readonly number[], pad: { side: number; hull: number }): PadBox {
+  const back = padBack(fwd, down)
+  const half = Math.floor(pad.side / 2)
+  const clear = padClear(pad.hull)
+  const centre = [cell[0], cell[1], cell[2]]
+  // padBox's low row is centre - half, its high row centre - half + side - 1.
+  centre[back.i] += back.dir > 0 ? clear + half : -(clear + pad.side - 1 - half)
+  return padBox(centre, down, pad.side)
+}
+
+/**
+ * What you walk out of to leave a pad behind (owner's brief, 2026-12-29: "if you walk out of the pad's 16x16x16 area,
+ * the ship and pad stay put"; coordinator, the same day: stepping between the ship and the pad is never leaving): the
+ * pad's area, and the way across to the ship at `ship` (its gibson with SHIP_ROOM_HALF round it), as one box of field
+ * cells, inclusive.
+ */
+export function padReach(p: PadBox, ship: readonly number[]): { lo: [number, number, number]; hi: [number, number, number] } {
+  const { a, up } = padAxes(p.down)
+  const side = padSide(p)
+  const lo: [number, number, number] = [p.lo[0], p.lo[1], p.lo[2]], hi: [number, number, number] = [p.hi[0], p.hi[1], p.hi[2]]
+  // Along down: the side layers over the floor.
+  const first = p.lo[a] + up, last = p.lo[a] + up * side
+  lo[a] = Math.min(first, last); hi[a] = Math.max(first, last)
+  for (let i = 0; i < 3; i++) {
+    if (i === a) continue
+    lo[i] = Math.min(lo[i], ship[i] - SHIP_ROOM_HALF)
+    hi[i] = Math.max(hi[i], ship[i] + SHIP_ROOM_HALF)
+  }
+  return { lo, hi }
+}
+
+/** Whether a field cell is within padReach: you have not left the pad (and its ship) behind. */
+export function nearPad(p: PadBox, ship: readonly number[], x: number, y: number, z: number): boolean {
+  const r = padReach(p, ship)
+  const c = [x, y, z]
+  return c.every((v, i) => v >= r.lo[i] && v <= r.hi[i])
 }
 
 /** How many gibsons a side a pad is. */
@@ -182,24 +241,25 @@ export function levelAxis(fwd: readonly number[], down: AxisDirection): { i: 0 |
 }
 
 /**
- * Where you stand on a pad just set down: SPOT_BACK gibsons behind the ship's gibson along its level heading, in the
- * layer it stands in, or the nearest gibson of that layer to there with room to stand (it and the one over it free).
+ * Where you stand on a pad just set down (coordinator, 2026-12-29: "near its edge closest to the ship, facing into the
+ * pad"): SPOT_IN rows in from the edge nearest the ship at `ship`, across from it, in the layer it stands in; or the
+ * nearest gibson of that layer to there with room to stand (it and the one over it free). The way to face is padBack's.
  */
 export function padSpot(p: PadBox, ship: readonly number[], fwd: readonly number[], free: (x: number, y: number, z: number) => boolean): [number, number, number] {
-  const back = levelAxis(fwd, p.down)
-  const want: [number, number, number] = [ship[0], ship[1], ship[2]]
-  want[back.i] -= back.dir * SPOT_BACK
-  const at = padLocal(p, ...want) ?? padLocal(p, ship[0], ship[1], ship[2]) ?? [0, 0, 0]
+  const back = padBack(fwd, p.down)
   const side = padSide(p)
+  const want = [ship[0], ship[1], ship[2]]
+  want[back.i] = back.dir > 0 ? p.lo[back.i] + SPOT_IN : p.hi[back.i] - SPOT_IN
+  const { b, c } = padAxes(p.down)
+  const clamp = (n: number): number => Math.max(0, Math.min(side - 1, n))
+  const at = [clamp(want[b] - p.lo[b]), 0, clamp(want[c] - p.lo[c])]
   const roomy = (u: number, v: number): boolean => free(...padCell(p, u, 0, v)) && free(...padCell(p, u, 1, v))
   for (let r = 0; r < side; r++) {
     for (let du = -r; du <= r; du++) for (let dv = -r; dv <= r; dv++) {
       if (Math.max(Math.abs(du), Math.abs(dv)) !== r) continue
       const u = at[0] + du, v = at[2] + dv
       if (u < 0 || v < 0 || u >= side || v >= side) continue
-      const cell = padCell(p, u, 0, v)
-      if (cell[0] === ship[0] && cell[1] === ship[1] && cell[2] === ship[2]) continue
-      if (roomy(u, v)) return cell
+      if (roomy(u, v)) return padCell(p, u, 0, v)
     }
   }
   return padCell(p, at[0], 0, at[2])

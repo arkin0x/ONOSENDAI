@@ -13,11 +13,11 @@
  * docked pod and an empty one are one swap.
  */
 
-import { BufferGeometry, Float32BufferAttribute, Matrix4, Vector3 } from 'three'
+import { BufferGeometry, Float32BufferAttribute, Matrix4, Quaternion, Vector3 } from 'three'
 import { shipPieces, type Piece, type ShipView } from '../cut'
 import { BRAWLER } from '../shipDef'
 import { brawlerData, brawlerPart, type BrawlerPart } from './data'
-import { SPLAY } from './splay'
+import { FLIP } from './splay'
 
 /** The pilot's eye, in ship units (the model's own mark). */
 export const BRAWLER_EYE: readonly [number, number, number] = [0, 1.25, 0.1]
@@ -44,13 +44,14 @@ const HELM = 1
 
 /**
  * Where the launchers stand from the seat, as offsets from their mount: pulled in, lifted, brought forward, toed in and
- * tipped, the same words as the design study's (its seat view's PHONE). `null` is their true place.
+ * tipped, the same words as the design study's (its seat view's PHONE), and how far the seat's look is lowered there
+ * (radians, brawlerCockpit.ts), so the launchers can be drawn true to their shape (seatTrue). `null` is their true place.
  */
-export interface LauncherPlace { pull: number; lift: number; fwd: number; toe: number; tilt: number }
+export interface LauncherPlace { pull: number; lift: number; fwd: number; toe: number; tilt: number; dip?: number }
 /** On an upright phone (the design study's own, drawn at 390x844). */
-export const SEAT_UPRIGHT: LauncherPlace = { pull: 0.1, lift: 1.35, fwd: 0.6, toe: 14, tilt: -24 }
+export const SEAT_UPRIGHT: LauncherPlace = { pull: 0.1, lift: 1.35, fwd: 0.6, toe: 14, tilt: -24, dip: -0.17 }
 /** On a wide screen: brought in and forward a little, so they stand in the upper corners (at their true place they are just outside the frame). */
-export const SEAT_WIDE: LauncherPlace = { pull: 0.3, lift: 0.22, fwd: 0.8, toe: 8, tilt: -12 }
+export const SEAT_WIDE: LauncherPlace = { pull: 0.3, lift: 0.22, fwd: 0.8, toe: 8, tilt: -12, dip: -0.04 }
 
 const deg = (d: number): number => (d * Math.PI) / 180
 
@@ -61,33 +62,73 @@ export function launcherMount(place: LauncherPlace | null = null): [number, numb
   return [L.x - o.pull, L.y + o.lift, L.z - o.fwd]
 }
 
-/**
- * The right launcher's toe and tilt, degrees, swung out by `splay` (0 at rest, 1 out: splay.ts): at rest the model's
- * own with the placement's; out, SPLAY's toe and its tilt where that lifts the nose (never lowers it).
- */
-export function launcherAngles(place: LauncherPlace | null = null, splay = 0): [number, number] {
+/** The right launcher's toe and tilt at rest, degrees: the model's own with the placement's. */
+export function launcherAngles(place: LauncherPlace | null = null): [number, number] {
   const o = place ?? { pull: 0, lift: 0, fwd: 0, toe: 0, tilt: 0 }
   const L = BRAWLER_LAUNCH
-  const toe = L.toe + o.toe, tilt = L.tilt + o.tilt
-  const k = Number.isFinite(splay) ? Math.min(1, Math.max(0, splay)) : 0
-  return [toe + (SPLAY.toe - toe) * k, tilt + (Math.max(tilt, SPLAY.tilt) - tilt) * k]
+  return [L.toe + o.toe, L.tilt + o.tilt]
 }
 
 const ry = new Matrix4(), rx = new Matrix4(), mirror = new Matrix4().makeScale(-1, 1, 1)
+const qRest = new Quaternion(), qFlip = new Quaternion(), qa = new Quaternion(), qb = new Quaternion()
+const hinge = new Vector3(), X = new Vector3(1, 0, 0), Z = new Vector3(0, 0, 1), fix = new Matrix4()
 /**
- * The right launcher's frame (its own axes into the ship's), at its mount or placed, swung out by `splay` (splay.ts,
- * about its mount); `side` -1 is the left, its mirror.
+ * The right launcher's frame (its own axes into the ship's), at its mount or placed, flipped by `splay` (splay.ts: 0 at
+ * rest, 1 flipped up and back round its hinge); `side` -1 is the left, its mirror. Placed for the seat, drawn true to
+ * its shape (seatTrue).
  */
 export function launcherMatrix(place: LauncherPlace | null = null, side: 1 | -1 = 1, out: Matrix4 = new Matrix4(), splay = 0): Matrix4 {
   const [x, y, z] = launcherMount(place)
-  const [toe, tilt] = launcherAngles(place, splay)
-  out.makeTranslation(x, y, z).multiply(ry.makeRotationY(deg(toe))).multiply(rx.makeRotationX(deg(tilt)))
+  const [toe, tilt] = launcherAngles(place)
+  const k = Number.isFinite(splay) ? Math.min(1, Math.max(0, splay)) : 0
+  qRest.setFromRotationMatrix(ry.makeRotationY(deg(toe)).multiply(rx.makeRotationX(deg(tilt))))
+  if (k <= 0) out.makeRotationFromQuaternion(qRest).setPosition(x, y, z)
+  else {
+    // Flipped: nose up FLIP.pitch from the ship's nose (-Z) and leaned out (toward +X) by FLIP.out; between, the
+    // shortest turn from rest. The hinge stays where it is at rest.
+    qFlip.copy(qa.setFromAxisAngle(Z, -deg(FLIP.out))).multiply(qb.setFromAxisAngle(X, deg(FLIP.pitch)))
+    const q = qa.copy(qRest).slerp(qFlip, k)
+    hinge.set(FLIP.hinge[0], FLIP.hinge[1], FLIP.hinge[2]).applyQuaternion(qRest).add(new Vector3(x, y, z))
+    const h = new Vector3(FLIP.hinge[0], FLIP.hinge[1], FLIP.hinge[2]).applyQuaternion(q)
+    out.makeRotationFromQuaternion(q).setPosition(hinge.x - h.x, hinge.y - h.y, hinge.z - h.z)
+  }
+  if (place) out.premultiply(seatTrue(place, fix))
   if (side < 0) out.premultiply(mirror)
   return out
 }
 
+/**
+ * The seat's launchers drawn true to their shape (owner, 2026-12-29, round 9: at rest the pods looked "really
+ * bizarrely elongated" from the seat): high in the screen's corners, far off the middle of a wide view (about 100
+ * degrees across on a tablet), a flat picture stretches whatever stands there outward from the middle, by 1 over the
+ * cosine of its angle off the look (half again as long at 50 degrees). So the right launcher's shape, round its mount,
+ * is pressed back in along that outward way by the same cosine, in the eye's space as the seat draws it (looking down
+ * by `place.dip` from BRAWLER_EYE): seen there it is the hex hive it is from outside. Ship units in, ship units out.
+ */
+export function seatTrue(place: LauncherPlace, out: Matrix4 = new Matrix4()): Matrix4 {
+  const dip = place.dip ?? 0
+  // The mount in the eye's space: from the eye, turned by the dip (as launch.ts brawlerMuzzle).
+  const [mx, my, mz] = launcherMount(place)
+  const toEye = new Matrix4().makeRotationX(dip).multiply(new Matrix4().makeTranslation(-BRAWLER_EYE[0], -BRAWLER_EYE[1], -BRAWLER_EYE[2]))
+  const a = new Vector3(mx, my, mz).applyMatrix4(toEye)
+  const ad = a.clone().normalize()
+  const c = Math.max(0.3, -ad.z)
+  // Outward on the screen: the look (-Z) taken out of the mount's way, square to it.
+  const u = new Vector3(0, 0, -1).addScaledVector(ad, ad.z).multiplyScalar(-1)
+  if (u.lengthSq() < 1e-9 || c >= 0.999) return out.identity()
+  u.normalize()
+  const s = new Matrix4().set(
+    1 + (c - 1) * u.x * u.x, (c - 1) * u.x * u.y, (c - 1) * u.x * u.z, 0,
+    (c - 1) * u.y * u.x, 1 + (c - 1) * u.y * u.y, (c - 1) * u.y * u.z, 0,
+    (c - 1) * u.z * u.x, (c - 1) * u.z * u.y, 1 + (c - 1) * u.z * u.z, 0,
+    0, 0, 0, 1,
+  )
+  const press = new Matrix4().makeTranslation(a.x, a.y, a.z).multiply(s).multiply(new Matrix4().makeTranslation(-a.x, -a.y, -a.z))
+  return out.copy(toEye).invert().multiply(press).multiply(toEye)
+}
+
 const restInv = new Matrix4()
-/** The turn that takes a launcher drawn at rest to where it is swung out by `splay` (ship units in, ship units out). */
+/** The turn that takes a launcher drawn at rest to where it is flipped by `splay` (ship units in, ship units out). */
 export function splayTurn(place: LauncherPlace | null, side: 1 | -1, splay: number, out: Matrix4 = new Matrix4()): Matrix4 {
   launcherMatrix(place, side, restInv).invert()
   return launcherMatrix(place, side, out, splay).multiply(restInv)

@@ -6,12 +6,12 @@
  *
  * | Number | Value | Whose call |
  * |---|---|---|
- * | rounds to loosen a block | ceil((3 + hardness) x weight / 2): hardness the terrain's own of the gibson's K (generate.ts hardness, abs(K - 8), 0 to 8), weight the block's (BLOCK_WEIGHT, 2 for common rock). A common block 3 to 6, the rare band far more. Halved from round 2's (owner: "the blocks seem too resilient") | coordinator, 2026-12-28 |
+ * | rounds to loosen a block | ceil((3 + hardness) x weight / 10), at least 1: hardness the terrain's own of the gibson's K (generate.ts hardness, abs(K - 8), 0 to 8), weight the block's (BLOCK_WEIGHT, 2 for common rock). A common block 1 to 3 (1 at K 8), Genesis 15 to 53. Round 2's halved (owner: "the blocks seem too resilient"), then five times as effective (owner, round 9) | coordinator, 2026-12-28; owner, 2026-12-29 |
  * | range | 64 gibsons | coordinator, 2026-12-28 |
  * | rounds a ship starts with | 9,999 | owner, 2026-12-28 |
  * | rate | 20 rounds a second once the barrels are up to speed | coordinator, 2026-12-28 |
  * | spread | 0.003 radians round the aim: under a quarter of a block at the range's end | coordinator, 2026-12-28 |
- * | the coil | the six barrels fire in turn, each round turned off the aim toward its barrel's corner of a hexagon 2 gibsons across at the aimed range (at 32 gibsons with nothing aimed), so the rounds trace a turning hexagon, a coil of tracers, and strike its corners round the aim (GATLING_COIL, coilDir) | owner's experiment, 2026-12-29 |
+ * | the coil | the six barrels fire in turn, each round turned off the aim toward its barrel's corner of a hexagon half a gibson across at the aimed range (at 32 gibsons with nothing aimed; 2 across in round 8, owner round 9: 0.5), so the rounds trace a turning hexagon, a coil of tracers, and strike its corners round the aim (GATLING_COIL, coilDir) | owner's experiment, 2026-12-29 |
  */
 
 import { B, hardness } from '../terrain/generate'
@@ -20,12 +20,21 @@ import { B, hardness } from '../terrain/generate'
 export const GATLING_RANGE = 64
 /** Rounds a second at full speed. */
 export const GATLING_RATE = 20
+/**
+ * How long a round's tracer takes to reach where it went, s, whatever the distance: 0.08 to round 8, four times as fast
+ * in round 9 (owner, 2026-12-29: "increase the speed of the chain gun shots by 4x"). What it strikes shows when it
+ * gets there (scene/GatlingFx.tsx, the sparks; store/seatGun.ts, the burst).
+ */
+export const GATLING_TRACER_S = 0.02
 /** The spread round the aim, radians: very tight. */
 export const GATLING_SPREAD = 0.003
 /** The hardness every block starts from, so even the softest takes a few rounds. */
 export const ROUNDS_BASE = 3
-/** Round 2's count is halved (owner, 2026-12-28: "the blocks seem too resilient"; the coordinator's call). */
-export const ROUNDS_SHARE = 0.5
+/**
+ * The share of round 2's count a block takes: halved in round 3 (owner, 2026-12-28: "the blocks seem too resilient"; the
+ * coordinator's call), then five times as effective in round 9 (owner, 2026-12-29): a fifth of that, 0.1.
+ */
+export const ROUNDS_SHARE = 0.1
 
 /**
  * How much a block holds together, by kind: common rock 2; the veins and Prismite 3; the made materials 3; Glowcore 6;
@@ -40,7 +49,8 @@ const weightOf = (id: number): number => BLOCK_WEIGHT[id] ?? (id >= 64 && id <= 
 /** Rounds it takes to loosen a block of kind `id` on a gibson of terrain K `k` (0 to 16). */
 export function roundsFor(id: number, k: number): number {
   const h = Number.isFinite(k) ? Math.max(0, Math.min(8, hardness(Math.round(k)))) : 0
-  return Math.max(1, Math.ceil((ROUNDS_BASE + h) * weightOf(id) * ROUNDS_SHARE))
+  // Divided by a whole number (10), never multiplied by 0.1: 30 x 0.1 is 3.0000000000000004, and its ceil 4.
+  return Math.max(1, Math.ceil(((ROUNDS_BASE + h) * weightOf(id)) / Math.round(1 / ROUNDS_SHARE)))
 }
 
 /**
@@ -85,9 +95,10 @@ export class HitTally {
  * The coil (owner, 2026-12-29, his experiment: "widening the jitter on the chain gun so that it actually fires in a
  * wider pattern instead of just a single straight laser beam... maybe a two Gibson wide hexagon pattern that fires each
  * barrel in succession. So you sort of see a coil of bullets coming out"): `across` the hexagon's width at the aimed
- * range, gibsons, and the range it is measured at with nothing aimed. Tune these to experiment.
+ * range, gibsons (2 in round 8; owner, round 9: "the spread becomes 0.5 gibsons across"), and the range it is measured
+ * at with nothing aimed. Tune these to experiment.
  */
-export const GATLING_COIL = { across: 2, unaimed: 32 } as const
+export const GATLING_COIL = { across: 0.5, unaimed: 32 } as const
 /** Barrels on the gatling: the hexagon's corners, one a round in turn. */
 export const GATLING_BARRELS = 6
 

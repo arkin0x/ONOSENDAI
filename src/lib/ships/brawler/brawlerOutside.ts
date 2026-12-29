@@ -25,6 +25,7 @@ import { stepRack } from './tubeRack'
 import { gunFlash, seatGun, seatPod, turnGun } from '../seatWeapon'
 import { BRAWLER_EYE, brawlerLaunchers, brawlerParts, brawlerPieces, launcherMatrix, splayTurn } from './model'
 import { splayAt } from './splay'
+import { brawlerDrawn } from './launch'
 
 export type BrawlerFlight = FireState & BrawlerLightState
 
@@ -55,6 +56,11 @@ export function buildBrawlerOutside(opts: BrawlerOutsideOptions = {}): BrawlerOu
   ship.position.set(-BRAWLER_EYE[0], -BRAWLER_EYE[1], -BRAWLER_EYE[2])
   object.add(ship)
   const undo: Array<() => void> = []
+  // The ship you fly, seen from behind: a launch from there starts at its tube as drawn (launch.ts drawnMouth).
+  if (!lite && !opts.flight && !opts.direct) {
+    brawlerDrawn.ship = ship
+    undo.push(() => { if (brawlerDrawn.ship === ship) brawlerDrawn.ship = null })
+  }
   let draws = 0, triangles = 0
 
   let metal = brawlerMetal({ simple, direct: opts.direct })

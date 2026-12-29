@@ -17,6 +17,7 @@
  * The reasoning for the Skiff's numbers is onosendai/ships/DESIGN.md.
  */
 
+import type { SeatButtonTheme } from './splitMenu'
 import type { Arrangement } from '../blueprint/format'
 import type { SwarmProfileId } from '../swarm/swarmProfiles'
 import { SAILFIN_BUILD } from './sailfinRecipe'
@@ -62,6 +63,8 @@ export interface ShipKind {
    * gatling, LAUNCH your swarm pod from the ship's own launchers). Left out, the seat has no WEAPON.
    */
   weapon?: readonly WeaponHold[]
+  /** Its seat buttons in its own colours (lib/ships/splitMenu.ts SeatButtonTheme). Left out, the controls' own look. */
+  seatButtons?: SeatButtonTheme
   /**
    * The swarm pod profile its launchers always fire with (lib/swarm/swarmProfiles.ts), whatever the pod item is set to;
    * the item's own setting is left as it is. Left out, the item's profile.
@@ -76,8 +79,9 @@ export interface ShipKind {
   /** The gatling's rounds a new ship of this kind comes with (owner, 2026-12-28: "let's start with 9999 bullets"). */
   rounds?: number
   /**
-   * What its seat's UTILITY opens (owner, 2026-12-28, RULED: "sounds perfect"): GATHER and ULTRASURVEY, in PLACE's slot,
-   * split where it stands as WEAPON is (store/useSeatUtility.ts). Left out, the seat has no UTILITY.
+   * What its seat's UTILITY opens (owner, 2026-12-28, RULED: "sounds perfect"; 2026-12-29 the WORK PAD too): under
+   * HARDPOINT, a menu as HARDPOINT's is (lib/ships/splitMenu.ts UTILITY_MENU; store/useSeatUtility.ts). Left out, the
+   * seat has no UTILITY.
    */
   utility?: readonly UtilityHold[]
   /** GATHER's tractor beam (lib/ships/gatherBeam.ts): a forward cone `deg` wide and `reach` gibsons long, aimed by the ship. */
@@ -88,8 +92,8 @@ export interface ShipKind {
   pad?: { side: number }
 }
 
-/** A hold under a seat's UTILITY (store/useSeatUtility.ts). */
-export type UtilityHold = 'gather' | 'ultrasurvey'
+/** A hold under a seat's UTILITY (store/useSeatUtility.ts); `workpad` sets the kind's `pad` down (store/workPadStore.ts). */
+export type UtilityHold = 'gather' | 'ultrasurvey' | 'workpad'
 
 /**
  * A ship's analog band (ShipKind analog): how long W held takes to lock the first step, ms; a tap's nudge up the band,
@@ -180,6 +184,9 @@ export const BRAWLER: ShipKind = {
   thrust: 7,
   burnEase: 0.9,
   weapon: ['fire', 'launch'],
+  // Its seat buttons in its display's yellow, their holds in its throttle's orange, on a dark plate (owner, 2026-12-29;
+  // lib/ships/brawler/hud.ts AMBER, styles.css .ship-throttle.is-orange).
+  seatButtons: { main: '#ffc259', sub: '#ff8a24', bg: 'rgba(5, 6, 8, 0.88)' },
   // Its volley always spreads wide (coordinator, 2026-12-28, after the owner's "the volley should aim at a wider area").
   swarmProfile: 'scatter',
   // Its own throttle (owner, 2026-12-28): 0 to 7 eased like a stick and sprung back to 0; 8, 12 and 16 held; W held 2 s locks 7.
@@ -187,8 +194,9 @@ export const BRAWLER: ShipKind = {
   analog: { lockMs: 2000, tap: 0.3, springMs: 350, tone: 'orange' },
   rounds: 9999,
   // UTILITY (owner, 2026-12-28): GATHER's forward cone (coordinator's numbers, about 30 degrees and 24 gibsons), and
-  // ULTRASURVEY, its only survey: 10 s held, the 3 x 3 x 3 chunks round it. And the 16 x 16 WORK PAD when landed.
-  utility: ['gather', 'ultrasurvey'],
+  // ULTRASURVEY, its only survey: 10 s held, the 3 x 3 x 3 chunks round it. And the 16 x 16 WORK PAD, set down anywhere
+  // there is room (owner, 2026-12-29: "the work pad button can come out of the utility button").
+  utility: ['gather', 'ultrasurvey', 'workpad'],
   gather: { deg: 30, reach: 24 },
   ultrasurvey: { holdMs: 10_000, side: 3 },
   pad: { side: 16 },

@@ -121,7 +121,12 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || process.e
   await page.evaluate(async () => { (await import('/src/store/useShip.ts')).setThrottle(1) })
   await page.waitForTimeout(350)
   const shipAt = (await state()).at
-  if (opts.hasTouch) await page.locator('.terrain-tools--weapon .terrain-act--pad').tap().catch(async () => page.evaluate(async () => { (await import('/src/store/workPadStore.ts')).toggleWorkPad() }))
+  // On a phone: UTILITY, then its WORK PAD (splitMenu.ts UTILITY_MENU, up and to the left).
+  if (opts.hasTouch) {
+    await page.locator('.terrain-tools--weapon .terrain-act--utility').tap().catch(() => undefined)
+    await page.waitForTimeout(600)
+    await page.locator('.terrain-tools--weapon .terrain-act--pad').tap().catch(async () => page.evaluate(async () => { (await import('/src/store/workPadStore.ts')).toggleWorkPad() }))
+  }
   else await page.keyboard.press('KeyE')
   await page.waitForTimeout(2500)
   st = await state()

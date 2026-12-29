@@ -20777,6 +20777,23 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 .terrain-act--weapon.is-split { opacity: 0; pointer-events: none; }
 .terrain-act--split { position: absolute; inset: 0; height: 100%; animation: terrain-weapon-in 200ms cubic-bezier(0.2, 0.8, 0.2, 1) both; }
 .terrain-act--split-down { animation-name: terrain-weapon-down; animation-delay: 40ms; }
+/* HARDPOINT's menu (round 9, lib/ships/splitMenu.ts): the button stays, turned into BACK; a hold sent left stands beside
+   it, a button's width and a gap out, sliding out from under it. */
+.terrain-act--split-left { inset: 0 calc(100% + 8px) 0 auto; width: 100%; animation-name: terrain-weapon-left; }
+@keyframes terrain-weapon-left { from { opacity: 0; transform: translateX(60%); } to { opacity: 1; transform: none; } }
+/* A narrow phone (360 px): a button's width and a gap would reach into the throttle's plate, so the hold sent left is
+   a little narrower and closer (round 9: clear of the throttle at 360x780). */
+/* UTILITY's WORK PAD (splitMenu.ts UTILITY_MENU): up and to the left, in the slot beside HARDPOINT's, sliding out from
+   under UTILITY. */
+.terrain-act--split-up-left { inset: 0 calc(100% + 8px) 0 auto; width: 100%; animation-name: terrain-weapon-up-left; animation-delay: 40ms; }
+@keyframes terrain-weapon-up-left { from { opacity: 0; transform: translate(60%, 48px) scale(0.92); } to { opacity: 1; transform: none; } }
+@media (max-width: 379px) { .app:has(.terrainview) .terrain-tools .terrain-act:is(.terrain-act--split-left, .terrain-act--split-up-left) { right: calc(100% + 4px); width: 46px; } }
+/* A ship's own colours (shipDef.ts ShipKind seatButtons, splitMenu.ts seatButtonStyle): the cluster's buttons in its
+   main colour, their holds in its second, on a dark plate, words and icons white. */
+.terrain-tools--themed .terrain-act { --terrain-key-plate: var(--seat-bg); --terrain-key-tint: transparent; --terrain-key-line: var(--seat-main); --terrain-key-lit: var(--seat-main); color: #fff; }
+.terrain-tools--themed .terrain-act--split { --terrain-key-line: var(--seat-sub); --terrain-key-lit: var(--seat-sub); }
+.terrain-tools--themed .terrain-act:is(:active, .is-holding) { color: #fff; }
+.terrain-tools--themed .terrain-act--split.is-holding { --terrain-line: var(--seat-sub); filter: drop-shadow(0 0 6px var(--seat-sub)); }
 .terrain-act--split[aria-disabled="true"] { opacity: 0.42; }
 @keyframes terrain-weapon-in {
   from { transform: scale(0.92); opacity: 0; }
@@ -20789,14 +20806,12 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 @media (prefers-reduced-motion: reduce) {
   .terrain-act--split, .terrain-act--weapon { animation: none; transition: none; }
 }
-/* ===== A seat's UTILITY (store/useSeatUtility.ts; owner, 2026-12-28, RULED) ===== */
-/* Under WEAPON, in SURVEY's slot (empty in a seat). Each splits where it stands into the two slots they share: WEAPON's
-   LAUNCH slides down over UTILITY, UTILITY's ULTRASURVEY slides up over WEAPON, and one open hides the other. So the
-   seat's column keeps its two rows, clear of the dash HUD and the hotbar. The WORK PAD toggle stands beside UTILITY,
-   only while landed. */
+/* ===== A seat's UTILITY (store/useSeatUtility.ts; owner, 2026-12-28, RULED; 2026-12-29 a menu as HARDPOINT's) ===== */
+/* Under HARDPOINT, in SURVEY's slot (empty in a seat). A tap turns it into BACK where it stands (splitMenu.ts
+   UTILITY_MENU): GATHER slides out to its left, ULTRASURVEY up into HARDPOINT's slot (HARDPOINT hidden while it is
+   open) and the WORK PAD up and to the left. HARDPOINT open hides UTILITY the same way, FIRE coming down into its slot.
+   So the seat's column keeps its two rows, clear of the dash HUD and the hotbar. */
 .terrain-tools__slot--survey > .terrain-act--utility { height: 100%; }
-.terrain-tools > .terrain-tools__slot--pad { grid-column: 1; grid-row: 2; height: 38px; position: relative; }
-.app:has(.terrainview) .terrain-tools > .terrain-tools__slot--pad { grid-column: 1; grid-row: 2; height: 44px; width: var(--col-w); }
 .terrain-act--split-up { animation-name: terrain-weapon-up; animation-delay: 40ms; }
 /* ULTRASURVEY's eleven letters in the right thumb's narrow column: a touch smaller and tighter, so the word stays whole. */
 .app:has(.terrainview) .terrain-tools .terrain-act.terrain-act--ultra { font-size: 7px; letter-spacing: 0; }
@@ -20811,9 +20826,12 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 .terrain-act--ultra .terrain-act__bar::after { background: linear-gradient(90deg, #ff8a24, #ffc259, #fff0d2); }
 .terrain-act--ultra.is-holding { --terrain-line: #ffc259; color: #fff; }
 .terrain-act--ultra.is-holding .terrain-act__bar::after { animation: terrain-hold var(--hold-ms, 10s) linear forwards; }
-.terrain-act--pad { position: absolute; inset: 0; height: 100%; --terrain-line: rgba(160, 235, 255, 0.6); color: #d4f6ff; animation: terrain-weapon-in 200ms cubic-bezier(0.2, 0.8, 0.2, 1) both; }
+.terrain-act--pad { --terrain-line: rgba(160, 235, 255, 0.6); color: #d4f6ff; }
 .terrain-act--pad.is-on { --terrain-line: #a8f2ff; --terrain-face: rgba(140, 230, 255, 0.24); color: #fff; }
-@media (prefers-reduced-motion: reduce) { .terrain-act--pad { animation: none; } }
+/* In a ship's own colours (ShipKind seatButtons; owner, 2026-12-29: "completely themed (color wise) with the ship"):
+   GATHER, ULTRASURVEY and the WORK PAD drop their own lines and faces for the holds' colour on the dark plate. */
+.terrain-tools--themed .terrain-act:is(.terrain-act--gather, .terrain-act--ultra, .terrain-act--pad) { --terrain-line: var(--terrain-key-line); --terrain-face: var(--terrain-key-plate); color: #fff; }
+.terrain-tools--themed .terrain-act.terrain-act--pad.is-on { --terrain-line: var(--seat-sub); filter: drop-shadow(0 0 6px var(--seat-sub)); }
 /* ULTRASURVEY's cluster at the flight point (hud/UltraHud.tsx): the 27 chunks as wireframe cubes in the dash's amber,
    drawing in over the hold, a pulse ringing out at the burst, each filling as its survey lands. */
 .ultra-hud { position: fixed; left: 50%; top: 50%; width: 150px; height: 150px; translate: -50% -50%; pointer-events: none; z-index: 6; }

@@ -41,6 +41,7 @@
  * the scene reads it into one small data texture. Nothing here runs per frame.
  */
 
+import { swarmDrawn } from '../lib/swarm/swarmDrawn'
 import { create } from 'zustand'
 import { useTerrain, terrainSession, missilesInHand, salvageTierNow, strikeGate, strikeResists, podInHand, type TerrainSession } from './useTerrain'
 import { useCyberspace } from './useCyberspace'
@@ -345,7 +346,7 @@ export function launchOne(now: number = performance.now()): boolean {
   for (let a = 0; a < 3; a++) eyeD[a] = eye[a] + 0.5
   // The aim: the reticle's face, then scattered round it in the plane square to the look.
   const centre: Vec3 = faceCentre(hit.cell, hit.normal, rand, [0, 0, 0])
-  scatterOffset(rand, scatterNow(volleyProfile()), frame.R, frame.V, off)
+  scatterOffset(rand, scatterNow(volleyProfile()) * (ship?.scatter ?? 1), frame.R, frame.V, off)
   const aim: Vec3 = [centre[0] + off[0], centre[1] + off[1], centre[2] + off[2]]
   const dir = [aim[0] - eyeD[0], aim[1] - eyeD[1], aim[2] - eyeD[2]]
   const along = Math.hypot(dir[0], dir[1], dir[2])
@@ -371,7 +372,7 @@ export function launchOne(now: number = performance.now()): boolean {
   const f = swarmPool.flights[slot]
   // A missile still flying whose slot is taken (never, sized as the pool is) never lands: counted as clearing nothing.
   if (f.timer !== null) { clearTimeout(f.timer); noteLanded(0, 'other') }
-  const tf = planFlight(swarmPool.paths, slot * PATH_FLOATS, { p0, p3, frame, side: from, launchS: swarmClock(now), seed, reduced: prefersReducedMotion(), tuning: tuningNow(volleyProfile()), lead: ship ? ship.lead : undefined, leadDir: ship ? leadDir : undefined, carry: fromSeat ? eyeMotion.vel : undefined, tube: fromSeat && ship?.seatTube ? ship.seatTube(from) : undefined, splay: fromSeat && ship?.seatSplay ? ship.seatSplay() : undefined })
+  const tf = planFlight(swarmPool.paths, slot * PATH_FLOATS, { p0, p3, frame, side: from, launchS: swarmClock(now), seed, reduced: prefersReducedMotion(), tuning: tuningNow(volleyProfile()), lead: ship ? ship.lead : undefined, leadDir: ship ? leadDir : undefined, carry: fromSeat ? eyeMotion.vel : undefined })
   ship?.fired?.(from, index)
   f.live = true
   f.at = now
@@ -389,9 +390,13 @@ export function launchOne(now: number = performance.now()): boolean {
   // A preview's missiles count for nothing in MINING (review of #1301).
   if (!touring && !swarmGranted()) noteMining({ type: 'missile' }, s.owner)
   noteFired(volleyProfile())
-  sound.launch(from)
+  // Panned to the side of the screen it leaves from (round 9, owner: "swarm sound pan may be mirrored"): a ship's
+  // launcher `from` is the one drawn on that side; the pod's stands along the frame's R, which points to the screen's
+  // left where the field is drawn mirrored (lib/swarm/swarmDrawn.ts hand).
+  const heard: 1 | -1 = ship ? from : from * swarmDrawn.hand > 0 ? 1 : -1
+  sound.launch(heard)
   // One hiss for every RUSH_EVERY missiles (five a second): twenty would only be noise.
-  if (index % sound.RUSH_EVERY === 0) sound.flight(from, panOf(p3, eyeD, frame), tf)
+  if (index % sound.RUSH_EVERY === 0) sound.flight(heard, panOf(p3, eyeD, frame), tf)
   return true
 }
 
@@ -414,11 +419,14 @@ export function freeSlot(now: number = performance.now()): number {
   return soonest
 }
 
-/** Where a point sits left to right of the look, -1 to 1, for the sounds. */
-function panOf(p: readonly number[], eye: readonly number[], f: ReturnType<typeof frameOf>): number {
+/**
+ * Where a point sits left to right of the screen, -1 to 1, for the sounds: along the frame's R, turned round where the
+ * field is drawn mirrored (R then points to the screen's left: lib/swarm/swarmDrawn.ts hand).
+ */
+export function panOf(p: readonly number[], eye: readonly number[], f: ReturnType<typeof frameOf>, hand: 1 | -1 = swarmDrawn.hand): number {
   const d = [p[0] - eye[0], p[1] - eye[1], p[2] - eye[2]]
   const l = Math.hypot(d[0], d[1], d[2]) || 1
-  return Math.max(-1, Math.min(1, (d[0] * f.R[0] + d[1] * f.R[1] + d[2] * f.R[2]) / l))
+  return Math.max(-1, Math.min(1, (hand * (d[0] * f.R[0] + d[1] * f.R[1] + d[2] * f.R[2])) / l))
 }
 
 const arrivalDir = [0, 0, 0]

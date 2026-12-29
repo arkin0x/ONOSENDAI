@@ -15,7 +15,7 @@
 import { create } from 'zustand'
 import type { WeaponHold } from '../lib/ships/shipDef'
 import { seatGun, seatPod } from '../lib/ships/seatWeapon'
-import { tapFolds } from '../lib/ships/splitMenu'
+import { foldSeatMenus, onSeatMenuEscape, tapFolds } from '../lib/ships/splitMenu'
 import { missilesHeld, ownsPod, roundsHeld, type Inventory } from '../lib/terrain/terrainDb'
 import { useShip } from './useShip'
 import { salvageTierNow, useTerrain } from './useTerrain'
@@ -53,6 +53,20 @@ export function setLaunchingProbe(probe: () => boolean): void { launching = prob
 
 /** Close WEAPON. */
 export const closeWeaponMenu = (): void => { if (useWeaponMenu.getState().open) useWeaponMenu.setState({ open: false }) }
+
+/**
+ * Esc on the keyboard (round 9, owner: "we need a button to exit a subbutton menu, maybe just ESC for now"): an open
+ * seat menu folds, and the key does nothing else. True when it folded one (hooks/useKeyboard.ts, before anything else
+ * Esc closes).
+ */
+export function escapeSeatMenu(): boolean {
+  return foldSeatMenus()
+}
+onSeatMenuEscape(() => {
+  if (!useWeaponMenu.getState().open) return false
+  closeWeaponMenu()
+  return true
+})
 
 /** Whether LAUNCH works from the seat now: its WEAPON has LAUNCH and you own a swarm pod (yours, or a preview's granted one). */
 export function seatPodReady(inv: Pick<Inventory, 'pod'> = useTerrain.getState().inventory): boolean {

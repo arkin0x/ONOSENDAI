@@ -1,15 +1,17 @@
 /**
  * useSeatUtility.ts - what a ship's seat adds when its kind has a UTILITY (owner, 2026-12-28, RULED: "sounds perfect";
- * lib/ships/shipDef.ts ShipKind utility, the Brawler's first). In PLACE's slot UTILITY splits where it stands as WEAPON
- * does (lib/ships/splitMenu.ts, the same rule), into:
+ * lib/ships/shipDef.ts ShipKind utility, the Brawler's first). Under HARDPOINT, UTILITY is a menu as HARDPOINT's is
+ * (lib/ships/splitMenu.ts UTILITY_MENU, owner 2026-12-29): a tap turns it into BACK where it stands, and out come:
  *   GATHER        held, the tractor beam (lib/ships/gatherBeam.ts): drops in its forward cone fly in and are carried
  *                 through the drops' one pickup path (store/quarryHoming.ts, useQuarry collectDrops). Not while the
  *                 walk is too far ahead of the chain.
  *   ULTRASURVEY   held its 10 s, then the 3 x 3 x 3 chunks round the ship are surveyed through SURVEY's own path
  *                 (useTerrain survey), QUEUED one at a time, none while the walk is too far ahead of the chain
  *                 (lib/ships/ultrasurvey.ts). Already surveyed chunks are skipped.
- * And the WORK PAD (store/workPadStore.ts): set down anywhere there is room, the ship left standing on it and you on
- * foot beside it. Keys in the seat: Q held GATHER, G held ULTRASURVEY, E the WORK PAD (STOW WORKPAD while it is out).
+ *   WORK PAD      (store/workPadStore.ts) set down anywhere there is room, the ship left standing on it and you on
+ *                 foot beside it; with it out, stowed again.
+ * BACK, Esc or a tap anywhere else folds it, never while a hold is held. The keys need no menu: Q held GATHER, G held
+ * ULTRASURVEY, E the WORK PAD (STOW WORKPAD while it is out).
  *
  * THE WAY OUT (lib/ships/ultrasurvey.ts escapeThrough): sealed in with no side the gatling can loosen, the ship flies
  * through the field's blocks until it is free.
@@ -20,7 +22,7 @@
 
 import { create } from 'zustand'
 import type { UtilityHold } from '../lib/ships/shipDef'
-import { tapFolds } from '../lib/ships/splitMenu'
+import { onSeatMenuEscape, tapFolds } from '../lib/ships/splitMenu'
 import { cosHalfOf, gatherBeam } from '../lib/ships/gatherBeam'
 import { escapeState, escapeThrough, ultraOffsets, ultraTargets } from '../lib/ships/ultrasurvey'
 import { gatherCatch, gatherHum, ultraCharge, ultraDone } from '../lib/ships/sound/utilitySounds'
@@ -69,6 +71,12 @@ export function toggleUtilityMenu(): void {
   if (!seatUtility().length) { closeUtilityMenu(); return }
   useUtilityMenu.setState((s) => ({ open: !s.open }))
 }
+// Esc folds it as it folds HARDPOINT's (store/useSeatWeapon.ts escapeSeatMenu).
+onSeatMenuEscape(() => {
+  if (!useUtilityMenu.getState().open) return false
+  closeUtilityMenu()
+  return true
+})
 /** A tap anywhere while UTILITY is split: unless on GATHER or ULTRASURVEY, they fold back, never while one is held. */
 export function foldUtilityOnTap(target: EventTarget | null): void {
   if (!useUtilityMenu.getState().open) return

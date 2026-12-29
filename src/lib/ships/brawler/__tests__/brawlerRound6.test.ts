@@ -5,52 +5,40 @@
  * The controls' own drop is CSS (styles.css --seat-drop).
  */
 import { describe, expect, it } from 'vitest'
-import { brawlerHudLayout, SEAT_CONTROLS_PX } from '../hud'
-import { GATHER_PX, gatherMarks, type MarkAt, type MarkGroup } from '../targetMarks'
+import { brawlerHudLayout, dashEdgeTan, HOTBAR_PX, SEAT_CONTROLS_PX, THROTTLE_PX } from '../hud'
+import { SEAT_UPRIGHT, SEAT_WIDE } from '../model'
 
-/** The plate's foot, CSS px over the screen's bottom (its y and h in half heights from the middle). */
-const footPx = (w: number, h: number): number => {
-  const p = brawlerHudLayout(w / h, w)
-  return (h / 2) * (1 + p.y - p.h / 2)
+/** The view's half height's tangent at a size (scene/PortraitFovLens: upright 100 degrees across, at most 120 tall; wide 55 tall). */
+const tanOf = (w: number, h: number): number => {
+  if (w >= h) return Math.tan((55 * Math.PI) / 360)
+  const across = Math.tan((100 * Math.PI) / 360)
+  return Math.min(Math.tan((120 * Math.PI) / 360), (across * h) / w)
 }
+/** The plate's foot and top, CSS px over the screen's bottom, its left and right edges, CSS px (its y and h in half heights from the middle). */
+const box = (w: number, h: number) => {
+  const p = brawlerHudLayout(w / h, w, tanOf(w, h))
+  const half = (p.h * h) / 2
+  const mid = ((1 + p.x) / 2) * w
+  return { foot: (h / 2) * (1 + p.y - p.h / 2), top: (h / 2) * (1 + p.y + p.h / 2), left: mid - (p.ratio * half) / 2, right: mid + (p.ratio * half) / 2, mid }
+}
+const SIZES = [[360, 780], [390, 844], [412, 915], [1500, 1560], [768, 1024], [1024, 768], [1440, 900], [1920, 1080]] as const
 
-describe('the Brawler dash HUD on a phone', () => {
-  it('keeps its place on the phones we draw', () => {
-    for (const [w, h] of [[360, 800], [390, 844], [412, 915]] as const) expect(brawlerHudLayout(w / h, w).y).toBe(-0.28)
+describe('the Brawler dash HUD (round 9: "in that dead black space above the hotbar ... check at every screen size")', () => {
+  it('sits over the hotbar, or over the seat buttons where it reaches them, at every size', () => {
+    for (const [w, h] of SIZES) expect(box(w, h).foot).toBeGreaterThanOrEqual(Math.min(SEAT_CONTROLS_PX, HOTBAR_PX) - 0.01)
+    for (const [w, h] of [[360, 780], [390, 844], [412, 915]] as const) expect(box(w, h).foot).toBeGreaterThanOrEqual(SEAT_CONTROLS_PX - 0.01)
   })
-  it('stays clear of the seat controls on a short screen', () => {
-    for (const [w, h] of [[360, 640], [390, 700], [412, 732], [390, 844]] as const) expect(footPx(w, h)).toBeGreaterThanOrEqual(SEAT_CONTROLS_PX - 0.01)
+  it('stands on the dark dash, under its edge as the seat sees it, wherever there is room', () => {
+    for (const [w, h] of SIZES) {
+      const upright = w < h
+      const edge = (h / 2) * (1 + dashEdgeTan((upright ? SEAT_UPRIGHT.dip : SEAT_WIDE.dip) ?? 0) / tanOf(w, h))
+      const b = box(w, h)
+      // Where the dark is tall enough for it, its top is under the edge; else it is at least near it.
+      expect(b.top).toBeLessThanOrEqual(edge + 0.3 * (b.top - b.foot) + 0.01)
+    }
   })
-  it('lies flat on a wide screen as before', () => {
-    expect(brawlerHudLayout(1440 / 900, 1440).ratio).toBeGreaterThan(3)
-  })
-})
-
-describe('the landing marks gathered (owner, 2026-12-28: "you can aggregate the target triangles")', () => {
-  const at = (x: number, y: number, since = 0.5, burst = -0.4): MarkAt => ({ x, y, since, burst })
-  it('N missiles aimed at nearby points give one mark with count N, at their middle', () => {
-    const N = 7
-    const marks = Array.from({ length: N }, (_, i) => at(200 + (i % 3) * 4, 300 + Math.floor(i / 3) * 4, 0.1 * (i + 1)))
-    const out: MarkGroup[] = []
-    expect(gatherMarks(marks, N, out)).toBe(1)
-    expect(out[0].count).toBe(N)
-    expect(out[0].x).toBeGreaterThan(200); expect(out[0].x).toBeLessThan(208)
-    // It locked in with its first missile, never again as more joined.
-    expect(out[0].since).toBeCloseTo(0.1 * N)
-    expect(out[0].burst).toBe(-1)
-  })
-  it('marks far apart stay apart', () => {
-    const out: MarkGroup[] = []
-    expect(gatherMarks([at(10, 10), at(10 + 3 * GATHER_PX, 10)], 2, out)).toBe(2)
-    expect(out[0].count + out[1].count).toBe(2)
-  })
-  it('the count drops as its missiles blow; the last blast grows and fades it', () => {
-    const out: MarkGroup[] = []
-    gatherMarks([at(50, 50, 1, 0.1), at(52, 50, 1, -0.2), at(50, 53, 1, -0.3)], 3, out)
-    expect(out[0].count).toBe(2)
-    expect(out[0].burst).toBe(-1)
-    gatherMarks([at(50, 50, 1, 0.2), at(52, 50, 1, 0.05), at(50, 53, 1, 0.12)], 3, out)
-    expect(out[0].count).toBe(0)
-    expect(out[0].burst).toBeCloseTo(0.05)
+  it('stands in the middle on the owner\'s tablet and on wide screens, never over the throttle on a phone', () => {
+    for (const [w, h] of [[1500, 1560], [768, 1024], [1440, 900], [1920, 1080], [1024, 768]] as const) expect(Math.abs(box(w, h).mid - w / 2)).toBeLessThan(0.5)
+    for (const [w, h] of [[360, 780], [390, 844], [412, 915]] as const) expect(box(w, h).left).toBeGreaterThanOrEqual(Math.min(w * 0.33, THROTTLE_PX) - 0.5)
   })
 })

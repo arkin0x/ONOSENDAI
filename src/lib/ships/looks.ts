@@ -24,7 +24,7 @@ import { registerShipLook, shipFlight, type ShipFlight, type ShipLook } from './
 import { BRAWLER, SAILFIN, SHIP_KINDS, SKIFF, type ShipKind } from './shipDef'
 import { buildBrawlerCockpit } from './brawler/brawlerCockpit'
 import { brawlerData, loadBrawler } from './brawler/data'
-import { brawlerLaunch, lastLaunchSplay } from './brawler/launch'
+import { brawlerLaunch } from './brawler/launch'
 import { lastTube } from './brawler/tubeRack'
 import { noteSeatLaunch } from './seatWeapon'
 import { brawlerToyGeometry } from './brawler/model'
@@ -65,9 +65,11 @@ export const SHIP_PARTS: Record<string, ShipParts> = {
   [BRAWLER.id]: {
     voice: BRAWLER_VOICE, cockpit: buildBrawlerCockpit, icon: brawlerIcon, geometry: brawlerToyGeometry,
     model: { load: loadBrawler, loaded: () => brawlerData() !== null },
-    // Its tubes go round in a fixed order, the sides one after another; each missile slides out of its tube and flies
-    // three cells the way the tube points first (brawler/launch.ts brawlerLaunch, brawler/tubeRack.ts).
-    launchFrom: { at: (eye, f, side, _shot, out, dir) => brawlerLaunch(eye, f, side, performance.now(), out, dir), lead: 3, fired: (side) => noteSeatLaunch(side, lastTube(side)), seatTube: (side) => lastTube(side), seatSplay: lastLaunchSplay },
+    // Its tubes go round in a fixed order, the sides one after another; each missile slides out of its tube as it is
+    // drawn, flipped up (brawler/launch.ts brawlerLaunch, brawler/tubeRack.ts, brawler/splay.ts), and flies the swarm
+    // pod's own peel-back sweep the way the tube points before it turns for its target (round 9: 'sweep'). Its volley
+    // spreads half again as wide as the pod's (round 9, owner: the missiles grouped too closely).
+    launchFrom: { at: (eye, f, side, _shot, out, dir) => brawlerLaunch(eye, f, side, performance.now(), out, dir), lead: 'sweep', scatter: 1.6, fired: (side) => noteSeatLaunch(side, lastTube(side)) },
   },
 }
 

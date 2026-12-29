@@ -9,12 +9,13 @@
  * What the launchers show of your pod is the seat's (lib/ships/seatWeapon.ts seatPod).
  */
 
-import { Matrix4, Vector3 } from 'three'
+import { Matrix4, type Object3D, Vector3 } from 'three'
 import { BRAWLER_EYE, BRAWLER_SCALE, launcherMatrix, type LauncherPlace } from './model'
 import { shipDrive } from '../drive'
-import { DART_NOSE, DART_NOSE_BASE, DART_NOSE_R } from '../../swarm/dartShape'
+import { DART_NOSE } from '../../swarm/dartShape'
 import { claimTube } from './tubeRack'
 import { splayAt } from './splay'
+import { drawnFresh, fieldFresh, swarmDrawn } from '../../swarm/swarmDrawn'
 
 /** The right launcher's seven tube mouths, the middle first, in the ship's units (the model's own pivots). */
 const TUBES_SHIP: ReadonlyArray<readonly [number, number, number]> = [
@@ -45,38 +46,6 @@ export const brawlerSeat: { place: LauncherPlace | null; dip: number; rig: Matri
  * the frame": from the seat each missile was drawn leaving its own tube, then handed over to a flight that began at
  * the other launcher, so it slid across the middle of the screen). The screen's right in cells is hand x R.
  */
-
-/**
- * A missile leaving a seat's tube (owner, 2026-12-28, the third time: "missiles are still behind the swarm pod tubes
- * during launch from cockpit view"), in ship units of its travel along the tube: it is drawn in the cockpit's own
- * space, through the launcher it leaves (scene/SwarmFx.tsx, the seat's pass), first as the very missile in the tube
- * (its point, its size, its turn: tubeMissiles.ts tubeMissileShape), growing to a dart's size by `grow`; between
- * `from` and `to` it passes over to its place in the world, where it flies on.
- */
-export const SEAT_LEAVE = { grow: 1.6, from: 1.6, to: 3.2 } as const
-
-const smooth = (a: number, b: number, x: number): number => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t) }
-
-/** How much a leaving missile `travel` ship units out is drawn at its place in the world (0 in the tube, 1 handed over). */
-export const seatHandOver = (travel: number): number => smooth(SEAT_LEAVE.from, SEAT_LEAVE.to, travel)
-
-/**
- * The dart's point `d` (its own frame, cells, +Z ahead: lib/swarm/dartShape.ts) as it leaves tube `tube` from the seat,
- * `travel` ship units out along the tube and turned `spin` more round it, in the launcher's own frame (the right one's;
- * the left is its mirror through launcherMatrix). At travel 0 its Prismite nose is the tube's missile: the same point,
- * the same length, the same base cut at the same rake. The seat's pass (scene/SwarmFx.tsx NEAR_PASS) does the same sums.
- */
-export function seatLeavePoint(sh: { tips: readonly number[]; radius: number; length: number; rake: readonly [number, number] }, tube: number, travel: number, spin: number, d: readonly number[], out: number[]): number[] {
-  const i = 4 * tubeOf(tube)
-  const g = smooth(0, SEAT_LEAVE.grow, travel), k = 1 / BRAWLER_SCALE
-  const sxy = (1 - g) * (sh.radius / DART_NOSE_R) + g * k, sz = (1 - g) * (sh.length / (DART_NOSE - DART_NOSE_BASE)) + g * k
-  const r = sh.tips[i + 3] + spin, c = Math.cos(r), s = Math.sin(r)
-  const x = sxy * (c * d[0] - s * d[1]), y = -sxy * (s * d[0] + c * d[1]), z = -sz * (d[2] - DART_NOSE) + (1 - g) * (sh.rake[0] * x + sh.rake[1] * y)
-  out[0] = sh.tips[i] + x
-  out[1] = sh.tips[i + 1] + y
-  out[2] = sh.tips[i + 2] + z - travel
-  return out
-}
 
 const m = new Matrix4(), v = new Vector3(), d = new Vector3()
 
@@ -115,19 +84,63 @@ export function brawlerMuzzle(eye: readonly number[], f: { F: readonly number[];
 }
 
 /**
+ * Where the launchers were last drawn: `eye`, the camera's world matrix as the seat's cockpit drew round it
+ * (brawlerCockpit.ts, with brawlerSeat.rig the cockpit's own matrix), and when; `ship`, your ship's model seen from
+ * behind (brawlerOutside.ts: its ship units into the scene), or null.
+ */
+export const brawlerDrawn: { eye: Matrix4; eyeAt: number; ship: Object3D | null } = { eye: new Matrix4(), eyeAt: -Infinity, ship: null }
+
+const toPaths = new Matrix4(), at = new Matrix4(), place = new Matrix4(), grow = new Matrix4()
+/**
+ * The mouth of tube `tube` of the `side` launcher (1 the right one as drawn, -1 the left), flipped by `splay`, where it
+ * is drawn now, in the swarm's paths (lib/swarm/swarmDrawn.ts): from the seat through the cockpit's own matrices (the
+ * camera, the cockpit's matrix, the launcher's), from behind through the ship's model. Its way (unit) into `dir`. False
+ * when it was not drawn in the field's last two frames (the caller falls back to brawlerMuzzle's sums).
+ */
+export function drawnMouth(side: 1 | -1, tube: number, splay: number, out: number[], dir: number[]): boolean {
+  if (!fieldFresh()) return false
+  toPaths.copy(swarmDrawn.field).invert()
+  if (shipDrive.outsideAim) {
+    const ship = brawlerDrawn.ship
+    if (!ship) return false
+    at.multiplyMatrices(toPaths, ship.matrixWorld).multiply(launcherMatrix(null, side, place, splay))
+  } else {
+    if (!brawlerSeat.rig || !drawnFresh(brawlerDrawn.eyeAt)) return false
+    // The cockpit is drawn in the eye's space in ship units; the world round the eye is BRAWLER_SCALE x the field's
+    // own scale bigger (scene/SwarmFx.tsx uNearScale).
+    const k = BRAWLER_SCALE * swarmDrawn.field.getMaxScaleOnAxis()
+    at.multiplyMatrices(toPaths, brawlerDrawn.eye).multiply(grow.makeScale(k, k, k)).multiply(brawlerSeat.rig).multiply(launcherMatrix(brawlerSeat.place, side, place, splay))
+  }
+  const t = TUBES_LOCAL[tubeOf(tube)]
+  v.set(t[0], t[1], t[2]).applyMatrix4(at)
+  d.set(0, 0, -1).transformDirection(at)
+  if (![v.x, v.y, v.z, d.x, d.y, d.z].every(Number.isFinite)) return false
+  out[0] = v.x; out[1] = v.y; out[2] = v.z
+  dir[0] = d.x; dir[1] = d.y; dir[2] = d.z
+  return true
+}
+
+/** Where the last launch's mouth came from: the drawn launcher ('drawn') or brawlerMuzzle's sums ('sums'). For tests and probes. */
+export let lastLaunchFrom: 'drawn' | 'sums' = 'sums'
+/** How many launches started from each, since the page loaded. For probes (scripts/brawler-r9-shots.mjs). */
+export const launchTally = { drawn: 0, sums: 0 }
+
+/**
  * Where a launch from the `side` launcher at `now` (ms) leaves and which way (owner, 2026-12-28: "the missiles still
- * dont look like they are coming out of the tubes"): the next tube in the order takes it (tubeRack.ts claimTube) and
- * its missile goes; the flying missile starts along that tube, its Prismite nose at the mouth where the tube's missile
- * sat (lib/swarm/dartShape.ts DART_NOSE back from it), so it slides out. `out` its middle, `dir` the tube's way.
+ * dont look like they are coming out of the tubes"; 2026-12-29, round 9, the third time: "every missile must start in a
+ * swarm pod tube"): the next tube in the order takes it (tubeRack.ts claimTube) and its missile goes; the flying missile
+ * starts along that tube as it is drawn this moment (drawnMouth: the very matrices the launcher was drawn with, so it
+ * cannot start anywhere else), its Prismite nose at the mouth where the tube's missile sat (lib/swarm/dartShape.ts
+ * DART_NOSE back from it), so it slides out. `out` its middle, `dir` the tube's way. Nothing drawn lately (a test, a
+ * frame not yet up): brawlerMuzzle's sums, from the eye.
  */
 export function brawlerLaunch(eye: readonly number[], f: { F: readonly number[]; R: readonly number[]; V: readonly number[] }, side: 1 | -1, now: number, out: number[], dir: number[]): number[] {
-  // The tube as it points now, swung out while LAUNCH is held (splay.ts): the missile leaves along it.
-  lastSplay = splayAt(now)
-  brawlerMuzzle(eye, f, side, claimTube(side, now), out, dir, lastSplay)
+  // The tube as it points now, flipped up while LAUNCH is held (splay.ts): the missile leaves along it.
+  const splay = splayAt(now)
+  const tube = claimTube(side, now)
+  lastLaunchFrom = drawnMouth(side, tube, splay, out, dir) ? 'drawn' : 'sums'
+  launchTally[lastLaunchFrom]++
+  if (lastLaunchFrom === 'sums') brawlerMuzzle(eye, f, side, tube, out, dir, splay)
   for (let a = 0; a < 3; a++) out[a] -= DART_NOSE * dir[a]
   return out
 }
-
-let lastSplay = 0
-/** How far the launchers were swung out at the last launch (splay.ts): its leaving is drawn through them as they were. */
-export const lastLaunchSplay = (): number => lastSplay

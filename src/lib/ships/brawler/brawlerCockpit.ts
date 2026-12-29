@@ -25,7 +25,7 @@ import { buildBrawlerRings } from './rings'
 import { buildMuzzleFlash } from './muzzleFlash'
 import { buildTubeMissiles } from './tubeMissiles'
 import { stepRack } from './tubeRack'
-import { brawlerSeat } from './launch'
+import { brawlerDrawn, brawlerSeat } from './launch'
 import { splayAt } from './splay'
 import { gunFlash, gunFx, seatGun, seatPod, turnGun } from '../seatWeapon'
 import { shipFlight } from '../flight'
@@ -38,8 +38,8 @@ import { BRAWLER_CORE_LIGHT, BRAWLER_EYE, BRAWLER_VENT, SEAT_UPRIGHT, SEAT_WIDE,
  * edge sit lower on the screen and more of the view opens between the flight point (the screen's middle) and the dash,
  * most on an upright phone. The launchers' places (model.ts SEAT_UPRIGHT, SEAT_WIDE) are lifted to keep them high.
  */
-export const BRAWLER_DIP_UPRIGHT = -0.17
-export const BRAWLER_DIP_WIDE = -0.04
+export const BRAWLER_DIP_UPRIGHT = SEAT_UPRIGHT.dip ?? -0.17
+export const BRAWLER_DIP_WIDE = SEAT_WIDE.dip ?? -0.04
 
 /**
  * Its feel in the seat (look/cockpitSway.ts): heavier than the Sailfin's, it leans less and later and comes back slowly;
@@ -158,6 +158,9 @@ export function buildBrawlerCockpit(opts: BrawlerCockpitOptions = {}): Cockpit {
     skiffState.cockpit = quality
     skiffCheck(renderer)
     cam.setFromMatrix4(camera.matrixWorld)
+    // Where it was drawn from, for a launch to start at the tube as drawn (launch.ts drawnMouth).
+    brawlerDrawn.eye.copy(camera.matrixWorld)
+    brawlerDrawn.eyeAt = typeof performance !== 'undefined' ? performance.now() : 0
     const e = camera.matrixWorld.elements
     heading = headingOf(-e[8], -e[10])
     const way = targetWay(targetScreens, lastScreens)

@@ -10,6 +10,7 @@
 | fans-fold.mp3 | the fans folding: actuator, blades sliding home, a softer lock | Freesound 188821 and 217173 (CC0), Mixkit 2857 and 2853 |
 | jump-launch.mp3 | the leap | Freesound 390162, 386229 and 848819 (CC0), Mixkit 2604, a quiet synthesised thump |
 | landing-thump.mp3 | the landing | Freesound 188821, 217173, 185515 and 392008 (CC0), Mixkit 201, a quiet synthesised thump |
+| engine-start.mp3 | the start on getting on (2026-12-31): the key's quarter turn, the button, the starter's contactor and whine, the turbine spooling up to the loop | Freesound 818298, 668118, 524908 and 491407, all CC0 (nothing synthesised, nothing from Mixkit) |
 
 engine-loop.mp3 holds nothing synthesised and nothing from Mixkit: it is covered by Creative Commons 0 alone, as its
 recordings are. The one-shots each hold a little Mixkit under their recordings (below), so they are excluded from the
@@ -28,6 +29,10 @@ code license (NOTICE.md); the synthesised thump in four of them is one quiet lay
 | 390162 | DeWalt 18V Cordless Combi Drill 170427_1452.wav | megashroom | https://freesound.org/people/megashroom/sounds/390162/ |
 | 547960 | Dryer Exhaust Jet RX.wav | greysound | https://freesound.org/people/greysound/sounds/547960/ |
 | 386229 | Pneumatic angle grinder - Uryu uag50 - Start 4 | ldezem | https://freesound.org/people/ldezem/sounds/386229/ |
+| 818298 | Key Turn without Ignition | microman502 | https://freesound.org/people/microman502/sounds/818298/ |
+| 668118 | button_sound.wav | TheIronGod | https://freesound.org/people/TheIronGod/sounds/668118/ |
+| 524908 | Starter_75hp.wav | Engineer_815 | https://freesound.org/people/Engineer_815/sounds/524908/ |
+| 491407 | Jet engine startup | SamsterBirdies | https://freesound.org/people/SamsterBirdies/sounds/491407/ |
 | 848819 | Air from compressor 100psi | andrewfordham | https://freesound.org/people/andrewfordham/sounds/848819/ |
 | 188821 | Servo noises | peridactyloptrix | https://freesound.org/people/peridactyloptrix/sounds/188821/ |
 | 520514 | Small servo (arduino) | gpag1 | https://freesound.org/people/gpag1/sounds/520514/ |

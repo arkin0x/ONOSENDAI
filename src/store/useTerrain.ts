@@ -94,7 +94,7 @@ import { VOIDSIREN_ID, isVoidsiren, noteVoidsirenBar, withCovered, withVoidsiren
 import { flaresHeld } from '../lib/flare/flareGrant'
 import { lightFlare, ownFlareAt, putOutFlare, setFlareSay } from './useFlares'
 import { ownAuroraStandingAt, pickUpAurora, placeAurora, setAuroraSay } from './useAuroras'
-import { beginWellPlacing, cancelWellPlacing, ownWellStandingAt, pickUpWell, setWellCores, setWellSay, useGravityWells } from './useGravityWells'
+import { cancelWellPlacing, ownWellStandingAt, pickUpWell, setWellCores, setWellSay, useGravityWells } from './useGravityWells'
 import { CORE_BLOCK } from '../lib/gravityWell/wellRules'
 import type { Plane } from 'cyberspace-core'
 import type { Position, ViewAxes } from '../lib/space'
@@ -1115,7 +1115,7 @@ export const useTerrain = create<TerrainState>((set, get) => ({
       // Your own gravity well's centre where PLACE aims, the same way: picked up, its cores back (DECK-0010 §8.12.9).
       const well = ownWellStandingAt(at, s.plane as Plane)
       if (well) {
-        if ((pickUpHand(inv, id) || id === CORE_BLOCK) && cellInReach(s, target.cell)) { void pickUpWell(well.lookupId, well.id); return true }
+        if (pickUpHand(inv, id) && cellInReach(s, target.cell)) { void pickUpWell(well.lookupId, well.id); return true }
         return false
       }
     }
@@ -1124,8 +1124,7 @@ export const useTerrain = create<TerrainState>((set, get) => ({
     // A ship in hand places nothing, and never changes the slot under you (store/useShip.ts: another slot is the way out).
     if (isShip(id)) return false
     if (isCompiler(id) || isHammer(id) || isPod(id)) {
-      // Never Singularity cores: they open the well's card, which only cores chosen in the hand do (DECK-0010 §8.12.3).
-      const at = inv.hotbar.findIndex((h, i) => i !== inv.slot && !!h && !isCompiler(h) && !isQuarry(h) && !isPod(h) && !isShip(h) && h !== CORE_BLOCK && (inv.counts[h] ?? 0) > 0)
+      const at = inv.hotbar.findIndex((h, i) => i !== inv.slot && !!h && !isCompiler(h) && !isQuarry(h) && !isPod(h) && !isShip(h) && (inv.counts[h] ?? 0) > 0)
       if (at < 0) { get().say('Nothing to place: mine a block.'); return false }
       inv = { ...inv, slot: at }
       id = inv.hotbar[at]
@@ -1140,7 +1139,7 @@ export const useTerrain = create<TerrainState>((set, get) => ({
     const rule = placeRule(s, cell, id, target.kind === 'air' ? air?.eye ?? null : undefined)
     if (rule.why !== null) { if (rule.why) get().say(rule.why); return false }
     // In a ship's WORK PAD (store/workPadStore.ts): a block placed there is the pad's own, kept with the ship in your bag,
-    // never the chunks', never published (owner, RULED 2026-12-29). Flares, cores, Auroras and charges stand as anywhere.
+    // never the chunks', never published (owner, RULED 2026-12-29). Flares, Auroras and charges stand as anywhere.
     {
       const pad = rule.pad
       if (pad) {
@@ -1168,15 +1167,6 @@ export const useTerrain = create<TerrainState>((set, get) => ({
       if (why) { get().say(why); return false }
       return true
     }
-    if (id === CORE_BLOCK) {
-      // Singularity cores are not set as a block: they pool into a gravity well, placed from the card that opens here
-      // (hud/WellPlaceCard.tsx), an entry in your bag of the room (store/useGravityWells.ts; DECK-0010 §8.12.3).
-      const o = s.world.origin
-      const at = { x: o.x + BigInt(dx), y: o.y + BigInt(dy), z: o.z + BigInt(dz) }
-      const why = beginWellPlacing(at, s.plane as Plane, headNow())
-      if (why) { get().say(why); return false }
-      return true
-    }
     if (isAurora(id)) {
       // An Aurora stands in the cell like a flare and writes no block: it goes into your bag of the room as an entry
       // (store/useAuroras.ts placeAurora). Only near where you stand (DECK-0010 §8.8.3: 16 gibsons on each axis).
@@ -1198,6 +1188,8 @@ export const useTerrain = create<TerrainState>((set, get) => ({
       return true
     }
     // Stored and shared as every placed block is: one change in your layer, whether or not it touches another block.
+    // Singularity cores too, one to a cell (owner, 2026-12-30: "just make singularity cores place like normal blocks"):
+    // PLACE never makes a gravity well; wells already standing are read, drawn, pull and are picked up as before.
     const change = s.world.setCs(dx, dy, dz, id)
     if (!change) return false
     const tied = record(s, change, [id, -1])
@@ -1698,7 +1690,7 @@ export function placeRule(s: TerrainSession, cell: readonly [number, number, num
   // Never where you stand: the walk's own gibson. Asked before the chunk's say, so a refused place never surveys it for you.
   if (walkerAt(s, cell)) return { why: STEP_BACK, pad: null }
   const pad = padAreaAt(s, x, y, z)
-  if (!pad || isFlareSlot(id) || id === CORE_BLOCK || isAurora(id) || isQuarry(id)) return { why: null, pad: null }
+  if (!pad || isFlareSlot(id) || isAurora(id) || isQuarry(id)) return { why: null, pad: null }
   const inv = useTerrain.getState().inventory
   if (layoutAt(inv.pads?.[pad.kind], pad.u, pad.h, pad.v)) return { why: '', pad: null }
   if (layoutCount(inv.pads?.[pad.kind]) >= PAD_MAX_BLOCKS) return { why: PAD_FULL, pad: null }

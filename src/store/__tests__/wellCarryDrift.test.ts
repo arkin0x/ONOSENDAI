@@ -44,7 +44,7 @@ vi.mock('../../lib/relay', async (orig) => {
 })
 
 import { useCyberspace } from '../useCyberspace'
-import { crossingListenerErrors, tickFall, useWalk } from '../useWalk'
+import { tickFall, useWalk } from '../useWalk'
 import { useShards } from '../useShards'
 import { useWorkshop } from '../useWorkshop'
 import { clearWalls } from '../walkWalls'
@@ -54,14 +54,12 @@ import { walkFacing } from '../../lib/walkEye'
 import { useCalibration } from '../../lib/calibration'
 import { resetWalkClock } from '../../lib/stallDt'
 import { canonicalQuaternion, type Position, type ViewAxes } from '../../lib/space'
-import { walkKeyDown, walkKeyUp, walkKeysReleased } from '../../hooks/useKeyboard'
+import { walkKeysReleased } from '../../hooks/useKeyboard'
 import { wellField, wellHold, wellWalker, resetWellHold } from '../wellHold'
 import { setWildClockForTest } from '../wildClock'
 import { setWildWellsSwitchForTest } from '../../lib/wildWells/switch'
 import { T0_MS, stateAt, type Orbit } from '../../lib/wildWells/wildWells'
-import { resetWildWellsForTest, startWildWells, useWildWells } from '../useWildWells'
-import { wellChunk } from '../../scene/compassGravity'
-import { nowhere, seeHere } from '../../scene/Compass3D'
+import { resetWildWellsForTest } from '../useWildWells'
 
 const AXES: ViewAxes = { right: { axis: 'x', dir: 1 }, up: { axis: 'y', dir: 1 }, out: { axis: 'z', dir: 1 } }
 const worldItemsOriginal = useShards.getState().worldItems
@@ -80,10 +78,6 @@ function frame(ms = 16): void {
 function frames(ms: number, each = 16): void {
   for (let t = 0; t < ms; t += each) frame(each)
 }
-
-let shiftHeld = false
-const key = (code: string) => ({ code, ctrlKey: false, shiftKey: shiftHeld, altKey: false, metaKey: false, preventDefault: () => {} })
-function tapJump(): void { walkKeyDown(key('Space')); walkKeyUp('Space', false) }
 
 
 let start: Position
@@ -135,25 +129,6 @@ function walk(gravity: boolean): void {
   useWalk.getState().enter()
   useCyberspace.setState({ screenAxes: AXES })
   frame(16)
-}
-
-/** How fast the test well goes, gibsons a second, along +Z. */
-const SPEED = 3
-/**
- * A wild well of one core (reach 32) whose centre is 6 gibsons above the start at the test's first moment, going +Z at
- * SPEED: a lap so long (a = 4,000) that over the test it runs nearly straight.
- */
-function movingWell(height = 6.5, cores = 1): { orbit: Orbit; key: string } {
-  const a = 4000
-  const P = (2 * Math.PI * a) / SPEED
-  const off: V3 = [0.5, height, 0.5]
-  const orbit: Orbit = { a, b: a, P, Pp: 1e15, phase: 0, sense: 1, pair: false, C: [off[0] - a, off[1], off[2]], U0: [1, 0, 0], V0: [0, 0, 1] }
-  // The first moment: a whole number of laps after time zero, so it stands at its phase, at `off`.
-  world = T0_MS + Math.round(P * 1000) * 0 + P * 1000 * 50
-  const k = 'wild:test:0'
-  wellField.setWild([{ key: k, at: { ...start }, plane: useCyberspace.getState().plane as 0 | 1, cores, strength: 1, instant: true, move: { orbit, member: 0 } }], clock)
-  wellField.tick(world)
-  return { orbit, key: k }
 }
 
 /** The test well's centre now, gibsons from the start's base corner. */

@@ -10,6 +10,18 @@
  * | toward the line | it turns your heading toward the line, never pushes you along it: no free speed |
  * | steering wins | as you steer, the pull eases off, and is gone at a full push |
  * | the strength | the vehicle's by default (its ship table: lib/ships/ground/ride.ts GroundRide lane); a lane may carry its own, which wins (a rollercoaster piece) |
+ *
+ * THE RAIL (owner, 2026-12-30: hands off at 128 the bike "finished the course with a time of 1:12. My fastest time was
+ * 1:16"; the coordinator's retune): on a piece with no strength of its own the vehicle's lane is a guard rail, not an
+ * autopilot. Across the middle of the deck nothing pulls; only within the vehicle's `band` of a lip does it turn you
+ * off the lip, firmly, and every turn it makes costs speed (`scrub`), so riding the rail is safe and slow and a clean
+ * line is the fast one. A piece that sets its own strength (a rollercoaster's) still holds you to its line as above.
+ *
+ * | Part | What |
+ * |---|---|
+ * | where | within `band` gibsons of a lip (a deck's side, a wall's or a pipe's top edge); never where the edges meet (a tunnel) |
+ * | how | the heading toward the lip is held under a limit that falls from a little outward at the band's inner side to a little inward at the lip, closing within `tau` seconds |
+ * | the cost | each radian it turns you takes `scrub` of your speed (a share: 0.5 is half) |
  */
 
 /** The lane's reach either way, gibsons: half the road (TRACK-KIT section 6, `capture`). */
@@ -48,4 +60,26 @@ export function lanePull(d: number, speed: number, push: number, strength: numbe
   // Moving across at -k d closes the distance by half every LANE_HALF_S.
   const across = Math.max(-0.5, Math.min(0.5, (-k * d) / v))
   return { heading: Math.asin(across), share }
+}
+
+/** The vehicle's guard rail (lib/ships/ground/ride.ts GroundRide lane): how near a lip it reaches, how firmly, what it costs. */
+export interface Rail { band: number; tau: number; scrub: number }
+/** The heading toward the lip allowed at the band's inner side, and at the lip itself (negative: away from it), radians. */
+export const RAIL_OUT = 0.12
+export const RAIL_IN = -0.1
+
+/**
+ * The rail at `toLip` gibsons from the nearest lip (that lip on your right: `right`), heading `psi` (radians, positive
+ * right), over `h` seconds: the heading it leaves you, and the share of your speed it takes. Outside the band, or
+ * heading away from the lip already, nothing.
+ */
+export function railStep(toLip: number, right: boolean, psi: number, h: number, rail: Rail, strength = 1): { psi: number; scrub: number } {
+  if (!(rail.band > 0) || !(strength > 0) || toLip >= rail.band) return { psi, scrub: 0 }
+  const t = smooth(1 - Math.max(0, toLip) / rail.band)
+  const out = right ? psi : -psi
+  const allowed = RAIL_OUT + (RAIL_IN - RAIL_OUT) * t
+  if (out <= allowed) return { psi, scrub: 0 }
+  const k = Math.min(1, (1 - Math.exp(-h / Math.max(1e-3, rail.tau))) * strength)
+  const turn = (out - allowed) * k
+  return { psi: right ? psi - turn : psi + turn, scrub: Math.min(1, turn * rail.scrub) }
 }

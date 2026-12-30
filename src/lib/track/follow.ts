@@ -17,8 +17,8 @@
  */
 
 import type { Course, Placed } from './course'
-import { lanePull, laneStrength } from './lane'
-import { CourseIndex, edgesMeet, freshSurf, surfAt, type Face, type Over, type V3 } from './surface'
+import { lanePull, laneStrength, railStep, type Rail } from './lane'
+import { CourseIndex, edgesMeet, frameAt, freshFrame, freshSurf, surfAt, type Face, type Over, type V3 } from './surface'
 import { edgeL, edgeR } from './pieces'
 
 /** Thinner than this an edge is a blade: you fly off it, never wrap round it (TRACK-KIT section 5). */
@@ -28,6 +28,7 @@ export const TRACK_GRAVITY = (8 * 3) / (0.6 * 0.6)
 /** The longest substep, gibsons travelled. */
 const SUB_G = 1
 const SUB_DT = 1 / 120
+const railFrame = freshFrame()
 /** How quickly the lane turns you toward it at full pull, seconds. */
 const LANE_TAU = 0.12
 
@@ -52,12 +53,19 @@ export interface Rider {
   at: V3
   up: V3
   fwd: V3
+  /**
+   * The chase camera's frame: on the road your up and nose; in the air the up you took off with and your way across it
+   * (the flight laid flat on that up), so a jump straight up or a fall never swings the camera under you (owner,
+   * 2026-12-30: "jumping in 3rd person puts my camera under the track").
+   */
+  camUp: V3
+  camFwd: V3
   /** How firmly the lane held you at the last step, 0 to 1 (the HUD's lane mark). */
   lane: number
 }
 
 export function freshRider(piece = 0, s = 0): Rider {
-  return { mode: 'road', piece, s, w: 0, face: 'top', psi: 0, v: 0, pos: [0, 0, 0], vel: [0, 0, 0], airS: 0, left: -1, at: [0, 0, 0], up: [0, 1, 0], fwd: [0, 0, -1], lane: 0 }
+  return { mode: 'road', piece, s, w: 0, face: 'top', psi: 0, v: 0, pos: [0, 0, 0], vel: [0, 0, 0], airS: 0, left: -1, at: [0, 0, 0], up: [0, 1, 0], fwd: [0, 0, -1], camUp: [0, 1, 0], camFwd: [0, 0, -1], lane: 0 }
 }
 
 export interface RideInput {
@@ -71,6 +79,8 @@ export interface RideInput {
   /** LANE: whether the vehicle reads lanes (and the player has it on), and the vehicle's strength. */
   laneOn: boolean
   laneStrength: number
+  /** The vehicle's guard rail on a piece with no lane strength of its own (lib/track/lane.ts railStep); none: no rail. */
+  rail?: Rail
   /** JUMP pressed this frame: the launch speed off the surface. */
   jump: number
 }
@@ -126,6 +136,7 @@ function headingVec(r: Rider): V3 {
 /** Into the air from where you are, at your heading and speed, plus `launch` along your up. */
 function takeOff(r: Rider, launch: number): void {
   headingVec(r)
+  for (let k = 0; k < 3; k++) { r.camUp[k] = r.up[k]; r.camFwd[k] = hd[k] }
   for (let k = 0; k < 3; k++) { r.pos[k] = r.at[k]; r.vel[k] = hd[k] * r.v + r.up[k] * launch }
   r.mode = 'air'
   r.airS = 0
@@ -237,11 +248,22 @@ function roadStep(course: Course, r: Rider, h: number, input: RideInput, at: num
   r.psi += input.yawRate * h
   r.lane = 0
   if (input.laneOn && r.face === 'top') {
-    const pull = lanePull(r.w, r.v, input.push, laneStrength(input.laneStrength, pl.def.lane?.strength))
-    if (pull.share > 0) {
-      const k = (1 - Math.exp(-h / LANE_TAU)) * pull.share
-      r.psi += (pull.heading - r.psi) * k
-      r.lane = pull.share
+    const own = pl.def.lane?.strength
+    if (own !== undefined || !input.rail) {
+      // A lane with its own strength (a rollercoaster piece), or a vehicle with no rail: held to the line.
+      const pull = lanePull(r.w, r.v, input.push, laneStrength(input.laneStrength, own))
+      if (pull.share > 0) {
+        const k = (1 - Math.exp(-h / LANE_TAU)) * pull.share
+        r.psi += (pull.heading - r.psi) * k
+        r.lane = pull.share
+      }
+    } else if (!edgesMeet(pl, r.s)) {
+      // The guard rail: only near a lip, and it costs speed.
+      const f = frameAt(pl, Math.max(0, Math.min(pl.L, r.s)), railFrame).sec
+      const toR = edgeR(f) - r.w, toL = r.w - edgeL(f)
+      const right = toR < toL
+      const rail = railStep(right ? toR : toL, right, r.psi, h, input.rail, input.laneStrength)
+      if (rail.scrub > 0) { r.psi = rail.psi; r.v *= 1 - rail.scrub; r.lane = 1 }
     }
   }
   if (r.psi > Math.PI) r.psi -= 2 * Math.PI
@@ -298,15 +320,28 @@ function pose(course: Course, r: Rider): void {
     const pl = course.placed[r.piece]
     basis(pl, r)
     headingVec(r)
-    for (let k = 0; k < 3; k++) r.fwd[k] = hd[k]
+    for (let k = 0; k < 3; k++) { r.fwd[k] = hd[k]; r.camUp[k] = r.up[k]; r.camFwd[k] = hd[k] }
     return
   }
+  // The camera's way: the flight laid flat on the up it took off with; with almost none across it (straight up or
+  // down), the way it had.
+  const vUp = dot(r.vel, r.camUp)
+  for (let k = 0; k < 3; k++) tmp[k] = r.vel[k] - r.camUp[k] * vUp
+  if (Math.hypot(tmp[0], tmp[1], tmp[2]) > 0.5) { unit(tmp); for (let k = 0; k < 3; k++) r.camFwd[k] = tmp[k] }
   for (let k = 0; k < 3; k++) { r.at[k] = r.pos[k]; r.fwd[k] = r.vel[k] }
   unit(r.fwd)
-  // The up you left with, square to the way you fly.
+  // The up you left with, square to the way you fly; flying straight along it (a jump with no speed across), the
+  // camera's up laid square instead, so the bike never flips about a nose that has no way across.
   const along = dot(r.up, r.fwd)
-  for (let k = 0; k < 3; k++) r.up[k] -= r.fwd[k] * along
-  unit(r.up)
+  for (let k = 0; k < 3; k++) tmp[k] = r.up[k] - r.fwd[k] * along
+  if (Math.hypot(tmp[0], tmp[1], tmp[2]) < 0.2) {
+    const c = dot(r.camFwd, r.fwd)
+    for (let k = 0; k < 3; k++) tmp[k] = r.camFwd[k] - r.fwd[k] * c
+    if (dot(tmp, r.camUp) < 0) for (let k = 0; k < 3; k++) tmp[k] = -tmp[k]
+    if (Math.hypot(tmp[0], tmp[1], tmp[2]) < 1e-6) return
+  }
+  unit(tmp)
+  for (let k = 0; k < 3; k++) r.up[k] = tmp[k]
 }
 
 /** Put a rider on a piece of a course, `s` along, on the middle of the deck, heading along it, still. */

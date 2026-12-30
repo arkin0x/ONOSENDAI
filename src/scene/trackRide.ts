@@ -248,6 +248,7 @@ function stepRide(dt: number): void {
     push: shipFlight.strafe,
     laneOn: !!g.lane,
     laneStrength: g.lane?.strength ?? 1,
+    rail: g.lane?.rail,
     jump: jumped && open ? JUMP_SPEED : 0,
   }, track.clock)
   track.clock += Math.max(0, Math.min(0.25, dt))
@@ -269,13 +270,31 @@ function stepRide(dt: number): void {
 }
 
 // The camera behind you on the course, eased in time.
-const cam = { fresh: true, up: new Vector3(0, 1, 0), fwd: new Vector3(0, 0, -1), savedPos: new Vector3(), savedQuat: new Quaternion(), saved: false }
+const cam = { fresh: true, up: new Vector3(0, 1, 0), fwd: new Vector3(0, 0, -1), q: new Quaternion(), savedPos: new Vector3(), savedQuat: new Quaternion(), saved: false }
+const camWant = new Quaternion(), camM = new Matrix4(), camF = new Vector3(), camU = new Vector3(), camR = new Vector3()
 const cEye = new Vector3(), cPos = new Vector3(), cLook = new Vector3(), cRight = new Vector3(), cUp = new Vector3(), basisM = new Matrix4(), rollQ = new Quaternion(), courseQ = new Quaternion(), localQ = new Quaternion()
 const Z = new Vector3(0, 0, 1)
 /** How the chase camera looks down on you, radians, and how quickly its up and its way follow yours, seconds. */
 const CAM_DOWN = (11 * Math.PI) / 180
-const UP_TAU = 0.22
-const FWD_TAU = 0.07
+/**
+ * How quickly the camera's frame follows the bike's, seconds: one turn of the whole frame (way and up together, a
+ * quaternion eased toward the bike's), never its way and its up apart. Eased apart, round a loop the way caught up with
+ * the lagging up, the two lay along each other and the frame squared from them flipped about the bike (owner,
+ * 2026-12-30: "the bike does a weird flip around the camera when going around the loop").
+ */
+export const FRAME_TAU = 0.1
+
+/** The turn whose -Z is `fwd` and whose +Y is `up` squared to it, into `out`; false where the two lie along each other. */
+export function camFrame(fwd: readonly number[], up: readonly number[], out: Quaternion): boolean {
+  camF.set(fwd[0], fwd[1], fwd[2]).normalize()
+  camU.set(up[0], up[1], up[2])
+  camR.crossVectors(camF, camU)
+  if (camR.lengthSq() < 1e-8) return false
+  camR.normalize()
+  camU.crossVectors(camR, camF).normalize()
+  out.setFromRotationMatrix(camM.makeBasis(camR, camU, camF.negate()))
+  return true
+}
 
 /**
  * The ride's frame and the camera on the course: at the end of the rig's frame (scene/Scene.tsx), after followCam.
@@ -291,13 +310,15 @@ export function trackFrame(camera: Camera, dt: number): void {
   if (!track.paused) stepRide(dt)
   if (!track.riding) return
   const r = track.rider
-  const kUp = cam.fresh ? 1 : 1 - Math.exp(-Math.max(0, dt) / UP_TAU)
-  const kF = cam.fresh ? 1 : 1 - Math.exp(-Math.max(0, dt) / FWD_TAU)
+  const k = cam.fresh ? 1 : 1 - Math.exp(-Math.max(0, dt) / FRAME_TAU)
   cam.fresh = false
-  cam.up.lerp(vAt.set(r.up[0], r.up[1], r.up[2]), kUp).normalize()
-  cam.fwd.lerp(vAt.set(r.fwd[0], r.fwd[1], r.fwd[2]), kF).normalize()
+  // The ride's camera frame (lib/track/follow.ts camUp, camFwd): the bike's surface frame on the road, in the air the up
+  // it took off with, so it stays above and behind the bike through a jump and eases onto the landing's up.
+  if (camFrame(r.camFwd, r.camUp, camWant)) cam.q.slerp(camWant, k)
+  cam.fwd.set(0, 0, -1).applyQuaternion(cam.q)
+  cam.up.set(0, 1, 0).applyQuaternion(cam.q)
   const behind = followCam.applied ? followCam.distance * 2 ** cs.scaleExp : 0
-  cEye.set(r.at[0], r.at[1], r.at[2]).addScaledVector(vAt.set(r.up[0], r.up[1], r.up[2]), MARKER_EYE)
+  cEye.set(r.at[0], r.at[1], r.at[2]).addScaledVector(vAt.set(r.camUp[0], r.camUp[1], r.camUp[2]), MARKER_EYE)
   // Square the camera's frame: its way, then its up.
   cRight.crossVectors(cam.fwd, cam.up).normalize()
   cUp.crossVectors(cRight, cam.fwd).normalize()

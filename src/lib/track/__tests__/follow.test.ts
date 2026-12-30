@@ -6,6 +6,8 @@
 import { describe, expect, it } from 'vitest'
 import { meridianCourse, type Placed } from '../course'
 import { freshRider, placeRider, stepRider, type RideInput, type Rider } from '../follow'
+import { steerRate } from '../../ships/ground/ride'
+import { HORNET } from '../../ships/shipDef'
 import { CourseIndex, freshSurf, surfAt } from '../surface'
 import { crossCheck, crossStart, freshLaps, lapNow, lapText, dropLap } from '../lap'
 import { LANE_CAPTURE, laneAcrossShare, lanePull, laneSpeedShare, laneStrength } from '../lane'
@@ -210,5 +212,51 @@ describe('LANE', () => {
     expect(laneStrength(1)).toBe(1)
     expect(laneStrength(1, 4)).toBe(4)
     expect(lanePull(6, 64, 0, laneStrength(1, 4)).share).toBe(1)
+  })
+})
+
+describe('the guard rail (owner, 2026-12-30: hands off beat his best lap)', () => {
+  const g = HORNET.ground!
+  /** A lap at 128 from the gate, hands off or steering to hold the middle; its time, or null if it came off. */
+  function lap(steer: boolean): number | null {
+    const r = freshRider()
+    placeRider(course, r, course.gate, course.def.startS)
+    r.v = 128
+    let t = 0, start: number | null = null
+    for (let i = 0; i < 30 * 200; i++) {
+      const push = steer && r.mode === 'road' && r.face === 'top' ? Math.max(-1, Math.min(1, -8 * r.psi - 0.25 * r.w)) : 0
+      const ev = stepRider(course, index, r, DT, { target: 128, accel: HORNET.accel, decel: HORNET.decel, yawRate: steerRate(push, r.v, g), push, laneOn: true, laneStrength: g.lane!.strength, rail: g.lane!.rail, jump: 0 }, t)
+      t += DT
+      for (const e of ev) {
+        if (e.kind === 'lost') return null
+        if (e.kind === 'line' && e.line === 'start' && e.forward) { if (start === null) start = e.at; else return e.at - start }
+      }
+    }
+    return null
+  }
+
+  it('keeps a bike that is not steered on the course, but slowly: a lap of 1:20 or more', () => {
+    const t = lap(false)
+    expect(t).not.toBeNull()
+    expect(t!).toBeGreaterThan(80)
+  })
+
+  it('lets a rider who holds a clean line go at full speed: well under the hands-off lap', () => {
+    const t = lap(true)
+    expect(t).not.toBeNull()
+    expect(t!).toBeLessThan(73)
+  })
+
+  it('does nothing across the middle of the deck, and turns you off a lip, costing speed', async () => {
+    const { railStep } = await import('../lane')
+    const rail = g.lane!.rail!
+    expect(railStep(8, true, 0.3, DT, rail)).toEqual({ psi: 0.3, scrub: 0 })
+    const near = railStep(0.5, true, 0.3, DT, rail)
+    expect(near.psi).toBeLessThan(0.3)
+    expect(near.scrub).toBeGreaterThan(0)
+    // Heading away from the lip already: nothing.
+    expect(railStep(0.5, true, -0.3, DT, rail).scrub).toBe(0)
+    // The lip on the left, heading left: turned right.
+    expect(railStep(0.5, false, -0.3, DT, rail).psi).toBeGreaterThan(-0.3)
   })
 })

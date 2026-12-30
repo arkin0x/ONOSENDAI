@@ -23,7 +23,7 @@ import type { ShipFlightState } from '../look/shipFlightState'
 import { shipSoundAllowed, type ShipSound } from '../sound/shipSound'
 
 /** What happens on the bike that may have a one-shot of its own. */
-export type HornetShot = 'accelPress' | 'fansOpen' | 'fansFold' | 'jump' | 'land'
+export type HornetShot = 'accelPress' | 'fansOpen' | 'fansFold' | 'jump' | 'land' | 'start'
 
 export interface LoopVoiceDef {
   /** The loop: its file, and the stretch of it that loops, seconds. */
@@ -41,6 +41,11 @@ export interface LoopVoiceDef {
    * (1 + `cutoff`), its gain times (1 + `gain`), eased in over `riseS` seconds and out over `fallS`.
    */
   spool?: { rate: number; cutoff: number; gain: number; riseS: number; fallS: number }
+  /**
+   * Getting on (lib/ships/ignition.ts): the `start` one-shot once, and the loop rising under it from `from` seconds over
+   * `s` (its gain from nothing, its rate from 55%), so the engine comes to life rather than being there.
+   */
+  startRise?: { from: number; s: number }
 }
 
 /** Engine B "Turbine", as the sound designer's notes give its curves (sound/NOTES.md, "B"). */
@@ -59,7 +64,10 @@ export const HORNET_TURBINE: LoopVoiceDef = {
     fansFold: { file: '/audio/hornet/fans-fold.mp3', level: 0.55 },
     jump: { file: '/audio/hornet/jump-launch.mp3', level: 0.55 },
     land: { file: '/audio/hornet/landing-thump.mp3', level: 0.7 },
+    // The start on getting on (owner, 2026-12-31): key, button, starter, turbine spooling up (all CC0 recordings).
+    start: { file: '/audio/hornet/engine-start.mp3', level: 0.75 },
   },
+  startRise: { from: 0.75, s: 0.55 },
   // ACCEL heard as the turbine winding up: a little higher, a good deal brighter, a touch louder.
   spool: { rate: 0.14, cutoff: 1.2, gain: 0.15, riseS: 0.12, fallS: 0.3 },
 }
@@ -119,6 +127,8 @@ export function makeLoopSound(def: LoopVoiceDef): ShipSound & { shot(name: Horne
   let lastX = 0
   /** ACCEL's spool, 0 to 1, eased (def.spool). */
   let spool = 0
+  /** When this seat's start began, on the audio clock; -Infinity with none. */
+  let startAt = Number.NEGATIVE_INFINITY
 
   const gate = (l: Live): void => {
     const open = shipSoundAllowed()
@@ -139,11 +149,12 @@ export function makeLoopSound(def: LoopVoiceDef): ShipSound & { shot(name: Horne
   }
   const set = (l: Live, x: number, at: number): void => {
     const t = l.ac.currentTime, sp = def.spool, a = sp ? spool : 0
-    if (l.src) l.src.playbackRate.setTargetAtTime(def.rate(x) * (1 + a * (sp?.rate ?? 0)), t, at)
+    const r = def.startRise, life = r ? Math.min(1, Math.max(0, (t - startAt - r.from) / r.s)) : 1
+    if (l.src) l.src.playbackRate.setTargetAtTime(def.rate(x) * (1 + a * (sp?.rate ?? 0)) * (0.55 + 0.45 * life), t, at)
     const c = Math.min(def.cutoff(x) * (1 + a * (sp?.cutoff ?? 0)), l.ac.sampleRate / 2 - 100)
     l.f1.frequency.setTargetAtTime(c, t, at)
     l.f2.frequency.setTargetAtTime(c, t, at)
-    l.out.gain.setTargetAtTime(def.gain(x) * def.level * (1 + a * (sp?.gain ?? 0)), t, at)
+    l.out.gain.setTargetAtTime(def.gain(x) * def.level * (1 + a * (sp?.gain ?? 0)) * life, t, at)
   }
   const shot = (name: HornetShot): boolean => {
     const l = live, s = def.shots[name]
@@ -177,6 +188,8 @@ export function makeLoopSound(def: LoopVoiceDef): ShipSound & { shot(name: Horne
         const l: Live = { ac, out, gate: gateNode, f1, f2, src: null, open: false, timer: null, gone: false }
         live = l
         gate(l)
+        // Getting on: the start, once (never by a hold: only here), the loop rising under it.
+        if (def.shots.start && !def.shots.start.off) { startAt = ac.currentTime; shot('start') }
         was = { accel: 0, fans: 0, air: false, airS: 0 }
         const x = state ? clamp01(state.topSpeed > 0 ? Math.abs(state.speed) / state.topSpeed : 0) : 0
         void bufferOf(ac, def.loop.file).then((buf) => {

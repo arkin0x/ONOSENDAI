@@ -55,6 +55,7 @@ import { pullOut } from './wellPull'
 import { forgetCore } from './wellSounds'
 import { shipDrive, resetShipDrive } from '../lib/ships/drive'
 import { groundAir, shipFlight, shipLook } from '../lib/ships/flight'
+import { engineRunning, ignite } from '../lib/ships/ignition'
 import { EMPTY_CRAWL, EMPTY_DECEL } from '../lib/ships/fuel'
 import { askedSpeed, bandEase, bandLocks, springEase, axisFrame, newAxis } from '../lib/ships/analogThrottle'
 import { accelFrame, chaseStep, fanOpen, fansStep, freshAccel, freshChase, leanStep, leanTarget, ridePitch, steerRate, tanHalfFor } from '../lib/ships/ground/ride'
@@ -257,6 +258,8 @@ export function enterShip(kind: ShipKind): boolean {
   shipDrive.ground = kind.ground ?? null
   clearBand()
   clearGround()
+  // Its start, every time you get on (lib/ships/ignition.ts).
+  ignite(kind.ignition)
   useShip.setState({ seated: kind, step: 0, burn: false, reverse: false, ease: 0 })
   fuelEnter(kind, useCyberspace.getState().identity.pubkey)
   apply()
@@ -308,6 +311,8 @@ export function exitShip(): void {
   const kind = useShip.getState().seated
   parked = false
   if (!kind) return
+  // The button's light goes out; the key stays in.
+  ignite(undefined)
   // Asked before the drive is reset: seated, the walk is fluid whatever your switch says (store/fluidSwitch.ts fluidOn).
   const fluid = useFluidWalk.getState()
   const forWell = !gravityWas && !gravitySwitched && !shipGravityHolds.held?.() && fluid.on && !!wellHold.reachesHere?.()
@@ -520,7 +525,8 @@ function groundFrame(dt: number): void {
   const speed = shipFlight.speed
   const open = walkInputOpen() && !frozen()
   const before = accel.asked
-  const stage = accelFrame(accel, open && useShipAccel.getState().on, dt, speed, askedSpeed(k.steps, s.step, s.ease, !!k.analog), k.steps, g)
+  // ACCEL waits for the engine to run (lib/ships/ignition.ts); the throttle never does.
+  const stage = accelFrame(accel, open && useShipAccel.getState().on && engineRunning(), dt, speed, askedSpeed(k.steps, s.step, s.ease, !!k.analog), k.steps, g)
   if (stage !== null) {
     clearBand()
     if (stage !== s.step || s.ease !== 0 || s.burn || s.reverse) useShip.setState({ step: stage, burn: false, reverse: false, ease: 0 })

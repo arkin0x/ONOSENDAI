@@ -41,7 +41,7 @@ describe('the files', () => {
   const notice = readFileSync('NOTICE.md', 'utf8')
   it('every one-shot has its file, is credited, and the folder is excluded in NOTICE.md', () => {
     const shots = Object.values(HORNET_TURBINE.shots)
-    expect(shots).toHaveLength(5)
+    expect(shots).toHaveLength(6)
     for (const s of shots) {
       const name = s!.file.split('/').pop()!
       expect(existsSync(`public${s!.file}`)).toBe(true)
@@ -49,7 +49,7 @@ describe('the files', () => {
     }
     expect(notice).toContain('`public/audio/hornet/`')
     expect(notice).toContain('public/audio/hornet/CREDITS.md')
-    for (const n of ['2608', '1811', '2857', '2858', '2853', '2604', '201']) expect(credits).toContain(`| ${n} |`)
+    for (const n of ['2608', '1811', '2857', '2858', '2853', '2604', '201', '818298', '668118', '524908', '491407']) expect(credits).toContain(`| ${n} |`)
   })
 })
 
@@ -93,5 +93,15 @@ describe('ACCEL (owner, 2026-12-31: "maybe remove that sound for now")', () => {
     for (let i = 0; i < 60; i++) a = spoolStep(a, false, 0.016, HORNET_TURBINE)
     expect(a).toBeLessThan(0.1)
     expect(HORNET_TURBINE.spool!.cutoff).toBeGreaterThan(0.5)
+  })
+})
+
+describe('the start on getting on (owner, 2026-12-31)', () => {
+  it('is its own one-shot, played on entering the seat only: no frame of the ride ever calls for it', () => {
+    expect(HORNET_TURBINE.shots.start?.file).toBe('/audio/hornet/engine-start.mp3')
+    let was = { ...idle }
+    const heard: HornetShot[] = []
+    for (let t = 0; t < 3; t += 0.016) { const r = shotsFor(was, now({ accel: t > 1 ? 1 : 0, fans: t > 2 ? 0.5 : 0, air: t > 1.5 && t < 1.8, leapt: true }), 0.016); heard.push(...r.shots); was = r.next }
+    expect(heard).not.toContain('start')
   })
 })

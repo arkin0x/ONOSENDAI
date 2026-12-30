@@ -19,6 +19,7 @@
 
 import type { SeatButtonTheme } from './splitMenu'
 import { padKeysFrom, type PadKeyTheme } from './padKeys'
+import type { IgnitionDef } from './ignition'
 import { hornetColourNow } from './hornet/colour'
 import { chevronFill } from './hornet/hud'
 import type { Arrangement } from '../blueprint/format'
@@ -75,6 +76,8 @@ export interface ShipKind {
    * asked each time they are drawn, so it may follow the ship's own colourway. Left out, the controls' own look.
    */
   padKeys?: () => PadKeyTheme
+  /** Its start on getting on (lib/ships/ignition.ts): the key, the button, the engine. Left out, it runs at once. */
+  ignition?: IgnitionDef
   /**
    * The key (a KeyboardEvent code) for each hold under its HARDPOINT and UTILITY (owner, 2026-12-29, round 10: "if I
    * hold F for missiles, the Hardpoint button will act like I clicked it and the LAUNCH button will be highlighted while
@@ -312,6 +315,8 @@ export const HORNET: ShipKind = {
   // JUMP and ACCEL in the bike's own colour (owner, 2026-12-31: "hornet yellow while in the hornet, not green"): the
   // colourway's, as its Chevron is (coordinator's call, 2026-12-31: a Voidpearl Hornet's keys are violet).
   padKeys: () => padKeysFrom(chevronFill(hornetColourNow())),
+  // Getting on (owner, 2026-12-31): the key a quarter turn, the button in and lit, the engine roaring to life by 1.2 s.
+  ignition: { keyS: 0.3, pressAt: 0.3, pressS: 0.14, runAt: 1.2 },
   ground: {
     // About 3 s from the first stage to the top held: slow to start, faster and faster.
     accel: { from: 10 * HK, to: 64 * HK, rampS: 2.2 },

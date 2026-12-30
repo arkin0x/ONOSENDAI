@@ -35,8 +35,13 @@ export interface HornetBody {
   fans(open: number): void
   glass: Mesh[]
   materials: Material[]
+  /** From the saddle (`seat`): the ignition's moving parts (visor.ts), for the start on getting on. */
+  ignition: SeatIgnition | null
   dispose(): void
 }
+
+/** The ignition's moving parts: the key (turns about its blade), the tag's swing, the button's cap, its light. */
+export interface SeatIgnition { key: Object3D; swing: Object3D; cap: Object3D; capMat: MeshStandardMaterial; halo: Object3D; haloMat: MeshBasicMaterial }
 
 export interface HornetLogo { canvas: HTMLCanvasElement; aspect: number }
 
@@ -92,7 +97,8 @@ export function buildHornetBody(colour: HornetColour, opts: { logo?: HornetLogo 
   const group: Group = built.group
   const body: Group = group.children[0] as Group
   // From the saddle: the visor in the canopy's place (visor.ts; owner's pick, 2026-12-31).
-  if (opts.seat) body.add(buildVisor(mats, col).group)
+  const visor = opts.seat ? buildVisor(mats, col) : null
+  if (visor) body.add(visor.group)
   // The fans, built once and moved (model.ts fanRig): no step of their own, so they open and fold as smoothly as asked.
   const rig = opts.lite ? null : fanRig(mats)
   if (rig) for (const f of rig.fans as Object3D[]) body.add(f)
@@ -126,6 +132,7 @@ export function buildHornetBody(colour: HornetColour, opts: { logo?: HornetLogo 
     trackHalf: 0.29,
     fans,
     glass,
+    ignition: (visor?.ignition ?? null) as SeatIgnition | null,
     get materials() { return [...materials] },
     dispose() {
       const textures = new Set<CanvasTexture>()

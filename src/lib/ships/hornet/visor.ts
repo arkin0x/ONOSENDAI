@@ -258,13 +258,76 @@ function visor(b, col, out) {
 /**
  * An open cockpit behind one tall wrap screen whose free top edge is a pointed arch, lit along its polished edge. Under
  * the edge the world is tinted; over it, clear air. Twin dagger pods on the cowl's shoulders, a swept one-piece bar.
+// ---------------------------------------------------------------- the ignition (owner, 2026-12-31)
+/**
+ * The tag's face: a red woven strap, a stitched border, REMOVE BEFORE FLIGHT in white block letters, drawn in code.
+ */
+function tagTex() {
+  const W = 1024, H = 256, c = document.createElement('canvas'); c.width = W; c.height = H
+  const x = c.getContext('2d')
+  x.fillStyle = '#b3121a'; x.fillRect(0, 0, W, H)
+  // the weave: fine crossing threads
+  for (let i = -H; i < W; i += 6) { x.strokeStyle = i % 12 === 0 ? 'rgba(0,0,0,0.13)' : 'rgba(255,255,255,0.05)'; x.lineWidth = 2; x.beginPath(); x.moveTo(i, 0); x.lineTo(i + H, H); x.stroke() }
+  for (let j = 0; j < H; j += 4) { x.fillStyle = 'rgba(0,0,0,0.06)'; x.fillRect(0, j, W, 1) }
+  // the stitched border
+  x.setLineDash([14, 9]); x.strokeStyle = 'rgba(255,240,240,0.85)'; x.lineWidth = 5; x.strokeRect(18, 18, W - 36, H - 36); x.setLineDash([])
+  x.fillStyle = '#ffffff'; x.textAlign = 'center'; x.textBaseline = 'middle'
+  x.font = '800 92px "Arial Black", Impact, "Helvetica Neue", Arial, sans-serif'
+  x.fillText('REMOVE BEFORE FLIGHT', W / 2, H / 2 + 4, W - 90)
+  const t = new THREE.CanvasTexture(c); t.anisotropy = 8; t.colorSpace = THREE.SRGBColorSpace; return t
+}
+
+/**
+ * On the wall under the cowl, low and either side of its middle: a round red button in a chrome bezel (left), and the
+ * key slot opposite (right) with a pointed key in it and a REMOVE BEFORE FLIGHT tag on its ring. The key and the tag
+ * are their own meshes so the saddle can turn the key and swing the tag (hornetCockpit.ts); the button's cap has a
+ * material of its own, lit when pressed.
+ */
+function ignition(b, mats) {
+  const z = -0.957, lowY = (x) => { const [m, h] = midWall(x, z); return m - h * 0.18 }
+  const out = (a, d) => [a[0], a[1], a[2] + d]
+  // the button
+  const bx = -0.15, by = lowY(bx), bp = [bx, by, z]
+  b.add('chrome', rod(out(bp, 0.0), out(bp, 0.012), 0.03, 20))
+  b.add('black', rod(out(bp, 0.012), out(bp, 0.014), 0.024, 20))
+  const capMat = mats.mk({ color: '#a8121a', metalness: 0.2, roughness: 0.32, emissive: new THREE.Color('#ff1a1a'), emissiveIntensity: 0, envMapIntensity: 0.5 })
+  const cap = new THREE.Mesh(rod([0, 0, 0], [0, 0, 0.012], 0.019, 20), capMat); cap.position.set(bp[0], bp[1], bp[2] + 0.012); cap.name = 'ignButton'
+  // its soft glow: a disc of light behind the cap, seen only when lit
+  const haloMat = new THREE.MeshBasicMaterial({ color: '#ff2a2a', transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false })
+  const halo = new THREE.Mesh(new THREE.CircleGeometry(0.05, 24), haloMat); halo.position.set(bp[0], bp[1], bp[2] + 0.0145); halo.name = 'ignGlow'
+  // the key slot
+  const kx = 0.15, ky = lowY(kx), kp = [kx, ky, z]
+  b.add('chrome', rod(out(kp, 0.0), out(kp, 0.01), 0.026, 20))
+  b.add('black', rod(out(kp, 0.01), out(kp, 0.0115), 0.02, 20))
+  b.add('dark', box(0.004, 0.022, 0.002, { x: kx, y: ky, z: z + 0.012 }))
+  // the key, turning about its own blade: a pointed head (a flat diamond) on a slim shank
+  const key = new THREE.Group(); key.position.set(kx, ky, z + 0.0115); key.name = 'ignKey'
+  const steel = mats.steel, black = mats.black
+  key.add(new THREE.Mesh(rod([0, 0, 0], [0, 0, 0.02], 0.0035, 6), steel))
+  const head = new THREE.Mesh(flat(new THREE.ExtrudeGeometry(new THREE.Shape([[0, -0.006], [0.013, 0.004], [0, 0.034], [-0.013, 0.004]].map(([u, v]) => new THREE.Vector2(u, v))), { depth: 0.004, bevelEnabled: false })), black)
+  head.rotation.x = Math.PI / 2; head.position.set(0, 0.002, 0.012); key.add(head)
+  // the ring, at the head's tip, and the tag hanging from it
+  const tip = [0, 0, 0.049]
+  const ring = new THREE.Mesh(new THREE.TorusGeometry(0.009, 0.0016, 6, 20), steel); ring.position.set(tip[0], tip[1] - 0.006, tip[2]); key.add(ring)
+  const swing = new THREE.Group(); swing.position.set(tip[0], tip[1] - 0.014, tip[2]); swing.name = 'ignTag'; key.add(swing)
+  const tagMat = new THREE.MeshStandardMaterial({ map: tagTex(), roughness: 0.85, metalness: 0, side: THREE.DoubleSide, envMapIntensity: 0.2 })
+  const tag = new THREE.Mesh(new THREE.PlaneGeometry(0.15, 0.0375), tagMat)
+  // hung edge down from the ring, its face to the rider, its long side across
+  tag.position.set(0, -0.0205, 0.002); swing.add(tag)
+  const strap = new THREE.Mesh(new THREE.BoxGeometry(0.008, 0.008, 0.0015), new THREE.MeshStandardMaterial({ color: '#8f0f15', roughness: 0.9 }))
+  strap.position.set(0, -0.003, 0.001); swing.add(strap)
+  return { parts: [cap, halo, key], handles: { key, swing, cap, capMat, halo, haloMat } }
+}
+
 /** The visor in body space: a group of its parts and its glass (named 'seatGlass'), and how many triangles it adds. */
 export function buildVisor(mats, col) {
   const b = builder(mats, col), out = {}
   visor(b, col, out)
+  const ign = ignition(b, mats)
   const group = b.done()
+  for (const o of ign.parts) group.add(o)
   const glass = new THREE.Mesh(out.glass, glassMat(col, out.glassOpt)); glass.name = 'seatGlass'; group.add(glass)
   let tris = 0
   group.traverse((m) => { if (!m.isMesh) return; const g = m.geometry; tris += (g.index ? g.index.count : g.getAttribute('position').count) / 3 })
-  return { group, glass, tris }
+  return { group, glass, tris, ignition: ign.handles }
 }

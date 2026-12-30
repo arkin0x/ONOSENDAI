@@ -55,7 +55,7 @@ import { pullOut } from './wellPull'
 import { forgetCore } from './wellSounds'
 import { shipDrive, resetShipDrive } from '../lib/ships/drive'
 import { trackHold } from '../lib/track/hold'
-import { shipFlight, shipLook } from '../lib/ships/flight'
+import { groundAir, shipFlight, shipLook } from '../lib/ships/flight'
 import { EMPTY_CRAWL, EMPTY_DECEL } from '../lib/ships/fuel'
 import { askedSpeed, bandEase, bandLocks, springEase, axisFrame, newAxis } from '../lib/ships/analogThrottle'
 import { accelFrame, chaseStep, fanOpen, fansStep, freshAccel, freshChase, leanStep, leanTarget, ridePitch, steerRate, tanHalfFor } from '../lib/ships/ground/ride'
@@ -108,8 +108,8 @@ export const useShipAccel = create<{ on: boolean }>(() => ({ on: false }))
 const accel = freshAccel()
 /** A ground vehicle's steering as eased, -1 (left) to 1 (right). */
 let steer = 0
-/** How quickly the steering follows what is held, seconds: a turn begins at once and never snaps. */
-const STEER_TAU_S = 0.07
+/** How quickly the steering follows what is held, seconds: about two frames, only against jitter (owner, 2026-12-31: never laggy). */
+const STEER_TAU_S = 0.03
 /** The turn the steering asks now, radians a second, positive to the right: what a ground vehicle leans by. */
 let steerYaw = 0
 const clearGround = (): void => { accel.asked = null; accel.heldS = null; steer = 0; steerYaw = 0; if (useShipAccel.getState().on) useShipAccel.setState({ on: false }) }
@@ -761,8 +761,9 @@ function writeFlight(dt: number): void {
   f.chase = chase.share
   f.chaseFov = chase.fov
   const fall = fallState()
-  f.air = fall !== null
-  f.leapt = fall !== null && (fall.rose ?? fall.v0 > 0)
+  const air = groundAir(fall)
+  f.air = air.air
+  f.leapt = air.leapt
 }
 
 function startFrames(): void {

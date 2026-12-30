@@ -150,16 +150,26 @@ export function crucible(mats, col, opt = {}) {
     b.add('black', rod([s * 0.43, 0.47, 1.56], [s * 0.432, 0.482, 1.62], 0.075, 18))
     b.add('glowSoft', rod([s * 0.432, 0.482, 1.6], [s * 0.4325, 0.485, 1.625], 0.05, 14))
     b.add('steel', rod([s * 0.405, 0.33, 0.95], [s * 0.407, 0.34, 0.99], 0.095, 18), rod([s * 0.425, 0.44, 1.42], [s * 0.427, 0.45, 1.46], 0.095, 18))
-    // coolant hoses
-    b.add('dark', tube([[s * 0.2, 1.06, -1.26], [s * 0.27, 1.12, -1.05], [s * 0.24, 1.0, -0.85]], 0.026, 8))
-    b.add('steel', rod([s * 0.23, 1.09, -1.17], [s * 0.245, 1.105, -1.13], 0.031, 10))
+    // coolant hoses, outboard of the frame's lower tube (owner, 2026-12-31: nothing crossing the struts)
+    b.add('dark', tube([[s * 0.2, 1.06, -1.26], [s * 0.305, 1.11, -1.05], [s * 0.27, 0.99, -0.85]], 0.026, 8))
+    b.add('steel', rod([s * 0.25, 1.085, -1.17], [s * 0.265, 1.1, -1.13], 0.031, 10))
   }
   const tilt = -0.62
-  b.add('dark', box(0.4, 0.34, 0.3, { y: 1.02, z: -0.66, rx: tilt }))
+  // The grate and its box sit between the frame's side tubes, clear of them (owner, 2026-12-31: "it's still overlapping
+  // with struts"): the tubes' inner faces stand at 0.185 either side (0.175 at their joints), so the box is 0.32 wide,
+  // the slats 0.3 and the cap 0.3, checked by intersecting every part's mesh (scripts in the PR's notes).
+  const GW = 0.15
+  b.add('dark', box(2 * GW + 0.02, 0.34, 0.3, { y: 1.02, z: -0.66, rx: tilt }))
   // the grate's slats stop short of the coolant hoses at their front (owner, 2026-12-30: "make it smaller on the inside
   // so it doesnt cut other geometry"): 0.26 deep, not 0.37, their back edges where they were
-  for (let k = 0; k < 7; k++) b.add('steel', box(0.5, 0.012, 0.26, { y: 0.92 + k * 0.034 + 0.032, z: -0.585 - k * 0.025 + 0.045, rx: tilt }))
-  b.add('black', put(prism([[-0.19, -0.04], [0.19, -0.04], [0.17, 0.04], [-0.17, 0.04]], -0.24, 0.24, 0.015), { y: 1.17, z: -0.77, rx: tilt }))
+  // Each slat keeps its front edge; the upper ones are cut short at the back so none runs up into the tub's underside
+  // (at about 1.13 over the grate).
+  for (let k = 0; k < 7; k++) {
+    const y = 0.952 + k * 0.034, z = -0.54 - k * 0.025, up = -Math.sin(tilt), along = Math.cos(tilt)
+    const fy = y - 0.13 * up, fz = z - 0.13 * along, d = Math.min(0.26, (1.125 - fy - 0.006) / up)
+    if (d > 0.04) b.add('steel', box(2 * GW, 0.012, d, { y: fy + (d / 2) * up, z: fz + (d / 2) * along, rx: tilt }))
+  }
+  b.add('black', put(prism([[-0.19, -0.04], [0.19, -0.04], [0.17, 0.04], [-0.17, 0.04]], -GW, GW, 0.015), { y: 1.17, z: -0.77, rx: tilt }))
   // radiator with a real mesh face
   b.add('dark', box(0.52, 0.62, 0.05, { y: 0.84, z: -1.27, rx: 0.22 }))
   b.mat('mesh', mats.grille(9, 11)); b.add('mesh', put(new THREE.PlaneGeometry(0.48, 0.58), { y: 0.84, z: -1.302, rx: 0.22, ry: Math.PI, order: 'XYZ' }))

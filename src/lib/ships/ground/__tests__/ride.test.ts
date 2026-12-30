@@ -81,10 +81,12 @@ describe('ACCEL', () => {
 })
 
 describe('steering', () => {
-  it('turns right for a push right, left for a push left, finely for a small push', () => {
+  it('turns right for a push right, left for a push left, evenly across the push (owner, 2026-12-31)', () => {
     expect(steerRate(1, 0, RIDE)).toBeCloseTo((RIDE.steer.degS * Math.PI) / 180)
     expect(steerRate(-1, 0, RIDE)).toBeCloseTo(-(RIDE.steer.degS * Math.PI) / 180)
-    expect(steerRate(0.5, 0, RIDE)).toBeCloseTo(steerRate(1, 0, RIDE) / 4)
+    expect(steerRate(0.5, 0, RIDE)).toBeCloseTo(steerRate(1, 0, RIDE) / 2)
+    // A kind with no power of its own keeps the square: a small push turns finely.
+    expect(steerRate(0.5, 0, { ...RIDE, steer: { ...RIDE.steer, power: undefined } })).toBeCloseTo(steerRate(1, 0, RIDE) / 4)
     expect(steerRate(0, 50, RIDE)).toBe(0)
   })
 

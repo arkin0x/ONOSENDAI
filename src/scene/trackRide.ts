@@ -31,12 +31,13 @@ import { itemCentre, renderDirection, type AxisName, type Position } from '../li
 import { upOf } from '../lib/walkDown'
 import { walkFacing, walkFall } from '../lib/walkEye'
 import { shipDrive } from '../lib/ships/drive'
-import { shipFlight } from '../lib/ships/flight'
+import { airCarrier, shipFlight } from '../lib/ships/flight'
+import { rideLookAbout } from '../lib/ships/rideLook'
 import { steerRate, chaseRise } from '../lib/ships/ground/ride'
 import { MARKER_EYE } from '../lib/avatarEye'
 import { alignedOrigin, useCyberspace } from '../store/useCyberspace'
 import { exitShip, useShip } from '../store/useShip'
-import { placeWalker, walkDown } from '../store/useWalk'
+import { fallState, placeWalker, walkDown } from '../store/useWalk'
 import { walkInputOpen } from '../store/walkInput'
 import { extraWallsChanged, setExtraWalls, type WallItem } from '../store/walkWalls'
 import { fluidMotion } from '../store/walkFluid'
@@ -168,6 +169,7 @@ function endRide(): void {
   walkerAt.at = null
   walkerAt.t = -Infinity
   track.riding = false
+  airCarrier.on = false
   trackHold.on = false
   trackHold.speed = 0
   dropLap(track.laps)
@@ -231,6 +233,8 @@ export function trackLapNow(): { riding: boolean; now: number | null; last: numb
 // ---------------------------------------------------------------- each frame
 
 let fellBefore = false
+/** Whether the bike's time in the air began with JUMP (not off a lip). */
+let leaptOff = false
 
 function stepRide(dt: number): void {
   const c = course()
@@ -240,8 +244,10 @@ function stepRide(dt: number): void {
   const open = walkInputOpen()
   const speed = track.rider.v
   // JUMP is the walk's own: the walker, held where it sat, leaps in place, and the bike leaps off the course.
-  const jumped = walkFall.active && !fellBefore
+  // Only a jump (the walk's fall that began rising): a walker that merely fell is never taken for JUMP.
+  const jumped = walkFall.active && !fellBefore && !!fallState()?.rose
   fellBefore = walkFall.active
+  const roadBefore = track.rider.mode === 'road'
   const events = stepRider(c, track.index, track.rider, dt, {
     target: open ? Math.max(0, Math.min(shipDrive.cruise, shipDrive.cap)) : 0,
     accel: Math.max(1, shipDrive.accel),
@@ -255,6 +261,14 @@ function stepRide(dt: number): void {
     jump: jumped && open ? JUMP_SPEED : 0,
   }, track.clock)
   track.clock += Math.max(0, Math.min(0.25, dt))
+  // The bike's own air carries its sounds (lib/ships/flight.ts airCarrier; owner, 2026-12-31): one takeoff, one jump
+  // sound and one landing, whatever the walker under it does while it flies (a held JUMP hops it again).
+  const inAir = track.rider.mode !== 'road'
+  if (inAir && roadBefore) leaptOff = jumped && open
+  if (!inAir) leaptOff = false
+  airCarrier.on = true
+  airCarrier.air = inAir
+  airCarrier.leapt = inAir && leaptOff
   for (const e of events) {
     if (e.kind === 'line') {
       if (e.line === 'start') {
@@ -275,6 +289,8 @@ function stepRide(dt: number): void {
 
 /** How often the walker is set down where the bike is, seconds at the most. */
 export const WALKER_EVERY_S = 0.1
+/** The least the deck's up may share with the course's up for the walker to be set down on it (cos 45 degrees). */
+export const WALKER_UP_MIN = Math.SQRT1_2
 /** The walker's settings down on the course, for a picture run's log: taken and refused. */
 export const walkerSet = { ok: 0, no: 0 }
 const walkerAt = { t: -Infinity, at: null as Position | null }
@@ -292,6 +308,10 @@ const wOff = [0, 0, 0]
 function followWalker(): void {
   const r = track.rider, l = track.laid
   if (!l || r.mode !== 'road' || walkFall.active) return
+  // Only on a deck the walker can stand on under its own down (within about 45 degrees of the course's up): set down
+  // on a loop's side or its top, the walker fell, and the fall was taken for JUMP (owner, 2026-12-31: "the bike does
+  // an odd spin while I'm going around the loop"). Round a loop it waits for the far side.
+  if (r.up[1] < WALKER_UP_MIN) return
   if (track.clock - walkerAt.t < WALKER_EVERY_S) return
   const h = 0.5
   toWorld(l, r.at[0] + r.up[0] * h, r.at[1] + r.up[1] * h, r.at[2] + r.up[2] * h, wOff)
@@ -397,6 +417,11 @@ export function trackFrame(camera: Camera, dt: number): void {
   camera.position.copy(cPos).applyMatrix4(track.M)
   camera.quaternion.copy(courseQ).multiply(localQ)
   camera.updateMatrixWorld()
+  // What LOOK turns round (lib/ships/rideLook.ts): the bike's eye, and its up, in render space.
+  rideLookAbout.valid = !track.shot
+  rideLookAbout.orbit = behind > 0.5
+  rideLookAbout.pivot.copy(cEye).applyMatrix4(track.M)
+  rideLookAbout.up.set(r.camUp[0], r.camUp[1], r.camUp[2]).applyQuaternion(courseQ).normalize()
 }
 
 /** The camera as the rig left it, before the rig's next frame (scene/Scene.tsx, first thing). */

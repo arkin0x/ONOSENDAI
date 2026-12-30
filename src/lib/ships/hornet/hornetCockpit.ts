@@ -35,7 +35,7 @@ export function buildHornetCockpit(): Cockpit {
   // The bike's pose from the eye: level, leaned, the eye at the origin; each part's own place in the bike after it.
   const root = body.group
   root.matrixAutoUpdate = false
-  const pose = new Matrix4(), turn = new Matrix4(), at = new Matrix4().makeTranslation(-HORNET_EYE[0], -HORNET_EYE[1], -HORNET_EYE[2])
+  const pose = new Matrix4(), turn = new Matrix4(), at = new Matrix4().makeTranslation(-HORNET_EYE[0], -(HORNET_EYE[1] - (HORNET.ground?.seat?.down ?? 0)), -(HORNET_EYE[2] + (HORNET.ground?.seat?.back ?? 0)))
   const size = new Matrix4().makeScale(HORNET_SCALE, HORNET_SCALE, HORNET_SCALE)
   const eyeOf = new Map<Mesh, Matrix4>()
   let order = 0
@@ -73,15 +73,17 @@ export function buildHornetCockpit(): Cockpit {
   // Kept out of the scene's own update: the parts' places are worked out here, from the eye.
   group.matrixAutoUpdate = false
   group.updateMatrixWorld = () => undefined
-  let lean = 0, pitch = 0, drop = 0, tanWas = -1
+  let lean = 0, pitch = 0, drop = 0, tanWas = -1, seenAt = Number.NEGATIVE_INFINITY
   const ride = HORNET.ground!
+  // The front as seen from the saddle's own eye (ride.seat): farther ahead and less under it.
+  const seatFront = { ...HORNET_FRONT, ahead: HORNET_FRONT.ahead + (ride.seat?.back ?? 0), under: HORNET_FRONT.under - (ride.seat?.down ?? 0) }
   const set = (): void => {
     pose.identity()
     // Level: the look's pitch taken back out; lowered under the eye so the cowl clears the road ahead and the horizon
     // (owner, 2026-12-30: "the horizon is obscured by the bike's front"); leaned by the share the camera does not take.
     pose.multiply(turn.makeRotationX(-pitch))
     if (drop > 0) pose.multiply(turn.makeTranslation(0, -drop * HORNET_SCALE, 0))
-    pose.multiply(turn.makeRotationZ(-lean * (1 - ride.camRoll)))
+    pose.multiply(turn.makeRotationZ(-lean * (1 - (ride.seat?.roll ?? 0))))
     pose.multiply(size)
     pose.multiply(at)
     place()
@@ -94,14 +96,19 @@ export function buildHornetCockpit(): Cockpit {
       const tan = view?.tanHalfFov ?? 0
       if (!(tan > 0) || Math.abs(tan - tanWas) < 1e-4 || !ride.view) return
       tanWas = tan
-      drop = saddleDrop(tan, ride.view, HORNET_FRONT)
+      drop = saddleDrop(tan, ride.view, seatFront)
       set()
     },
     update(_state: ShipFlightState, dt: number, still: boolean) {
       const step = Math.min(0.1, Math.max(0, dt))
       body.fans(shipFlight.fans ?? 0)
-      pitch = ease(pitch, shipFlight.pitch ?? 0, step, 0.04)
-      lean = still ? 0 : ease(lean, shipFlight.lean ?? 0, step, 0.06)
+      // Back in the saddle after a while unseen (VIEW from behind, owner 2026-12-31: "the bike moving up or down when I
+      // go from 3rd to first person"): it starts where the bike is now, never easing in from where it was left.
+      const now = typeof performance !== 'undefined' ? performance.now() : 0
+      const fresh = now - seenAt > 150
+      seenAt = now
+      pitch = fresh ? shipFlight.pitch ?? 0 : ease(pitch, shipFlight.pitch ?? 0, step, 0.04)
+      lean = still ? 0 : fresh ? shipFlight.lean ?? 0 : ease(lean, shipFlight.lean ?? 0, step, 0.06)
       set()
     },
     stats() {

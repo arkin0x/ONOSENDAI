@@ -69,6 +69,20 @@ export interface ShipFlight {
   leapt?: boolean
 }
 
+/**
+ * Whether a ground vehicle is off the ground, when something other than the walk's own fall carries it (the test
+ * course, scene/trackRide.ts: the bike leaps off the course while the walker hops in place under it). While `on`, its
+ * `air` and `leapt` are the vehicle's, so one takeoff is one jump sound and one landing one thump (owner, 2026-12-31:
+ * "if I hold the jump button ... I hear the jump sound again mid-air").
+ */
+export const airCarrier = { on: false, air: false, leapt: false }
+
+/** The vehicle's air: the carrier's while it is on, else the walk's fall (`rose`: it began as a jump). */
+export function groundAir(fall: { rose?: boolean; v0: number } | null, carrier: { on: boolean; air: boolean; leapt: boolean } = airCarrier): { air: boolean; leapt: boolean } {
+  if (carrier.on) return { air: carrier.air, leapt: carrier.air && carrier.leapt }
+  return { air: fall !== null, leapt: fall !== null && (fall.rose ?? fall.v0 > 0) }
+}
+
 export const shipFlight: ShipFlight = { seated: false, kind: '', step: 0, speed: 0, asked: 0, top: 0, burn: 0, yawRate: 0, pitchRate: 0, strafe: 0, lift: 0, reverse: false, fuel: 1, fuelLow: false, fuelEmpty: false, thrustShare: 1 }
 
 /** The sound a kind of ship makes (LOOK's): FLIGHT calls these, never the other way round. */

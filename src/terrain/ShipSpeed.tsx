@@ -1,12 +1,17 @@
 /**
  * ShipSpeed.tsx - the ship's speed from behind you in VIEW (store/followView.ts), where the cockpit and its own number are
  * not in sight: a small plate over the hotbar. Written straight onto the page a few times a second, never through React.
+ *
+ * A ground vehicle's is its seat's own digits in their family look (owner, 2026-12-31: one clear place for the speed in
+ * each view): three digits, leading zeros dimmed, G/S, and four pips for the quarters of its top, in its own colour
+ * (ShipKind seatButtons), with no plate.
  */
 
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, type CSSProperties } from 'react'
 import { shipFlight } from '../lib/ships/flight'
 import { useFollowView } from '../store/followView'
 import { useShip } from '../store/useShip'
+import { speedDigits } from '../lib/ships/speedDigits'
 
 /** How often the number is written, ms. */
 const EVERY_MS = 100
@@ -23,6 +28,32 @@ function alignRight(box: HTMLDivElement): void {
   const was = box.style.getPropertyValue('--speed-right')
   if (was !== `${right}px`) box.style.setProperty('--speed-right', `${right}px`)
   box.classList.add('is-placed')
+  liftPad(box)
+}
+
+/** The gap kept between the readout's top and the touch pad (JUMP, ACCEL) over it, px. */
+const PAD_GAP_PX = 6
+
+/**
+ * On a touch layout JUMP and ACCEL stand over the hotbar's right end, where the readout goes (owner, 2026-12-31): the
+ * pad steps up just enough to clear it (--speed-lift on the page, read by .walkside), and the readout keeps its place.
+ */
+function liftPad(box: HTMLDivElement): void {
+  const root = document.documentElement
+  const was = parseFloat(root.style.getPropertyValue('--speed-lift')) || 0
+  const keys = [...document.querySelectorAll('.walkside > .touchpad__key')].map((k) => k.getBoundingClientRect()).filter((r) => r.width > 0)
+  let lift = 0
+  if (keys.length) {
+    const p = { left: Math.min(...keys.map((r) => r.left)), right: Math.max(...keys.map((r) => r.right)), bottom: Math.max(...keys.map((r) => r.bottom)) }
+    const b = box.getBoundingClientRect()
+    const across = p.right > b.left && p.left < b.right
+    // The pad's bottom where it stands unlifted.
+    if (across) lift = Math.max(0, Math.ceil(p.bottom + was - (b.top - PAD_GAP_PX)))
+  }
+  if (lift !== was) {
+    if (lift > 0) root.style.setProperty('--speed-lift', `${lift}px`)
+    else root.style.removeProperty('--speed-lift')
+  }
 }
 
 export function ShipSpeed(): JSX.Element | null {
@@ -31,18 +62,40 @@ export function ShipSpeed(): JSX.Element | null {
   const behind = useFollowView((s) => s.on && s.outside)
   const n = useRef<HTMLSpanElement>(null)
   const box = useRef<HTMLDivElement>(null)
+  const pips = useRef<HTMLSpanElement>(null)
+  const tone = useShip((s) => s.seated?.seatButtons?.main)
   useEffect(() => {
     if (!shown || !behind) return
     const write = (): void => {
-      const t = shipFlight.speed.toFixed(1)
-      if (n.current && n.current.textContent !== t) n.current.textContent = t
+      if (edge) {
+        const d = speedDigits(shipFlight.speed)
+        const el = n.current
+        if (el && (el.dataset.d !== d.dim || el.dataset.l !== d.lit)) {
+          el.dataset.d = d.dim; el.dataset.l = d.lit
+          ;(el.firstChild as HTMLElement).textContent = d.dim
+          ;(el.lastChild as HTMLElement).textContent = d.lit
+        }
+        const top = shipFlight.top > 0 ? shipFlight.top : 1
+        pips.current?.querySelectorAll('i').forEach((p, i) => p.classList.toggle('is-on', shipFlight.speed >= ((i + 1) * top) / 4))
+      } else {
+        const t = shipFlight.speed.toFixed(1)
+        if (n.current && n.current.textContent !== t) n.current.textContent = t
+      }
       box.current?.classList.toggle('is-burn', shipFlight.burn > 0.5)
       if (edge && box.current) alignRight(box.current)
     }
     write()
     const id = setInterval(write, EVERY_MS)
-    return () => clearInterval(id)
+    return () => { clearInterval(id); document.documentElement.style.removeProperty('--speed-lift') }
   }, [shown, behind, edge])
   if (!shown || !behind) return null
-  return <div ref={box} className={`ship-speed chamfered${edge ? ' ship-speed--edge' : ''}`} role="status" aria-label="Speed, gibsons a second" aria-live="off"><span ref={n} className="ship-speed__n">0.0</span><span className="ship-speed__u">G/S</span></div>
+  if (edge) {
+    return (
+      <div ref={box} className="ship-speed ship-speed--edge ship-speed--digits" style={tone ? ({ '--speed-tone': tone } as CSSProperties) : undefined} role="status" aria-label="Speed, gibsons a second" aria-live="off">
+        <span ref={n} className="ship-speed__n"><span className="ship-speed__dim">00</span><span>0</span></span><span className="ship-speed__u">G/S</span>
+        <span ref={pips} className="ship-speed__pips" aria-hidden><i /><i /><i /><i /></span>
+      </div>
+    )
+  }
+  return <div ref={box} className="ship-speed chamfered" role="status" aria-label="Speed, gibsons a second" aria-live="off"><span ref={n} className="ship-speed__n">0.0</span><span className="ship-speed__u">G/S</span></div>
 }

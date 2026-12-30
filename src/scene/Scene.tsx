@@ -55,6 +55,7 @@ import { followCam, FreeGlide } from './followCam'
 import { trackFrame, trackRestore } from './trackRide'
 import { TrackCourse } from './TrackCourse'
 import { trackOn } from '../lib/track/switch'
+import { rideLookAbout, rideLookFrame, rideLookRestore } from '../lib/ships/rideLook'
 import { FollowRoom } from './followRoom'
 import { FollowDrag } from '../lib/followDrag'
 import { FOLLOW_RECALL_GLIDE, FOLLOW_STEER_DEG_S } from '../lib/followSettings'
@@ -1224,7 +1225,9 @@ export function Rig(): JSX.Element {
   const steerSph = useMemo(() => new Spherical(), [])
 
   useFrame((state, dt) => {
-    // The test course's camera (scene/trackRide.ts, ?track=1 on a preview), put back first: the rig's frame is its own.
+    // LOOK's turn round a ground vehicle undone first, as it was applied last (lib/ships/rideLook.ts); then the test
+    // course's camera (scene/trackRide.ts, ?track=1 on a preview): the rig's frame is its own.
+    rideLookRestore(state.camera)
     trackRestore(state.camera)
     const c = controls.current
     if (!c) return
@@ -1907,6 +1910,7 @@ export function Rig(): JSX.Element {
         rise: ship?.ground ? chaseRise(ship.ground, shipFlight.fans ?? 0) : undefined,
         nearest: ship?.ground?.chase?.nearest,
         level: ship?.ground?.chase?.level,
+        cut: ship?.ground?.chase?.cut,
         // Only a ship may slide into first person where it is tight (owner, 2026-12-21).
         slidesIn: ship !== null,
         free: room.free,
@@ -1920,6 +1924,11 @@ export function Rig(): JSX.Element {
         if (Math.abs(lens.fov - want) > 1e-3) { lens.fov = want; lens.updateProjectionMatrix() }
         chaseWidened = wide > 0.01
       }
+      // What LOOK turns round on a ground vehicle (lib/ships/rideLook.ts): the bike's eye from behind, the head in the seat.
+      rideLookAbout.valid = !!ship?.ground
+      rideLookAbout.orbit = followCam.applied
+      if (followCam.applied) { rideLookAbout.pivot.copy(followCam.eye); rideLookAbout.up.copy(followCam.up) }
+      else rideLookAbout.up.set(0, 1, 0).applyQuaternion(state.camera.quaternion)
       if (followCam.applied && followUp.y > 0.999) {
         b.valid = true
         b.distance = followCam.distance
@@ -1949,8 +1958,10 @@ export function Rig(): JSX.Element {
       rock.visible = followCam.applied && room.inBlock(state.camera.position)
       if (rock.visible) rock.position.copy(state.camera.position)
     }
-    // Riding the test course (scene/trackRide.ts): the ride's frame, and the camera on the course, last of all.
+    // Riding the test course (scene/trackRide.ts): the ride's frame, and the camera on the course.
     trackFrame(state.camera, handDt)
+    // LOOK on a ground vehicle (lib/ships/rideLook.ts): the view turned round the bike, last of the frame's camera.
+    rideLookFrame(state.camera, handDt, !!useShip.getState().seated?.ground, useShip.getState().seated?.ground?.seat)
   })
 
   return (

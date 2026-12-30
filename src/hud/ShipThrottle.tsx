@@ -19,7 +19,7 @@
  */
 
 import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
-import { AnalogDrag, BAND_DETENTS, DETENT_PX, ThrottleDrag, type AnalogAsk, type ThrottleAsk } from '../lib/ships/throttleDrag'
+import { AnalogDrag, BAND_DETENTS, DETENT_PX, ThrottleDrag, type AnalogAsk, type ThrottleAsk, thumbCurve } from '../lib/ships/throttleDrag'
 import { allStop, holdBurn, holdReverse, letBandGo, pushSide, setEase, setThrottle, shipThumb, useShip, useThrustBlocked } from '../store/useShip'
 import { noCallout } from '../hooks/useRepeatable'
 import { useCover } from '../hooks/useCover'
@@ -198,7 +198,8 @@ export function ShipThrottle({ finger, terrain }: { finger: boolean; terrain: bo
     try { e.currentTarget.setPointerCapture(e.pointerId) } catch { /* the window hears the lift */ }
     shipThumb.on = true
     const now = useShip.getState()
-    const d = analog ? new AnalogDrag(now.step, now.ease, n - 1) : new ThrottleDrag(now.step, n - 1, performance.now())
+    const curve = thumbCurve(now.seated?.ground?.steer.thumb)
+    const d = analog ? new AnalogDrag(now.step, now.ease, n - 1, curve) : new ThrottleDrag(now.step, n - 1, performance.now(), curve)
     drag.current = { id: e.pointerId, x: e.clientX, y: e.clientY, d, last: { step: now.step, ease: now.ease, burn: false, reverse: false, side: 0 } }
   }
   const move = (e: ReactPointerEvent<HTMLDivElement>): void => {

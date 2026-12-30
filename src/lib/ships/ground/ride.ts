@@ -20,6 +20,8 @@
  * The lean into a turn is only how it looks (leanTarget): the path is the walk's.
  */
 
+import type { SideCurve } from '../throttleDrag'
+
 /** What a ground vehicle's kind says of its ride (lib/ships/shipDef.ts ShipKind ground). Every speed in gibsons a second. */
 export interface GroundRide {
   /**
@@ -34,7 +36,8 @@ export interface GroundRide {
    * what it can lose; it never falls under `floor` of its full rate (owner: "at high speeds we need to attenuate subtly
    * how sharply the left and right steering responds").
    */
-  steer: { degS: number; halfAt: number; floor: number }
+  /** `thumb`: a thumb's sideways curve on the throttle (lib/ships/throttleDrag.ts SideCurve), else the ships' own. */
+  steer: { degS: number; halfAt: number; floor: number; power?: number; thumb?: SideCurve }
   /** The lean into a turn: at most `maxDeg`, worked out against `g` (gibsons a second per second), eased over `tau` seconds. */
   lean: { maxDeg: number; g: number; tau: number }
   /** How much of the lean the chase camera rolls with: about a third (owner, 2026-12-29). */
@@ -56,8 +59,9 @@ export interface GroundRide {
    *   surge  how much farther still while gaining speed at ACCEL's rate (the bike pulls ahead, the camera catches up),
    *          and nearer while braking
    *   ease   how quickly all of it follows, seconds
+   *   cut    between the seat and behind at once, never a glide back through the body (owner, 2026-12-31)
    */
-  chase?: { rise: number; riseOpen?: number; level?: number; near?: number; nearest?: number; far?: number; fov?: number; surge?: number; ease?: number }
+  chase?: { rise: number; riseOpen?: number; level?: number; near?: number; nearest?: number; far?: number; fov?: number; surge?: number; ease?: number; cut?: boolean }
   /** The heat sink fans: folded below `fansFrom`, fully open at `fansFull`. */
   fansFrom: number
   fansFull: number
@@ -92,6 +96,18 @@ export interface GroundRide {
    * Left out, the look is kept.
    */
   view?: { horizon: number; crown: number }
+  /**
+   * The saddle's own eye and feel (owner, 2026-12-31: "in the split second cockpit view I see 'CYBER HORNET' and more of
+   * the bike's body"; "if we are riding first person, we should feel the bike under us"), all of it subtle:
+   *   back, down  the eye moved back over the tank and down from the model's eye, in bike units at scale 1
+   *   roll        the camera's share of the bike's lean (the rest the drawn bike keeps), eased over `rollTau` s
+   *   buzz        a tiny high-frequency shake, `deg` at the top speed, none at rest, at about `hz`
+   *   land        a nod down and back on landing: `degPerS` for each second in the air, at most `most` degrees,
+   *               reaching its depth at `tau` s and settling
+   *   accelDeg, brakeDeg  the look tipped back on ACCEL and forward braking, degrees, eased over `pitchTau` s
+   * Off under the reduced-motion setting, save the eye. Left out, the model's eye and no feel.
+   */
+  seat?: { back: number; down: number; roll: number; rollTau: number; buzz: { deg: number; hz: number }; land: { degPerS: number; most: number; tau: number }; accelDeg: number; brakeDeg: number; pitchTau: number }
   /**
    * The ground ahead (owner's slice 2, item 1: terrain loading ahead at 128 g/s): the chunks along the way it rides are
    * asked for `seconds` of its speed ahead (store/useTerrain.ts), and while any of them is still on its way (surveyed or
@@ -170,11 +186,13 @@ export function steerShare(speed: number, ride: GroundRide): number {
 
 /**
  * The turn asked, radians a second, positive to the right, for a push of -1 (left) to 1 (right) at `speed`. The push
- * is squared (its sign kept), as the stick's turn in VIEW is (scene/Scene.tsx), so a small push turns finely.
+ * is raised to `steer.power` (its sign kept): 2 if not given, as the stick's turn in VIEW is (scene/Scene.tsx), so a
+ * small push turns finely; 1, even all the way (the Hornet; owner, 2026-12-31: "the steering should be very
+ * responsive evenly across my finger's sweep").
  */
 export function steerRate(push: number, speed: number, ride: GroundRide): number {
   const p = Math.max(-1, Math.min(1, finite(push)))
-  return p * Math.abs(p) * ((ride.steer.degS * Math.PI) / 180) * steerShare(speed, ride)
+  return Math.sign(p) * Math.pow(Math.abs(p), ride.steer.power ?? 2) * ((ride.steer.degS * Math.PI) / 180) * steerShare(speed, ride)
 }
 
 /**

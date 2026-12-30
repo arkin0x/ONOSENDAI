@@ -14,6 +14,7 @@
 
 import { AdditiveBlending, BufferAttribute, BufferGeometry, DoubleSide, Group, Mesh, MeshBasicMaterial, NormalBlending, Vector3, type Object3D } from 'three'
 import { cellDelta, type Position, type ViewAxes } from '../../space'
+import { useFollowView } from '../../../store/followView'
 import { alignedOrigin, useCyberspace } from '../../../store/useCyberspace'
 import { committedAnchor } from '../../renderFrame'
 import { shipFlight } from '../flight'
@@ -32,14 +33,16 @@ const TRAIL_STEP = HORNET_TRAIL_G / (TRAIL_POINTS - 8)
 export const TRAIL_LIFT_G = 0.08
 
 /**
- * Seconds without a sample after which the trail is cut rather than joined. The bike seen from outside (and its trail)
- * isn't drawn from the saddle, so nothing is laid while you ride in first person; joining the last point laid to where
- * the bike is now drew one straight beam across the track at an angle never ridden (owner, 2026-12-31: "when i stop and
- * go into 3rd person, my light trail veers off in this odd direction"). What was laid stays where it was ridden.
+ * The bike seen from outside (and its trail) isn't drawn from the saddle, so nothing is laid while you ride in first
+ * person; joining the last point laid to where the bike is now drew one straight beam across the track at an angle never
+ * ridden (owner, 2026-12-31: "when i stop and go into 3rd person, my light trail veers off in this odd direction"). So
+ * the trail is cut there instead: on the view going to the saddle (`cut`, buildHornetOutside), and as a backstop after
+ * this many seconds without a sample (the hull taken down some other way). A slow frame never cuts it. What was laid
+ * stays where it was ridden.
  */
-export const TRAIL_GAP_S = 0.5
+export const TRAIL_GAP_S = 2
 
-export interface HornetTrail { mesh: Mesh; reset(): void; dispose(): void }
+export interface HornetTrail { mesh: Mesh; reset(): void; cut(): void; dispose(): void }
 
 /**
  * Render space to the view's own axes and back (lib/space.ts renderDirection): render x, y, z are the view's right, up
@@ -78,7 +81,7 @@ export function buildHornetTrail(colour: HornetColour, tall: number, tail: (out:
   const pts: Vector3[] = [], ups: Vector3[] = []
   // Points that only carry a cut: unlit, so the stretch between two of them is never drawn.
   const off: boolean[] = []
-  let lastLaid = -Infinity
+  let lastLaid = -Infinity, away = false
   const pos = new Float32Array(TRAIL_POINTS * 3 * 3), col = new Float32Array(TRAIL_POINTS * 3 * 4)
   const idx: number[] = []
   for (let i = 0; i < TRAIL_POINTS - 1; i++) {
@@ -120,13 +123,13 @@ export function buildHornetTrail(colour: HornetColour, tall: number, tail: (out:
     }
     at = f
     const t = performance.now() / 1000
-    if (live && pts.length && t - lastLaid > TRAIL_GAP_S) {
+    if (live && pts.length && (away || t - lastLaid > TRAIL_GAP_S)) {
       // Not laid for a while (ridden from the saddle): cut. An unlit point where it was left and one where the bike is,
       // so the stretch between is never drawn, then two lit ones to start again from (it goes on from there as ever).
       const was = pts[0].clone(), wasUp = ups[0].clone()
       pts.unshift(now.clone(), now.clone(), now.clone(), was); ups.unshift(up.clone(), up.clone(), up.clone(), wasUp); off.unshift(false, false, true, true)
     }
-    if (live) lastLaid = t
+    if (live) { lastLaid = t; away = false }
     const head = pts[0]
     if (!live) { /* nothing laid */ } else if (!head || pts.length < 2 || head.distanceTo(pts[1]) >= TRAIL_STEP * unit) {
       pts.unshift(now.clone()); ups.unshift(up.clone()); off.unshift(false)
@@ -162,7 +165,8 @@ export function buildHornetTrail(colour: HornetColour, tall: number, tail: (out:
   }
   return {
     mesh,
-    reset() { pts.length = 0; ups.length = 0; off.length = 0; lastLaid = -Infinity; g.setDrawRange(0, 0); at = null },
+    reset() { pts.length = 0; ups.length = 0; off.length = 0; lastLaid = -Infinity; away = false; g.setDrawRange(0, 0); at = null },
+    cut() { away = true },
     dispose() { g.dispose(); mat.dispose() },
   }
 }
@@ -183,6 +187,7 @@ export function buildHornetOutside(opts: { lite?: boolean } = {}): { object: Obj
   body.group.position.set(-HORNET_EYE[0], -HORNET_EYE[1], -HORNET_EYE[2])
   object.add(body.group)
   let trail: HornetTrail | null = null
+  let unwatch = (): void => undefined
   if (!opts.lite) {
     // Where the rear hoop touches the ground, from the bike's own matrix as it is drawn.
     const at = new Vector3(0, 0, body.tailZ - 0.35)
@@ -197,6 +202,9 @@ export function buildHornetOutside(opts: { lite?: boolean } = {}): { object: Obj
       return 1 / 2 ** useCyberspace.getState().scaleExp
     })
     object.add(trail.mesh)
+    // To the saddle: nothing is laid until you're back behind, so the trail is cut, never joined across (TRAIL_GAP_S).
+    const t = trail
+    unwatch = useFollowView.subscribe((v, was) => { if (was.outside && !v.outside) t.cut() })
     // The fans follow the flight: asked once a frame, from the bike's first part drawn.
     const first = body.group.children[0]?.children[0] as Mesh | undefined
     if (first) {
@@ -204,5 +212,5 @@ export function buildHornetOutside(opts: { lite?: boolean } = {}): { object: Obj
       first.onBeforeRender = (...a) => { body.fans(shipFlight.fans ?? 0); was.apply(first, a) }
     }
   }
-  return { object, dispose: () => { trail?.dispose(); body.dispose() } }
+  return { object, dispose: () => { unwatch(); trail?.dispose(); body.dispose() } }
 }

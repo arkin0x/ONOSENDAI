@@ -31,6 +31,14 @@ const TRAIL_STEP = HORNET_TRAIL_G / (TRAIL_POINTS - 8)
  */
 export const TRAIL_LIFT_G = 0.08
 
+/**
+ * Seconds without a sample after which the trail is cut rather than joined. The bike seen from outside (and its trail)
+ * isn't drawn from the saddle, so nothing is laid while you ride in first person; joining the last point laid to where
+ * the bike is now drew one straight beam across the track at an angle never ridden (owner, 2026-12-31: "when i stop and
+ * go into 3rd person, my light trail veers off in this odd direction"). What was laid stays where it was ridden.
+ */
+export const TRAIL_GAP_S = 0.5
+
 export interface HornetTrail { mesh: Mesh; reset(): void; dispose(): void }
 
 /**
@@ -68,6 +76,9 @@ export function axesToRender(v: Vector3, axes: ViewAxes, out: Vector3): Vector3 
 export function buildHornetTrail(colour: HornetColour, tall: number, tail: (out: Vector3, up: Vector3, nose: Vector3) => number, axesNow: () => ViewAxes = () => useCyberspace.getState().axes(), frameNow: () => { origin: Position; scaleExp: number } = sceneFrame): HornetTrail {
   const dark = colour.chrome === true
   const pts: Vector3[] = [], ups: Vector3[] = []
+  // Points that only carry a cut: unlit, so the stretch between two of them is never drawn.
+  const off: boolean[] = []
+  let lastLaid = -Infinity
   const pos = new Float32Array(TRAIL_POINTS * 3 * 3), col = new Float32Array(TRAIL_POINTS * 3 * 4)
   const idx: number[] = []
   for (let i = 0; i < TRAIL_POINTS - 1; i++) {
@@ -101,24 +112,33 @@ export function buildHornetTrail(colour: HornetColour, tall: number, tail: (out:
     const axes = axesNow()
     if (live) { renderToAxes(now, axes, now); renderToAxes(up, axes, up); renderToAxes(nose, axes, nose) }
     const f = frameNow()
-    if (pts.length && at && at.scaleExp !== f.scaleExp) { pts.length = 0; ups.length = 0 }
+    if (pts.length && at && at.scaleExp !== f.scaleExp) { pts.length = 0; ups.length = 0; off.length = 0 }
     else if (pts.length && at) {
       // The render origin's move, by cyberspace axis, in cells: every point laid goes the other way by as much.
       d.set(cellDelta(f.origin.x, at.origin.x, f.scaleExp), cellDelta(f.origin.y, at.origin.y, f.scaleExp), cellDelta(f.origin.z, at.origin.z, f.scaleExp))
       if (d.lengthSq() > 1e-12) for (const p of pts) p.sub(d)
     }
     at = f
+    const t = performance.now() / 1000
+    if (live && pts.length && t - lastLaid > TRAIL_GAP_S) {
+      // Not laid for a while (ridden from the saddle): cut. An unlit point where it was left and one where the bike is,
+      // so the stretch between is never drawn, then two lit ones to start again from (it goes on from there as ever).
+      const was = pts[0].clone(), wasUp = ups[0].clone()
+      pts.unshift(now.clone(), now.clone(), now.clone(), was); ups.unshift(up.clone(), up.clone(), up.clone(), wasUp); off.unshift(false, false, true, true)
+    }
+    if (live) lastLaid = t
     const head = pts[0]
     if (!live) { /* nothing laid */ } else if (!head || pts.length < 2 || head.distanceTo(pts[1]) >= TRAIL_STEP * unit) {
-      pts.unshift(now.clone()); ups.unshift(up.clone())
-      if (pts.length > TRAIL_POINTS) { pts.pop(); ups.pop() }
+      pts.unshift(now.clone()); ups.unshift(up.clone()); off.unshift(false)
+      while (pts.length > TRAIL_POINTS) { pts.pop(); ups.pop(); off.pop() }
     } else { head.copy(now); ups[0].copy(up) }
     // Laid out: the length so far, faded along it, a wall standing up off the surface along the way it went.
     let run = 0
     const n = pts.length
     for (let i = 0; i < n; i++) {
-      if (i > 0) run += pts[i].distanceTo(pts[i - 1])
-      const k = Math.pow(Math.max(0, 1 - run / unit / HORNET_TRAIL_G), 1.3)
+      // the cut's own stretch isn't ridden: it doesn't count toward the fade
+      if (i > 0 && !(off[i] && off[i - 1])) run += pts[i].distanceTo(pts[i - 1])
+      const k = off[i] ? 0 : Math.pow(Math.max(0, 1 - run / unit / HORNET_TRAIL_G), 1.3)
       // Back into render space, as the view's axes are now.
       axesToRender(pts[i], axes, r); axesToRender(ups[i], axes, ru)
       // Upright: its foot just over the surface, its top `tall` up the surface's up, a middle line between.
@@ -142,7 +162,7 @@ export function buildHornetTrail(colour: HornetColour, tall: number, tail: (out:
   }
   return {
     mesh,
-    reset() { pts.length = 0; ups.length = 0; g.setDrawRange(0, 0); at = null },
+    reset() { pts.length = 0; ups.length = 0; off.length = 0; lastLaid = -Infinity; g.setDrawRange(0, 0); at = null },
     dispose() { g.dispose(); mat.dispose() },
   }
 }

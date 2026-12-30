@@ -144,3 +144,34 @@ describe('the trail stands upright (owner, 2026-12-30: "a vertical column left f
     }
   })
 })
+
+describe('the trail through a view switch (owner, 2026-12-31: "when i stop and go into 3rd person, my light trail veers off in this odd direction")', () => {
+  it('ridden from the saddle (not drawn), then seen again: no beam joins where it was left to where the bike is', () => {
+    const at = new Vector3(0, 0, 0)
+    const trail = buildHornetTrail(COLOUR, 0.3, (out, u, n) => { out.set(0, 0, 0); u.set(0, 1, 0); n.set(0, 0, -1); return 1 }, () => TOP, () => ({ origin: originAt(at), scaleExp: 0 }))
+    shipFlight.seated = true
+    let frame = 0, t = 1000
+    const now = vi.spyOn(performance, 'now')
+    const draw = (): void => { now.mockReturnValue(t); (trail.mesh.onBeforeRender as unknown as (r: unknown) => void)({ info: { render: { frame: ++frame } } }) }
+    // 6 gibsons up -z seen from outside, a frame each 1/60 s
+    for (let i = 0; i <= 6; i++) { at.set(0, 0, -i); t += 16; draw() }
+    // then 4 seconds from the saddle, turning off along +x (never drawn), stopped at (20, 0, -20), then seen from outside, a while
+    t += 4000
+    at.set(20, 0, -20)
+    for (let i = 0; i < 30; i++) { t += 16; draw() }
+    const pos = trail.mesh.geometry.getAttribute('position'), col = trail.mesh.geometry.getAttribute('color')
+    const n = trail.mesh.geometry.drawRange.count / 12 + 1
+    // every lit stretch is one actually ridden: never longer than a few gibsons (the cut is 28 g across)
+    for (let i = 1; i < n; i++) {
+      const lit = col.getX(i * 3) + col.getY(i * 3) > 0.01 && col.getX((i - 1) * 3) + col.getY((i - 1) * 3) > 0.01
+      const a = new Vector3(pos.getX(i * 3), pos.getY(i * 3), pos.getZ(i * 3)), b = new Vector3(pos.getX((i - 1) * 3), pos.getY((i - 1) * 3), pos.getZ((i - 1) * 3))
+      if (lit) expect(a.distanceTo(b)).toBeLessThan(3)
+    }
+    // and what was ridden is still there, where it was ridden: the far end at the start, 20 back on x and 20 along z
+    const far = new Vector3(pos.getX((n - 1) * 3), 0, pos.getZ((n - 1) * 3))
+    expect(far.x).toBeCloseTo(-20, 1)
+    expect(far.z).toBeCloseTo(20, 1)
+    now.mockRestore()
+    trail.dispose()
+  })
+})

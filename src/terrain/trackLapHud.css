@@ -1,5 +1,6 @@
-/* The test course's lap timer (TrackLapHud.tsx): a small chamfered plate in the Hornet's HUD style. On a phone it sits
-   at the right under the map, clear of the chips down the left and of the view ahead; on a wide screen, top centre. */
+/* The test course's lap timer (TrackLapHud.tsx): a small chamfered plate in the Hornet's HUD style. Where it sits is
+   measured on the page (placeLap): top centre when clear, else under the map, else under the chips, never over LOOK,
+   the map, the throttle or the pad (owner, 2026-12-31). Hidden until placed, so it never jumps. */
 .track-lap {
   --chamfer: 7px;
   --border-c: rgba(255, 196, 0, 0.55);
@@ -22,6 +23,7 @@
   pointer-events: none;
   z-index: 2;
 }
+.track-lap:not(.is-placed) { visibility: hidden; }
 .track-lap svg { flex: none; opacity: 0.75; }
 .track-lap__now { display: flex; align-items: center; gap: 6px; font-size: 20px; line-height: 1; letter-spacing: 0.02em; }
 .track-lap__row { display: flex; gap: 12px; font-size: 11px; line-height: 1; opacity: 0.82; }

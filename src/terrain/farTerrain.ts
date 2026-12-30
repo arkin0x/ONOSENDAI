@@ -183,6 +183,7 @@ export function onFarReach(f: () => void): () => void {
 
 /** At start (boot.tsx): the address's `?far=N` (kept), else what the device kept, else the device's default. */
 export function startFarTerrain(touch: boolean, search: string = typeof location !== 'undefined' ? location.search : ''): void {
+  touchDevice = touch
   quadsMax = touch ? FAR_QUADS_TOUCH : FAR_QUADS_MOUSE
   let asked: number | null = null
   try { asked = farAsked(new URLSearchParams(search).get('far')) } catch { asked = null }
@@ -210,6 +211,12 @@ export function farFallBack(): boolean {
 /** How many times this visit fell back (the diagnostics and the probes). */
 export function farFell(): number {
   return fell
+}
+
+let touchDevice = false
+/** Whether this device was started as a touch screen (startFarTerrain): terrain/ahead.ts's radius and budget follow it. */
+export function farTouch(): boolean {
+  return touchDevice
 }
 
 /** For tests: the cap on rectangles. */

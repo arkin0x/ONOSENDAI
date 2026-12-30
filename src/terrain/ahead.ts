@@ -29,19 +29,12 @@
  * (terrain/lookCentre.ts), as before.
  */
 
-import { farReach, onFarReach } from './farTerrain'
+import { farReach, farTouch, onFarReach } from './farTerrain'
 
 /** `?chunks=old` on the address: every chunk as it was before this file, for this visit. */
 export const chunkMode = { old: false }
-/** Whether this device is a touch screen (boot.tsx), for the radius and the budget. */
-let touch = false
-export function startAhead(touchScreen = false, search: string = typeof location !== 'undefined' ? location.search : ''): void {
-  touch = touchScreen
+export function startAhead(search: string = typeof location !== 'undefined' ? location.search : ''): void {
   try { chunkMode.old = new URLSearchParams(search).get('chunks') === 'old' } catch { chunkMode.old = false }
-}
-/** For tests: a touch screen or not. */
-export function setAheadTouch(on: boolean): void {
-  touch = on
 }
 
 /** Chunks, a place or a way (each axis). */
@@ -53,7 +46,7 @@ export type V3 = readonly [number, number, number]
  * offers); on a touch screen 3.5 plus an eighth (4.5 at 8, its default, 6.5 at 24). A phone's budget stays where it was
  * (FULL_MAX_TOUCH), so a larger radius there only lets it choose from further.
  */
-export function fullRadius(reach: number = farReach(), finger: boolean = touch): number {
+export function fullRadius(reach: number = farReach(), finger: boolean = farTouch()): number {
   const r = Math.max(0, reach)
   return finger ? 3.5 + r / 8 : 4 + r / 4
 }
@@ -62,7 +55,7 @@ export const FULL_MAX_TOUCH = 60
 /** With a mouse: 2.66.1's 140 up to the default reach, then 10 more for each chunk of reach past it (220 at 24). */
 export const FULL_MAX_MOUSE = 140
 export const FULL_MAX_MOUSE_TOP = 300
-export function fullMax(reach: number = farReach(), finger: boolean = touch): number {
+export function fullMax(reach: number = farReach(), finger: boolean = farTouch()): number {
   if (finger) return FULL_MAX_TOUCH
   return Math.min(FULL_MAX_MOUSE_TOP, FULL_MAX_MOUSE + 10 * Math.max(0, reach - 16))
 }

@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { setFarReach } from '../farTerrain'
 import {
   FINE_FURTHER, FULL_MAX_TOUCH, SEEN_HOLD_MS, TURN_REST_MS, ahead, beside, chunkDist, chunkRank, drawnFull, fineWanted, fullMax, fullOffsets, fullRadius, fullRank, keepRank,
-  meshWanted, noteAhead, noteSeen, noteView, onScreen, resetAhead, seenLately, setAheadTouch, type V3,
+  meshWanted, noteAhead, noteSeen, noteView, onScreen, resetAhead, seenLately, type V3,
 } from '../ahead'
 
 const N: V3 = [0, 0, 1], E: V3 = [1, 0, 0], UP: V3 = [0, 1, 0]
@@ -22,7 +22,7 @@ const screen = (w: number, h: number, fov = 70, now = 1000, f: V3 = N): void => 
 /** How many chunks straight along `d` are drawn in full. */
 const reach = (d: V3): number => { let n = 0; while (drawnFull([d[0] * (n + 1), d[1] * (n + 1), d[2] * (n + 1)], false)) n++; return n }
 
-afterEach(() => { resetAhead(); setAheadTouch(false); setFarReach(0) })
+afterEach(() => { resetAhead(); setFarReach(0) })
 
 describe('on the screen at all, and near: full', () => {
   it('a chunk in the very corner of a wide screen and of a tall one is on the screen, and drawn in full', () => {

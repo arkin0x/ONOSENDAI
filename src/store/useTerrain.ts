@@ -119,7 +119,7 @@ import { flushInventorySoon, inventoryRecordFor, loadedInventory, noteDelta, hol
 import { LOOK_LINGER_MS, lookCentre, lookKeeps, lookRing, type LookHeld } from '../terrain/lookCentre'
 import { TOUR_BUILDS_NOTHING, tourBuildsNothing } from './tourBuilds'
 import { pulseSlot } from '../terrain/slotPulseState'
-import { ahead, beside, chunkDist, chunkRank, fullMax, fullOffsets, fullRank } from '../terrain/ahead'
+import { ahead, beside, chunkRank, fullMax, fullOffsets, meshWanted } from '../terrain/ahead'
 import { wallsNear, wallsStillHold, type WallsGiven } from '../terrain/wallsHold'
 import { fieldRing } from '../terrain/fieldRing'
 import { preloadSfx, preloadToolSfx, sfx } from '../lib/sfx'
@@ -3111,12 +3111,12 @@ async function syncOnce(): Promise<TerrainSession | null> {
   // Held for the look centre and not wanted now: kept a while (the give on the way out, terrain/lookCentre.ts).
   const keepLook = lookKeeps(lookHeld, wantedLook, lc, now, drawRing)
   if (keepLook.size && !lookLinger) lookLinger = setTimeout(() => { lookLinger = null; void syncTerrain() }, LOOK_LINGER_MS + 100)
-  // Leaning ahead: what is made and no longer wanted stays made (scene/TerrainLayer.tsx), the last ranked let go first
-  // past the budget: the farthest off the screen, never the near ones on it.
+  // Leaning ahead: what is made and no longer wanted stays made while it is still drawn in full (terrain/ahead.ts
+  // keepRank), the last ranked let go first past the budget: the farthest, never the near ones.
   const kept = new Set<ChunkSlot>()
   if (leaning) {
     const spare = world.slots.filter((sl) => sl.blocks && !want.has(sl)).sort((a, b) => chunkRank(a.off) - chunkRank(b.off))
-    for (const sl of spare.slice(0, Math.max(0, fullMax() - want.size))) if (chunkDist(sl.off) <= KEPT_RANK * fullRank()) kept.add(sl)
+    for (const sl of spare.slice(0, Math.max(0, fullMax() - want.size))) if (meshWanted(sl.off)) kept.add(sl)
   }
   // Far chunks folded and let go; a chunk being built stays until it lands.
   for (const slot of world.slots) {
@@ -3168,9 +3168,6 @@ function lookChunkMoved(s: TerrainSession, plane: number, lc: readonly number[] 
   if (!now || !lc) return now !== lc
   return now.some((v, i) => v !== lc[i])
 }
-
-/** Chunks made and no longer wanted are kept out to this many times the radius drawn in full (terrain/ahead.ts). */
-const KEPT_RANK = 1.5
 
 /**
  * The chunk key of a field offset, kept per field: the radius at the largest setting holds thousands of offsets, each

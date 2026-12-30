@@ -350,7 +350,8 @@ it('a chunk seen from afar, mined, left and looked back at shows what was mined'
   const now = fineQuads(s.world.slotByKey(key)!.blocks!)
   expect(same(before, now)).toBe(false)
   look(-100); await run(600)
-  await walk(160, 0)
+  // Back past where it is drawn in full (terrain/ahead.ts keepRank), where its finer copy is drawn.
+  await walk(160, -32)
   expect([terrainSession === s, !!s.world.slotByKey(key)?.blocks]).toEqual([true, false])
   // From the first frame it is looked at again: the finer copy of what stands there, or none.
   let old = 0
@@ -435,8 +436,9 @@ it('beginning to walk, and ending, leaves no hole where land stood', { timeout: 
   expect(ahead.on).toBe(true)
   expect(least.size).toBeGreaterThan(8)
   expect(Math.min(...least.values())).toBeGreaterThan(0.4)
-  // Some of them left for their copies, and some stayed.
-  expect([dipped, gone > 0, came > 0]).toEqual([0, true, true])
+  // Walking draws in full every chunk within its radius, wider than the ring standing still: all of them stay (owner,
+  // 2026-12-30: only the draw distance makes a chunk coarse).
+  expect([dipped, gone, came > 0]).toEqual([0, 0, true])
   await turn(false)
   expect(ahead.on).toBe(false)
   expect(Math.min(...least.values())).toBeGreaterThan(0.4)

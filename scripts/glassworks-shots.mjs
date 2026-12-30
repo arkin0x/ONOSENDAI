@@ -179,7 +179,11 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name ==
   }, spec)
   const frame = async (what, spec, wait = 1600) => {
     if (!wanted(what)) return { skipped: true }
+    // A jump to a new place: the light trail cut, not joined across it (it lays nothing in first person, and cuts after
+    // half a second without a point: lib/ships/hornet/hornetOutside.ts TRAIL_GAP_S), so no beam from the last place.
+    if (!spec.cont) await page.keyboard.press('KeyV')
     const got = await put(spec)
+    if (!spec.cont) { await page.waitForTimeout(800); await page.keyboard.press('KeyV') }
     if (got.error) { check(name, what, false, got.error); return got }
     await page.waitForTimeout(wait)
     await shot(what)

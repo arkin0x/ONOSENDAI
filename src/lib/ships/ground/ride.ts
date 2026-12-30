@@ -61,10 +61,11 @@ export interface GroundRide {
    * LANE (owner's rulings, 2026-12-29; onosendai/cyber-hornet-2026-12-29/TRACK-KIT-BRIEF.md): whether this vehicle reads
    * lanes, and its strength by default (1 the kit's, lib/track/lane.ts). A lane may carry its own strength, which wins.
    * Left out, it reads none (the Brawler's way). `rail`: where a lane has no strength of its own, a guard rail near the
-   * lips instead of a pull to the line (lib/track/lane.ts railStep: its band in gibsons, how quickly it turns you, and
-   * the share of your speed each radian of its turn costs), so riding the rail is safe and slow (owner, 2026-12-30).
+   * lips instead of a pull to the line (lib/track/lane.ts railStep: its band in gibsons, its sideways push at the lip in
+   * gibsons a second, the most it turns you in degrees a second, and the share of your speed a second it costs at full
+   * push), so riding the rail is safe and slow and never turns you round (owner, 2026-12-30).
    */
-  lane?: { strength: number; rail?: { band: number; tau: number; scrub: number } }
+  lane?: { strength: number; rail?: { band: number; push: number; turnDeg: number; scrub: number } }
   /**
    * The rider's view (owner, 2026-12-30: "the horizon is obscured by the bike's front. Need to lower that so I can see
    * ahead of me"): on taking the seat the look tips down so the horizon sits `horizon` of the way down the screen (a

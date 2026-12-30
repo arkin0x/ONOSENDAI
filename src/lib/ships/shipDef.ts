@@ -295,9 +295,10 @@ export const HORNET: ShipKind = {
     grip: 'solid',
     wrapDepth: 2,
     // It reads lanes, at the kit's strength (TRACK-KIT section 6; only the test course has any yet: lib/track/). Where a
-    // lane has no strength of its own, a guard rail 4 g in from each lip, firm (0.05 s), each radian it turns you taking
-    // twice its share of your speed: hands off at 128 laps The Meridian in about 1:24, a clean line in about 1:12.
-    lane: { strength: 1, rail: { band: 4, tau: 0.05, scrub: 2 } },
+    // lane has no strength of its own, a guard rail 5 g in from each lip: a sideways nudge toward the middle of up to
+    // 28 g/s, a turn of at most 5 degrees a second, and up to 1.2 of your speed a second at the lip. Never turns you round
+    // (owner, 2026-12-30). Hands off at 128 laps The Meridian in about 1:30, a clean line in about 1:11.
+    lane: { strength: 1, rail: { band: 5, push: 28, turnDeg: 5, scrub: 1.2 } },
     // The horizon a third of the way down the screen; the cowl's crown no higher than 60% down, the road open between.
     view: { horizon: 1 / 3, crown: 0.6 },
     // In the chase camera the bike's fan tips sit about 60% down the screen (portrait and wide alike), the horizon a

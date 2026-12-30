@@ -250,7 +250,7 @@ describe('the guard rail (owner, 2026-12-30: hands off beat his best lap)', () =
   it('does nothing across the middle of the deck, and turns you off a lip, costing speed', async () => {
     const { railStep } = await import('../lane')
     const rail = g.lane!.rail!
-    expect(railStep(8, true, 0.3, DT, rail)).toEqual({ psi: 0.3, scrub: 0 })
+    expect(railStep(8, true, 0.3, DT, rail)).toEqual({ psi: 0.3, dw: 0, scrub: 0 })
     const near = railStep(0.5, true, 0.3, DT, rail)
     expect(near.psi).toBeLessThan(0.3)
     expect(near.scrub).toBeGreaterThan(0)
@@ -288,4 +288,28 @@ describe('riding off an edge on purpose, the rail on (owner, 2026-12-30: "I can\
     // Steering away from the lip: it still guards.
     expect(railStep(0.5, true, 0.3, DT, rail, 1, -1).scrub).toBeGreaterThan(0)
   })
+})
+
+describe('the rail never turns you round (owner, 2026-12-30: "I literally get pushed into doing a 180")', () => {
+  const g = HORNET.ground!
+  const rail = g.lane!.rail!
+  for (const v of [40, 128]) for (const deg of [10, 30, 60]) for (const back of [false, true]) {
+    it(`toward the lip at ${deg} degrees, ${v} g/s, ${back ? 'riding the course backwards' : 'along it'}, no steering: the heading turns no more than ${rail.turnDeg} degrees a second`, () => {
+      const a = piece('ST-512', 1), r = freshRider()
+      placeRider(course, r, a.index, 250)
+      r.v = v
+      const psi0 = back ? Math.PI - (deg * Math.PI) / 180 : (deg * Math.PI) / 180
+      r.psi = psi0
+      let t = 0
+      for (let i = 0; i < 30 * 3 && r.mode === 'road' && r.face === 'top' && r.piece === a.index; i++) {
+        stepRider(course, index, r, DT, { target: v, accel: HORNET.accel, decel: HORNET.decel, yawRate: 0, push: 0, laneOn: true, laneStrength: 1, rail, jump: 0 })
+        t += DT
+        if (r.face !== 'top') break
+        // Never more than the rail's turn a second, and never past the road's line: still pointed the same way along it.
+        expect(Math.abs(r.psi - psi0)).toBeLessThanOrEqual(((rail.turnDeg * Math.PI) / 180) * t + 1e-6)
+        expect(back ? Math.abs(r.psi) > Math.PI / 2 : Math.abs(r.psi) < Math.PI / 2).toBe(true)
+        expect(r.v).toBeGreaterThan(0)
+      }
+    })
+  }
 })

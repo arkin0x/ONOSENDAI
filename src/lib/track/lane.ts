@@ -20,8 +20,8 @@
  * | Part | What |
  * |---|---|
  * | where | within `band` gibsons of a lip (a deck's side, a wall's or a pipe's top edge); never where the edges meet (a tunnel) |
- * | how | the heading toward the lip is held under a limit that falls from a little outward at the band's inner side to a little inward at the lip, closing within `tau` seconds |
- * | the cost | each radian it turns you takes `scrub` of your speed (a share: 0.5 is half) |
+ * | how | a sideways push toward the middle, rising to `push` at the lip, and a turn of your heading of at most `turnDeg` a second toward the road's line, only while you head toward the lip: you always go the way you point, never turned round |
+ * | the cost | at full push it takes `scrub` of your speed a second |
  * | steering wins | steering toward that lip eases it off, and from a third of a full push on it is gone: riding off an edge on purpose always works (owner, 2026-12-30: "I can't ride off of edges now?"); off the deck's top it never follows you |
  */
 
@@ -63,29 +63,35 @@ export function lanePull(d: number, speed: number, push: number, strength: numbe
   return { heading: Math.asin(across), share }
 }
 
-/** The vehicle's guard rail (lib/ships/ground/ride.ts GroundRide lane): how near a lip it reaches, how firmly, what it costs. */
-export interface Rail { band: number; tau: number; scrub: number }
-/** The heading toward the lip allowed at the band's inner side, and at the lip itself (negative: away from it), radians. */
-export const RAIL_OUT = 0.12
-export const RAIL_IN = -0.1
+/**
+ * The vehicle's guard rail (lib/ships/ground/ride.ts GroundRide lane): how near a lip it reaches (gibsons), the sideways
+ * push toward the middle at the lip (gibsons a second), the most it turns your heading (degrees a second), and the share
+ * of your speed a second it costs at full push.
+ */
+export interface Rail { band: number; push: number; turnDeg: number; scrub: number }
 /** The push toward a lip (of a full one) at which the rail lets go wholly. */
 export const RAIL_LET_GO = 1 / 3
 
 /**
- * The rail at `toLip` gibsons from the nearest lip (that lip on your right: `right`), heading `psi` (radians, positive
- * right), steering at `push` (-1 to 1, positive right), over `h` seconds: the heading it leaves you, and the share of your speed it takes. Outside the band, or
- * heading away from the lip already, nothing.
+ * The rail at `toLip` gibsons from the nearest lip (that lip on your right: `right`), heading `psi` (radians off the
+ * road's way, positive right), steering at `push` (-1 to 1, positive right), over `h` seconds. It never turns you round
+ * and never reverses you (owner, 2026-12-30: "I literally get pushed into doing a 180"): it slides you sideways toward
+ * the middle (`dw`, gibsons across, positive right), turns your heading by at most `turnDeg` a second toward the road's
+ * own line (whichever way along it you face), and only while you head toward the lip; and it takes `scrub` (a share of
+ * your speed). Outside the band, steering toward the lip, or heading away from it: nothing.
  */
-export function railStep(toLip: number, right: boolean, psi: number, h: number, rail: Rail, strength = 1, push = 0): { psi: number; scrub: number } {
-  // Steering toward the lip: the rail lets go, wholly from RAIL_LET_GO of a full push.
+export function railStep(toLip: number, right: boolean, psi: number, h: number, rail: Rail, strength = 1, push = 0): { psi: number; dw: number; scrub: number } {
+  const none = { psi, dw: 0, scrub: 0 }
   const toward = right ? push : -push
   if (toward > 0) strength *= Math.max(0, 1 - toward / RAIL_LET_GO)
-  if (!(rail.band > 0) || !(strength > 0) || toLip >= rail.band) return { psi, scrub: 0 }
-  const t = smooth(1 - Math.max(0, toLip) / rail.band)
-  const out = right ? psi : -psi
-  const allowed = RAIL_OUT + (RAIL_IN - RAIL_OUT) * t
-  if (out <= allowed) return { psi, scrub: 0 }
-  const k = Math.min(1, (1 - Math.exp(-h / Math.max(1e-3, rail.tau))) * strength)
-  const turn = (out - allowed) * k
-  return { psi: right ? psi - turn : psi + turn, scrub: Math.min(1, turn * rail.scrub) }
+  if (!(rail.band > 0) || !(strength > 0) || toLip >= rail.band) return none
+  // Heading toward the lip at all (sin psi toward that side)?
+  const out = Math.sin(psi) * (right ? 1 : -1)
+  if (out <= 0) return none
+  const k = smooth(1 - Math.max(0, toLip) / rail.band) * Math.min(1, strength)
+  // Turn a little toward the road's own line, the nearer way along it: 0 when you face along, pi when you face back.
+  const line = Math.abs(psi) <= Math.PI / 2 ? 0 : Math.sign(psi) * Math.PI
+  const most = ((rail.turnDeg * Math.PI) / 180) * k * h
+  const turn = Math.max(-most, Math.min(most, line - psi))
+  return { psi: psi + turn, dw: (right ? -1 : 1) * rail.push * k * h, scrub: Math.min(1, rail.scrub * k * h) }
 }

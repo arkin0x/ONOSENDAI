@@ -143,6 +143,7 @@ afterEach(() => {
 
 import { groundWraps, resetGroundGrip } from '../groundGrip'
 import { groundAheadState, setGroundPending } from '../groundAhead'
+import { roundBall } from '../fixtures/roundBall'
 import { groundPending } from '../useTerrain'
 
 /** A solid prism: the convex polygon `poly` ([y, z] pairs, gibsons) run from x0 to x1, its faces turned outward. */
@@ -347,5 +348,25 @@ describe('ground still on its way ahead (slice 2, item 1: "never drop the rider"
     expect(after).toBeGreaterThan(120)
     expect(-rel(start)[2]).toBeGreaterThan(500)
     expect(groundAheadState.most).toBe(Infinity)
+  })
+})
+
+// KNOWN GAP, next slice: a ball (curved both ways) sunk in the floor, met at its steep flank, turns the seat's down back
+// and forth (y- z- y- z+ y-) and stalls it, in this test and in the browser. Block edges, walls, slanted faces and drums
+// ride (above). Down is axis-aligned, so a doubly curved shard needs its own rule.
+describe('a round shard sunk in the floor (known gap)', () => {
+  it.skip('into a round shard sunk in the floor, looking down the road: up it, over it, never stuck', async () => {
+    await ridingOn(prism([[0, 20], [0, -400], [-1, -400], [-1, 20]], -20, 20, 'Floor'))
+    const plane = useCyberspace.getState().plane as WorldItem['plane']
+    const floorItem = useShards.getState().worldItems()
+    useShards.setState({ worldItems: () => [...floorItem, { key: 'ball', type: 'shard', at: { x: start.x, y: start.y + 3n, z: start.z - 12n }, plane, height: 84, mine: false, shard: roundBall(5, 3) }] })
+    frame(16)
+    await wallsBuilt()
+    face(0, -21)
+    const r = await ride(32, 3000)
+    expect(r.out).toBe(false)
+    expect(r.gravityOff).toBe(false)
+    expect(groundWraps.up + groundWraps.over, r.downs.join(' ')).toBeGreaterThanOrEqual(1)
+    expect(r.slowest, r.downs.join(' ')).toBeGreaterThan(32 * 0.3)
   })
 })

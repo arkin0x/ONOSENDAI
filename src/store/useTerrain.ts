@@ -3195,7 +3195,7 @@ export function groundPending(dir: readonly number[], down: readonly number[], r
     const id = c.join(',')
     if (seen.has(id)) return false
     seen.add(id)
-    const sl = world.chunkAt(c[0], c[1], c[2])
+    const sl = world.slotAt(c[0], c[1], c[2])
     if (sl?.blocks) return !wallsHeld(sl)
     const k = sl?.key ?? chunkKey({ x: o.x + BigInt(32 * c[0]), y: o.y + BigInt(32 * c[1]), z: o.z + BigInt(32 * c[2]), plane })
     return s.surveyedKeys.has(k) || shared.has(k)

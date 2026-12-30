@@ -322,9 +322,10 @@ function ignition(mats, seat) {
     const right = new THREE.Vector3().crossVectors(up, n).normalize()
     const g = new THREE.Group(); g.position.set(x, y + 0.012, z)
     g.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(right, up, n))
-    // bike space to the panel's: the transpose of its turn
-    const m = new THREE.Matrix4().makeBasis(right, up, n).elements
-    g.userData.toPlate = [m[0], m[1], m[2], m[4], m[5], m[6], m[8], m[9], m[10]]
+    // The tag's frame (tagSwing.ts): the panel taken as level, the bike's down straight into it, so the tag lies back
+    // toward the rider at rest whatever the tank's slope (a few degrees, never seen), and leans, brakes and landings
+    // swing it about that.
+    g.userData.toPlate = [1, 0, 0, 0, 0, -1, 0, 1, 0]
     return g
   }
   const black = crisp(mats.black, seat), gun = crisp(mats.gun, seat), dark = crisp(mats.dark, seat), steel = crisp(mats.steel, seat)

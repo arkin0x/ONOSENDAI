@@ -18,7 +18,7 @@ import { hornetLogo, hornetModule } from './data'
 import { HORNET_EYE, HORNET_FRONT, HORNET_SCALE } from './look'
 import { saddleDrop } from '../ground/ride'
 import { ignitionPose, ignitionS } from '../ignition'
-import { hangTag, tagState, tagStep } from './tagSwing'
+import { hangTag, tagState, tagStep, type Tip } from './tagSwing'
 
 /** The saddle's share of the bike's reflections. */
 export const SADDLE_ENV = 0.35
@@ -81,7 +81,7 @@ export function buildHornetCockpit(): Cockpit {
   const ign = body.ignition
   const capZ = ign ? ign.cap.position.z : 0
   // The tag hangs from its ring and swings (tagSwing.ts: lags a lean, flicks on a landing, trails under ACCEL).
-  const tip = ign ? (ign.swing.userData.tip as number) : 0
+  const tip: Tip = ign ? (ign.swing.userData.tip as Tip) : 0
   let tag = tagState(tip)
   const ignite = (dt: number): void => {
     if (!ign) return

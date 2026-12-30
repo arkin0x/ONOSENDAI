@@ -311,13 +311,26 @@ function tagGeo(w, L) {
  * BEFORE FLIGHT tag hanging from the ring (tagSwing.ts swings it). Every part is its own mesh.
  */
 function ignition(mats, seat) {
-  const z = -0.84, tip = 62
-  const at = (x) => [x, onBody(x, z) + 0.01, z]
-  const holder = (x) => { const g = new THREE.Group(); const p = at(x); g.position.set(p[0], p[1], p[2]); g.rotation.set(-tip * D, 0, 0, 'YXZ'); return g }
+  // Each side a panel laid flush on the tank's own curve just behind the cowl (its normal from the tank's slope there),
+  // long toward the rider so the tag lies on it; its +Y up the slope (toward the nose), +Z out of the tank.
+  const z = -0.84
+  const holder = (x) => {
+    const e = 0.03, y = onBody(x, z)
+    const n = new THREE.Vector3(-(onBody(x + e, z) - onBody(x - e, z)) / (2 * e), 1, -(onBody(x, z + e) - onBody(x, z - e)) / (2 * e)).normalize()
+    const up = new THREE.Vector3(0, 0, -1).addScaledVector(n, n.z).normalize()
+    const right = new THREE.Vector3().crossVectors(up, n).normalize()
+    const g = new THREE.Group(); g.position.set(x, y + 0.012, z)
+    g.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(right, up, n))
+    // bike space to the panel's: the transpose of its turn
+    const m = new THREE.Matrix4().makeBasis(right, up, n).elements
+    g.userData.toPlate = [m[0], m[1], m[2], m[4], m[5], m[6], m[8], m[9], m[10]]
+    return g
+  }
   const black = crisp(mats.black, seat), gun = crisp(mats.gun, seat), dark = crisp(mats.dark, seat), steel = crisp(mats.steel, seat)
   const mesh = (g, m, parent, name) => { const o = new THREE.Mesh(g, m); if (seat) o.renderOrder = IGN_ORDER; if (name) o.name = name; parent.add(o); return o }
-  const left = holder(-0.21), right = holder(0.21)
-  for (const h of [left, right]) mesh(plate([[-0.06, -0.034], [0.06, -0.034], [0.072, 0], [0.06, 0.034], [-0.06, 0.034], [-0.072, 0]], 0.008).translate(0, 0, -0.008), black, h)
+  const left = holder(-0.2), right = holder(0.2)
+  // a long chamfered panel, its far end under the cowl, tapering toward the rider
+  for (const h of [left, right]) mesh(plate([[-0.05, -0.17], [0.05, -0.17], [0.062, -0.15], [0.062, 0.022], [0.05, 0.036], [-0.05, 0.036], [-0.062, 0.022], [-0.062, -0.15]], 0.008).translate(0, 0, -0.008), black, h)
   // the button: bezel, ring, the red cap (lit when pressed) and its glow
   mesh(rod([0, 0, 0], [0, 0, 0.012], 0.034, 20), black, left)
   mesh(rod([0, 0, 0.012], [0, 0, 0.014], 0.028, 20), gun, left)
@@ -336,7 +349,7 @@ function ignition(mats, seat) {
   // the bow: a hole near the tip the split ring runs through
   mesh(new THREE.TorusGeometry(0.003, 0.0012, 6, 12), dark, key).position.set(0, 0, 0.043)
   // the tag's pivot at the ring, in the plate's frame (not the key's: it hangs by its own weight whatever the turn)
-  const swing = new THREE.Group(); swing.position.set(0, 0, TAG.ringUp); swing.name = 'ignTag'; swing.userData.tip = tip * D; right.add(swing)
+  const swing = new THREE.Group(); swing.position.set(0, 0, TAG.ringUp); swing.name = 'ignTag'; swing.userData.tip = right.userData.toPlate; right.add(swing)
   // the split ring, through the bow and the grommet: two turns of flat wire, edge on to the tag
   const ring = mesh(new THREE.TorusGeometry(0.0085, 0.0011, 6, 24), steel, swing); ring.rotation.y = Math.PI / 2; ring.position.y = -0.006
   const ring2 = mesh(new THREE.TorusGeometry(0.0085, 0.0011, 6, 24), steel, swing); ring2.rotation.set(0.12, Math.PI / 2, 0); ring2.position.y = -0.006
@@ -345,7 +358,7 @@ function ignition(mats, seat) {
   const strap = new THREE.Group(); strap.position.y = -0.0145; swing.add(strap)
   mesh(tagGeo(0.0275, 0.122), tagMat, strap, 'ignTagStrap')
   for (const s of [1, -1]) mesh(new THREE.TorusGeometry(0.0036, 0.0011, 6, 16), steel, strap).position.set(0, -0.0085, s * 0.0013)
-  hangTag(swing, tagState(tip * D).d)
+  hangTag(swing, tagState(right.userData.toPlate).d)
   return { parts: [left, right], handles: { key, swing, cap, capMat, halo, haloMat } }
 }
 

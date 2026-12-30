@@ -116,7 +116,7 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name ==
   await page.waitForTimeout(2500)
   await pressHornet()
   const s1 = await until((s) => s.riding, 8000)
-  check(name, `on ${COURSE}'s start line, the Hornet sat in: on that course's gate`, s1.riding && s1.course === COURSE && s1.piece === 'GATE', JSON.stringify(s1))
+  check(name, `on ${COURSE}'s start line, the Hornet sat in: on that course's gate`, s1.riding && (s1.course === COURSE || s1.course === `${COURSE}-in`) && s1.piece === 'GATE', JSON.stringify(s1))
   if (!s1.riding) { console.log(`[${name}] not riding (course laid before: ${ready}): no pictures`); await ctx.close(); continue }
   await dismiss()
   const out = await page.evaluate(async () => (await import('/src/store/followView.ts')).useFollowView.getState().outside)
@@ -211,9 +211,10 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name ==
     const dx = await strip('drop-under', { id: 'DROP/0', s: 150, w: 0.97 * Math.PI * 24, steps: 18 }, 9, 7)
     if (dx.length) check(name, 'off the Drop from underneath: through the air onto the catch road', dx.some((x) => x.mode === 'air') && dx[dx.length - 1].piece === 'DROP/1' && dx[dx.length - 1].mode === 'road', JSON.stringify(dx.map((x) => `${x.piece}:${x.mode}:${x.face}`)))
   } else if (SET === 'braidin') {
-    await frame('braidin-in', { id: 'BRAID-IN/0', s: 150 })
-    await frame('braidin-tube', { id: 'BRAID-IN/1', s: 400 })
-    await frame('braidin-out', { id: 'BRAID-IN/4', s: 60 })
+    const I = { course: 'glassworks-in' }
+    await frame('braidin-in', { ...I, id: 'BRAID-IN/0', s: 150 })
+    await frame('braidin-tube', { ...I, id: 'BRAID-IN/1', s: 400 })
+    await frame('braidin-out', { ...I, id: 'BRAID-IN/4', s: 60 })
   } else if (SET === 'gauntlet') {
     const G = { course: 'gauntlet' }
     for (const [what, id, s] of [['twist-360', 'TWIST-360', 100], ['brink', 'BRINK', 60], ['pillar', 'PILLAR', 300], ['roll-180', 'ROLL-180', 120], ['island', 'ISLAND/0', 150], ['overhang-256', 'OVERHANG-256', 150], ['cove', 'COVE', 100], ['overhang-128', 'OVERHANG-128', 80]]) await frame(`ga-${what}`, { ...G, id, s })

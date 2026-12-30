@@ -125,7 +125,9 @@ function lay(): boolean {
   const c = course()
   // The start's bays under you: the course's start is the start's distance behind you, and the level asked for
   // (`&course=`, lib/track/switch.ts) at your feet, the others above and below it.
-  const on = c.courses.find((k) => k.def.id === trackStartCourse()) ?? c.courses.find((k) => k.def.id === MERIDIAN.id)!
+  // (The Glassworks with the inside Braid swapped in is its own course, glassworks-in: its own laps and best.)
+  const want = trackStartCourse()
+  const on = c.courses.find((k) => k.def.id === want || k.def.id.startsWith(`${want}-`)) ?? c.courses.find((k) => k.def.id === MERIDIAN.id)!
   const origin: Position = { ...cs.anchor }
   origin[fwd.axis] -= BigInt(Math.round(on.def.startS) * fwd.dir)
   origin[up.axis] -= BigInt(Math.round(on.placed[on.gate].p[1]) * up.dir)

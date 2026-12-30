@@ -50,6 +50,12 @@ export interface GroundRide {
    */
   grip: 'solid'
   wrapDepth: number
+  /**
+   * LANE (owner's rulings, 2026-12-29; onosendai/cyber-hornet-2026-12-29/TRACK-KIT-BRIEF.md): whether this vehicle reads
+   * lanes, and its strength by default (1 the kit's, lib/track/lane.ts). A lane may carry its own strength, which wins.
+   * Left out, it reads none (the Brawler's way).
+   */
+  lane?: { strength: number }
 }
 
 /** ACCEL as it stands between frames: the speed it asks, and how long it has been held (null: not held). */

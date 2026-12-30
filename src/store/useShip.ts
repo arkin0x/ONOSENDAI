@@ -54,6 +54,7 @@ import { create } from 'zustand'
 import { pullOut } from './wellPull'
 import { forgetCore } from './wellSounds'
 import { shipDrive, resetShipDrive } from '../lib/ships/drive'
+import { trackHold } from '../lib/track/hold'
 import { shipFlight, shipLook } from '../lib/ships/flight'
 import { EMPTY_CRAWL, EMPTY_DECEL } from '../lib/ships/fuel'
 import { askedSpeed, bandEase, bandLocks, springEase, axisFrame, newAxis } from '../lib/ships/analogThrottle'
@@ -662,7 +663,8 @@ function writeFlight(dt: number): void {
   f.parked = parked
   f.kind = k.id
   f.step = s.step
-  f.speed = Math.hypot(m.velocity.x, m.velocity.y, m.velocity.z) * m.stepGibsons
+  // On the test course (lib/track/hold.ts, ?track=1) the course's speed: the walk under you holds still.
+  f.speed = trackHold.on ? trackHold.speed : Math.hypot(m.velocity.x, m.velocity.y, m.velocity.z) * m.stepGibsons
   f.asked = Math.min(shipDrive.cap, k.ground && accel.asked !== null ? accel.asked : s.reverse ? 0 : s.burn ? k.burn : askedSpeed(k.steps, s.step, s.ease, !!k.analog))
   f.ease = k.analog && s.step === 0 ? s.ease : 0
   f.top = k.burn
@@ -697,7 +699,7 @@ function writeFlight(dt: number): void {
   } else { f.yawRate = 0; f.pitchRate = 0 }
   last.valid = walkFacing.valid
   // How fast along the nose, negative backing: what the rear view asks (lib/ships/rearView.ts).
-  f.forward = walkFacing.valid ? (m.velocity.x * fw.x + m.velocity.y * fw.y + m.velocity.z * fw.z) * m.stepGibsons : 0
+  f.forward = trackHold.on ? trackHold.speed : walkFacing.valid ? (m.velocity.x * fw.x + m.velocity.y * fw.y + m.velocity.z * fw.z) * m.stepGibsons : 0
   // The level forward (the nose's pitch taken out), so a pitch alone reads as no yaw.
   const lv = { x: fw.x, y: fw.y, z: fw.z }
   lv[up.axis] = 0

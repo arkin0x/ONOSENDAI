@@ -14,6 +14,7 @@ import { useShipReady } from '../../lib/ships/ready'
 import { lightShipMade, outsideShip, reflectedShip } from '../../lib/ships/reflected'
 import { useReducedMotion } from '../../hooks/useReducedMotion'
 import { followCam } from '../followCam'
+import { placeTrackBike } from '../trackRide'
 
 /** How far it leans into a turn, radians for each radian a second, at most, and how quickly it leans, seconds. */
 const BANK = 0.22
@@ -92,6 +93,8 @@ export function ShipOutside({ id, eye, fromSeat = false }: { id: string; eye: nu
     glow.halo.opacity = 0.08 + 0.32 * p
     const w = look.engine.size * (0.45 + 0.35 * p)
     glow.group.scale.set(w, w, w * (1 + 2.2 * p + 1.6 * shipFlight.burn))
+    // On the test course (scene/trackRide.ts, ?track=1): the bike drawn where the course has it, never in the reflection.
+    if (!fromSeat && pivot.current) placeTrackBike(pivot.current, g, eye, look.rides ? bank.current : 0)
   })
   if (!look || !hull) return null
   return (

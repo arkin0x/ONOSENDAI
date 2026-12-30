@@ -281,6 +281,8 @@ export const HORNET: ShipKind = {
     fansFull: 128,
     grip: 'solid',
     wrapDepth: 2,
+    // It reads lanes, at the kit's strength (TRACK-KIT section 6; only the test course has any yet: lib/track/).
+    lane: { strength: 1 },
   },
 }
 

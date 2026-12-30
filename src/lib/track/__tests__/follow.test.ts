@@ -1,0 +1,214 @@
+/**
+ * follow.test.ts - riding the test course at 128 g/s (lib/track/follow.ts): along every kind of piece, round the loop
+ * and up the wall, across every joint, over an edge onto the underside, off the kicker onto its landing, and a whole lap
+ * timed by its gate (lib/track/lap.ts). Plain numbers: nothing here is drawn, stored or sent.
+ */
+import { describe, expect, it } from 'vitest'
+import { meridianCourse, type Placed } from '../course'
+import { freshRider, placeRider, stepRider, type RideInput, type Rider } from '../follow'
+import { CourseIndex, freshSurf, surfAt } from '../surface'
+import { crossCheck, crossStart, freshLaps, lapNow, lapText, dropLap } from '../lap'
+import { LANE_CAPTURE, laneAcrossShare, lanePull, laneSpeedShare, laneStrength } from '../lane'
+
+const course = meridianCourse()
+const index = new CourseIndex(course.placed)
+const DT = 1 / 30
+const full = (o: Partial<RideInput> = {}): RideInput => ({ target: 128, accel: 40, decel: 64, yawRate: 0, push: 0, laneOn: true, laneStrength: 1, jump: 0, ...o })
+const piece = (id: string, nth = 0): Placed => course.placed.filter((q) => q.def.id === id)[nth]
+const S = freshSurf()
+
+/** Ride from `s` on a piece at 128 for `seconds`, checking every frame; returns what happened. */
+function ride(start: Placed, s: number, seconds: number, input: (r: Rider) => Partial<RideInput> = () => ({})) {
+  const r = freshRider()
+  placeRider(course, r, start.index, s)
+  r.v = 128
+  const seen = { pieces: new Set<string>(), maxStep: 0, offSurface: 0, minUpY: 1, air: 0, events: [] as string[], faces: new Set<string>(), wallUp: 0 }
+  let was = [...r.at]
+  for (let t = 0; t < seconds; t += DT) {
+    const ev = stepRider(course, index, r, DT, full(input(r)), t)
+    for (const e of ev) seen.events.push(e.kind === 'line' ? `${e.line}${e.forward ? '' : '-back'}` : e.kind)
+    if (r.mode === 'road') {
+      const pl = course.placed[r.piece]
+      seen.pieces.add(pl.def.id)
+      seen.faces.add(r.face)
+      // The drawn point is on the surface the two numbers name.
+      surfAt(pl, r.face, Math.max(0, Math.min(pl.L, r.s)), r.w, S)
+      seen.offSurface = Math.max(seen.offSurface, Math.hypot(S.p[0] - r.at[0], S.p[1] - r.at[1], S.p[2] - r.at[2]))
+      if (pl.def.id === 'WALL') seen.wallUp = Math.max(seen.wallUp, -r.w)
+    } else seen.air++
+    seen.minUpY = Math.min(seen.minUpY, r.up[1])
+    // Never a jump: each frame moves about the speed's distance, never more.
+    seen.maxStep = Math.max(seen.maxStep, Math.hypot(r.at[0] - was[0], r.at[1] - was[1], r.at[2] - was[2]))
+    was = [...r.at]
+    if (ev.some((e) => e.kind === 'lost')) break
+  }
+  return { r, seen }
+}
+
+describe('riding at 128 g/s', () => {
+  it('holds every kind of piece of the course, frame to frame, never stepping through or off it', () => {
+    // From the gate's bays, a whole lap and a little more.
+    const { seen, r } = ride(course.placed[course.gate], 40, 75)
+    for (const q of course.placed) expect(seen.pieces.has(q.def.id), q.def.id).toBe(true)
+    expect(seen.offSurface).toBeLessThan(1e-6)
+    // 128 g/s at 30 frames a second is 4.27 g a frame: never more (no tunnelling, no snap at a joint).
+    expect(seen.maxStep).toBeLessThan((128 * DT) * 1.02)
+    expect(seen.events).not.toContain('lost')
+    expect(r.mode).toBe('road')
+  })
+
+  it('goes round the loop upside down at its top and comes out on the road beyond', () => {
+    const loop = piece('LOOP-96')
+    const { seen, r } = ride(loop, 0, loop.L / 128 + 0.5)
+    expect(seen.minUpY).toBeLessThan(-0.99)
+    expect(seen.air).toBe(0)
+    expect(course.placed[r.piece].index).toBe(loop.index + 1)
+  })
+
+  it('climbs the wall ride when steered onto it, glued sideways', () => {
+    const wall = piece('WALL')
+    let t = 0
+    const { seen } = ride(wall, 72, 1.6, () => { t += DT; return { yawRate: t < 0.35 ? -1.2 : 0, push: 1 } })
+    // Up past the curl: on the wall itself, its up level.
+    expect(seen.wallUp).toBeGreaterThan(11 + (12 * Math.PI) / 2)
+    expect(seen.air).toBe(0)
+    expect(seen.offSurface).toBeLessThan(1e-6)
+  })
+
+  it('hands over at a joint with the same place across and the same heading', () => {
+    const a = piece('ST-512'), r = freshRider()
+    placeRider(course, r, a.index, a.L - 3)
+    r.w = 4.5
+    r.v = 128
+    stepRider(course, index, r, DT, full({ laneOn: false }))
+    expect(r.piece).toBe(a.next)
+    expect(r.s).toBeCloseTo(128 * DT - 3, 3)
+    expect(r.w).toBeCloseTo(4.5, 6)
+    expect(r.psi).toBeCloseTo(0, 6)
+  })
+
+  it('wraps over a thick edge onto the underside and rides on, upside down', () => {
+    const a = piece('ST-512', 1), r = freshRider()
+    placeRider(course, r, a.index, 10)
+    r.v = 64
+    r.psi = 0.5
+    const faces: string[] = []
+    for (let i = 0; i < 40; i++) { stepRider(course, index, r, DT, full({ target: 64, laneOn: false })); faces.push(r.face) }
+    expect(faces).toContain('capR')
+    expect(r.face).toBe('under')
+    expect(r.mode).toBe('road')
+    expect(r.up[1]).toBeLessThan(-0.99)
+  })
+
+  it('leaves the kicker lip into the air and lands on its landing', () => {
+    const kick = piece('KICK-10')
+    const { seen, r } = ride(kick, 0, 1.6, () => ({ laneOn: true }))
+    expect(seen.events.slice(0, 2)).toEqual(['air', 'land'])
+    expect(seen.air).toBeGreaterThan(20)
+    expect(course.placed[r.piece].def.id).not.toBe('KICK-10')
+    expect(r.v).toBeGreaterThan(120)
+  })
+
+  it('falls with nothing to catch it off a blade edge and is lost (the failsafe)', () => {
+    const land = piece('LAND-FLAT'), r = freshRider()
+    placeRider(course, r, land.index, 4)
+    r.v = 64
+    r.psi = Math.PI / 2 - 0.2
+    let lost = false
+    for (let i = 0; i < 30 * 8 && !lost; i++) lost = stepRider(course, index, r, DT, full({ target: 64, laneOn: false })).some((e) => e.kind === 'lost')
+    expect(lost).toBe(true)
+  })
+
+  it('jumps off the deck along its up and comes back down onto it', () => {
+    const a = piece('ST-512', 2), r = freshRider()
+    placeRider(course, r, a.index, 20)
+    r.v = 128
+    const kinds: string[] = []
+    for (let i = 0; i < 45; i++) for (const e of stepRider(course, index, r, DT, full({ jump: i === 0 ? 25.8 : 0 }))) kinds.push(e.kind)
+    expect(kinds).toEqual(['air', 'land'])
+    expect(r.mode).toBe('road')
+  })
+
+  it('times a whole lap through the gate and both checkpoints in order: its length at 128 g/s', () => {
+    const r = freshRider(), laps = freshLaps()
+    placeRider(course, r, course.gate, course.def.startS)
+    r.v = 128
+    let t = 0, done: number | null = null
+    for (let i = 0; i < 30 * 80 && done === null; i++) {
+      for (const e of stepRider(course, index, r, DT, full(), t)) {
+        if (e.kind !== 'line') continue
+        if (e.line === 'start') done = crossStart(laps, e.at, course.checks.length, e.forward)
+        else crossCheck(laps, course.checks.indexOf(e.piece), e.forward)
+      }
+      t += DT
+    }
+    expect(done).not.toBeNull()
+    // The lane's small weave adds a little road to the centre line's.
+    expect(done!).toBeGreaterThan(course.length / 128 - 0.1)
+    expect(done!).toBeLessThan(course.length / 128 + 1.5)
+    expect(laps.best).toBe(done)
+  })
+})
+
+describe('the lap timer', () => {
+  it('starts on the line, counts a lap only with every checkpoint passed in order, and keeps the best', () => {
+    const l = freshLaps(70)
+    expect(crossStart(l, 1, 2, true)).toBeNull()
+    expect(lapNow(l, 31)).toBe(30)
+    crossCheck(l, 1, true) // out of order: not counted
+    crossCheck(l, 0, true); crossCheck(l, 1, true)
+    expect(crossStart(l, 66, 2, true)).toBe(65)
+    expect(l.best).toBe(65)
+    expect(l.last).toBe(65)
+    // A lap that missed a checkpoint is thrown away, and a new one starts.
+    crossCheck(l, 0, true)
+    expect(crossStart(l, 100, 2, true)).toBeNull()
+    expect(l.last).toBe(65)
+    expect(l.startedAt).toBe(100)
+    // A slower lap is the last, never the best.
+    crossCheck(l, 0, true); crossCheck(l, 1, true)
+    expect(crossStart(l, 180, 2, true)).toBe(80)
+    expect(l.best).toBe(65)
+    // Backwards over a line, or off the course: nothing runs.
+    crossCheck(l, 0, false)
+    expect(lapNow(l, 200)).toBeNull()
+    crossStart(l, 210, 2, true); dropLap(l)
+    expect(l.startedAt).toBeNull()
+  })
+
+  it('writes a lap as m:ss.cc', () => {
+    expect(lapText(70.59)).toBe('1:10.59')
+    expect(lapText(5.004)).toBe('0:05.00')
+    expect(lapText(null)).toBe('-:--.--')
+  })
+})
+
+describe('LANE', () => {
+  it('pulls nothing under 32 g/s, fades in to a quarter at 64, and is full at 128', () => {
+    expect(laneSpeedShare(20)).toBe(0)
+    expect(laneSpeedShare(32)).toBe(0)
+    expect(laneSpeedShare(48)).toBeGreaterThan(0)
+    expect(laneSpeedShare(48)).toBeLessThan(0.25)
+    expect(laneSpeedShare(64)).toBeCloseTo(0.25, 6)
+    expect(laneSpeedShare(96)).toBeCloseTo(0.5625, 6)
+    expect(laneSpeedShare(128)).toBe(1)
+  })
+
+  it('reaches only near the line, with no jolt at its edges', () => {
+    expect(laneAcrossShare(0.3)).toBe(0)
+    expect(laneAcrossShare(LANE_CAPTURE / 2)).toBe(1)
+    expect(laneAcrossShare(LANE_CAPTURE - 0.01)).toBeLessThan(0.01)
+    expect(laneAcrossShare(LANE_CAPTURE + 1)).toBe(0)
+  })
+
+  it('turns you toward the line, gives way to the steering, and takes a lane\'s own strength over the vehicle\'s', () => {
+    const p = lanePull(6, 128, 0, 1)
+    expect(p.heading).toBeLessThan(0)
+    expect(p.share).toBe(1)
+    expect(lanePull(6, 128, 1, 1).share).toBe(0)
+    expect(lanePull(6, 128, 0.5, 1).share).toBeCloseTo(0.5, 6)
+    expect(laneStrength(1)).toBe(1)
+    expect(laneStrength(1, 4)).toBe(4)
+    expect(lanePull(6, 64, 0, laneStrength(1, 4)).share).toBe(1)
+  })
+})

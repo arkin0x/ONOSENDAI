@@ -53,6 +53,7 @@ import { STEP_DOWN_MAX, STEP_UP_MAX, standing, stepUpMax, walkStep } from './wal
 import { walkerBody } from './walkBody'
 import { DOUBLE_JUMP_SPEED, JUMP_SPEED, WALK_GRAVITY } from './walkGravity'
 import { shipDrive } from '../lib/ships/drive'
+import { trackHold } from '../lib/track/hold'
 import { rollOver } from '../lib/materials/mossCorner'
 import { mossUnderfoot } from '../lib/materials/mossSteps'
 import { WILD_GAP_MS } from '../lib/gravityWell/wellField'
@@ -1144,6 +1145,8 @@ function shipWish(gravity = false, g: AxisDirection | null = null): Vec {
   const axes = cs.screenAxes ?? cs.axes()
   // A ground vehicle under GRAVITY (lib/ships/ground/ride.ts): forward along the look laid flat on the surface under
   // it, at the throttle's speed, and nothing else: its sides steer (store/useShip.ts), JUMP is the walk's own.
+  // On the test course (lib/track/hold.ts, ?track=1): the course carries you; the walk holds still and publishes nothing.
+  if (shipDrive.ground && trackHold.on) { shipAsk.speed = 0; shipDrive.asking = 0; return zero() }
   if (shipDrive.ground && gravity && g) {
     const look: Vec = walkFacing.valid ? walkFacing.forward : axisVec(moveDirection(axes, 'away'))
     const flat = unitOf({ ...look, [g.axis]: 0 })
@@ -1666,7 +1669,7 @@ function wellWishNow(now: number, speed: number): void {
   w.speed = speed
   if (shipDrive.seated && shipDrive.ground) {
     // A ground vehicle: forward at its throttle's speed (`speed`), steered by the look; nothing held walks it.
-    w.fwd = walkInputOpen() && !shipDrive.frozen && speed > 1e-9 ? 1 : 0
+    w.fwd = walkInputOpen() && !shipDrive.frozen && !trackHold.on && speed > 1e-9 ? 1 : 0
     shipDrive.asking = w.fwd ? speed : 0
   } else if (walkInputOpen()) {
     const level = heldLevel()

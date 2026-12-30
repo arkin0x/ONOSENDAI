@@ -50,6 +50,9 @@ import { takeCameraSnap } from '../lib/cameraSnap'
 import { setWalkFacing, walkBody, walkEye, walkFacing, walkFall, walkFallUp, walkGlide, walkRide, walkRise } from '../lib/walkEye'
 import { WalkEyeRig } from './walkEyeRig'
 import { followCam, FreeGlide } from './followCam'
+import { trackFrame, trackRestore } from './trackRide'
+import { TrackCourse } from './TrackCourse'
+import { trackOn } from '../lib/track/switch'
 import { FollowRoom } from './followRoom'
 import { FollowDrag } from '../lib/followDrag'
 import { FOLLOW_RECALL_GLIDE, FOLLOW_STEER_DEG_S } from '../lib/followSettings'
@@ -395,6 +398,8 @@ export function World(): JSX.Element {
       <AuroraStones axes={axes} />
       {/* Each gravity well's dark core and faint ring, and the placing card's ghost (GravityWells.tsx; DECK-0010 §8.12). */}
       <GravityWells axes={axes} />
+      {/* The test course, on a preview's ?track=1 only, drawn on this device and never published (TrackCourse.tsx). */}
+      {trackOn() && <TrackCourse />}
       {/* Wild gravity wells, moving through space (WildWells.tsx): for everyone unless turned off (lib/wildWells/switch.ts). */}
       {wildWellsOn() && <WildWells axes={axes} />}
       {wildWellsOn() && <WildLens />}
@@ -1214,6 +1219,8 @@ export function Rig(): JSX.Element {
   const steerSph = useMemo(() => new Spherical(), [])
 
   useFrame((state, dt) => {
+    // The test course's camera (scene/trackRide.ts, ?track=1 on a preview), put back first: the rig's frame is its own.
+    trackRestore(state.camera)
     const c = controls.current
     if (!c) return
     // Your eye's camera, from behind you in VIEW (followCam.ts), then as the rig left it, before a gravity well's
@@ -1923,6 +1930,8 @@ export function Rig(): JSX.Element {
       rock.visible = followCam.applied && room.inBlock(state.camera.position)
       if (rock.visible) rock.position.copy(state.camera.position)
     }
+    // Riding the test course (scene/trackRide.ts): the ride's frame, and the camera on the course, last of all.
+    trackFrame(state.camera, handDt)
   })
 
   return (

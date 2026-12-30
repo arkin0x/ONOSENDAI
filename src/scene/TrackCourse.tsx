@@ -37,7 +37,9 @@ export function TrackCourse(): JSX.Element | null {
     const h = Math.max(1, state.size.height * state.viewport.dpr)
     // A pixel's size at a distance of one, in course gibsons (the far lines' least width).
     shared.uPix.value = (2 * Math.tan((fov * Math.PI) / 360)) / h / Math.max(1e-9, track.M.getMaxScaleOnAxis())
-    setLevels(view.pieces, camLocal, touchScreen() ? NEAR_G / 2 : NEAR_G)
+    const held = track.shot?.level
+    if (held) for (const v of view.pieces) { v.level = held; v.near.visible = held === 'near'; v.mid.visible = held === 'mid'; v.far.visible = held !== 'near' }
+    else setLevels(view.pieces, camLocal, touchScreen() ? NEAR_G / 2 : NEAR_G)
   })
   return <primitive object={view.group} />
 }

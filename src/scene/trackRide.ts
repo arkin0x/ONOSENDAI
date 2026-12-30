@@ -60,6 +60,13 @@ export const track = {
   laps: freshLaps(),
   /** The ride's own clock, seconds: what laps are timed by. */
   clock: 0,
+  /**
+   * For the pictures only (scripts/track-course-shots.mjs): a camera of its own in course space, where it stands and
+   * what it looks at, instead of the one behind you; and every piece held at one level. Null in play.
+   */
+  shot: null as { at: [number, number, number]; look: [number, number, number]; up?: [number, number, number]; level?: 'near' | 'mid' | 'far' } | null,
+  /** For the pictures only: the ride paused where it is (the camera still follows it). */
+  paused: false,
 }
 
 function course(): Course {
@@ -202,7 +209,7 @@ export function trackFrame(camera: Camera, dt: number): void {
   if (!placeCourse() || !track.riding) return
   const cs = useCyberspace.getState()
   if (!cs.walking) return
-  stepRide(dt)
+  if (!track.paused) stepRide(dt)
   if (!track.riding) return
   const r = track.rider
   const kUp = cam.fresh ? 1 : 1 - Math.exp(-Math.max(0, dt) / UP_TAU)
@@ -222,12 +229,17 @@ export function trackFrame(camera: Camera, dt: number): void {
     cPos.copy(cEye)
     cLook.copy(cam.fwd)
   }
+  if (track.shot) {
+    cPos.set(...track.shot.at)
+    cLook.set(...track.shot.look).sub(cPos).normalize()
+    cUp.set(...(track.shot.up ?? [0, 1, 0]))
+  }
   cRight.crossVectors(cLook, cUp).normalize()
   cUp.crossVectors(cRight, cLook).normalize()
   basisM.makeBasis(cRight, cUp, vAt.copy(cLook).negate())
   localQ.setFromRotationMatrix(basisM)
   // The lean's share in the camera's roll (lib/ships/ground/ride.ts camRoll).
-  if (shipFlight.camRoll) localQ.multiply(rollQ.setFromAxisAngle(Z, -shipFlight.camRoll))
+  if (shipFlight.camRoll && !track.shot) localQ.multiply(rollQ.setFromAxisAngle(Z, -shipFlight.camRoll))
   // Into render space.
   if (!cam.saved) { cam.savedPos.copy(camera.position); cam.savedQuat.copy(camera.quaternion); cam.saved = true }
   track.M.decompose(vAt, courseQ, cRight)

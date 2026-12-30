@@ -9,7 +9,7 @@
  * |---|---|
  * | inside the field's ring (terrain/fieldRing.ts: 2 chunks with a finger, 3 with a mouse) | the real blocks, as ever |
  * | across the band where they dissolve | each 4-block group's copy, as that group of real blocks leaves |
- * | the same, walking or flying in first person (terrain/ahead.ts) | the real blocks further ahead than aside, then the finer copies |
+ * | the same, walking or flying in first person (terrain/ahead.ts) | the real blocks out to a radius set by the reach, every way you look, then the finer copies |
  * | out to the reach (farReach, in chunks) | the copies, darkening toward the end |
  * | past it | the near-black boxes there always were (terrain/farCubes.ts) |
  *

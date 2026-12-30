@@ -8,7 +8,7 @@ import { describe, expect, it } from 'vitest'
 import { GAUNTLET, GLASSWORKS, GLASSWORKS_IN, MERIDIAN, layCourse, type Course, type Placed } from '../course'
 import { CLEAR_G, GATE_ARCH_G, courseBox, stackGate, trackStack } from '../stack'
 import { BR, BRV, RB, RP, kitPiece, strand } from '../showoff'
-import { pieceDef } from '../pieces'
+import { glassAt, pieceDef } from '../pieces'
 import { pieceLane, pieceLanes, readLane, readLanes, type Lane } from '../laneData'
 import { freshRider, placeRider, stepRider, type RideInput, type Rider } from '../follow'
 import { CourseIndex } from '../surface'
@@ -167,6 +167,48 @@ describe('a whole roll round a tube, no wrap at the weld, no step in up', () => 
   }
 })
 
+describe('steering hard across in every tube: on the face you are on, round it with no step, never onto the outside', () => {
+  const stIn = trackStack(true), indexIn = new CourseIndex(stIn.placed)
+  const cases: Array<[string, string, number]> = [
+    ['glassworks', 'BORE', 120], ['glassworks', 'BORE', 60], ['glassworks', 'BARREL', 200], ['glassworks', 'BARREL', 120],
+    ['glassworks', 'BARREL-BEND', 200], ['glassworks', 'BARREL-BEND', 90], ['glassworks', 'BRAID/0', 120], ['glassworks', 'BRAID/1', 300],
+    ['glassworks', 'BRAID/2', 600], ['glassworks', 'BRAID/3', 900], ['glassworks-in', 'BRAID-IN/1', 300], ['glassworks-in', 'BRAID-IN/2', 600], ['glassworks-in', 'BRAID-IN/0', 120],
+  ]
+  for (const [c, id, s0] of cases) for (const v of [32, 64, 128]) for (const push of [1, -1]) {
+    it(`${id} from ${s0} at ${v} g/s, steered hard ${push > 0 ? 'right' : 'left'}`, () => {
+      const S = c === 'glassworks-in' ? stIn : st, I = c === 'glassworks-in' ? indexIn : index
+      const pl = S.placed.find((q) => q.course === c && q.def.id === id)!
+      const r = freshRider()
+      placeRider(S, r, pl.index, s0)
+      r.v = v
+      let was = [...r.at], up = [...r.up], wasRoad = true, round = 0, on = true
+      for (let i = 0; i < 4 / DT; i++) {
+        const ev = stepRider(S, I, r, DT, input({ ...hornet, target: v, push, yawRate: r.mode === 'road' ? steerRate(push, r.v, g) : 0 }))
+        expect(ev.map((e) => e.kind)).not.toContain('lost')
+        if (r.mode === 'road') {
+          const q = S.placed[r.piece]
+          // On a tube's glass, the face you are on: never round an edge onto its other face.
+          if (glassAt(q.def, q.rev ? q.L - r.s : r.s, q.L)) expect(r.face, `${q.def.id} at ${r.s.toFixed(1)}`).toBe('top')
+          if (wasRoad && !ev.some((e) => e.kind === 'land')) {
+            // Frame to frame: about the speed's distance (riding a tip as a tube opens can sweep you a little faster),
+            // never a jump across the weld, to the other wall or onto the outside, and the up turning smoothly.
+            expect(Math.hypot(r.at[0] - was[0], r.at[1] - was[1], r.at[2] - was[2]), `${q.def.id} at ${r.s.toFixed(1)}`).toBeLessThan(v * DT * 1.6 + 0.05)
+            const a = angle(up, r.up)
+            expect(a).toBeLessThan(0.5)
+            round += a
+          }
+        } else wasRoad = false
+        if (r.mode === 'road') wasRoad = true
+        if (r.mode === 'road' && r.piece !== pl.index && round < Math.PI / 2) on = false
+        was = [...r.at]; up = [...r.up]
+        if (r.mode === 'air') break
+      }
+      // Round the tube, not held at its foot: it turned the bike well over (or rode on out of it first).
+      if (on) expect(round).toBeGreaterThan(Math.PI / 2)
+    })
+  }
+})
+
 describe('THE DROP', () => {
   const d0 = on('glassworks', 'DROP/0'), d1 = on('glassworks', 'DROP/1')
   const round = Math.PI * RB
@@ -249,8 +291,10 @@ describe('simulated laps at 128, hands off and steered, on all three', () => {
       expect(m.t, m.lost).not.toBeNull()
       expect(m.t!).toBeGreaterThan(c.length / 128 - 0.1)
       expect(m.t!).toBeLessThan(c.length / 128 + 2.5)
-      // THE MERIDIAN's hands-off rider goes off at the kicker, as before; the new two come round hands off.
-      if (id === 'meridian') { if (o.t !== null) expect(o.t).toBeGreaterThan(m.t!) } else {
+      // THE MERIDIAN's hands-off rider goes off at the kicker, as before. THE GLASSWORKS' drifts round the Barrel
+      // Bend to its foot, is carried up the tip as the tube opens and comes out across the bank (a tube is never
+      // left round its edge onto its other face): it may not come round. THE GAUNTLET's comes round hands off.
+      if (id !== 'gauntlet') { if (o.t !== null) expect(o.t).toBeGreaterThan(m.t!) } else {
         expect(o.t, o.lost).not.toBeNull()
         expect(o.t!).toBeGreaterThanOrEqual(m.t! - 0.05)
       }

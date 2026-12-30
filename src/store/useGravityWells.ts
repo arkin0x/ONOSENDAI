@@ -626,7 +626,7 @@ function writeDueNow(): void {
   for (const [k, h] of [...heldWrites]) if (h.owner === me && h.due <= now) void runHeld(k)
 }
 
-/** Open the placing card at the cell `at` (in `plane`), from PLACE with cores in hand: null when it opened, else why not. */
+/** Open the placing card at the cell `at` (in `plane`): null when it opened, else why not. PLACE no longer calls it (owner, 2026-12-30: cores place as blocks); a well blueprint will. */
 export function beginWellPlacing(at: Position, plane: Plane, head: Position): string | null {
   if (!deps.me()) return NOT_YOURS
   const far = (a: bigint, b: bigint): boolean => (a > b ? a - b : b - a) > PLACE_NEAR

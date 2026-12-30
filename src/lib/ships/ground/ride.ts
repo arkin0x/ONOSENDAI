@@ -89,6 +89,13 @@ export interface GroundRide {
    */
   lane?: { strength: number; rail?: { band: number; push: number; turnDeg: number; scrub: number; outMin: number } }
   /**
+   * AIR RIGHTING (coordinator's call, 2026-12-31, for leaving the Drop from its underside; the owner feels it): in the
+   * air for longer than `afterS` seconds, the vehicle rolls about the way it flies toward the surface below it (the
+   * first track surface along gravity, lib/track/follow.ts surfaceBelow), at most `degS` degrees a second, settling over
+   * about `tauS`. It never turns the heading, so it never fights the steering. Left out, it keeps the up it left with.
+   */
+  airRight?: { afterS: number; degS: number; tauS: number }
+  /**
    * The rider's view (owner, 2026-12-30: "the horizon is obscured by the bike's front. Need to lower that so I can see
    * ahead of me"): on taking the seat the look tips down so the horizon sits `horizon` of the way down the screen (a
    * third), the ride's forward being the look laid flat whatever its pitch; and the vehicle's own front, drawn from the

@@ -10,17 +10,22 @@
  * | the lane | LANE's pull (lib/track/lane.ts) on the top face only: the underside is not the lane's side |
  * | joints | past a piece's end you are on the next one, the same distance across: a hand-over, not a search |
  * | edges | over a thick edge (2 g) you wrap round it onto the underside and ride on, upside down; where a tunnel closes overhead you come out at the other edge |
- * | open ends | off a kicker's lip, a landing's mouth or a blade edge you are in the air: you keep your speed and fall at the walk's gravity until a deck catches you |
+ * | open ends | off a kicker's lip, a landing's mouth or a blade edge you are in the air: you keep your speed and fall at the walk's gravity until a deck catches you (its top or its underside, flat or curled: whichever face you come down on) |
+ * | several parts | where a piece's parts part (the Braid's barrel into three tubes, the Island's two roads) you go on to the one under you (lib/track/course.ts handOver) |
+ * | air righting | in the air for longer than the vehicle's `airRight.afterS`, the bike rolls about the way it flies toward the surface below it (the first track surface along gravity), at most `degS` a second, eased; it never turns your heading, so it never fights the steering (coordinator's call, 2026-12-31, for leaving the Drop from its underside) |
  * | JUMP | off the surface, along your up, at the walk's jump speed |
  * | nothing catches you | after a long fall the ride ends (the ride's failsafe: lib/track/ride.ts) |
  * | the speed | toward the throttle's, at the vehicle's own rates; no physics on slopes, as the bike's glide has none |
  */
 
-import type { Course, Placed } from './course'
+import { handOver, type Placed } from './course'
 import { lanePull, laneStrength, railStep, type Rail } from './lane'
-import { laneEdges } from './laneData'
-import { CourseIndex, edgesMeet, freshSurf, surfAt, type Face, type Over, type V3 } from './surface'
+import { laneEdgeSlopes, laneEdges, type HalfWidth, type Lane } from './laneData'
+import { CourseIndex, edgesMeet, freshNear, freshSurf, surfAt, type Face, type V3 } from './surface'
 import { edgeL, edgeR } from './pieces'
+
+/** What a rider rides: every laid piece (one course's, or several stacked: lib/track/stack.ts), and the lowest road. */
+export interface Ridden { placed: readonly Placed[]; minY: number }
 
 /** Thinner than this an edge is a blade: you fly off it, never wrap round it (TRACK-KIT section 5). */
 export const BLADE_TH = 1.5
@@ -29,7 +34,8 @@ export const TRACK_GRAVITY = (8 * 3) / (0.6 * 0.6)
 /** The longest substep, gibsons travelled. */
 const SUB_G = 1
 const SUB_DT = 1 / 120
-const railEdges: [number, number] = [0, 0]
+const railEdges: [HalfWidth, HalfWidth] = [0, 0]
+const railSlopes: [number, number] = [0, 0]
 /** How quickly the lane turns you toward it at full pull, seconds. */
 const LANE_TAU = 0.12
 
@@ -63,10 +69,13 @@ export interface Rider {
   camFwd: V3
   /** How firmly the lane held you at the last step, 0 to 1 (the HUD's lane mark). */
   lane: number
+  /** In the air: the up of the surface below you that the bike rights itself to, and when it was last looked for (airS). */
+  airTarget: V3 | null
+  airLook: number
 }
 
 export function freshRider(piece = 0, s = 0): Rider {
-  return { mode: 'road', piece, s, w: 0, face: 'top', psi: 0, v: 0, pos: [0, 0, 0], vel: [0, 0, 0], airS: 0, left: -1, at: [0, 0, 0], up: [0, 1, 0], fwd: [0, 0, -1], camUp: [0, 1, 0], camFwd: [0, 0, -1], lane: 0 }
+  return { mode: 'road', piece, s, w: 0, face: 'top', psi: 0, v: 0, pos: [0, 0, 0], vel: [0, 0, 0], airS: 0, left: -1, at: [0, 0, 0], up: [0, 1, 0], fwd: [0, 0, -1], camUp: [0, 1, 0], camFwd: [0, 0, -1], lane: 0, airTarget: null, airLook: -1 }
 }
 
 export interface RideInput {
@@ -86,6 +95,8 @@ export interface RideInput {
   rail?: Rail
   /** JUMP pressed this frame: the launch speed off the surface. */
   jump: number
+  /** Air righting (lib/ships/ground/ride.ts GroundRide airRight): after `afterS` in the air, roll toward the surface below at most `degS` a second, settling over about `tauS`. None: the bike keeps the up it left with. */
+  airRight?: { afterS: number; degS: number; tauS: number }
 }
 
 /** What a step met: a lap line crossed (forward or back), a landing, a launch, a fall with nothing under it. */
@@ -143,6 +154,8 @@ function takeOff(r: Rider, launch: number): void {
   for (let k = 0; k < 3; k++) { r.pos[k] = r.at[k]; r.vel[k] = hd[k] * r.v + r.up[k] * launch }
   r.mode = 'air'
   r.airS = 0
+  r.airTarget = null
+  r.airLook = -1
   r.left = r.piece
   r.lane = 0
 }
@@ -178,7 +191,7 @@ const over: Over = { piece: 0, s: 0, u: 0, h: 0 }
  * One frame of `dt` seconds. `t` is the ride's clock at the frame's start, so events say when they happened. Returns
  * the events met, in order.
  */
-export function stepRider(course: Course, index: CourseIndex, r: Rider, dt: number, input: RideInput, t = 0): RideEvent[] {
+export function stepRider(course: Ridden, index: CourseIndex, r: Rider, dt: number, input: RideInput, t = 0): RideEvent[] {
   const events: RideEvent[] = []
   const d = Math.max(0, Math.min(0.25, Number.isFinite(dt) ? dt : 0))
   if (d <= 0) { pose(course, r); return events }
@@ -191,14 +204,14 @@ export function stepRider(course: Course, index: CourseIndex, r: Rider, dt: numb
   for (let i = 0; i < n; i++) {
     const at = t + h * (i + 1)
     if (r.mode === 'road') roadStep(course, r, h, input, at, events)
-    else airStep(course, index, r, h, at, events)
+    else airStep(course, index, r, h, at, events, input)
     if (events.length && events[events.length - 1].kind === 'lost') break
   }
   pose(course, r)
   return events
 }
 
-function roadStep(course: Course, r: Rider, h: number, input: RideInput, at: number, events: RideEvent[]): void {
+function roadStep(course: Ridden, r: Rider, h: number, input: RideInput, at: number, events: RideEvent[]): void {
   let pl = course.placed[r.piece]
   const gs = basis(pl, r)
   acrossDerivative(pl, r)
@@ -223,15 +236,19 @@ function roadStep(course: Course, r: Rider, h: number, input: RideInput, at: num
   }
   // Joints: a hand-over to the next piece, or off an open end into the air.
   if (r.s > pl.L) {
-    if (pl.next === null) { r.s = pl.L; basis(pl, r); takeOff(r, 0); events.push({ kind: 'air', at }); return }
+    const to = handOver(course, pl, true, r.w)
+    if (!to) { r.s = pl.L; basis(pl, r); takeOff(r, 0); events.push({ kind: 'air', at }); return }
     r.s -= pl.L
-    r.piece = pl.next
+    r.piece = to.piece
+    r.w = to.w
     pl = course.placed[r.piece]
   } else if (r.s < 0) {
-    if (pl.prev === null) { r.s = 0; basis(pl, r); takeOff(r, 0); events.push({ kind: 'air', at }); return }
-    const prev = course.placed[pl.prev]
+    const to = handOver(course, pl, false, r.w)
+    if (!to) { r.s = 0; basis(pl, r); takeOff(r, 0); events.push({ kind: 'air', at }); return }
+    const prev = course.placed[to.piece]
     r.s += prev.L
     r.piece = prev.index
+    r.w = to.w
     pl = prev
   }
   if (settleFace(pl, r) === 'air') {
@@ -260,19 +277,37 @@ function roadStep(course: Course, r: Rider, h: number, input: RideInput, at: num
         r.psi += (pull.heading - r.psi) * k
         r.lane = pull.share
       }
-    } else if (!edgesMeet(pl, r.s)) {
-      // The guard rail: only near a lip, and it costs speed. The lips are the lane's own declared edges
-      // (lib/track/laneData.ts), at the point of the lane you are at: one way for kit pieces and any shard's lane.
-      const x = Math.max(0, Math.min(pl.n - 1, r.s / pl.step)), i = Math.min(pl.n - 2, Math.floor(x))
-      laneEdges(pl.lane, i, x - i, railEdges)
-      const toR = railEdges[1] - r.w, toL = r.w - railEdges[0]
-      const right = toR < toL
-      const rail = railStep(right ? toR : toL, right, r.psi, h, input.rail, input.laneStrength, input.push, r.v)
-      if (rail.scrub > 0 || rail.dw !== 0) { r.psi = rail.psi; r.w += rail.dw; r.v *= 1 - rail.scrub; r.lane = 1 }
-    }
+    } else guardRail(pl, r, h, input, pl.lane, 1)
+  } else if (input.laneOn && input.rail && r.face === 'under' && pl.laneUnder && pl.laneUnder.strength === undefined) {
+    // A sheet with two faces (the Pane): the rider's up picks the face's own lane (DECK-0003 §1.22).
+    guardRail(pl, r, h, input, pl.laneUnder, -1)
   }
   if (r.psi > Math.PI) r.psi -= 2 * Math.PI
   else if (r.psi < -Math.PI) r.psi += 2 * Math.PI
+}
+
+/**
+ * The guard rail on `lane` (the face's own: the top's, or a two-faced sheet's underside's, `sg` -1, whose across runs
+ * the other way from the top's u): only near a declared lip, and it costs speed. The lips are the lane's own edges
+ * (lib/track/laneData.ts) at the point of the lane you are at: one way for kit pieces and any shard's lane. A side with
+ * no edge (null: a tube, the Brink's roll, the Pane's faces) has no rail. A lip that closes in on you (a road that
+ * narrows, the Drop's catch funnelling to the road) counts as you sliding toward it.
+ */
+function guardRail(pl: Placed, r: Rider, h: number, input: RideInput, lane: Lane, sg: 1 | -1): void {
+  if (!input.rail) return
+  const x = Math.max(0, Math.min(pl.n - 1, r.s / pl.step)), i = Math.min(pl.n - 2, Math.floor(x))
+  laneEdges(lane, i, x - i, railEdges)
+  const eL = railEdges[0], eR = railEdges[1]
+  if (eL === null && eR === null) return
+  // Its edges against your heading along the lane: a lip moving in toward the line closes on you at your speed along.
+  laneEdgeSlopes(lane, i, railSlopes)
+  const along = Math.cos(r.psi) * r.v
+  const across = sg * r.w
+  const toR = eR === null ? Infinity : eR - across, toL = eL === null ? Infinity : across - eL
+  const right = toR < toL
+  const closing = -along * (right ? railSlopes[1] : railSlopes[0])
+  const rail = railStep(right ? toR : toL, right, r.psi, h, input.rail, input.laneStrength, input.push, r.v, closing)
+  if (rail.scrub > 0 || rail.dw !== 0) { r.psi = rail.psi; r.w += sg * rail.dw; r.v *= 1 - rail.scrub; r.lane = 1 }
 }
 
 /** The fall's limit under the course's lowest road, gibsons: its ground (lib/track/ride.ts sets the course 64 up). */
@@ -281,33 +316,92 @@ export const FALL_LIMIT = 64
 export const AIR_LIMIT_S = 6
 
 const p0 = v3()
+const nearT = freshNear(), nearR = freshNear()
+const rq = v3(), ax = v3(), ua = v3(), ta = v3()
 
-function airStep(course: Course, index: CourseIndex, r: Rider, h: number, at: number, events: RideEvent[]): void {
+/** The up of the first track surface along gravity under `p` (course -Y), the face that looks at `p`, or null within `reach`. */
+export function surfaceBelow(index: CourseIndex, p: V3, out: V3, reach = 256): V3 | null {
+  const STEP = 4
+  for (let d = 0; d <= reach; d += STEP) {
+    rq[0] = p[0]; rq[1] = p[1] - d; rq[2] = p[2]
+    const n = index.near(rq, nearR)
+    if (!n || n.d > STEP / 2 + 0.1) continue
+    const side = (p[0] - n.p[0]) * n.n[0] + (p[1] - n.p[1]) * n.n[1] + (p[2] - n.p[2]) * n.n[2]
+    const sg = side >= 0 ? 1 : -1
+    for (let k = 0; k < 3; k++) out[k] = n.n[k] * sg
+    return out
+  }
+  return null
+}
+
+/** Roll `v` about the unit `axis` by `a` radians, in place. */
+function rollAbout(v: V3, axis: V3, a: number): void {
+  const c = Math.cos(a), s = Math.sin(a), d = dot(axis, v)
+  cross(axis, v, tmp)
+  for (let k = 0; k < 3; k++) v[k] = v[k] * c + tmp[k] * s + axis[k] * d * (1 - c)
+}
+
+/** Air righting: the bike's up (and the chase camera's) rolled about the way it flies toward the surface below. */
+function rightInAir(index: CourseIndex, r: Rider, h: number, ar: NonNullable<RideInput['airRight']>): void {
+  if (r.airS < ar.afterS) return
+  if (r.airS - r.airLook >= 0.05 || r.airLook < 0) {
+    r.airLook = r.airS
+    r.airTarget = surfaceBelow(index, r.pos, r.airTarget ?? [0, 1, 0])
+  }
+  if (!r.airTarget) return
+  for (let k = 0; k < 3; k++) ax[k] = r.vel[k]
+  if (Math.hypot(ax[0], ax[1], ax[2]) < 1e-6) return
+  unit(ax)
+  // The two ups laid square to the way you fly; the roll from one to the other about it.
+  const a1 = dot(r.up, ax), a2 = dot(r.airTarget, ax)
+  for (let k = 0; k < 3; k++) { ua[k] = r.up[k] - ax[k] * a1; ta[k] = r.airTarget[k] - ax[k] * a2 }
+  if (Math.hypot(ua[0], ua[1], ua[2]) < 1e-4 || Math.hypot(ta[0], ta[1], ta[2]) < 1e-4) return
+  unit(ua); unit(ta)
+  const ang = Math.atan2(dot(cross(ua, ta, tmp), ax), dot(ua, ta))
+  // At most degS a second; easing in over its first tenth of a second in the air and settling as it nears.
+  const most = (ar.degS * Math.PI) / 180, ease = Math.min(1, (r.airS - ar.afterS) / 0.1)
+  const rate = Math.min(most, Math.abs(ang) / Math.max(1e-3, ar.tauS)) * ease
+  const step = Math.sign(ang) * Math.min(Math.abs(ang), rate * h)
+  if (step === 0) return
+  rollAbout(r.up, ax, step)
+  rollAbout(r.camUp, ax, step)
+}
+
+function airStep(course: Ridden, index: CourseIndex, r: Rider, h: number, at: number, events: RideEvent[], input: RideInput): void {
   for (let k = 0; k < 3; k++) p0[k] = r.pos[k]
   r.vel[1] -= TRACK_GRAVITY * h
   for (let k = 0; k < 3; k++) r.pos[k] += r.vel[k] * h
   r.airS += h
-  // A deck under you, crossed from above this substep: you are on it.
-  if (index.over(r.pos, over)) {
-    const pl = course.placed[over.piece]
-    const sNow = over.s, uNow = over.u, hNow = over.h
-    surfAt(pl, 'top', Math.max(0, Math.min(pl.L, sNow)), 0, S4)
-    const sec = S4.sec
+  if (input.airRight) rightInAir(index, r, h, input.airRight)
+  // A face crossed this substep, coming down onto it (its top, or its underside where it faces you): you are on it.
+  const nr = index.near(r.pos, nearT)
+  if (nr) {
+    const pl = course.placed[nr.piece]
+    surfAt(pl, 'top', Math.max(0, Math.min(pl.L, nr.s)), 0, S4)
+    const th = S4.sec.th
     const fresh = pl.index === r.left && r.airS < 0.25
-    const onDeck = !fresh && sNow >= 0 && sNow <= pl.L && uNow >= -sec.aL - 0.5 && uNow <= sec.aR + 0.5
-    if (onDeck && hNow <= 0.05 && hNow > -2.5 && dot(r.vel, S4.n) < 0) {
-      // Where it was a substep ago, against the same frame: above the deck.
-      const was = (p0[0] - S4.p[0]) * S4.n[0] + (p0[1] - S4.p[1]) * S4.n[1] + (p0[2] - S4.p[2]) * S4.n[2]
-      if (was > -0.05) {
+    const eL = edgeL(S4.sec), eR = edgeR(S4.sec)
+    // Over the face, not beside it: off it along its normal, never more than half a gibson past an edge.
+    const inside = edgesMeet(pl, nr.s) || nr.d - Math.abs(nr.h) < 0.5
+    if (!fresh && inside && nr.s >= 0 && nr.s <= pl.L) {
+      const under = nr.h < -th / 2
+      const sg = under ? -1 : 1
+      const hNow = under ? -(nr.h + th) : nr.h
+      const was = ((p0[0] - nr.p[0]) * nr.n[0] + (p0[1] - nr.p[1]) * nr.n[1] + (p0[2] - nr.p[2]) * nr.n[2])
+      const hWas = under ? -(was + th) : was
+      const into = (r.vel[0] * nr.n[0] + r.vel[1] * nr.n[1] + r.vel[2] * nr.n[2]) * sg
+      if (hNow <= 0.05 && hNow > -2.5 && hWas > -0.05 && into < 0) {
         r.mode = 'road'
         r.piece = pl.index
-        r.s = sNow
-        r.w = Math.max(-sec.aL, Math.min(sec.aR, uNow))
-        r.face = 'top'
+        r.s = nr.s
+        r.w = Math.max(eL, Math.min(eR, nr.u))
+        r.face = under ? 'under' : 'top'
+        r.airTarget = null
+        r.airLook = -1
         basis(pl, r)
-        // The speed along the deck is kept; what was into it is lost.
-        const into = dot(r.vel, r.up)
-        for (let k = 0; k < 3; k++) tmp[k] = r.vel[k] - r.up[k] * into
+        // The speed along the face is kept; what was into it is lost.
+        const intoUp = dot(r.vel, r.up)
+        for (let k = 0; k < 3; k++) tmp[k] = r.vel[k] - r.up[k] * intoUp
         r.v = Math.hypot(tmp[0], tmp[1], tmp[2])
         unit(tmp)
         r.psi = Math.atan2(dot(tmp, rs), dot(tmp, ts))
@@ -319,8 +413,9 @@ function airStep(course: Course, index: CourseIndex, r: Rider, h: number, at: nu
   if (r.pos[1] < course.minY - FALL_LIMIT || r.airS > AIR_LIMIT_S) events.push({ kind: 'lost', at })
 }
 
+
 /** Where you are drawn: on the road, the contact point, its up and your heading; in the air, along your flight. */
-function pose(course: Course, r: Rider): void {
+function pose(course: Ridden, r: Rider): void {
   if (r.mode === 'road') {
     const pl = course.placed[r.piece]
     basis(pl, r)
@@ -350,7 +445,7 @@ function pose(course: Course, r: Rider): void {
 }
 
 /** Put a rider on a piece of a course, `s` along, on the middle of the deck, heading along it, still. */
-export function placeRider(course: Course, r: Rider, piece: number, s: number): void {
-  r.mode = 'road'; r.piece = piece; r.s = s; r.w = 0; r.face = 'top'; r.psi = 0; r.v = 0; r.airS = 0; r.lane = 0
+export function placeRider(course: Ridden, r: Rider, piece: number, s: number): void {
+  r.mode = 'road'; r.piece = piece; r.s = s; r.w = 0; r.face = 'top'; r.psi = 0; r.v = 0; r.airS = 0; r.lane = 0; r.airTarget = null; r.airLook = -1
   pose(course, r)
 }

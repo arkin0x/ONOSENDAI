@@ -13,7 +13,8 @@
  * | ends | both ends are the one connector, unless the piece has an open end (a kicker's lip, a landing's mouth) |
  * | the lane | down the middle of the deck (TRACK-KIT section 6); a lane may carry its own strength over the vehicle's (owner's ruling, 2026-12-29), which no piece here uses yet |
  *
- * Only the road pieces of one part are here: the split, the island and the ring pieces (two parts, or no road) are not.
+ * The show-off pieces (round 1 and the glass of round 2b), and the pieces of several parts (the Braid, the Drop, the
+ * Island), are in lib/track/showoff.ts. The split and the ring pieces are not ported.
  */
 
 import { Vector3 } from 'three'
@@ -60,7 +61,8 @@ export interface PieceDef {
   shift?: (s: number, L: number) => number
   /** The deck rolled about the path, degrees (positive: the right edge goes down). */
   bank?: (s: number, L: number) => number
-  sec?: (s: number, L: number) => Partial<Section>
+  /** The section along it; `p` is the frame's point in piece space (a part whose frames are not even in z reads z back from it). */
+  sec?: (s: number, L: number, p: Vector3) => Partial<Section>
   /** Which ends are connectors: both (left out), only the entry (a kicker: its exit is a lip), only the exit (a landing's mouth). */
   ends?: 'entry' | 'exit'
   kicker?: boolean
@@ -70,14 +72,35 @@ export interface PieceDef {
   /** Dashed lines up the walls: on the left, the right or both. */
   wallLines?: 'L' | 'R' | 'LR'
   tunnel?: boolean
-  /** The lane's own strength over the vehicle's (TRACK-KIT section 6, ruled 2026-12-29): a hook, unused by every piece here. */
-  lane?: { strength?: number }
+  /**
+   * The lane's own strength over the vehicle's (TRACK-KIT section 6, ruled 2026-12-29: a rollercoaster piece), and a
+   * side with no edge (`open`: the owner's ruling, 2026-12-31, a half-width of null): the surface carries on round
+   * there, with no lip and no rail (the Brink rolls over its right edge).
+   */
+  lane?: { strength?: number; open?: 'L' | 'R' | 'LR' }
+  /** Glass (the show-off pieces, round 2b): how far open into a barrel the road is at `s`, 0 to 1; glass past GLASS_FROM. */
+  open?: (s: number, L: number) => number
+  /** Glass the whole way (the Pane). */
+  glassAll?: boolean
+  /** Both faces are roads with their own lane: the top and the underside (the Pane). */
+  twoFace?: boolean
+  /** More dashed lane lines across a wide deck, gibsons from the middle (the Saucer). */
+  lanesAt?: readonly number[]
+  /** A hot ring round the open end you fly off (the Drop). */
+  lipRing?: boolean
+  /** A dark glass column the road winds round (the Pillar Wrap): its axis this far forward, its radius and its top. */
+  column?: { z: number; r: number; top: number }
 }
 
-const bankEase = (deg: number, frac = 0.25) => (s: number, L: number): number => deg * sm2(Math.min(s / (L * frac), (L - s) / (L * frac)))
-const grow = (len: number) => (s: number, L: number): number => sm2(Math.min(s / len, (L - s) / len))
-const ST = (len: number): PathSpec => ({ kind: 'turtle', segs: [{ len }] })
-const ARC = (R: number, deg: number): PathSpec => ({ kind: 'turtle', segs: [{ len: R * Math.abs(deg) * DEG, yaw: deg }] })
+/** A glass piece's road turns to glass once it is this far open into a barrel (round2b.js GLASS_FROM). */
+export const GLASS_FROM = 0.3
+/** Whether a piece's road is glass at `s`. */
+export const glassAt = (def: PieceDef, s: number, L: number): boolean => !!def.glassAll || (def.open ? def.open(s, L) > GLASS_FROM : false)
+
+export const bankEase = (deg: number, frac = 0.25) => (s: number, L: number): number => deg * sm2(Math.min(s / (L * frac), (L - s) / (L * frac)))
+export const grow = (len: number) => (s: number, L: number): number => sm2(Math.min(s / len, (L - s) / len))
+export const ST = (len: number): PathSpec => ({ kind: 'turtle', segs: [{ len }] })
+export const ARC = (R: number, deg: number): PathSpec => ({ kind: 'turtle', segs: [{ len: R * Math.abs(deg) * DEG, yaw: deg }] })
 const WALL_L = (12 * Math.PI) / 2 + 12
 const PIPE_L = (16 * Math.PI) / 2 + 6
 const TUN_R = 10
@@ -106,6 +129,8 @@ export const PIECES: readonly PieceDef[] = [
   { id: 'LAND-SLOPE', name: 'LANDING, SLOPE', ends: 'exit', landing: true, path: { kind: 'func', f: (t) => [0, -44 * (1 - (1 - t) * (1 - t)), 384 * t] }, sec: (s) => { const w = 8 * (1 - sm(s / 160)); return { aL: 11 + w, aR: 11 + w, th: 0.25 + 1.75 * sm(s / 24) } } },
   { id: 'LOOP-48', name: 'LOOP 48', path: { kind: 'turtle', segs: [{ len: 2 * Math.PI * 48, pitch: 360 }] }, shift: (s, L) => 32 * sm(s / L) },
   { id: 'LOOP-96', name: 'LOOP 96', path: { kind: 'turtle', segs: [{ len: 2 * Math.PI * 96, pitch: 360 }] }, shift: (s, L) => 32 * sm(s / L) },
+  { id: 'TWIST-90', name: 'TWIST 90', path: ST(128), bank: (s, L) => 90 * sm2(s / L) },
+  { id: 'TWIST-180', name: 'TWIST 180', path: ST(128), bank: (s, L) => 180 * sm2(s / L) },
   { id: 'TWIST-360', name: 'TWIST 360', path: ST(256), bank: (s, L) => 360 * sm2(s / L) },
   { id: 'CORK', name: 'CORKSCREW', path: { kind: 'func', f: (t) => { const a = 2 * Math.PI * sm2(t); return [-24 * Math.sin(a), 24 * (1 - Math.cos(a)), 384 * t] }, up: (_t, p) => new Vector3(-p.x, 24 - p.y, 0).normalize() } },
   { id: 'WALL', name: 'WALL RIDE', path: ST(384), sec: (s, L) => ({ lL: WALL_L * grow(72)(s, L) }), wallLines: 'L' },
@@ -118,12 +143,17 @@ export const PIECES: readonly PieceDef[] = [
   { id: 'CHECK', name: 'CHECKPOINT', path: ST(64), gate: 'check' },
 ]
 
-const byId = new Map(PIECES.map((p) => [p.id, p]))
+const byId = new Map<string, PieceDef>(PIECES.map((p) => [p.id, p]))
 export function pieceDef(id: string): PieceDef {
   const d = byId.get(id)
   if (!d) throw new Error(`no track piece ${id}`)
   return d
 }
+/** More road pieces (or the parts of a piece of several parts, lib/track/showoff.ts) into the kit. */
+export function addPieces(defs: readonly PieceDef[]): void {
+  for (const d of defs) if (!byId.has(d.id)) byId.set(d.id, d)
+}
+export const hasPiece = (id: string): boolean => byId.has(id)
 
 /** Where along the start gate its lit line is, and along a checkpoint its ring (TRACK-KIT section 4). */
 export const GATE_LINE_S = 61.2
@@ -209,7 +239,7 @@ export function pieceFrames(def: PieceDef): PieceFrames {
     if (bank) { UU.multiplyScalar(Math.cos(bank)).addScaledVector(RR, -Math.sin(bank)).normalize() }
     RR.crossVectors(TT, UU).normalize()
     pp.toArray(out.p, i * 3); TT.toArray(out.T, i * 3); UU.toArray(out.U, i * 3); RR.toArray(out.R, i * 3)
-    const sec = { ...SECTION, ...(def.sec ? def.sec(s, L) : {}) }
+    const sec = { ...SECTION, ...(def.sec ? def.sec(s, L, pp) : {}) }
     for (let q = 0; q < SEC_N; q++) out.sec[i * SEC_N + q] = sec[SEC_KEYS[q]]
   }
   for (let i = 0; i < n; i++) {

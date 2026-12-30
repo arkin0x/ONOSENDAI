@@ -8,12 +8,22 @@
 import { previewHost } from '../blueprint/devGrant'
 
 let on = false
+let braidIn = false
 
 /** Whether a `track` query value asks for the course. */
 export const trackAsked = (value: string | null): boolean => value === '1' || value === 'on'
 
 if (typeof window !== 'undefined') {
-  try { on = previewHost() && trackAsked(new URLSearchParams(location.search).get('track')) } catch { on = false }
+  try {
+    const q = new URLSearchParams(location.search)
+    on = previewHost() && trackAsked(q.get('track'))
+    braidIn = q.get('braid') === 'in'
+  } catch { on = false }
+}
+
+/** The Glassworks with THE BRAID (INSIDE) swapped in for the outside one: `&braid=in` (the same length, the same ends). */
+export function trackBraidInside(): boolean {
+  return braidIn
 }
 
 /** Whether this page draws the test course (never on production). */

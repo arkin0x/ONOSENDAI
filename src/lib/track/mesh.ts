@@ -14,11 +14,12 @@
  */
 
 import {
-  BufferAttribute, BufferGeometry, Color, DoubleSide, Group, Mesh, ShaderMaterial, Vector3, type IUniform,
+  BufferAttribute, BufferGeometry, Color, CustomBlending, DoubleSide, Group, Mesh, OneFactor, OneMinusSrcAlphaFactor, ShaderMaterial, Vector3, type IUniform,
 } from 'three'
-import type { Course, Placed } from './course'
-import { TUNNEL_CURL, edgeL, edgeR, sectionOf, sectionPoint, type Section } from './pieces'
+import type { Placed } from './course'
+import { TUNNEL_CURL, edgeL, edgeR, glassAt, sectionOf, sectionPoint, type Section } from './pieces'
 import { frameAt, freshFrame, type FrameAt } from './surface'
+import { sectionClosed } from './laneData'
 
 /** The kit's fixed colours (TRACK-KIT section 4): cyan on your left, amber on your right. */
 export const TRACK_COLOURS = {
@@ -27,10 +28,10 @@ export const TRACK_COLOURS = {
 }
 
 /** What a vertex is, for the shader. */
-export const KIND = { deck: 0, hull: 1, capL: 2, capR: 3, steel: 4, glass: 5, glowWhite: 10, glowYellow: 11, glowCyan: 12 } as const
+export const KIND = { deck: 0, hull: 1, capL: 2, capR: 3, steel: 4, glass: 5, glassDeck: 6, glassUnder: 7, column: 8, glowWhite: 10, glowYellow: 11, glowCyan: 12 } as const
 
 /** Which marks a piece carries, for the shader. */
-export const MARKS = { plain: 0, gate: 1, check: 2, boost: 3, pace: 4, kicker: 5, landing: 6, tunnel: 7, wall: 8 } as const
+export const MARKS = { plain: 0, gate: 1, check: 2, boost: 3, pace: 4, kicker: 5, landing: 6, tunnel: 7, wall: 8, wide: 9, wideMirror: 10, lip: 11 } as const
 
 export function marksOf(pl: Placed): number {
   const d = pl.def
@@ -42,6 +43,8 @@ export function marksOf(pl: Placed): number {
   if (d.landing) return pl.rev ? MARKS.kicker : MARKS.landing
   if (d.tunnel) return MARKS.tunnel
   if (d.wallLines) return MARKS.wall
+  if (d.lanesAt) return pl.mirror !== pl.rev ? MARKS.wideMirror : MARKS.wide
+  if (d.lipRing) return MARKS.lip
   return MARKS.plain
 }
 
@@ -131,53 +134,85 @@ function maxCurl(pl: Placed): [number, number] {
   return [l, r]
 }
 
-/** The deck (and, near, the round edges, the underside and the fins) of one laid piece. */
-function sweep(b: Build, pl: Placed, near: boolean): void {
+/** Whether a laid piece's road is glass at `s` (ridden along; the piece's own `s` the other way when it is turned round). */
+export const glassOn = (pl: Placed, s: number): boolean => glassAt(pl.def, pl.rev ? pl.L - s : s, pl.L)
+
+/**
+ * The rows of a piece between `s0` and `s1` (gibsons along), split into runs of road and runs of glass: each run's
+ * rows, in s, sharing its end rows with the next.
+ */
+function runs(pl: Placed, s0: number, s1: number, near: boolean): Array<{ glass: boolean; rows: number[] }> {
+  const all = rowsAlong(pl, near ? 2.5 : 6, near ? 48 : 128).map((i) => i * pl.step).filter((s) => s > s0 + 1e-6 && s < s1 - 1e-6)
+  const rows = [s0, ...all, s1]
+  // Where glass begins or ends between two rows, a row there too, so the change is crisp.
+  const out: Array<{ glass: boolean; rows: number[] }> = []
+  for (let k = 0; k + 1 < rows.length; k++) {
+    const a = rows[k], b2 = rows[k + 1], g = glassOn(pl, (a + b2) / 2)
+    const last = out[out.length - 1]
+    if (last && last.glass === g) last.rows.push(b2)
+    else out.push({ glass: g, rows: [a, b2] })
+  }
+  return out
+}
+
+/** The plain road at an end: a connector with its fins (never a tube's end, nor half a road). */
+function plainEnd(pl: Placed, s: number): boolean {
+  const f = frameAt(pl, s, fa)
+  return Math.abs(f.sec.aL - 11) < 0.5 && Math.abs(f.sec.aR - 11) < 0.5 && f.sec.lL < 0.5 && f.sec.lR < 0.5
+}
+
+/**
+ * The deck (and, near, the round edges, the underside and the fins) of one laid piece, from `s0` to `s1`, the rows
+ * where its road is not glass.
+ * the deck runs round as one surface (the kit's own TUNNEL's roof is the Hornet builder's: hornet-1).
+ */
+function sweep(b: Build, pl: Placed, near: boolean, s0 = 0, s1 = pl.L): void {
   const marks = marksOf(pl)
-  const rows = rowsAlong(pl, near ? 2.5 : 6, near ? 48 : 128)
   const [cl, cr] = maxCurl(pl)
   const per = near ? 1.6 : 5
   const nL = cl > 0.01 ? Math.max(near ? 6 : 2, Math.min(28, Math.ceil(cl / per))) : 0
   const nR = cr > 0.01 ? Math.max(near ? 6 : 2, Math.min(28, Math.ceil(cr / per))) : 0
   const NC = 4
   const tunnel = !!pl.def.tunnel
-  const deck: number[][] = [], hull: number[][] = []
   const p = [0, 0, 0], n = [0, 0, 0], q = [0, 0, 0], m = [0, 0, 0]
-  for (const i of rows) {
-    const s = i * pl.step
-    const f = frameAt(pl, s, fa)
-    const sec = f.sec
-    const us = acrossUs(sec, nL, nR)
-    const row: number[] = []
-    for (const u of us) { point(f, u, p, n); row.push(b.vert(p, n, s, u, pl.L - s, marks, sec, KIND.deck)) }
-    deck.push(row)
-    if (!near) continue
-    // The hull: round the right edge, back along the underside, round the left edge.
-    const ring: number[] = []
-    const r = sec.th / 2
-    const cap = (u: number, kind: number, from: number, to: number): void => {
-      sectionPoint(sec, u, sp)
-      const out = [f.R[0] * sp[4] + f.U[0] * sp[5], f.R[1] * sp[4] + f.U[1] * sp[5], f.R[2] * sp[4] + f.U[2] * sp[5]]
-      point(f, u, p, n)
-      for (let j = 0; j <= NC; j++) {
-        const a = from + ((to - from) * j) / NC
-        const c = Math.cos(a), sn = Math.sin(a)
-        for (let k = 0; k < 3; k++) { m[k] = n[k] * c + out[k] * sn; q[k] = p[k] - n[k] * r + m[k] * r }
-        ring.push(b.vert(q, m, s, u, pl.L - s, marks, sec, kind))
+  for (const run of runs(pl, s0, s1, near)) {
+    if (run.glass) continue
+    const deck: number[][] = [], hull: number[][] = []
+    for (const s of run.rows) {
+      const f = frameAt(pl, s, fa)
+      const sec = f.sec
+      const us = acrossUs(sec, nL, nR)
+      const row: number[] = []
+      for (const u of us) { point(f, u, p, n); row.push(b.vert(p, n, s, u, pl.L - s, marks, sec, KIND.deck)) }
+      deck.push(row)
+      if (!near) continue
+      // The hull: round the right edge, back along the underside, round the left edge.
+      const ring: number[] = []
+      const r = sec.th / 2
+      const cap = (u: number, kind: number, from: number, to: number): void => {
+        sectionPoint(sec, u, sp)
+        const out = [f.R[0] * sp[4] + f.U[0] * sp[5], f.R[1] * sp[4] + f.U[1] * sp[5], f.R[2] * sp[4] + f.U[2] * sp[5]]
+        point(f, u, p, n)
+        for (let j = 0; j <= NC; j++) {
+          const a = from + ((to - from) * j) / NC
+          const c = Math.cos(a), sn = Math.sin(a)
+          for (let k = 0; k < 3; k++) { m[k] = n[k] * c + out[k] * sn; q[k] = p[k] - n[k] * r + m[k] * r }
+          ring.push(b.vert(q, m, s, u, pl.L - s, marks, sec, kind))
+        }
       }
+      cap(us[us.length - 1], KIND.capR, 0.15, Math.PI)
+      for (let j = us.length - 2; j >= 1; j--) {
+        point(f, us[j], p, n)
+        for (let k = 0; k < 3; k++) { q[k] = p[k] - n[k] * sec.th; m[k] = -n[k] }
+        ring.push(b.vert(q, m, s, us[j], pl.L - s, marks, sec, tunnel ? KIND.glass : KIND.hull))
+      }
+      cap(us[0], KIND.capL, Math.PI, 0.15)
+      hull.push(ring)
     }
-    cap(us[us.length - 1], KIND.capR, 0.15, Math.PI)
-    for (let j = us.length - 2; j >= 1; j--) {
-      point(f, us[j], p, n)
-      for (let k = 0; k < 3; k++) { q[k] = p[k] - n[k] * sec.th; m[k] = -n[k] }
-      ring.push(b.vert(q, m, s, us[j], pl.L - s, marks, sec, tunnel ? KIND.glass : KIND.hull))
-    }
-    cap(us[0], KIND.capL, Math.PI, 0.15)
-    hull.push(ring)
+    b.grid(deck)
+    if (near) b.grid(hull)
   }
-  b.grid(deck)
   if (!near) return
-  b.grid(hull)
   // The joints: a pointed steel fin on each edge, pointing back along the piece (TRACK-KIT section 3).
   const fin = (s: number, back: number): void => {
     const f = frameAt(pl, s, fa)
@@ -189,8 +224,71 @@ function sweep(b: Build, pl: Placed, near: boolean): void {
       b.tri(ids[0], ids[1], ids[2]); b.tri(ids[3], ids[1], ids[2]); b.tri(ids[4], ids[2], ids[1])
     }
   }
-  if (!pl.openStart) fin(0.01, 1)
-  if (!pl.openEnd) fin(pl.L - 0.01, -1)
+  if (s0 <= 0 && !pl.openStart && plainEnd(pl, 0.01)) fin(0.01, 1)
+  if (s1 >= pl.L && !pl.openEnd && plainEnd(pl, pl.L - 0.01)) fin(pl.L - 0.01, -1)
+}
+
+/**
+ * The glass of one laid piece, from `s0` to `s1`, the rows where its road is glass: one clear sheet, the deck's top
+ * (and, on a sheet with two faces, its underside too), marks and lit ribs drawn by the glass shader from how far along
+ * and across. Where the section is closed its edges are given as out of reach, so no edge is lit: one surface.
+ */
+function sweepGlass(b: Build, pl: Placed, near: boolean, s0 = 0, s1 = pl.L): void {
+  const marks = marksOf(pl)
+  const [cl, cr] = maxCurl(pl)
+  const per = near ? 1.6 : 4
+  const nL = cl > 0.01 ? Math.max(near ? 8 : 4, Math.min(near ? 28 : 12, Math.ceil(cl / per))) : 0
+  const nR = cr > 0.01 ? Math.max(near ? 8 : 4, Math.min(near ? 28 : 12, Math.ceil(cr / per))) : 0
+  const p = [0, 0, 0], n = [0, 0, 0], q = [0, 0, 0], m = [0, 0, 0]
+  const two = !!pl.def.twoFace
+  for (const run of runs(pl, s0, s1, near)) {
+    if (!run.glass) continue
+    const top: number[][] = [], under: number[][] = []
+    for (const s of run.rows) {
+      const f = frameAt(pl, s, fa)
+      const sec = f.sec
+      const closed = sectionClosed(sec)
+      const edges = closed ? { ...sec, aL: sec.aL, aR: sec.aR, lL: 1e4 - sec.aL, lR: 1e4 - sec.aR } : sec
+      const us = acrossUs(sec, nL, nR)
+      const row: number[] = [], row2: number[] = []
+      for (const u of us) {
+        point(f, u, p, n)
+        row.push(b.vert(p, n, s, u, pl.L - s, marks, edges, KIND.glassDeck))
+        if (two) {
+          for (let k = 0; k < 3; k++) { q[k] = p[k] - n[k] * sec.th; m[k] = -n[k] }
+          row2.push(b.vert(q, m, s, u, pl.L - s, marks, edges, KIND.glassUnder))
+        }
+      }
+      top.push(row)
+      if (two) under.push(row2)
+    }
+    b.grid(top)
+    if (two) b.grid(under)
+  }
+}
+
+/** The Pillar Wrap's column: one smooth turned shape of dark glass, a point below and a dome on top, lit rings round it. */
+function column(b: Build, pl: Placed, near: boolean): void {
+  const col = pl.def.column
+  if (!col) return
+  const M = pl.M.elements
+  const at = (x: number, y: number, z: number): number[] => [M[0] * x + M[4] * y + M[8] * z + M[12], M[1] * x + M[5] * y + M[9] * z + M[13], M[2] * x + M[6] * y + M[10] * z + M[14]]
+  const dir = (x: number, y: number, z: number): number[] => { const v = [M[0] * x + M[4] * y + M[8] * z, M[1] * x + M[5] * y + M[9] * z, M[2] * x + M[6] * y + M[10] * z], l = Math.hypot(v[0], v[1], v[2]) || 1; return [v[0] / l, v[1] / l, v[2] / l] }
+  const r = col.r, prof: Array<[number, number]> = [[0.01, -72], [r * 0.5, -8], [r * 0.88, 26], [r, 50], [r, col.top]]
+  for (let i = 1; i <= 12; i++) { const a = (Math.PI / 2) * (i / 12); prof.push([Math.max(0.01, r * Math.cos(a)), col.top + r * Math.sin(a)]) }
+  const N = near ? 48 : 20
+  const rows: number[][] = []
+  for (let k = 0; k < prof.length; k++) {
+    const [rr, y] = prof[k], nxt = prof[Math.min(prof.length - 1, k + 1)], prv = prof[Math.max(0, k - 1)]
+    const dy = nxt[1] - prv[1], dr = nxt[0] - prv[0], l = Math.hypot(dy, dr) || 1
+    const row: number[] = []
+    for (let j = 0; j < N; j++) {
+      const a = (j / N) * 2 * Math.PI, c = Math.cos(a), sn = Math.sin(a)
+      row.push(b.vert(at(rr * c, y, -col.z + rr * sn), dir((dy / l) * c, -dr / l, (dy / l) * sn), y, 0, 0, 0, null, KIND.column))
+    }
+    rows.push(row)
+  }
+  b.grid(rows, true)
 }
 
 /** A blade along a line of points: a thin diamond section, its long side pointing out from `centre`. */
@@ -236,19 +334,31 @@ function gates(b: Build, pl: Placed): void {
   if (pl.def.gate === 'check') ring(pl.L / 2, 17.5, 4)
 }
 
-/** One laid piece's mesh at a level. */
-export function pieceGeometry(pl: Placed, level: 'near' | 'mid'): BufferGeometry {
+/** One laid piece's road (not its glass) at a level, from `s0` to `s1` along it. */
+export function pieceGeometry(pl: Placed, level: 'near' | 'mid', s0 = 0, s1 = pl.L): BufferGeometry {
   const b = new Build()
-  sweep(b, pl, level === 'near')
-  if (level === 'near') gates(b, pl)
+  sweep(b, pl, level === 'near', s0, s1)
+  // The gates' arches and rings: on short pieces, always one stretch.
+  if (level === 'near' && s0 <= 0) gates(b, pl)
   return b.geometry()
+}
+
+/** One laid piece's glass at a level, from `s0` to `s1` (and its column, in the first stretch), or null where it has none. */
+export function glassGeometry(pl: Placed, level: 'near' | 'mid', s0 = 0, s1 = pl.L): BufferGeometry | null {
+  const b = new Build()
+  sweepGlass(b, pl, level === 'near', s0, s1)
+  if (s0 <= 0) column(b, pl, level === 'near')
+  return b.count ? b.geometry() : null
 }
 
 // ---------------------------------------------------------------- the far lines
 
-/** Two edge lines along a piece, lifted a little off the deck: points, which way across, and which colour. */
-export function farGeometry(pl: Placed): BufferGeometry {
-  const rows = rowsAlong(pl, 4, 64)
+/** Two edge lines along a piece (from `s0` to `s1`), lifted a little off the deck: points, which way across, and which colour. */
+export function farGeometry(pl: Placed, s0 = 0, s1 = pl.L): BufferGeometry {
+  const i0 = Math.floor(s0 / pl.step), i1 = Math.ceil(s1 / pl.step)
+  const rows = rowsAlong(pl, 4, 64).filter((i) => i >= i0 && i <= i1)
+  if (rows[0] !== i0) rows.unshift(i0)
+  if (rows[rows.length - 1] !== Math.min(pl.n - 1, i1)) rows.push(Math.min(pl.n - 1, i1))
   const pos: number[] = [], off: number[] = [], col: number[] = [], idx: number[] = []
   const p = [0, 0, 0], n = [0, 0, 0], p2 = [0, 0, 0], n2 = [0, 0, 0]
   for (const side of [0, 1]) {
@@ -370,6 +480,12 @@ void main() {
     if (lR > 1.0) col = mix(col, cWhite * 0.7, band(u, aR - 0.12, aR + 0.12));
     if (lL > 6.0) { float m = -(aL + lL * 0.55); col = mix(col, cLeft * 1.1, band(u, m - 0.2, m + 0.2) * dashes(s, 6.4, 12.8)); }
     if (lR > 6.0) { float m = aR + lR * 0.55; col = mix(col, cRight * 1.1, band(u, m - 0.2, m + 0.2) * dashes(s, 6.4, 12.8)); }
+    // A wide deck's more lanes (the Saucer's), on its flat only, the same way round as the deck when it is mirrored.
+    if (marks > 8.5 && marks < 10.5) {
+      float uu = marks > 9.5 ? -u : u;
+      float w = band(uu, -17.7, -17.3) + band(uu, -10.7, -10.3) + band(uu, 10.3, 10.7) + band(uu, 17.3, 17.7) + band(uu, 24.3, 24.7) + band(uu, 31.3, 31.7);
+      col = mix(col, cDash * 0.85, min(w, 1.0) * dashes(s - 1.6, 3.2, 6.4) * band(u, -aL + 1.4, aR - 0.4));
+    }
     // A tunnel's roof seam.
     if (marks > 6.5 && marks < 7.5 && lL > ${(TUNNEL_CURL * 0.97).toFixed(2)}) col = mix(col, cWhite * 1.2, band(u, eL + 0.9, eL + 1.4) * dashes(s, 12.0, 32.0));
     // The lit edge on each side: cyan on your left, amber on your right.
@@ -414,6 +530,72 @@ void main() {
   #include <colorspace_fragment>
 }`
 
+/**
+ * THE GLASS (round 2b): clear tinted glass, cheap on a phone (no transmission pass: the Hornet's own game glass, one
+ * draw, premultiplied): a faint tint that brightens where the sheet turns away from the eye, so a tube reads as a
+ * tube, and through it the riders on the far side and the other tubes. Marked by how far along and across, as the road
+ * is: a lit rib every 32 g, cyan on the left half and amber on the right, so you always know which way is round; the two
+ * yellow lane lines carried on along the floor; a lit line on each edge where there is one (none where the section is
+ * closed: one surface); a hot ring round the Drop's open end. The Pillar Wrap's column is darker glass with lit rings.
+ */
+const GLASS_FRAG = /* glsl */ `
+uniform vec3 uCam;
+uniform vec3 cLeft, cRight, cDash, cWarn, cWhite;
+varying vec4 vSU;
+varying vec4 vEdge;
+varying float vKind;
+varying vec3 vN;
+varying vec3 vP;
+float band(float x, float a, float b) {
+  float w = max(fwidth(x), 1e-4);
+  return clamp((x - a) / w + 0.5, 0.0, 1.0) * clamp((b - x) / w + 0.5, 0.0, 1.0);
+}
+float dashes(float x, float on, float period) {
+  float w = fwidth(x);
+  float f = fract(x / period) * period;
+  float d = clamp((f) / max(w, 1e-4) + 0.5, 0.0, 1.0) * clamp((on - f) / max(w, 1e-4) + 0.5, 0.0, 1.0);
+  return mix(d, on / period, clamp(w / period * 2.0 - 0.5, 0.0, 1.0));
+}
+void main() {
+  vec3 n = normalize(vN);
+  vec3 V = normalize(uCam - vP);
+  float nv = abs(dot(n, V));
+  float s = vSU.x, u = vSU.y, toEnd = vSU.z, marks = vSU.w;
+  float aL = vEdge.x, aR = vEdge.y, eL = vEdge.z, eR = vEdge.w;
+  vec3 add;
+  float a;
+  if (vKind > 7.5) {
+    // The column: dark glass, a rim where it turns away, four lit rings up it (s is the height here).
+    float fr = pow(1.0 - nv, 3.0);
+    a = 0.42 + 0.4 * fr;
+    add = vec3(0.03, 0.045, 0.07) * a + vec3(0.55, 0.75, 1.0) * fr * 0.35;
+    float h = s - 50.0, ring = 0.0;
+    for (int i = 0; i < 4; i++) ring += band(h, float(i) * 95.33 - 0.25, float(i) * 95.33 + 0.25);
+    add += cWhite * ring * 0.9;
+    a = max(a, ring * 0.8);
+  } else {
+    float fr = pow(1.0 - nv, 4.0);
+    vec3 tint = vec3(0.34, 0.78, 0.88);
+    a = 0.06 + 0.34 * fr;
+    add = tint * (0.035 + 0.42 * fr);
+    // The ribs: where the road has opened into a barrel (its curls more than 8 across).
+    if (-eL - aL > 8.0 || eR - aR > 8.0) {
+      float rib = band(mod(s + 16.0, 32.0), 15.66, 16.34);
+      add += (u < 0.0 ? cLeft : cRight) * rib * 1.25;
+      a = max(a, rib * 0.85);
+    }
+    float dash = (band(u, -3.7, -3.3) + band(u, 3.3, 3.7)) * dashes(s - 1.6, 3.2, 6.4);
+    add += cDash * dash * 0.95;
+    a = max(a, dash * 0.8);
+    float le = band(u, eL - 0.2, eL + 0.9), re = band(u, eR - 0.9, eR + 0.2);
+    add += cLeft * le * 1.35 + cRight * re * 1.35;
+    a = max(a, max(le, re) * 0.9);
+    if (marks > 10.5) { float lip = band(toEnd, 0.0, 1.4); add += cWarn * lip * 1.6; a = max(a, lip); }
+  }
+  gl_FragColor = vec4(add, clamp(a, 0.0, 0.95));
+  #include <colorspace_fragment>
+}`
+
 const FAR_VERT = /* glsl */ `
 uniform float uPix;
 attribute vec3 aOff;
@@ -448,42 +630,104 @@ export function trackMaterial(shared: TrackUniforms): ShaderMaterial {
   return new ShaderMaterial({ vertexShader: VERT, fragmentShader: FRAG, uniforms: { ...colourUniforms(), uCam: shared.uCam }, side: DoubleSide, toneMapped: false })
 }
 
+export function glassMaterial(shared: TrackUniforms): ShaderMaterial {
+  return new ShaderMaterial({
+    vertexShader: VERT, fragmentShader: GLASS_FRAG, uniforms: { ...colourUniforms(), uCam: shared.uCam }, side: DoubleSide, toneMapped: false,
+    transparent: true, depthWrite: false, blending: CustomBlending, blendSrc: OneFactor, blendDst: OneMinusSrcAlphaFactor,
+  })
+}
+
 export function farMaterial(shared: TrackUniforms): ShaderMaterial {
   return new ShaderMaterial({ vertexShader: FAR_VERT, fragmentShader: FAR_FRAG, uniforms: { ...colourUniforms(), uPix: shared.uPix }, side: DoubleSide, toneMapped: false })
 }
 
-/** One laid piece as drawn: its three levels, only one shown at a time (setLevel). */
-export interface PieceView { pl: Placed; near: Mesh; mid: Mesh; far: Mesh; level: 'near' | 'mid' | 'far' | null }
+/** A piece longer than this is drawn in stretches of at most STRETCH_G, each with its own level (the Braid, the Drop, a Spire 512). */
+export const STRETCH_FROM = 384
+export const STRETCH_G = 256
 
-/** A whole course's meshes in one group (course space), each piece's levels built once. */
-export function buildCourseView(course: Course, shared: TrackUniforms): { group: Group; pieces: PieceView[]; dispose: () => void } {
+/**
+ * One stretch of a laid piece as drawn: its three levels, only one shown at a time (setLevels), its glass at the near
+ * and mid levels where it has any, and the sphere round it its level is chosen by.
+ */
+export interface PieceView {
+  pl: Placed
+  s0: number
+  s1: number
+  centre: [number, number, number]
+  radius: number
+  near: Mesh
+  mid: Mesh
+  far: Mesh
+  glassNear: Mesh | null
+  glassMid: Mesh | null
+  level: 'near' | 'mid' | 'far' | null
+}
+
+/** A stretch's level shown: its road and its glass at that level, the far lines past near. */
+export function showLevel(v: PieceView, level: 'near' | 'mid' | 'far'): void {
+  v.level = level
+  v.near.visible = level === 'near'
+  v.mid.visible = level === 'mid'
+  v.far.visible = level !== 'near'
+  if (v.glassNear) v.glassNear.visible = level === 'near'
+  if (v.glassMid) v.glassMid.visible = level === 'mid'
+}
+
+const secR: Section = { ...secTmp }
+/** The sphere round a stretch of a piece: its line's points, and the most its section reaches off the line. */
+function stretchSphere(pl: Placed, s0: number, s1: number): { centre: [number, number, number]; radius: number } {
+  const i0 = Math.max(0, Math.floor(s0 / pl.step)), i1 = Math.min(pl.n - 1, Math.ceil(s1 / pl.step))
+  const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity]
+  let reach = 0
+  for (let i = i0; i <= i1; i++) {
+    for (let k = 0; k < 3; k++) { lo[k] = Math.min(lo[k], pl.p[i * 3 + k]); hi[k] = Math.max(hi[k], pl.p[i * 3 + k]) }
+    sectionOf(pl.sec, i, secR)
+    reach = Math.max(reach, -edgeL(secR), edgeR(secR))
+  }
+  const centre: [number, number, number] = [(lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2, (lo[2] + hi[2]) / 2]
+  let radius = 0
+  for (let i = i0; i <= i1; i++) radius = Math.max(radius, Math.hypot(pl.p[i * 3] - centre[0], pl.p[i * 3 + 1] - centre[1], pl.p[i * 3 + 2] - centre[2]))
+  const col = pl.def.column && s0 <= 0 ? pl.def.column.top + 2 * pl.def.column.r : 0
+  return { centre, radius: radius + Math.max(28, reach + 4, col) }
+}
+
+/**
+ * Every course's meshes in one group (course space): each piece, or each stretch of a long one, its levels built once.
+ * The road is one material for the whole kit, the glass another (glassMaterial), the far lines a third.
+ */
+export function buildCourseView(course: { placed: readonly Placed[] }, shared: TrackUniforms): { group: Group; pieces: PieceView[]; dispose: () => void } {
   const group = new Group()
   group.name = 'track-course'
-  const mat = trackMaterial(shared), far = farMaterial(shared)
-  const pieces: PieceView[] = course.placed.map((pl) => {
-    const near = new Mesh(pieceGeometry(pl, 'near'), mat)
-    const mid = new Mesh(pieceGeometry(pl, 'mid'), mat)
-    const fl = new Mesh(farGeometry(pl), far)
-    for (const m of [near, mid, fl]) { m.visible = false; m.matrixAutoUpdate = false; group.add(m) }
-    fl.renderOrder = 1
-    return { pl, near, mid, far: fl, level: null }
-  })
+  const mat = trackMaterial(shared), far = farMaterial(shared), glass = glassMaterial(shared)
+  const pieces: PieceView[] = []
+  for (const pl of course.placed) {
+    const k = pl.L > STRETCH_FROM ? Math.ceil(pl.L / STRETCH_G) : 1
+    for (let j = 0; j < k; j++) {
+      const s0 = (pl.L * j) / k, s1 = (pl.L * (j + 1)) / k
+      const near = new Mesh(pieceGeometry(pl, 'near', s0, s1), mat)
+      const mid = new Mesh(pieceGeometry(pl, 'mid', s0, s1), mat)
+      const fl = new Mesh(farGeometry(pl, s0, s1), far)
+      const gn = glassGeometry(pl, 'near', s0, s1), gm = glassGeometry(pl, 'mid', s0, s1)
+      const glassNear = gn ? new Mesh(gn, glass) : null, glassMid = gm ? new Mesh(gm, glass) : null
+      for (const m of [near, mid, fl, glassNear, glassMid]) { if (!m) continue; m.visible = false; m.matrixAutoUpdate = false; group.add(m) }
+      fl.renderOrder = 1
+      if (glassNear) glassNear.renderOrder = 3
+      if (glassMid) glassMid.renderOrder = 3
+      pieces.push({ pl, s0, s1, ...stretchSphere(pl, s0, s1), near, mid, far: fl, glassNear, glassMid, level: null })
+    }
+  }
   return {
     group, pieces,
-    dispose: () => { for (const v of pieces) { v.near.geometry.dispose(); v.mid.geometry.dispose(); v.far.geometry.dispose() } mat.dispose(); far.dispose() },
+    dispose: () => { for (const v of pieces) for (const m of [v.near, v.mid, v.far, v.glassNear, v.glassMid]) m?.geometry.dispose(); mat.dispose(); far.dispose(); glass.dispose() },
   }
 }
 
-/** Each piece's level for a camera at `cam` (course space): near, mid or far by its distance (TRACK-KIT section 8). */
+/** Each stretch's level for a camera at `cam` (course space): near, mid or far by its distance (TRACK-KIT section 8). */
 export function setLevels(pieces: readonly PieceView[], cam: Vector3, nearG: number = NEAR_G): void {
   for (const v of pieces) {
-    const c = v.pl.centre
-    const d = Math.max(0, Math.hypot(cam.x - c[0], cam.y - c[1], cam.z - c[2]) - v.pl.radius)
+    const c = v.centre
+    const d = Math.max(0, Math.hypot(cam.x - c[0], cam.y - c[1], cam.z - c[2]) - v.radius)
     const level = d < nearG ? 'near' : d < MID_G ? 'mid' : 'far'
-    if (level === v.level) continue
-    v.level = level
-    v.near.visible = level === 'near'
-    v.mid.visible = level === 'mid'
-    v.far.visible = level !== 'near'
+    if (level !== v.level) showLevel(v, level)
   }
 }

@@ -9,7 +9,8 @@
 export interface IgnitionDef { keyS: number; pressAt: number; pressS: number; runAt: number }
 
 /** When the last start began (performance.now ms), and its kind's timings; none outside a seat that has one. */
-export const ignition: { since: number; def: IgnitionDef | null } = { since: Number.NEGATIVE_INFINITY, def: null }
+/** `hold`: a moment of the start to show still, in seconds (for pictures of it); null in play. */
+export const ignition: { since: number; def: IgnitionDef | null; hold: number | null } = { since: Number.NEGATIVE_INFINITY, def: null, hold: null }
 
 const now = (): number => (typeof performance !== 'undefined' ? performance.now() : Date.now())
 
@@ -20,7 +21,8 @@ export function ignite(def: IgnitionDef | undefined, at: number = now()): void {
 
 /** Seconds since the start began; Infinity with none. */
 export function ignitionS(at: number = now()): number {
-  return ignition.def ? Math.max(0, (at - ignition.since) / 1000) : Number.POSITIVE_INFINITY
+  if (!ignition.def) return Number.POSITIVE_INFINITY
+  return ignition.hold ?? Math.max(0, (at - ignition.since) / 1000)
 }
 
 /** Whether the engine runs: always for a kind with no start. */

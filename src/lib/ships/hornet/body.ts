@@ -13,7 +13,7 @@
  */
 
 import { CanvasTexture, CubeTexture, Group, Material, Mesh, SRGBColorSpace, type MeshBasicMaterial, type MeshStandardMaterial, type Object3D } from 'three'
-import { buildVisor } from './visor'
+import { buildIgnition, buildVisor } from './visor'
 import { crucible, fanRig, materials4 } from './model'
 import type { HornetColour } from './palette'
 
@@ -99,6 +99,8 @@ export function buildHornetBody(colour: HornetColour, opts: { logo?: HornetLogo 
   // From the saddle: the visor in the canopy's place (visor.ts; owner's pick, 2026-12-31).
   const visor = opts.seat ? buildVisor(mats, col) : null
   if (visor) body.add(visor.group)
+  // Outside: the same key and button on the tank, under the canopy (owner, 2026-12-31: small but legible).
+  else body.add(buildIgnition(mats, col).group)
   // The fans, built once and moved (model.ts fanRig): no step of their own, so they open and fold as smoothly as asked.
   const rig = opts.lite ? null : fanRig(mats)
   if (rig) for (const f of rig.fans as Object3D[]) body.add(f)

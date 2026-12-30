@@ -87,8 +87,8 @@ export function buildHornetCockpit(): Cockpit {
     const p = d ? ignitionPose(ignitionS(), d) : { key: 1, press: 0, lit: 1 }
     ign.key.rotation.z = (-Math.PI / 2) * p.key
     ign.cap.position.z = capZ - 0.008 * p.press
-    ign.capMat.emissiveIntensity = 2.4 * p.lit
-    ign.haloMat.opacity = 0.5 * p.lit
+    ign.capMat.emissiveIntensity = 1.5 * p.lit
+    ign.haloMat.opacity = 0.28 * p.lit
     // The tag: a damped pendulum (about 1.6 a second) under the ring, hanging along the bike's own down in a steady
     // turn, swung by the lean changing, by the speed changing and by landings.
     if (dt > 0) {

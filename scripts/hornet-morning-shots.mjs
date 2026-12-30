@@ -28,6 +28,8 @@ const check = (screen, what, ok, extra = '') => { if (!ok) bad++; console.log(`[
 const SCREENS = [
   { name: '390x844', viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 },
   { name: '1440x900', viewport: { width: 1440, height: 900 }, hasTouch: false, isMobile: false, deviceScaleFactor: 1 },
+  // Only when asked by name (SHOT_SCREEN=412x915): a larger phone.
+  ...(process.env.SHOT_SCREEN === '412x915' ? [{ name: '412x915', viewport: { width: 412, height: 915 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 }] : []),
 ]
 for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name === process.env.SHOT_SCREEN)) {
   const { name, ...opts } = screen
@@ -169,7 +171,21 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name ==
   await page.waitForTimeout(2500)
   await shot('chase-rest')
   const plate = await page.evaluate(() => { const p = document.querySelector('.ship-speed')?.getBoundingClientRect(), b = document.querySelector('.terrain-hotbar')?.getBoundingClientRect(); return p && b ? { plateRight: Math.round(p.right), barRight: Math.round(b.right) } : null })
-  check(name, "the speed plate's right edge on the hotbar's", !!plate && Math.abs(plate.plateRight - plate.barRight) <= 2, JSON.stringify(plate))
+const plateBox = await page.evaluate(() => {
+    const p = document.querySelector('.ship-speed')?.getBoundingClientRect()
+    if (!p) return null
+    const hits = []
+    for (const el of document.querySelectorAll('button, .ship-throttle, .terrain-hotbar, [role="slider"]')) {
+      const r = el.getBoundingClientRect(), cs = getComputedStyle(el)
+      if (!r.width || cs.visibility === 'hidden' || cs.display === 'none' || el.closest('.ship-speed')) continue
+      if (r.left < p.right && r.right > p.left && r.top < p.bottom && r.bottom > p.top) hits.push((el.textContent || el.className).trim().slice(0, 24))
+    }
+    return { left: Math.round(p.left), right: Math.round(p.right), top: Math.round(p.top), bottom: Math.round(p.bottom), hits }
+  })
+  console.log(`[${name}] speed readout ${JSON.stringify(plateBox)}`)
+  if (touch) check(name, 'the speed readout clears every touch control, whole on the screen', !!plateBox && plateBox.hits.length === 0 && plateBox.left >= 0 && plateBox.right <= opts.viewport.width, JSON.stringify(plateBox))
+  else   check(name, "the speed plate's right edge on the hotbar's", !!plate && Math.abs(plate.plateRight - plate.barRight) <= 2, JSON.stringify(plate))
+  if (process.env.SHORT) { await shot('speed-readout'); await ctx.close(); continue }
   if (!touch) check(name, 'the throttle panel shows at a desk', await page.evaluate(() => { const t = document.querySelector('.ship-throttle-desk'); return !!t && getComputedStyle(t).display !== 'none' && t.getBoundingClientRect().height > 50 }))
 
   // VIEW to the saddle and back, twice.
@@ -236,6 +252,7 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name ==
     if (s.placeGap !== null && s.walking) { gaps.push(s.placeGap); chains.push(s.chainGap); if (s.anchor.join() !== lastAnchor) { moves.push(Date.now()); lastAnchor = s.anchor.join() } }
     if (!s.riding || !s.seated) break
     if (!took.loop && s.piece === 'LOOP-96' && s.frac > 0.3) { await shot('loop'); took.loop = true }
+    if (!took.top && process.env.EXTRA?.includes('hornetspeed=256') && s.v >= 250 && /^ST/.test(s.piece ?? '')) { await shot('straight-256'); took.top = true; console.log(`[${name}] straight at ${s.v} g/s on ${s.piece}`) }
     if (!took.jump && s.mode === 'air') { await page.waitForTimeout(150); await shot('jump'); took.jump = true }
     await page.waitForTimeout(40)
   }
@@ -253,6 +270,19 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name ==
   const table = await page.evaluate(async () => Object.keys((await import('/src/lib/ships/hornet/hornetVoice.ts')).HORNET_TURBINE.shots))
   console.log(`[${name}] ACCEL let go at ${s5.v} g/s (${s5.piece}, seated ${s5.seated}): sounds started in 2.5 s: ${JSON.stringify(heard)}; one-shots in the table: ${table.join(', ')}`)
   check(name, 'no ACCEL release one-shot: none in the table, no sound of its length (1.15 s) started on letting go', !table.includes('accelRelease') && !heard.some((x) => !x.loop && Math.abs(x.s - 1.15) < 0.06), JSON.stringify(heard))
+  // Thrown at the kicker's landing on this slow machine (frames of a second, the ride's step held to a quarter): back
+  // in the seat where you stand, a few seconds of riding, then stopped there for the rotate and the side shots.
+  if ((await state()).seated !== 'hornet') {
+    const s5b = await state()
+    console.log(`[${name}] out of the seat after the jump: ${JSON.stringify(s5b)}`)
+    await pressHornet()
+    const s5c = await until((x) => x.riding, 8000)
+    console.log(`[${name}] back in the seat: riding ${s5c.riding}, on ${s5c.piece}`)
+    const c0 = s5c.clock
+    await accel(true)
+    await until((x) => x.clock - c0 > 5 || !x.riding, 60000)
+    await accel(false)
+  }
   // Stopped: throttle down, then the camera round to look back along the trail, then at its side.
   if (!touch) { await page.keyboard.down('KeyS'); await until((s) => s.v < 1, 20000); await page.keyboard.up('KeyS') } else await until((s) => s.v < 1, 25000)
   await page.waitForTimeout(1500)

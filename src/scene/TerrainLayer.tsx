@@ -80,7 +80,7 @@ import { craftMark, craftMeshes, craftStruggles } from '../terrain/craftMaterial
 import { craftLooks, type CraftAsk } from '../terrain/craftBudget'
 import { vineFrame, vinesOn, type ChunkVines } from '../terrain/mossVines'
 import { comesIn, fieldRing, setAheadEdge } from '../terrain/fieldRing'
-import { ahead, beside, chunkMode, chunkRank, drawnFull, fullEnd, keepRank, noteAhead } from '../terrain/ahead'
+import { ahead, beside, chunkMode, chunkRank, drawnFull, fullEnd, meshWanted, noteAhead, noteSeen, noteView, onScreen } from '../terrain/ahead'
 import { dropFaces, faceTo, keepFaces, type Faces } from './chunkFaces'
 import { headlampUniforms } from './headlamp'
 import { NO_BLOOM_BLEND } from './shardFaces'
@@ -189,6 +189,8 @@ const lookAt = new Vector3()
 const eyeAtV = new Vector3()
 /** The way the camera looks, in the field's frame. */
 const aheadDir = new Vector3()
+const viewRight = new Vector3()
+const viewUp = new Vector3()
 /** The time share at which three's smoothstep is `v`: where a fade broken off half way goes on from. */
 const backTo = (v: number): number => 0.5 - Math.sin(Math.asin(1 - 2 * Math.min(1, Math.max(0, v))) / 3)
 /** Your own eye in cs offsets, not the camera behind you (scene/followCam.ts): what crafted pieces are near is judged from it. */
@@ -394,6 +396,8 @@ function Chunks({ axes }: { axes: ViewAxes }): JSX.Element {
     const full = fullNow.current
     for (const slot of s.world.chunks.values()) {
       if (!slot.blocks) continue
+      // On the screen now: it keeps its place in the budget a while after it leaves (terrain/ahead.ts SEEN_HOLD_MS).
+      if (onScreen(slot.off)) noteSeen(slot.off, now)
       const was = full.has(slot), is = drawnFull(slot.off, was)
       if (is === was) continue
       // Its mesh or its light may be owed from while it was not wanted.
@@ -618,6 +622,15 @@ function Chunks({ axes }: { axes: ViewAxes }): JSX.Element {
     // The way ahead, while you walk or fly in first person or follow behind yourself: what is drawn in full leans that way (terrain/ahead.ts).
     const nowMs = performance.now()
     state.camera.getWorldDirection(aheadDir).transformDirection(lookInverse)
+    // The screen as it is, to every corner (terrain/ahead.ts onScreen): only the order chunks are made in and who keeps a place in the budget, never their detail.
+    if (r.eyeAt) {
+      const cam = state.camera as { fov?: number; aspect?: number; zoom?: number }
+      const ty = typeof cam.fov === 'number' ? Math.tan((cam.fov * Math.PI) / 360) / (cam.zoom || 1) : 1
+      const tx = ty * (typeof cam.aspect === 'number' && cam.aspect > 0 ? cam.aspect : state.size.width / Math.max(1, state.size.height))
+      viewRight.setFromMatrixColumn(state.camera.matrixWorld, 0).transformDirection(lookInverse)
+      viewUp.setFromMatrixColumn(state.camera.matrixWorld, 1).transformDirection(lookInverse)
+      noteView([r.eyeAt[0] / 32, r.eyeAt[1] / 32, r.eyeAt[2] / 32], [aheadDir.x, aheadDir.y, aheadDir.z], [viewRight.x, viewRight.y, viewRight.z], [viewUp.x, viewUp.y, viewUp.z], tx, ty, nowMs)
+    }
     const leans = !chunkMode.old && cs.walking && r.lookCell === null && cs.atHead()
     const leant = ahead.on
     const turned = noteAhead(leans, [aheadDir.x, aheadDir.y, aheadDir.z], [at[0] / 32, at[1] / 32, at[2] / 32], shipDrive.seated, fieldRing(), nowMs)
@@ -727,7 +740,7 @@ function Chunks({ axes }: { axes: ViewAxes }): JSX.Element {
       // A neighbour came or went, and nothing of this one's own: its mesh is right as it is. Not where it holds crafted pieces: their shapes follow the cells across the border.
       const from = meshedFrom.current.get(slot)
       if (!chunkMode.old && from && from.version === slot.version && !from.border && !slot.crafted) { slot.dirty = false; return false }
-      return !ahead.on || beside(slot.off) || chunkRank(slot.off) <= keepRank()
+      return !ahead.on || meshWanted(slot.off)
     }) : []
     // The nearest first, the way ahead before the sides, what is behind you last.
     if (!chunkMode.old) inOrder(line, s)
@@ -839,7 +852,7 @@ function Chunks({ axes }: { axes: ViewAxes }): JSX.Element {
   /** Work out the light of the chunks that need it, nearest the eye first; each answer goes to its chunk's materials. Returns when the soonest held-back one stops waiting, or null. */
   const scheduleLight = (s: TerrainSession, eye: Vector3): number | null => {
     const missedLight = missed.current.light
-    const want = s.world.lightDirtySlots().filter((sl) => !lightFlight.current.has(sl) && (!ahead.on || beside(sl.off) || chunkRank(sl.off) <= keepRank()) && missedLight.ready(sl, performance.now(), (x) => stampOf(s.world, x)))
+    const want = s.world.lightDirtySlots().filter((sl) => !lightFlight.current.has(sl) && (!ahead.on || meshWanted(sl.off)) && missedLight.ready(sl, performance.now(), (x) => stampOf(s.world, x)))
     if (want.length === 0 || lightFlight.current.size >= LIGHT_IN_FLIGHT) return null
     let until: number | null = null
     const shared = sharedKeys()

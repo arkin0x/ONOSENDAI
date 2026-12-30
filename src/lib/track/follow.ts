@@ -319,6 +319,9 @@ function airStep(course: Course, index: CourseIndex, r: Rider, h: number, at: nu
   if (r.pos[1] < course.minY - FALL_LIMIT || r.airS > AIR_LIMIT_S) events.push({ kind: 'lost', at })
 }
 
+/** In the air: the share of the flight's climb or fall the nose follows at speed, and the speed across (g/s) it takes all of. */
+const AIR_PITCH = 0.5, AIR_PITCH_FULL_AT = 32
+
 /** Where you are drawn: on the road, the contact point, its up and your heading; in the air, along your flight. */
 function pose(course: Course, r: Rider): void {
   if (r.mode === 'road') {
@@ -332,8 +335,12 @@ function pose(course: Course, r: Rider): void {
   // down), the way it had.
   const vUp = dot(r.vel, r.camUp)
   for (let k = 0; k < 3; k++) tmp[k] = r.vel[k] - r.camUp[k] * vUp
-  if (Math.hypot(tmp[0], tmp[1], tmp[2]) > 0.5) { unit(tmp); for (let k = 0; k < 3; k++) r.camFwd[k] = tmp[k] }
-  for (let k = 0; k < 3; k++) { r.at[k] = r.pos[k]; r.fwd[k] = r.vel[k] }
+  const across = Math.hypot(tmp[0], tmp[1], tmp[2])
+  if (across > 0.5) { unit(tmp); for (let k = 0; k < 3; k++) r.camFwd[k] = tmp[k] }
+  // The nose keeps its heading, upright, never along the flight (owner, 2026-12-31: a jump at 0 g/s turned the bike to
+  // face straight up, then straight down): a little pitch with the arc at speed, fading to none as the speed across goes.
+  const arc = AIR_PITCH * Math.min(1, across / AIR_PITCH_FULL_AT)
+  for (let k = 0; k < 3; k++) { r.at[k] = r.pos[k]; r.fwd[k] = r.camFwd[k] * Math.max(across, 1e-6) + r.camUp[k] * vUp * arc }
   unit(r.fwd)
   // The up you left with, square to the way you fly; flying straight along it (a jump with no speed across), the
   // camera's up laid square instead, so the bike never flips about a nose that has no way across.

@@ -39,6 +39,13 @@ export interface GroundRide {
   lean: { maxDeg: number; g: number; tau: number }
   /** How much of the lean the chase camera rolls with: about a third (owner, 2026-12-29). */
   camRoll: number
+  /**
+   * The chase camera (VIEW behind you, scene/followCam.ts): the point it looks at stands `rise` cells over the rider's
+   * eye, in place of VIEW's own (FOLLOW_RISE), so the camera stands higher and the vehicle sits lower on the screen, the
+   * road ahead open over it up to the horizon (the coordinator, 2026-12-30: "the chase view still hides the road").
+   * Left out, VIEW's own.
+   */
+  chase?: { rise: number }
   /** The heat sink fans: folded below `fansFrom`, fully open at `fansFull`. */
   fansFrom: number
   fansFull: number

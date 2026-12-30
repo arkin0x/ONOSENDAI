@@ -54,6 +54,18 @@ describe('the key strip', () => {
     expect(t).toContain('STOPX')
   })
 
+  it("the bike's four stand each name over its keys, so the strip is no wider than a ship's three in a row", async () => {
+    useShip.setState({ seated: HORNET, step: 0, burn: false })
+    m = await mount(createElement(ShipKeysChip))
+    const chip = m.all().find((h) => String(h.props.className ?? '').includes('terrain-shipkeys '))
+    expect(String(chip?.props.className)).toContain('terrain-shipkeys--stacked')
+    expect(m.all().filter((h) => h.props.className === 'terrain-shipkeys__group').length).toBe(4)
+    await m.unmount()
+    useShip.setState({ seated: SAILFIN, step: 0, burn: false })
+    m = await mount(createElement(ShipKeysChip))
+    expect(m.all().some((h) => String(h.props.className ?? '').includes('terrain-shipkeys--stacked'))).toBe(false)
+  })
+
   it('ACCEL held lights every pip, as the afterburner does', async () => {
     useShip.setState({ seated: HORNET, step: 1, burn: false })
     m = await mount(createElement(ShipKeysChip))

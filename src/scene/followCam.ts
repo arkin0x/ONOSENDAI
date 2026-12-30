@@ -58,6 +58,11 @@ export interface FollowFrame {
    * into a turn (lib/ships/ground/ride.ts camRoll; owner, 2026-12-29: "roll the camera like a third"). Left out, 0.
    */
   roll?: number
+  /**
+   * How far over your eye the point the camera looks at is, in cells, in place of FOLLOW_RISE: a ground vehicle's chase
+   * camera (lib/ships/ground/ride.ts chase) stands higher so the road shows over it. Left out, FOLLOW_RISE.
+   */
+  rise?: number
 }
 
 /** The share of a lag left after `dt`, and how much a steady move of `d` in that time adds to it: exact for any dt. */
@@ -176,7 +181,7 @@ export class FollowCam {
     this.right.set(1, 0, 0).applyQuaternion(this.q)
     this.v.set(0, 1, 0).applyQuaternion(this.q)
     // The point it looks at, a little over your eye and never through a ceiling, then the arm back from it.
-    const up = FOLLOW_RISE * (1 - duck)
+    const up = (f.rise ?? FOLLOW_RISE) * (1 - duck)
     this.rise = room === room ? rise : up > 0 ? clamp(f.free(this.eye, f.up, up + FOLLOW_ROOM, this.right, this.back) - FOLLOW_ROOM, 0, up) : 0
     this.pivot.copy(this.eye).addScaledVector(f.up, this.rise).sub(this.lag)
     return room === room ? room : f.free(this.pivot, this.back, want + FOLLOW_ROOM, this.right, this.v) - FOLLOW_ROOM

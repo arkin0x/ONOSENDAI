@@ -296,6 +296,9 @@ export const HORNET: ShipKind = {
     wrapDepth: 2,
     // The horizon a third of the way down the screen; the cowl's crown no higher than 60% down, the road open between.
     view: { horizon: 1 / 3, crown: 0.6 },
+    // In the chase camera the bike's fan tips sit about 60% down the screen (portrait and wide alike), the horizon a
+    // fifth to a quarter down: the road ahead open over the bike (lib/ships/ground/ride.ts chase).
+    chase: { rise: 0.8 },
     // Its way asked for 2.5 s ahead (320 gibsons at the top); held to stop 8 short of ground still coming.
     ahead: { seconds: 2.5, margin: 8 },
   },

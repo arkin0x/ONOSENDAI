@@ -24876,6 +24876,14 @@ body:has(.terrainview.is-behind) :is(.terrain-held, .terrain-compiler, .terrain-
 .terrain-shipkeys__gap { display: inline-block; width: 10px; }
 /* No box of its own: the names lie in the chip's row exactly as they did. */
 .terrain-shipkeys__keys { display: contents; }
+/* Four controls or more (ShipKeysChip stacked): each name over its keys, the groups side by side, so the chip takes no
+   more room beside the hotbar than a ship's three in a row (at 1440 the bike's four in a row ran off the screen). */
+.terrain-shipkeys--stacked { gap: 12px; }
+.terrain-shipkeys--stacked .terrain-shipkeys__pips { margin-right: 0; }
+.terrain-shipkeys__group { display: inline-flex; flex-direction: column; align-items: center; gap: 3px; line-height: 1; }
+.terrain-shipkeys__name { font-size: 8px; letter-spacing: 0.14em; }
+.terrain-shipkeys__caps { display: inline-flex; gap: 4px; }
+.terrain-shipkeys__caps .terrain-key { margin: 0; }
 /* STOW WORKPAD (store/workPadStore.ts): the throttle chip's own insides kept unseen so it keeps its size, the words over them. */
 .terrain-shipkeys--stow { position: relative; cursor: pointer; }
 .terrain-shipkeys__ghost { display: contents; visibility: hidden; }

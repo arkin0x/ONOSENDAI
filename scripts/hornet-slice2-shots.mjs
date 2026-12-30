@@ -27,6 +27,8 @@ const SCREENS = [
   { name: '1440x900', viewport: { width: 1440, height: 900 }, hasTouch: false, isMobile: false, deviceScaleFactor: 1 },
   // For measuring only (SHOT_SCREEN=360x640): small, so the software renderer keeps up and the ride runs near real time.
   { name: '360x640', viewport: { width: 360, height: 640 }, hasTouch: true, isMobile: true, deviceScaleFactor: 1, only: true },
+  // The key strip beside the hotbar on a narrower desktop (SHOT_SCREEN=1280x800).
+  { name: '1280x800', viewport: { width: 1280, height: 800 }, hasTouch: false, isMobile: false, deviceScaleFactor: 1, only: true },
 ]
 for (const screen of SCREENS.filter((x) => (!process.env.SHOT_SCREEN && !x.only) || x.name === process.env.SHOT_SCREEN)) {
   const { name, only: _only, ...opts } = screen
@@ -75,7 +77,8 @@ for (const screen of SCREENS.filter((x) => (!process.env.SHOT_SCREEN && !x.only)
     const t = await import('/src/store/useTerrain.ts'), coords = await import('/src/lib/terrain/coords.ts'), wl = await import('/src/lib/walkLook.ts')
     const s = t.terrainSession, w = s.world
     const at = t.offsetOf(s, t.headNow()).map(Number)
-    const X0 = at[0] - 6, X1 = at[0] + 5, Y0 = at[1] - 2, Y1 = at[1] - 1, Z0 = at[2] - 6000, Z1 = at[2] + 12
+    const W = Number(window.__roadWidth ?? 6)
+    const X0 = at[0] - W, X1 = at[0] + W - 1, Y0 = at[1] - 2, Y1 = at[1] - 1, Z0 = at[2] - 6000, Z1 = at[2] + 12
     const fill = (key, gen, own) => {
       const sl = w.slotByKey(key)
       if (!sl) return
@@ -102,7 +105,17 @@ for (const screen of SCREENS.filter((x) => (!process.env.SHOT_SCREEN && !x.only)
     window.__road = { at, Y0, Y1 }
     void t.syncTerrain()
   })
-  if (ONLY.includes('road')) await roadSetup()
+  // The view pictures ride a wide road too, so the ground is there at 128 and leaned (the coordinator, 2026-12-30).
+  const onRoad = ONLY.includes('road') || ONLY.includes('view')
+  if (onRoad) {
+    // This shared machine measures a low hop ceiling, so WALK holds the bike at the first grid line over it (about 80
+    // gibsons on): HOP_H (12, WALK's own top) lets it sign the hops a faster machine does (a picture harness only).
+    await page.evaluate(async ([w, h]) => {
+      window.__roadWidth = w
+      if (h > 0) (await import('/src/lib/calibration.ts')).useCalibration.setState({ hopHeight: h })
+    }, [ONLY.includes('view') ? 64 : 6, Number(process.env.HOP_H ?? (ONLY.includes('view') ? 12 : 0))])
+    await roadSetup()
+  }
   else await page.evaluate(async () => {
     const t = await import('/src/store/useTerrain.ts'), wl = await import('/src/lib/walkLook.ts')
     const s = t.terrainSession, w = s.world
@@ -242,6 +255,22 @@ for (const screen of SCREENS.filter((x) => (!process.env.SHOT_SCREEN && !x.only)
     check(name, 'a long ride at full speed: never thrown, never out of the seat', samples.every((x) => x.seated && x.gravity) && fast.length > 0, `${samples.length} samples, furthest ${Math.max(...samples.map((x) => x.z))}`)
   }
 
+  // How far ahead (riding -z) the road under you is built with its walls made, in gibsons; waits up to `ms` for `want`.
+  const groundIn = (want, ms) => page.evaluate(async ([want, ms]) => {
+    const t = await import('/src/store/useTerrain.ts'), walls = await import('/src/lib/terrain/walls.ts')
+    const s = t.terrainSession, w = s.world, r = window.__road, t0 = performance.now()
+    let got = 0
+    while (performance.now() - t0 < ms) {
+      const at = t.offsetOf(s, t.headNow())
+      const cx = Math.floor(at[0] / 32), cy = Math.floor(r.Y1 / 32)
+      let cz = Math.floor(at[2] / 32)
+      while (cz > Math.floor(at[2] / 32) - 40) { const sl = w.slotAt(cx, cy, cz); if (!sl?.blocks || !walls.wallsHeld(sl)) break; cz-- }
+      got = at[2] - 32 * (cz + 1)
+      if (got >= want) break
+      await new Promise((res) => setTimeout(res, 200))
+    }
+    return got
+  }, [want, ms])
   if (ONLY.includes('view')) {
     await view(false)
     const share = await pitchShare()
@@ -249,9 +278,12 @@ for (const screen of SCREENS.filter((x) => (!process.env.SHOT_SCREEN && !x.only)
     check(name, 'from the saddle at rest the horizon sits about a third down', Math.abs(share - 1 / 3) < 0.06, `horizon at ${share} of the screen from the top, ${JSON.stringify(await flight())}`)
     await accel(true)
     await until('f.speed >= 120', 150000)
+    const ahead128 = await groundIn(64, 20000)
     await shot('view-saddle-128')
+    check(name, 'ground loaded ahead at 128', ahead128 >= 64, `${ahead128} gibsons ahead`)
     check(name, 'from the saddle at 128', true, JSON.stringify(await flight()))
     await view(true)
+    await groundIn(64, 20000)
     await shot('view-chase-128')
     if (opts.hasTouch) await page.evaluate(async () => { (await import('/src/store/walkHold.ts')).holdStart('pad:shots', { fwd: 0, strafe: 1, vert: 0 }) })
     else await page.keyboard.down('KeyD')
@@ -322,6 +354,8 @@ for (const screen of SCREENS.filter((x) => (!process.env.SHOT_SCREEN && !x.only)
     await shot('keys')
     const keys = await page.evaluate(() => (document.querySelector('.terrain-shipkeys__keys')?.textContent ?? '').replace(/\s+/g, ' ').trim())
     check(name, 'the Hornet\'s own key strip: ACCEL, JUMP, STEER, no BURN', /ACCEL/.test(keys) && /JUMP/.test(keys) && !/BURN/.test(keys), `"${keys}"`)
+    const box = await page.evaluate(() => { const r = document.querySelector('.terrain-shipkeys')?.getBoundingClientRect(); return r ? { left: Math.round(r.left), right: Math.round(r.right), width: Math.round(r.width), screen: window.innerWidth } : null })
+    check(name, 'the key strip fits on the screen, unclipped', !!box && box.right <= box.screen - 4, JSON.stringify(box))
   }
   await ctx.close()
 }

@@ -351,22 +351,30 @@ describe('ground still on its way ahead (slice 2, item 1: "never drop the rider"
   })
 })
 
-// KNOWN GAP, next slice: a ball (curved both ways) sunk in the floor, met at its steep flank, turns the seat's down back
-// and forth (y- z- y- z+ y-) and stalls it, in this test and in the browser. Block edges, walls, slanted faces and drums
-// ride (above). Down is axis-aligned, so a doubly curved shard needs its own rule.
-describe('a round shard sunk in the floor (known gap)', () => {
-  it.skip('into a round shard sunk in the floor, looking down the road: up it, over it, never stuck', async () => {
-    await ridingOn(prism([[0, 20], [0, -400], [-1, -400], [-1, 20]], -20, 20, 'Floor'))
-    const plane = useCyberspace.getState().plane as WorldItem['plane']
-    const floorItem = useShards.getState().worldItems()
-    useShards.setState({ worldItems: () => [...floorItem, { key: 'ball', type: 'shard', at: { x: start.x, y: start.y + 3n, z: start.z - 12n }, plane, height: 84, mine: false, shard: roundBall(5, 3) }] })
-    frame(16)
-    await wallsBuilt()
-    face(0, -21)
-    const r = await ride(32, 3000)
-    expect(r.out).toBe(false)
-    expect(r.gravityOff).toBe(false)
-    expect(groundWraps.up + groundWraps.over, r.downs.join(' ')).toBeGreaterThanOrEqual(1)
-    expect(r.slowest, r.downs.join(' ')).toBeGreaterThan(32 * 0.3)
-  })
+// A ball resting on the ground (sunk one gibson) and a dome (sunk to its middle): the case on real terrain. Up its face,
+// over its top, and off its back: past the ball's middle its face falls away under the bike, and following it would take
+// the bike in under the ball into the crease, with no room to stand (it stalled there and threw the rider:
+// store/groundGrip.ts lettingGo). It lets go there and lands on the ground beyond, upright, riding on.
+describe('a round shard sunk in the floor, looking down the road', () => {
+  const cases: Array<[string, bigint]> = [['a ball resting on the ground', 3n], ['a dome, sunk to its middle', -1n]]
+  for (const [what, rise] of cases) for (const speed of SPEEDS) {
+    it(`${speed} g/s, ${what}: up it, over it, off its back onto the ground, never stuck`, async () => {
+      await ridingOn(prism([[0, 20], [0, -400], [-1, -400], [-1, 20]], -20, 20, 'Floor'))
+      const plane = useCyberspace.getState().plane as WorldItem['plane']
+      const floorItem = useShards.getState().worldItems()
+      useShards.setState({ worldItems: () => [...floorItem, { key: 'ball', type: 'shard', at: { x: start.x, y: start.y + rise, z: start.z - 12n }, plane, height: 84, mine: false, shard: roundBall(5, 3) }] })
+      frame(16)
+      await wallsBuilt()
+      face(0, -21)
+      const r = await ride(speed, Math.max(3000, (60 / speed) * 1000))
+      const c = useCyberspace.getState().cursor
+      expect(r.out).toBe(false)
+      expect(r.gravityOff).toBe(false)
+      expect(groundWraps.up + groundWraps.over, r.downs.join(' ')).toBeGreaterThanOrEqual(1)
+      // Past the ball and back on the ground, upright, riding on the way it went.
+      expect(Number(c.z - start.z), r.downs.join(' ')).toBeLessThan(-20)
+      expect(r.downs[r.downs.length - 1]).toBe('y-')
+      expect(r.slowest, r.downs.join(' ')).toBeGreaterThan(speed * 0.3)
+    })
+  }
 })

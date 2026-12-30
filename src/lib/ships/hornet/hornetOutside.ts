@@ -7,7 +7,7 @@
  * |---|---|
  * | the bike | body.ts, its glass hoops on the ground under you |
  * | the fans | folded under 32 g/s, open in full at 128 (lib/ships/ground/ride.ts fanOpen) |
- * | the trail | HORNET_TRAIL_G gibsons of light from the rear hoop's contact, in the world (kept in cyberspace's axes, so over an edge it bends round it), so it follows the line you rode: in the bike's colour, fading to nothing at its end; a dark trail for the Singularity core |
+ * | the trail | HORNET_TRAIL_G gibsons of light from the rear hoop's contact, in the world (kept in cyberspace's axes, so over an edge it bends round it), so it follows the line you rode: in the bike's colour, fading to nothing at its end, laid TRAIL_LIFT_G over the surface; it stays after you stop; a dark trail for the Singularity core |
  *
  * The model must have come (data.ts loadHornet): until then it is empty.
  */
@@ -25,6 +25,11 @@ import type { HornetColour } from './palette'
 /** How many points the trail keeps, and how far apart they are at least, gibsons. */
 const TRAIL_POINTS = 160
 const TRAIL_STEP = HORNET_TRAIL_G / (TRAIL_POINTS - 8)
+/**
+ * How far over the surface the trail is laid, gibsons, along the up it was laid on: never under a deck or a face it was
+ * laid on, upside down too (the coordinator, 2026-12-30: the owner saw it only leaving a ramp, drawn under the deck).
+ */
+export const TRAIL_LIFT_G = 0.08
 
 export interface HornetTrail { mesh: Mesh; reset(): void; dispose(): void }
 
@@ -70,7 +75,7 @@ export function buildHornetTrail(colour: HornetColour, width: number, tail: (out
   const g = new BufferGeometry()
   const pa = new BufferAttribute(pos, 3), ca = new BufferAttribute(col, 4)
   g.setAttribute('position', pa); g.setAttribute('color', ca); g.setIndex(idx); g.setDrawRange(0, 0)
-  const mat = new MeshBasicMaterial({ vertexColors: true, transparent: true, depthWrite: false, side: DoubleSide, toneMapped: false, blending: dark ? NormalBlending : AdditiveBlending })
+  const mat = new MeshBasicMaterial({ vertexColors: true, transparent: true, depthWrite: false, side: DoubleSide, toneMapped: false, blending: dark ? NormalBlending : AdditiveBlending, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -4 })
   const mesh = new Mesh(g, mat)
   mesh.frustumCulled = false
   mesh.matrixAutoUpdate = false
@@ -120,9 +125,9 @@ export function buildHornetTrail(colour: HornetColour, width: number, tail: (out
       axesToRender(pts[i], axes, r); axesToRender(side, axes, side); axesToRender(ups[i], axes, ru)
       for (let j = 0; j < 3; j++) {
         const s = j - 1, o = (i * 3 + j) * 3
-        pos[o] = r.x + side.x * s + ru.x * 0.02 * unit
-        pos[o + 1] = r.y + side.y * s + ru.y * 0.02 * unit
-        pos[o + 2] = r.z + side.z * s + ru.z * 0.02 * unit
+        pos[o] = r.x + side.x * s + ru.x * TRAIL_LIFT_G * unit
+        pos[o + 1] = r.y + side.y * s + ru.y * TRAIL_LIFT_G * unit
+        pos[o + 2] = r.z + side.z * s + ru.z * TRAIL_LIFT_G * unit
         const e = j === 1 ? 0.35 : 1, q = (i * 3 + j) * 4
         if (dark) { col[q] = col[q + 1] = col[q + 2] = 0.02; col[q + 3] = 0.75 * k * e }
         else { col[q] = c[0] * k * e * 1.6; col[q + 1] = c[1] * k * e * 1.6; col[q + 2] = c[2] * k * e * 1.6; col[q + 3] = k }
@@ -161,7 +166,7 @@ export function buildHornetOutside(opts: { lite?: boolean } = {}): { object: Obj
   let trail: HornetTrail | null = null
   if (!opts.lite) {
     // Where the rear hoop touches the ground, from the bike's own matrix as it is drawn.
-    const at = new Vector3(0, 0.02, body.tailZ - 0.35)
+    const at = new Vector3(0, 0, body.tailZ - 0.35)
     trail = buildHornetTrail(colour, body.trackHalf * HORNET_SCALE, (out, up, nose) => {
       if (!body.group.parent || !shipFlight.seated) return 0
       const m = body.group.matrixWorld

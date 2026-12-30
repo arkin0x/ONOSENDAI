@@ -16,6 +16,7 @@
 
 import { Matrix4, Vector3 } from 'three'
 import { CHECK_LINE_S, GATE_LINE_S, SEC_N, pieceDef, pieceFrames, type PieceDef } from './pieces'
+import { pieceLane, placeLane, type Lane } from './laneData'
 
 /** A piece, or the air after a kicker's lip: `gap` gibsons forward to the landing's mouth, level again and back down at the height the kicker began. */
 export type CourseStep = { id: string; m?: boolean; rev?: boolean } | { gap: number }
@@ -87,6 +88,11 @@ export interface Placed {
   line: { kind: 'start' | 'check'; s: number } | null
   /** Its piece-space matrix as laid (the sandbox's), for checks. */
   M: Matrix4
+  /**
+   * Its lane as laid (lib/track/laneData.ts): the piece's own, made from its section (pieceLane), moved with it, a point
+   * at each of its frames. The guard rail reads its edges from here.
+   */
+  lane: Lane
 }
 
 export interface Course {
@@ -156,6 +162,7 @@ function bake(index: number, def: PieceDef, M: Matrix4, rev: boolean, mirror: bo
     // Room for the widest section and its walls round the line.
     centre, radius: radius + 28,
     line, M: M.clone(),
+    lane: placeLane(pieceLane(def), M, rev, mirror),
   }
 }
 

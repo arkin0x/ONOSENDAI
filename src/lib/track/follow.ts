@@ -18,7 +18,8 @@
 
 import type { Course, Placed } from './course'
 import { lanePull, laneStrength, railStep, type Rail } from './lane'
-import { CourseIndex, edgesMeet, frameAt, freshFrame, freshSurf, surfAt, type Face, type Over, type V3 } from './surface'
+import { laneEdges } from './laneData'
+import { CourseIndex, edgesMeet, freshSurf, surfAt, type Face, type Over, type V3 } from './surface'
 import { edgeL, edgeR } from './pieces'
 
 /** Thinner than this an edge is a blade: you fly off it, never wrap round it (TRACK-KIT section 5). */
@@ -28,7 +29,7 @@ export const TRACK_GRAVITY = (8 * 3) / (0.6 * 0.6)
 /** The longest substep, gibsons travelled. */
 const SUB_G = 1
 const SUB_DT = 1 / 120
-const railFrame = freshFrame()
+const railEdges: [number, number] = [0, 0]
 /** How quickly the lane turns you toward it at full pull, seconds. */
 const LANE_TAU = 0.12
 
@@ -248,7 +249,7 @@ function roadStep(course: Course, r: Rider, h: number, input: RideInput, at: num
   r.psi += input.yawRate * h
   r.lane = 0
   if (input.laneOn && r.face === 'top') {
-    const own = pl.def.lane?.strength
+    const own = pl.lane.strength
     if (own !== undefined || !input.rail) {
       // A lane with its own strength (a rollercoaster piece), or a vehicle with no rail: held to the line.
       const pull = lanePull(r.w, r.v, input.push, laneStrength(input.laneStrength, own))
@@ -258,9 +259,11 @@ function roadStep(course: Course, r: Rider, h: number, input: RideInput, at: num
         r.lane = pull.share
       }
     } else if (!edgesMeet(pl, r.s)) {
-      // The guard rail: only near a lip, and it costs speed.
-      const f = frameAt(pl, Math.max(0, Math.min(pl.L, r.s)), railFrame).sec
-      const toR = edgeR(f) - r.w, toL = r.w - edgeL(f)
+      // The guard rail: only near a lip, and it costs speed. The lips are the lane's own declared edges
+      // (lib/track/laneData.ts), at the point of the lane you are at: one way for kit pieces and any shard's lane.
+      const x = Math.max(0, Math.min(pl.n - 1, r.s / pl.step)), i = Math.min(pl.n - 2, Math.floor(x))
+      laneEdges(pl.lane, i, x - i, railEdges)
+      const toR = railEdges[1] - r.w, toL = r.w - railEdges[0]
       const right = toR < toL
       const rail = railStep(right ? toR : toL, right, r.psi, h, input.rail, input.laneStrength, input.push, r.v)
       if (rail.scrub > 0 || rail.dw !== 0) { r.psi = rail.psi; r.w += rail.dw; r.v *= 1 - rail.scrub; r.lane = 1 }

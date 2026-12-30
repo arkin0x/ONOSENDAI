@@ -205,6 +205,7 @@ export function resetFluid(): void {
   wellHold.stand = null
   wellSettle.axis = -1
   wildCarry.key = ''
+  carryFrom.key = ''
   walkRise.offset = 0
   st.v = zero()
   st.run = 0
@@ -1499,6 +1500,7 @@ function wellFrame(gravity: boolean, idle: boolean, g: AxisDirection, plane: num
     // Letting go: the walk's own gravity again; in the air, a fall, at the speed it had up (store/useWalk.ts wellsLetGo).
     wellHold.active = false
     wildCarry.key = ''
+    carryFrom.key = ''
     noPull()
     // Its landings start again from nothing the next time the wells take it: nothing heard while they did not.
     forgetCore()
@@ -1617,15 +1619,42 @@ const wildCarry = { key: '' }
 /** The carry's move this frame, gibsons. */
 const carryBy = vec3()
 
+/**
+ * Where the carrying core's centre was when the walker was last carried (the end of the last frame's steps): its key,
+ * the anchor gibson it was measured from, and the centre from that anchor's middle. The next frame carries the walker
+ * by exactly how far the centre went since, however the frames and the field's ticks fell in between (owner's sandbox,
+ * 2026-12-30: a slow drift across the surface while carried). The field's own last move (movedBy) is only the last
+ * tick's, and another caller ticking between frames (useWildWells lookAround, the sandbox's planting), or a hitch past
+ * WILD_GAP_MS answered by the speed times the walk's own frame, each left a little of the move behind.
+ */
+const carryFrom = { key: '', ax: 0n, ay: 0n, az: 0n, c: vec3() }
+/** The centre now, for the carry. */
+const carryAt = vec3()
+/** A carry longer than this many seconds of the core's own speed (and a gibson) is a gap (a hidden tab): not followed whole. */
+const CARRY_GAP_S = 2
+
 /** The carrying core's move this frame onto the walker's point (gibsons), before its steps. */
 function carryOn(dt: number): void {
   if (wildCarry.key === '') return
   const i = wellField.slotOf(wildCarry.key)
   // Gone from the field, or going (ramping out: its core no longer solid), it carries nothing.
-  if (i < 0 || !wellField.isMoving(i) || !wellField.standing(i)) { wildCarry.key = ''; return }
-  // A frame's move, exactly as the centre moved; after a gap (a hidden tab), as far as this frame's own length.
-  if (wellField.tickGap <= WILD_GAP_MS) wellField.movedBy(i, carryBy)
-  else { wellField.velocityOf(i, carryBy); carryBy[0] *= dt; carryBy[1] *= dt; carryBy[2] *= dt }
+  if (i < 0 || !wellField.isMoving(i) || !wellField.standing(i)) { wildCarry.key = ''; carryFrom.key = ''; return }
+  wellField.velocityOf(i, carryBy)
+  const speed = Math.sqrt(carryBy[0] * carryBy[0] + carryBy[1] * carryBy[1] + carryBy[2] * carryBy[2])
+  const a = st.anchor
+  if (a) wellField.setAnchor(a)
+  let exact = false
+  if (carryFrom.key === wildCarry.key && a && a.x === carryFrom.ax && a.y === carryFrom.ay && a.z === carryFrom.az && wellField.centreOf(i, carryAt)) {
+    // Exactly as far as the centre went since the walker was last carried.
+    const x = carryAt[0] - carryFrom.c[0], y = carryAt[1] - carryFrom.c[1], z = carryAt[2] - carryFrom.c[2]
+    if (Math.sqrt(x * x + y * y + z * z) <= speed * CARRY_GAP_S + 1) { carryBy[0] = x; carryBy[1] = y; carryBy[2] = z; exact = true }
+  }
+  // Not known since the last frame (the carry just began, or the anchor moved under it): the last tick's move; after a
+  // gap (a hidden tab), as far as this frame's own length.
+  if (!exact) {
+    if (wellField.tickGap <= WILD_GAP_MS) wellField.movedBy(i, carryBy)
+    else { carryBy[0] *= dt; carryBy[1] *= dt; carryBy[2] *= dt }
+  }
   const p = wellWalker.p
   p[0] += carryBy[0]; p[1] += carryBy[1]; p[2] += carryBy[2]
 }
@@ -1636,6 +1665,13 @@ function carryNext(): void {
   if (!wildWellsOn()) wildCarry.key = ''
   else if (b.onCore && b.core >= 0) wildCarry.key = wellField.isMoving(b.core) ? wellField.keyOf(b.core) : ''
   else if (b.grounded) wildCarry.key = ''
+  // Where its centre is now, against the anchor the steps left: the next frame's carry is measured from here.
+  const i = wildCarry.key === '' ? -1 : wellField.slotOf(wildCarry.key)
+  const a = st.anchor
+  // The field measured from that anchor: the steps' last crossing may have moved it after their last setAnchor.
+  if (a) wellField.setAnchor(a)
+  if (i >= 0 && a && wellField.centreOf(i, carryFrom.c)) { carryFrom.key = wildCarry.key; carryFrom.ax = a.x; carryFrom.ay = a.y; carryFrom.az = a.z }
+  else carryFrom.key = ''
 }
 
 /** The wild well carrying the walker now ('' for none): for tests and the look. */

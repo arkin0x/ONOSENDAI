@@ -12,7 +12,7 @@ const now = (o: Partial<{ accel: number; fans: number; air: boolean; leapt: bool
 describe('which frame calls for which one-shot', () => {
   it('ACCEL pressed and let go; the fans opening and folding', () => {
     expect(shotsFor(idle, now({ accel: 0.6 }), 0.016).shots).toEqual(['accelPress'])
-    expect(shotsFor({ ...idle, accel: 0.6 }, now({ accel: 0.4 }), 0.016).shots).toEqual(['accelRelease'])
+    expect(shotsFor({ ...idle, accel: 0.6 }, now({ accel: 0.4 }), 0.016).shots).toEqual([])
     expect(shotsFor(idle, now({ fans: 0.01 }), 0.016).shots).toEqual(['fansOpen'])
     expect(shotsFor({ ...idle, fans: 0.3 }, now({ fans: 0 }), 0.016).shots).toEqual(['fansFold'])
     expect(shotsFor({ ...idle, accel: 0.6, fans: 0.3 }, now({ accel: 0.7, fans: 0.4 }), 0.016).shots).toEqual([])
@@ -40,7 +40,7 @@ describe('the files', () => {
   const notice = readFileSync('NOTICE.md', 'utf8')
   it('every one-shot has its file, is credited, and the folder is excluded in NOTICE.md', () => {
     const shots = Object.values(HORNET_TURBINE.shots)
-    expect(shots).toHaveLength(6)
+    expect(shots).toHaveLength(5)
     for (const s of shots) {
       const name = s!.file.split('/').pop()!
       expect(existsSync(`public${s!.file}`)).toBe(true)

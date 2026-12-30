@@ -7,7 +7,7 @@
 import { Vector3 } from 'three'
 import { describe, expect, it, vi } from 'vitest'
 
-vi.mock('../../../../store/useCyberspace', () => ({ useCyberspace: { getState: () => ({ axes: () => ({ right: { axis: 'x', dir: 1 }, up: { axis: 'y', dir: 1 }, out: { axis: 'z', dir: 1 } }) }) } }))
+vi.mock('../../../../store/useCyberspace', () => ({ alignedOrigin: (p: unknown) => p, useCyberspace: { getState: () => ({ scaleExp: 0, axes: () => ({ right: { axis: 'x', dir: 1 }, up: { axis: 'y', dir: 1 }, out: { axis: 'z', dir: 1 } }) }) } }))
 
 import type { ViewAxes } from '../../../space'
 import { shipFlight } from '../../flight'
@@ -18,6 +18,16 @@ const TOP: ViewAxes = { right: { axis: 'x', dir: 1 }, up: { axis: 'y', dir: 1 },
 const SIDE: ViewAxes = { right: { axis: 'x', dir: 1 }, up: { axis: 'z', dir: -1 }, out: { axis: 'y', dir: 1 } }
 
 const COLOUR = { main: '#ffd400' } as never
+/** A render origin on the gibson at `v` (cyberspace axes). */
+const originAt = (v: Vector3) => ({ x: BigInt(Math.round(v.x)), y: BigInt(Math.round(v.y)), z: BigInt(Math.round(v.z)) })
+/** The ribbon's centre points, back in cyberspace from a render origin at `at` (top view axes). */
+function laid(trail: ReturnType<typeof buildHornetTrail>, axes: ViewAxes, at: Vector3): Vector3[] {
+  const pos = trail.mesh.geometry.getAttribute('position')
+  const n = trail.mesh.geometry.drawRange.count / 12 + 1
+  const pts: Vector3[] = []
+  for (let i = 0; i < n; i++) pts.push(renderToAxes(new Vector3(pos.getX(i * 3 + 1), pos.getY(i * 3 + 1), pos.getZ(i * 3 + 1)), axes, new Vector3()).add(at))
+  return pts
+}
 
 describe('the trail over an edge', () => {
   it('render space and the view axes are each other undone', () => {
@@ -32,7 +42,7 @@ describe('the trail over an edge', () => {
     let axes = TOP
     const at = new Vector3(0, 0, 0), up = new Vector3(0, 1, 0), nose = new Vector3(0, 0, -1)
     // The render origin rides with the bike, as the scene's does: the bike is drawn at the origin.
-    const trail = buildHornetTrail(COLOUR, 0.3, (out, u, n) => { out.set(0, 0, 0); axesToRender(up, axes, u); axesToRender(nose, axes, n); return 1 }, () => axes)
+    const trail = buildHornetTrail(COLOUR, 0.3, (out, u, n) => { out.set(0, 0, 0); axesToRender(up, axes, u); axesToRender(nose, axes, n); return 1 }, () => axes, () => ({ origin: originAt(at), scaleExp: 0 }))
     shipFlight.seated = true
     shipFlight.speed = 0
     let frame = 0
@@ -61,6 +71,57 @@ describe('the trail over an edge', () => {
     expect(far.z).toBeGreaterThan(-2)
     expect(Math.abs(far.y)).toBeLessThan(0.1)
     now.mockRestore()
+    trail.dispose()
+  })
+})
+
+describe('the trail is a path laid in the world (owner, 2026-12-30: "the light line changes its position when I change the position of my bike")', () => {
+  const run = (speedSaid: number) => {
+    // The bike carried round a quarter circle of radius 20 in the top face, the render origin riding with it, while the
+    // flight says `speedSaid` (the track's own ride says nothing of it to the walk).
+    const at = new Vector3(), nose = new Vector3(0, 0, -1), up = new Vector3(0, 1, 0)
+    const trail = buildHornetTrail(COLOUR, 0.3, (out, u, n) => { out.set(0, 0, 0); u.copy(up); n.copy(nose); return 1 }, () => TOP, () => ({ origin: originAt(at), scaleExp: 0 }))
+    shipFlight.seated = true
+    shipFlight.speed = speedSaid
+    let frame = 0
+    const path: Vector3[] = []
+    for (let i = 0; i <= 60; i++) {
+      const a = (i / 60) * (Math.PI / 2)
+      at.set(Math.round(20 - 20 * Math.cos(a)), 0, Math.round(-20 * Math.sin(a)))
+      path.push(at.clone())
+      ;(trail.mesh.onBeforeRender as unknown as (r: unknown) => void)({ info: { render: { frame: ++frame } } })
+    }
+    const pts = laid(trail, TOP, at)
+    trail.dispose()
+    return { pts, path }
+  }
+  for (const said of [0, 10, 128]) {
+    it(`carried round a curve with the flight saying ${said} g/s: every point lies on the road ridden, none on a beam across it`, () => {
+      const { pts, path } = run(said)
+      expect(pts.length).toBeGreaterThan(5)
+      for (const p of pts) expect(Math.min(...path.map((q) => q.distanceTo(p)))).toBeLessThan(1.5)
+      // It reaches back to where the curve began.
+      expect(Math.min(...pts.map((p) => p.length()))).toBeLessThan(2)
+    })
+  }
+  it('stopped, and got off: the whole trail stays where it was laid, never shrunk (owner, 2026-12-30: "the light trails should stay after I stop")', () => {
+    const at = new Vector3()
+    let seated = true
+    const trail = buildHornetTrail(COLOUR, 0.3, (out, u, n) => { if (!seated) return 0; out.set(0, 0, 0); u.set(0, 1, 0); n.set(0, 0, -1); return 1 }, () => TOP, () => ({ origin: originAt(at), scaleExp: 0 }))
+    let frame = 0
+    const draw = (): void => { (trail.mesh.onBeforeRender as unknown as (r: unknown) => void)({ info: { render: { frame: ++frame } } }) }
+    for (let i = 0; i <= 10; i++) { at.set(0, 0, -i); draw() }
+    for (let i = 0; i < 30; i++) draw()
+    const pts = laid(trail, TOP, at)
+    expect(Math.max(...pts.map((p) => p.distanceTo(new Vector3(0, 0, -5))))).toBeLessThan(5.5)
+    expect(Math.max(...pts.map((p) => p.z)) - Math.min(...pts.map((p) => p.z))).toBeGreaterThan(9)
+    // Off the bike and walked 4 away: the trail is still there, where it was.
+    seated = false
+    for (let i = 1; i <= 4; i++) { at.set(i, 0, -10); draw() }
+    const left = laid(trail, TOP, at)
+    expect(left.length).toBe(pts.length)
+    expect(Math.max(...left.map((p) => Math.abs(p.x)))).toBeLessThan(0.01)
+    expect(Math.min(...left.map((p) => p.z))).toBeLessThan(-9)
     trail.dispose()
   })
 })

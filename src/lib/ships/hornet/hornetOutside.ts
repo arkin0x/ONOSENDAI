@@ -13,8 +13,9 @@
  */
 
 import { AdditiveBlending, BufferAttribute, BufferGeometry, DoubleSide, Group, Mesh, MeshBasicMaterial, NormalBlending, Vector3, type Object3D } from 'three'
-import type { ViewAxes } from '../../space'
-import { useCyberspace } from '../../../store/useCyberspace'
+import { cellDelta, type Position, type ViewAxes } from '../../space'
+import { alignedOrigin, useCyberspace } from '../../../store/useCyberspace'
+import { committedAnchor } from '../../renderFrame'
 import { shipFlight } from '../flight'
 import { hornetColourNow } from './colour'
 import { hornetLogo, hornetModule } from './data'
@@ -51,10 +52,13 @@ export function axesToRender(v: Vector3, axes: ViewAxes, out: Vector3): Vector3 
  * view's `axes()`, renderToAxes) so a turn of the view onto another face leaves them on the faces they were laid on;
  * drawn in render space as a flat ribbon with bright edges, `width` gibsons each side. `tail` says where the hoop touches now, the bike's up and its
  * nose (render space), and returns how many render units a gibson is (0: nothing to lay). The scene is drawn in a frame
- * that may move with you: the bike's own motion is its speed along its nose, and whatever more it seems to have moved
- * is the frame's, which the trail moves with.
+ * placed on a render origin (`frameNow`, the scene's own: lib/renderFrame.ts) that moves as you go: when it moves, every
+ * point laid moves the other way by exactly as much, so each stays where it was laid in the world whatever carries the
+ * bike (the ground, the track's own ride, a jump). Before (slice 2) the frame's move was guessed from the speed along
+ * the nose, and where the bike was carried some other way the trail was dragged with it: one beam from the bike to a
+ * point left far behind (owner, 2026-12-30: "the light line changes its position when I change the position of my bike").
  */
-export function buildHornetTrail(colour: HornetColour, width: number, tail: (out: Vector3, up: Vector3, nose: Vector3) => number, axesNow: () => ViewAxes = () => useCyberspace.getState().axes()): HornetTrail {
+export function buildHornetTrail(colour: HornetColour, width: number, tail: (out: Vector3, up: Vector3, nose: Vector3) => number, axesNow: () => ViewAxes = () => useCyberspace.getState().axes(), frameNow: () => { origin: Position; scaleExp: number } = sceneFrame): HornetTrail {
   const dark = colour.chrome === true
   const pts: Vector3[] = [], ups: Vector3[] = []
   const pos = new Float32Array(TRAIL_POINTS * 3 * 3), col = new Float32Array(TRAIL_POINTS * 3 * 4)
@@ -72,29 +76,33 @@ export function buildHornetTrail(colour: HornetColour, width: number, tail: (out
   mesh.matrixAutoUpdate = false
   mesh.renderOrder = 2
   const c = (() => { const n = parseInt(colour.main.replace('#', ''), 16); return [((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255] })()
-  const now = new Vector3(), up = new Vector3(), nose = new Vector3(), was = new Vector3(), d = new Vector3(), side = new Vector3(), r = new Vector3(), ru = new Vector3()
+  const now = new Vector3(), up = new Vector3(), nose = new Vector3(), d = new Vector3(), side = new Vector3(), r = new Vector3(), ru = new Vector3()
   let unit = 1
-  let frame = -1, lastAt = 0
+  let frame = -1
+  let at: { origin: Position; scaleExp: number } | null = null
   const sample = (renderFrame: number): void => {
     if (renderFrame === frame) return
     frame = renderFrame
-    const t = typeof performance !== 'undefined' ? performance.now() : 0
-    const dt = lastAt ? Math.min(0.5, (t - lastAt) / 1000) : 0
-    lastAt = t
+    // Off the bike (got off, parked), nothing more is laid, and what was laid stays where it was in the world: stopping
+    // never shrinks or hides it, only riding on fades its oldest end (owner, 2026-12-30: "the light trails should stay
+    // after I stop. I want to see them").
     const u = tail(now, up, nose)
-    if (!(u > 0)) return
-    unit = u
+    const live = u > 0
+    if (live) unit = u
+    else if (!pts.length) return
     // Into the view's own axes, where the points are kept.
     const axes = axesNow()
-    renderToAxes(now, axes, now); renderToAxes(up, axes, up); renderToAxes(nose, axes, nose)
-    if (pts.length) {
-      // The frame's own move: what it seems to have moved less what it rode.
-      d.subVectors(now, was).addScaledVector(nose, -Math.abs(shipFlight.speed) * dt * unit)
-      if (d.lengthSq() > 1e-12) for (const p of pts) p.add(d)
+    if (live) { renderToAxes(now, axes, now); renderToAxes(up, axes, up); renderToAxes(nose, axes, nose) }
+    const f = frameNow()
+    if (pts.length && at && at.scaleExp !== f.scaleExp) { pts.length = 0; ups.length = 0 }
+    else if (pts.length && at) {
+      // The render origin's move, by cyberspace axis, in cells: every point laid goes the other way by as much.
+      d.set(cellDelta(f.origin.x, at.origin.x, f.scaleExp), cellDelta(f.origin.y, at.origin.y, f.scaleExp), cellDelta(f.origin.z, at.origin.z, f.scaleExp))
+      if (d.lengthSq() > 1e-12) for (const p of pts) p.sub(d)
     }
-    was.copy(now)
+    at = f
     const head = pts[0]
-    if (!head || pts.length < 2 || head.distanceTo(pts[1]) >= TRAIL_STEP * unit) {
+    if (!live) { /* nothing laid */ } else if (!head || pts.length < 2 || head.distanceTo(pts[1]) >= TRAIL_STEP * unit) {
       pts.unshift(now.clone()); ups.unshift(up.clone())
       if (pts.length > TRAIL_POINTS) { pts.pop(); ups.pop() }
     } else { head.copy(now); ups[0].copy(up) }
@@ -130,9 +138,15 @@ export function buildHornetTrail(colour: HornetColour, width: number, tail: (out
   }
   return {
     mesh,
-    reset() { pts.length = 0; ups.length = 0; g.setDrawRange(0, 0); lastAt = 0 },
+    reset() { pts.length = 0; ups.length = 0; g.setDrawRange(0, 0); at = null },
     dispose() { g.dispose(); mat.dispose() },
   }
+}
+
+/** The scene's render origin and zoom now (Scene.tsx Rig: the anchor the meshes on screen were placed against). */
+function sceneFrame(): { origin: Position; scaleExp: number } {
+  const s = useCyberspace.getState()
+  return { origin: alignedOrigin(committedAnchor() ?? s.anchor, s.scaleExp), scaleExp: s.scaleExp }
 }
 
 /** Build the bike seen from outside. `lite`: the light bike, as other people's and a well's reflection are drawn: no fans, no trail. */
@@ -154,7 +168,8 @@ export function buildHornetOutside(opts: { lite?: boolean } = {}): { object: Obj
       out.copy(at).applyMatrix4(m)
       up.setFromMatrixColumn(m, 1).normalize()
       nose.setFromMatrixColumn(m, 2).normalize().negate()
-      return m.getMaxScaleOnAxis() / HORNET_SCALE
+      // A gibson in render units: the scene's cells at this zoom, whatever scale the bike is drawn at.
+      return 1 / 2 ** useCyberspace.getState().scaleExp
     })
     object.add(trail.mesh)
     // The fans follow the flight: asked once a frame, from the bike's first part drawn.

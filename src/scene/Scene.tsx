@@ -30,6 +30,7 @@ import { EffectComposer } from '@react-three/postprocessing'
 import { WorldBloom, resolveColourOnly } from './worldBloom'
 import { memo, useEffect, useLayoutEffect, useMemo, useRef } from 'react'
 import { flushSync, useFrame } from '@react-three/fiber'
+import { sceneFov } from '../store/portraitFov'
 import { BackSide, Quaternion, Spherical, Vector3, type Fog, type Mesh, type PerspectiveCamera } from 'three'
 import { lockShift } from './lockFrame'
 import { applyLensShift, lensShift, stepShift, uncoveredBand, type Cover } from '../lib/coverBand'
@@ -829,6 +830,9 @@ const ROCK_FAR = 60
 const noTap = (): void => {}
 
 /** Exported for the test that the black sun stands on the reticle at load (scene/__tests__/blackSunCentred.test.tsx). */
+/** Whether the chase camera has widened the view (Rig's frame, lib/ships/ground/ride.ts chaseStep), to give the lens its own angle back. */
+let chaseWidened = false
+
 export function Rig(): JSX.Element {
   const view = useCyberspace((s) => s.view)
   const genesisId = useCyberspace((s) => s.genesisId)
@@ -1886,7 +1890,8 @@ export function Rig(): JSX.Element {
         body,
         // Seated, on a screen taller than wide, the camera comes in until the ship fills about half the width, and eases
         // back on the afterburner (lib/ships/outside.ts shipViewShare). 1 on foot and on a wide screen.
-        zoom: followZoom.value * (ship ? shipViewShare(ship.id, state.size.width / Math.max(1, state.size.height), Math.tan((rigCamera.fov * Math.PI) / 360)) * rearShare(ship.id, swing) : 1),
+        // A ground vehicle's chase camera comes in close at rest and eases back with speed instead (lib/ships/ground/ride.ts chaseStep).
+        zoom: followZoom.value * (ship ? shipViewShare(ship.id, state.size.width / Math.max(1, state.size.height), Math.tan((sceneFov() * Math.PI) / 360), ship.ground?.chase?.near !== undefined ? 0 : undefined) * (ship.ground ? shipFlight.chase ?? 1 : 1) * rearShare(ship.id, swing) : 1),
         swing,
         // A ground vehicle's lean, the camera's share of it (lib/ships/ground/ride.ts camRoll).
         roll: ship ? shipFlight.camRoll ?? 0 : 0,
@@ -1896,6 +1901,15 @@ export function Rig(): JSX.Element {
         slidesIn: ship !== null,
         free: room.free,
       })
+      // A ground vehicle's chase camera widens with speed (lib/ships/ground/ride.ts chaseStep): only from behind, never
+      // in the saddle; back to the lens's own angle the moment it is not asked.
+      const wide = on && ship?.ground ? shipFlight.chaseFov ?? 0 : 0
+      const lens = state.camera as PerspectiveCamera
+      if (lens.isPerspectiveCamera && (wide > 0.01 || chaseWidened)) {
+        const want = sceneFov() + wide
+        if (Math.abs(lens.fov - want) > 1e-3) { lens.fov = want; lens.updateProjectionMatrix() }
+        chaseWidened = wide > 0.01
+      }
       if (followCam.applied && followUp.y > 0.999) {
         b.valid = true
         b.distance = followCam.distance

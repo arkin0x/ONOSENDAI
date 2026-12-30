@@ -296,6 +296,27 @@ for (const screen of SCREENS.filter((x) => (!process.env.SHOT_SCREEN && !x.only)
     await view(true)
     await page.waitForTimeout(1500)
     await shot('view-chase-rest')
+    // The way back into the seat, timed: the longest frame in the 3 s after it, against the frames before it (owner,
+    // 2026-12-30: "a hard screen freeze when going from 3rd person to 1st person").
+    const switchTimes = async (out) => {
+      await page.evaluate(() => { window.__ft = []; let last = performance.now(); const f = (t) => { window.__ft.push(t - last); last = t; if (window.__ft.length < 400) requestAnimationFrame(f) }; requestAnimationFrame(f) })
+      await page.waitForTimeout(2500)
+      const before = await page.evaluate(() => window.__ft.splice(0))
+      // What the switch had to make: shader programs compiled and geometries built (renderer.info), which on this
+      // machine's software GPU stand for the freeze better than its frame times.
+      const made = () => page.evaluate(() => ({ p: window.__gl?.info.programs?.length ?? -1, g: window.__gl?.info.memory.geometries ?? -1 }))
+      const m0 = await made()
+      await page.keyboard.press('KeyV')
+      await page.waitForTimeout(3000)
+      const m1 = await made()
+      const after = await page.evaluate(() => window.__ft.splice(0))
+      const med = (a) => [...a].sort((x, y) => x - y)[Math.floor(a.length / 2)] ?? 0
+      return `${out ? 'to chase' : 'to saddle'}: ${m1.p - m0.p} programs compiled, ${m1.g - m0.g} geometries made; longest frame ${Math.round(Math.max(...after))} ms after the switch (median frame before ${Math.round(med(before))} ms, longest before ${Math.round(Math.max(...before))} ms)`
+    }
+    for (let k = 0; k < 2; k++) {
+      console.log(`[${name}] switch ${k + 1} ${await switchTimes(false)}`)
+      console.log(`[${name}] switch ${k + 1} ${await switchTimes(true)}`)
+    }
     await view(false)
     const share = await pitchShare()
     await shot('view-saddle-rest')

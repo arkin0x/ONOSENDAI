@@ -8,12 +8,12 @@
  * |---|---|
  * | `group` | the bike in its own space: nose -Z, up +Y, ground y = 0, a unit a gibson at scale 1 |
  * | `eye` | where the rider's eye is in it |
- * | `fans(open)` | open the heat sink fans, 0 folded to 1 full; shown at the nearest of FAN_STEPS |
+ * | `fans(open)` | open the heat sink fans, 0 folded to 1 full (a little past either end as they settle): moved, never built again |
  * | `glass` | its see-through parts (the tyres and the screen), hidden from the seat |
  */
 
 import { CanvasTexture, CubeTexture, Group, Material, Mesh, SRGBColorSpace, type MeshBasicMaterial, type MeshStandardMaterial, type Object3D } from 'three'
-import { crucible, fanPair, materials4 } from './model'
+import { crucible, fanRig, materials4 } from './model'
 import type { HornetColour } from './palette'
 
 /**
@@ -24,8 +24,6 @@ import type { HornetColour } from './palette'
 export const GAME_ENV = 0.4
 export const GAME_GLOW = 0.5
 
-/** How many steps the fans open in, folded and full included. */
-export const FAN_STEPS = 8
 
 export interface HornetBody {
   group: Group
@@ -92,22 +90,16 @@ export function buildHornetBody(colour: HornetColour, opts: { logo?: HornetLogo 
   const built = crucible(mats, col, { open: 0, logo: opts.logo ?? null, fans: false })
   const group: Group = built.group
   const body: Group = group.children[0] as Group
-  // The fans, folded to full in FAN_STEPS, each pair made when first wanted and kept.
-  const fanSets = new Map<number, Object3D[]>()
-  let shown = -1
+  // The fans, built once and moved (model.ts fanRig): no step of their own, so they open and fold as smoothly as asked.
+  const rig = opts.lite ? null : fanRig(mats)
+  if (rig) for (const f of rig.fans as Object3D[]) body.add(f)
+  let shown = NaN
   const fans = (open: number): void => {
-    if (opts.lite) return
-    const i = Math.round(Math.min(1, Math.max(0, Number.isFinite(open) ? open : 0)) * (FAN_STEPS - 1))
-    if (i === shown) return
-    if (shown >= 0) for (const f of fanSets.get(shown) ?? []) f.visible = false
-    let set = fanSets.get(i)
-    if (!set) {
-      set = fanPair(mats, i / (FAN_STEPS - 1)) as Object3D[]
-      for (const f of set) { body.add(f); tone(f) }
-      fanSets.set(i, set)
-    }
-    for (const f of set) f.visible = true
-    shown = i
+    if (!rig) return
+    const o = Number.isFinite(open) ? Math.min(1.06, Math.max(-0.02, open)) : 0
+    if (o === shown) return
+    rig.set(o)
+    shown = o
   }
   const glass = meshesOf(group).filter((m) => m.name === 'tyre' || m.name === 'glass')
   const materials = new Set<Material>()

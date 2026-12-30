@@ -5,7 +5,7 @@
 | engine-loop.mp3 | the engine, "Turbine" (the owner's pick, 2026-12-29): a jet turbine idling, a grinder, a rotor, a hub motor and a tram's traction motor in one 6 s loop, written twice over (12 s; the app loops the 6 s from 3 s, so the encoder's start is never in the loop). The app pitches it and filters it by speed (src/lib/ships/hornet/hornetVoice.ts) | Freesound 187734, 347446, 188242, 697379, 693444, 390162 and 547960, all CC0 |
 
 | accel-press.mp3 | ACCEL pressed: a short surge (a 40 ms rise so it never clicks against the engine) | Freesound 390162 and 386229 (CC0), Mixkit 2608, a quiet synthesised thump |
-| accel-release.mp3 | ACCEL let go: the ease-off | Freesound 390162, 386229 and 185515 (CC0), Mixkit 1811 |
+| accel-release.mp3 | ACCEL let go: the ease-off (not played since 2026-12-30: the loop's own fall carries the release) | Freesound 390162, 386229 and 185515 (CC0), Mixkit 1811 |
 | fans-open.mp3 | the heat sink fans opening: unlatch, actuator, blades sliding out, four ticks, lock, a puff | Freesound 481789, 188821, 520514, 448418, 759976 (only its lock, 8.4 to 8.9 s) and 848819 (CC0), Mixkit 2857 and 2858, a quiet synthesised thump under the lock |
 | fans-fold.mp3 | the fans folding: actuator, blades sliding home, a softer lock | Freesound 188821 and 217173 (CC0), Mixkit 2857 and 2853 |
 | jump-launch.mp3 | the leap | Freesound 390162, 386229 and 848819 (CC0), Mixkit 2604, a quiet synthesised thump |

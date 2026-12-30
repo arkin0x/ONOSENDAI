@@ -57,7 +57,7 @@ import { shipDrive, resetShipDrive } from '../lib/ships/drive'
 import { shipFlight, shipLook } from '../lib/ships/flight'
 import { EMPTY_CRAWL, EMPTY_DECEL } from '../lib/ships/fuel'
 import { askedSpeed, bandEase, bandLocks, springEase, axisFrame, newAxis } from '../lib/ships/analogThrottle'
-import { accelFrame, fanOpen, freshAccel, leanStep, leanTarget, ridePitch, steerRate, tanHalfFor } from '../lib/ships/ground/ride'
+import { accelFrame, chaseStep, fanOpen, fansStep, freshAccel, freshChase, leanStep, leanTarget, ridePitch, steerRate, tanHalfFor } from '../lib/ships/ground/ride'
 import { faceWalkToward, walkSteerBy } from '../lib/walkLook'
 import { FOV } from '../scene/camera'
 import type { ShipKind } from '../lib/ships/shipDef'
@@ -675,6 +675,11 @@ export function tickShip(now: number = performance.now()): void {
   try { shipLook(s.seated.id).sound?.update(shipFlight, dt) } catch { /* a sound that fails never stops the ship */ }
 }
 
+/** How fast the fans are moving now (lib/ships/ground/ride.ts fansStep). */
+let fansRate = 0
+/** The chase camera's eased distance and widening (lib/ships/ground/ride.ts chaseStep). */
+let chase = freshChase()
+
 function writeFlight(dt: number): void {
   const s = useShip.getState()
   const k = s.seated
@@ -682,7 +687,9 @@ function writeFlight(dt: number): void {
   if (!k) {
     f.seated = false; f.parked = false; f.kind = ''; f.step = 0; f.speed = 0; f.forward = 0; f.asked = 0; f.ease = 0; f.top = 0; f.burn = 0; f.yawRate = 0; f.pitchRate = 0; f.strafe = 0; f.lift = 0; f.reverse = false
     f.fuel = 1; f.fuelLow = false; f.fuelEmpty = false; f.thrustShare = 1
-    f.accel = 0; f.lean = 0; f.fans = 0; f.camRoll = 0; f.pitch = 0; f.air = false; f.leapt = false
+    fansRate = 0
+    chase = freshChase()
+    f.accel = 0; f.lean = 0; f.fans = 0; f.fansTo = 0; f.camRoll = 0; f.chase = 1; f.chaseFov = 0; f.pitch = 0; f.air = false; f.leapt = false
     if (s.empty) useShip.setState({ empty: false })
     return
   }
@@ -743,8 +750,14 @@ function writeFlight(dt: number): void {
   f.accel = (f.accel ?? 0) + (held - (f.accel ?? 0)) * ak
   // Leaned by the turn the steering asks (the look takes it a frame later, wherever the camera is).
   f.lean = dt > 0 ? leanStep(f.lean ?? 0, leanTarget(f.forward ?? f.speed, steerYaw, g), dt, g) : 0
-  f.fans = fanOpen(f.speed, g)
+  f.fansTo = fanOpen(f.speed, g)
+  const fan = fansStep(f.fans ?? 0, fansRate, f.fansTo, dt, g)
+  f.fans = fan.open
+  fansRate = fan.rate
   f.camRoll = f.lean * g.camRoll
+  chase = chaseStep(chase, f.forward ?? f.speed, f.top || k.burn, dt, g)
+  f.chase = chase.share
+  f.chaseFov = chase.fov
   const fall = fallState()
   f.air = fall !== null
   f.leapt = fall !== null && (fall.rose ?? fall.v0 > 0)

@@ -10,7 +10,7 @@
  */
 
 import { useEffect, useMemo, useRef } from 'react'
-import { useFrame } from '@react-three/fiber'
+import { useFrame, useThree } from '@react-three/fiber'
 import type { PerspectiveCamera } from 'three'
 import { useReducedMotion } from '../../hooks/useReducedMotion'
 import { buildCockpit, type Cockpit } from '../../lib/ships/look/cockpit'
@@ -26,6 +26,8 @@ interface Props {
   look?: ShipLook
   /** A cockpit with a builder of its own (the Skiff's, lib/ships/skiff/skiffCockpit.ts), in place of the block one. */
   build?: () => Cockpit
+  /** Kept but not drawn (from behind you in VIEW): nothing is built again on the way back into the seat. */
+  hidden?: boolean
 }
 
 /**
@@ -42,9 +44,21 @@ function bottomControlsShare(): number {
   return top > 0 && top < h ? (h - top) / h : 0
 }
 
-export function ShipCockpit({ state, look = FIRST_SHIP_LOOK, build }: Props): JSX.Element {
+export function ShipCockpit({ state, look = FIRST_SHIP_LOOK, build, hidden = false }: Props): JSX.Element {
   const cockpit = useMemo(() => (build ? build() : buildCockpit(look)), [build, look])
   useEffect(() => () => cockpit.dispose(), [cockpit])
+  // Its shaders compiled as it is built, not on the first frame it is seen: built from behind you, the way into the seat
+  // would otherwise stall on them.
+  const gl = useThree((t) => t.gl)
+  const scene = useThree((t) => t.scene)
+  const camera = useThree((t) => t.camera)
+  useEffect(() => {
+    const was = cockpit.group.visible
+    cockpit.group.visible = true
+    try { gl.compile(scene, camera) } catch { /* a compile that fails is done on the first frame instead */ }
+    cockpit.group.visible = was
+  }, [cockpit, gl, scene, camera])
+  useEffect(() => { cockpit.group.visible = !hidden }, [cockpit, hidden])
   // It is drawn where the camera is, whichever camera that is: a portal's view and a gravity well's reflection have none of it.
   useEffect(() => keepOutOfViews(cockpit.group), [cockpit])
   const still = useReducedMotion()
@@ -53,6 +67,7 @@ export function ShipCockpit({ state, look = FIRST_SHIP_LOOK, build }: Props): JS
   // nothing when nothing changed. The controls' top edge is read from the page twice a second.
   const clear = useRef({ at: -1, share: 0 })
   useFrame((three, dt) => {
+    if (hidden) return
     const { width, height } = three.size
     const now = three.clock.elapsedTime
     if (now - clear.current.at > 0.5 || clear.current.at < 0) clear.current = { at: now, share: bottomControlsShare() }

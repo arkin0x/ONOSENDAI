@@ -4,7 +4,7 @@
  * safe from going through a thin surface. The Cyber Hornet's own entry in the ship table too.
  */
 import { describe, expect, it } from 'vitest'
-import { accelFrame, aheadCap, camRollFor, fanOpen, freshAccel, leanStep, leanTarget, noTunnel, ridePitch, saddleDrop, stageUnder, steerRate, steerShare, tanHalfFor, type GroundRide } from '../ride'
+import { accelFrame, aheadCap, camRollFor, fanOpen, fansStep, freshAccel, leanStep, leanTarget, noTunnel, ridePitch, saddleDrop, stageUnder, steerRate, steerShare, tanHalfFor, type GroundRide } from '../ride'
 import { HORNET_EYE, HORNET_FRONT } from '../../hornet/look'
 import { BRAWLER, HORNET, SHIP_CRUISE_MAX, SHIP_KINDS, shipByItem, shipKind, SHIP_ID_BASE, SHIP_ID_END } from '../../shipDef'
 import { FLUID_SUB_DT } from '../../../../store/walkFluid'
@@ -239,5 +239,35 @@ describe('held short of ground still on its way (aheadCap)', () => {
   })
   it("the Hornet asks for its way 2.5 s ahead and stops 8 short", () => {
     expect(RIDE.ahead).toEqual({ seconds: 2.5, margin: 8 })
+  })
+})
+
+describe('the fans deploy and fold gracefully (owner, 2026-12-30: "they fold out stiffly")', () => {
+  const g = HORNET.ground!
+  const run = (from: number, to: number, ms: number, step: number): number[] => {
+    let s = { open: from, rate: 0 }
+    const out: number[] = []
+    for (let t = 0; t < ms; t += step) { s = fansStep(s.open, s.rate, to, step / 1000, g); out.push(s.open) }
+    return out
+  }
+  it('opening: eased in, never a jump, a little past open and settled there in about a second', () => {
+    const p = run(0, 1, 1500, 16)
+    // No step of more than a few percent in a frame: no snap.
+    for (let i = 1; i < p.length; i++) expect(Math.abs(p[i] - p[i - 1])).toBeLessThan(0.08)
+    // Starts slowly (eased in), passes open a little (a soft settle), and is there at the end.
+    expect(p[2]).toBeLessThan(0.12)
+    expect(Math.max(...p)).toBeGreaterThan(1.005)
+    expect(Math.max(...p)).toBeLessThan(1.1)
+    expect(p[p.length - 1]).toBeCloseTo(1, 2)
+  })
+  it('folding: the same, and never past folded; there exactly at the end', () => {
+    const p = run(1, 0, 1500, 16)
+    for (let i = 1; i < p.length; i++) expect(Math.abs(p[i] - p[i - 1])).toBeLessThan(0.08)
+    expect(Math.min(...p)).toBeGreaterThanOrEqual(0)
+    expect(p[p.length - 1]).toBe(0)
+  })
+  it('the same path at four frames a second as at sixty', () => {
+    const a = run(0, 1, 1000, 250), b = run(0, 1, 1000, 1000 / 60)
+    expect(a[a.length - 1]).toBeCloseTo(b[b.length - 1], 1)
   })
 })

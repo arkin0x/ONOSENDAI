@@ -47,9 +47,11 @@ export function ShipCockpitLayer(): JSX.Element | null {
     return () => clearTimeout(t)
   }, [owned])
   const ready = useShipReady(seat, 'seat')
-  if (!kind || !inside || outside || !ready) return null
+  if (!kind || !inside || !ready) return null
   // Each kind's own cockpit, display and lights (lib/ships/looks.ts SHIP_PARTS); a kind with none has the plain frame (terrain/ShipCockpit.tsx).
   const look = shipLook(kind.id)
   if (!look.buildCockpit || !look.state) return null
-  return <ShipCockpit key={kind.id} state={look.state} build={look.buildCockpit} />
+  // From behind you it is kept, only hidden: built anew and its shaders compiled on every way back into the seat, the
+  // screen froze there (owner, 2026-12-30: "a hard screen freeze when going from 3rd person to 1st person").
+  return <ShipCockpit key={kind.id} state={look.state} build={look.buildCockpit} hidden={outside} />
 }

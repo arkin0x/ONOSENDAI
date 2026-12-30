@@ -22,7 +22,7 @@ import type { ShipFlightState } from '../look/shipFlightState'
 import { shipSoundAllowed, type ShipSound } from '../sound/shipSound'
 
 /** What happens on the bike that may have a one-shot of its own. */
-export type HornetShot = 'accelPress' | 'accelRelease' | 'fansOpen' | 'fansFold' | 'jump' | 'land'
+export type HornetShot = 'accelPress' | 'fansOpen' | 'fansFold' | 'jump' | 'land'
 
 export interface LoopVoiceDef {
   /** The loop: its file, and the stretch of it that loops, seconds. */
@@ -47,13 +47,19 @@ export const HORNET_TURBINE: LoopVoiceDef = {
   // Each at the level its notes give it, over the loop (sound/NOTES.md: the lock in fans-open is the loudest moment).
   shots: {
     accelPress: { file: '/audio/hornet/accel-press.mp3', level: 0.5 },
-    accelRelease: { file: '/audio/hornet/accel-release.mp3', level: 0.45 },
     fansOpen: { file: '/audio/hornet/fans-open.mp3', level: 0.6 },
     fansFold: { file: '/audio/hornet/fans-fold.mp3', level: 0.55 },
     jump: { file: '/audio/hornet/jump-launch.mp3', level: 0.55 },
     land: { file: '/audio/hornet/landing-thump.mp3', level: 0.7 },
   },
 }
+
+/**
+ * How quickly the loop follows the speed, seconds: rising as before, falling slower and smoother, so letting go of
+ * ACCEL winds the engine down on the loop alone (owner, 2026-12-30).
+ */
+export const RISE_S = 0.06
+export const FALL_S = 0.22
 
 /** Off the ground at least this long, seconds, for its landing to be heard: a step down is no landing. */
 export const AIR_MIN_S = 0.18
@@ -62,7 +68,8 @@ export const AIR_MIN_S = 0.18
 export function shotsFor(was: { accel: number; fans: number; air: boolean; airS: number }, now: { accel: number; fans: number; air: boolean; leapt: boolean }, dt: number): { shots: HornetShot[]; next: { accel: number; fans: number; air: boolean; airS: number } } {
   const shots: HornetShot[] = []
   if (now.accel > 0.5 && was.accel <= 0.5) shots.push('accelPress')
-  if (now.accel <= 0.5 && was.accel > 0.5) shots.push('accelRelease')
+  // Letting go has no one-shot (owner, 2026-12-30: "I don't like the SFX when you let go of the accel"): the loop's
+  // own fall in pitch and filter carries it (RISE_S, FALL_S).
   if (now.fans > 0 && was.fans === 0) shots.push('fansOpen')
   if (now.fans === 0 && was.fans > 0) shots.push('fansFold')
   if (now.air && !was.air && now.leapt) shots.push('jump')
@@ -91,6 +98,7 @@ interface Live { ac: AudioContext; out: GainNode; gate: GainNode; f1: BiquadFilt
 export function makeLoopSound(def: LoopVoiceDef): ShipSound & { shot(name: HornetShot): boolean } {
   let live: Live | null = null
   let was = { accel: 0, fans: 0, air: false, airS: 0 }
+  let lastX = 0
 
   const gate = (l: Live): void => {
     const open = shipSoundAllowed()
@@ -171,9 +179,11 @@ export function makeLoopSound(def: LoopVoiceDef): ShipSound & { shot(name: Horne
       if (!l || l.timer) return
       try {
         gate(l)
-        set(l, clamp01(state.topSpeed > 0 ? Math.abs(state.speed) / state.topSpeed : 0), 0.06)
+        const x = clamp01(state.topSpeed > 0 ? Math.abs(state.speed) / state.topSpeed : 0)
+        set(l, x, x < lastX ? FALL_S : RISE_S)
+        lastX = x
         // What happened since the last frame, from the flight (lib/ships/flight.ts): a one-shot each.
-        const r = shotsFor(was, { accel: shipFlight.accel ?? 0, fans: shipFlight.fans ?? 0, air: shipFlight.air === true, leapt: shipFlight.leapt === true }, dt)
+        const r = shotsFor(was, { accel: shipFlight.accel ?? 0, fans: shipFlight.fansTo ?? shipFlight.fans ?? 0, air: shipFlight.air === true, leapt: shipFlight.leapt === true }, dt)
         for (const name of r.shots) shot(name)
         was = r.next
       } catch { /* never in the bike's way */ }

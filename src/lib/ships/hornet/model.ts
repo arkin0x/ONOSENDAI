@@ -90,9 +90,11 @@ export function crucible(mats, col, opt = {}) {
   const R = 0.9, rim = 0.69, zF = -2.3, zR = 2.2, cy = R - LIFT, wF = 0.2, wR = 0.29
   const hf = hoop(b, { z: zF, cy, R, w: wF, rim }), hr = hoop(b, { z: zR, cy, R, w: wR, rim })
 
-  // ---- front end: upside-down legs run down the rake line to a foot that clamps a yoke plate on the hoop's fixed carrier;
-  //      a sprung radius rod ties the yoke's lower end back to the belly
-  const top = [-1.5, 1.74], rake = Math.atan2(top[0] - zF, top[1] - cy), tc = hf.rc / Math.hypot(top[0] - zF, top[1] - cy)
+  // ---- front end: upside-down legs run from the head's lower end, under the cowl, down to a foot that clamps a yoke plate
+  //      on the hoop's fixed carrier; a sprung radius rod ties the yoke's lower end back to the belly. Tucked under the
+  //      frame so nothing crosses the cowl's lettering and roundel (owner, 2026-12-30: "can we fix this so hornet isn't
+  //      obscured by machinery? maybe tuck that strut under the frame?")
+  const top = [-1.44, 1.2], rake = Math.atan2(top[0] - zF, top[1] - cy), tc = hf.rc / Math.hypot(top[0] - zF, top[1] - cy)
   for (const s of [-1, 1]) {
     const F = (t, dx = 0) => [s * (0.29 + dx), cy + (top[1] - cy) * t, zF + (top[0] - zF) * t]
     b.add('chrome', rod(F(tc - 0.03), F(0.7), 0.042, 16))
@@ -108,7 +110,7 @@ export function crucible(mats, col, opt = {}) {
     const la = 108 * D, lp = [s * (hf.cw + 0.09), cy + hf.rc * Math.cos(la), zF + hf.rc * Math.sin(la)], le = [s * 0.31, 0.6, -1.36], at = (t) => lp.map((v, i) => v + (le[i] - v) * t)
     b.add('chrome', rod(lp, le, 0.024, 10)); b.add('black', rod(lp, at(0.4), 0.04, 12)); b.add('accent', spring(at(0.4), at(0.96), 0.045, 0.011, 6))
     b.add('steel', bolt(s * (hf.cw + 0.105), lp[1], lp[2], 0.03, s)); b.add('steel', rod([s * (hf.cw + 0.04), lp[1], lp[2]], [s * (hf.cw + 0.1), lp[1], lp[2]], 0.026, 10))
-    b.add('dark', tube([F(tc + 0.05, 0.05), F(0.5, 0.075), F(0.95, 0.03), [s * 0.2, 1.72, -1.38]], 0.011, 6))
+    b.add('dark', tube([F(tc + 0.05, 0.05), F(0.5, 0.075), F(0.95, 0.03), [s * 0.2, 1.18, -1.36]], 0.011, 6))
   }
   for (const t of [0.74, 0.99]) b.add('gun', put(prism([[-0.12, -0.03], [0.12, -0.03], [0.12, 0.03], [-0.12, 0.03]], -0.37, 0.37, 0.014), { y: cy + (top[1] - cy) * t, z: zF + (top[0] - zF) * t, rx: rake }))
   for (const s of [-1, 1]) for (const t of [0.74, 0.99]) b.add('steel', bolt(s * 0.372, cy + (top[1] - cy) * t, zF + (top[0] - zF) * t, 0.018, s))
@@ -260,6 +262,29 @@ export function fanPair(mats, open) {
   const k = 0.6 + 0.4 * open, fp = FAN_PIVOT
   const fo = (side) => fan(mats, { pivot: fp, style: 'broad', side, open, hub: 0.12, phis: [16, 38, 60, 82], phiFold: 86, lengths: [2.0, 2.1, 1.9, 1.55].map((l) => l * k), tauOpen: 46, tauFold: 82, yaw: 16, yawFold: 2 })
   return [fo(1), fo(-1)]
+}
+
+/** How far apart the four blades start, as a share of the whole motion: the first leads, each next a little after. */
+export const FAN_STAGGER = 0.12
+/**
+ * The two fans built once, at full length, and moved (kit.ts fan pose): `set(open)` lays them at `open` (0 folded, 1
+ * open, a little past either end for a soft settle), the blades staggered one after another and each as long as
+ * fanPair's at that share (0.6 of its length folded). Returns the two groups and the setter.
+ */
+export function fanRig(mats) {
+  const pair = fanPair(mats, 1)
+  const opens = [0, 0, 0, 0], reach = [1, 1, 1, 1]
+  const set = (open) => {
+    for (let i = 0; i < 4; i++) {
+      // Opening, the first blade leads; folding, the last folds first (the same lag either way round).
+      const t = open - FAN_STAGGER * i * (1 - Math.min(1, Math.max(0, open)))
+      opens[i] = Math.min(1.06, Math.max(-0.02, t))
+      reach[i] = (0.6 + 0.4 * Math.min(1, Math.max(0, opens[i])))
+    }
+    for (const g of pair) g.userData.pose(open, opens, reach)
+  }
+  set(0)
+  return { fans: pair, set }
 }
 
 // ================================================================ round 4 parts

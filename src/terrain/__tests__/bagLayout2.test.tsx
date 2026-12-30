@@ -223,7 +223,7 @@ describe('MINING', () => {
 
   it('TOOLS, then VEHICLES, then MATERIALS, then BLOCKS (owner, 2026-12-29): every ship owned is a vehicle, from the ship registry; the Ammo Can stays a tool', async () => {
     const { VEHICLE_KINDS, SAILFIN, BRAWLER, SKIFF, isVehicleItem } = await import('../../lib/ships/shipDef')
-    expect(VEHICLE_KINDS.map((k) => k.id)).toEqual(['sailfin', 'skiff', 'brawler'])
+    expect(VEHICLE_KINDS.map((k) => k.id)).toEqual(['sailfin', 'skiff', 'brawler', 'hornet'])
     expect(isVehicleItem(BRAWLER.itemId) && isVehicleItem(SKIFF.itemId)).toBe(true)
     expect(isVehicleItem(COMPILER_ID)).toBe(false)
     useTerrain.setState({ inventory: { ...bar([COMPILER_ID, 5], { compiler: 'made', ammoCans: 2, ships: { [SAILFIN.id]: 'made', [BRAWLER.id]: 'made' } }), counts: { 5: 3, [COIL]: 3 } } })

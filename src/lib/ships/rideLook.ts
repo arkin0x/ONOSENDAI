@@ -53,7 +53,11 @@ export function rideLookStep(dt: number): boolean {
  * What the turn goes round this frame, render space: the bike's eye and its up, set by whoever placed the camera
  * (scene/Scene.tsx from the follow camera, scene/trackRide.ts on the course); `orbit` while the camera is behind it.
  */
-export const rideLookAbout = { valid: false, orbit: false, pivot: new Vector3(), up: new Vector3(0, 1, 0) }
+/**
+ * `own`: `up` is the vehicle's own up, the surface it rides (a course: scene/trackRide.ts), not the camera's; whatever
+ * the camera's way against it is, is the look's own pitch (hornet/hornetCockpit.ts reads it so).
+ */
+export const rideLookAbout = { valid: false, orbit: false, own: false, pivot: new Vector3(), up: new Vector3(0, 1, 0) }
 
 const saved = { on: false, pos: new Vector3(), quat: new Quaternion() }
 /** The camera back as it was placed, before the look turned it (the start of the next frame). */

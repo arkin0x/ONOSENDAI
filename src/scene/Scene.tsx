@@ -1927,6 +1927,7 @@ export function Rig(): JSX.Element {
       // What LOOK turns round on a ground vehicle (lib/ships/rideLook.ts): the bike's eye from behind, the head in the seat.
       rideLookAbout.valid = !!ship?.ground
       rideLookAbout.orbit = followCam.applied
+      rideLookAbout.own = false
       if (followCam.applied) { rideLookAbout.pivot.copy(followCam.eye); rideLookAbout.up.copy(followCam.up) }
       else rideLookAbout.up.set(0, 1, 0).applyQuaternion(state.camera.quaternion)
       if (followCam.applied && followUp.y > 0.999) {

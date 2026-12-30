@@ -45,7 +45,13 @@ import { wellField, wellHold, wellWalker } from './wellHold'
 import { wildClock } from './wildClock'
 
 /** The sandbox well's cores: a 32-core well, core radius 32 (the sheet's first slice). */
-export const SANDBOX_CORES = 32
+/** The sandbox well's core radius: 32, or ?wellcore= (a power of two, 1 to 256): every well size is buildable (DECK-0014 §3.2). */
+export const SANDBOX_CORES = ((): number => {
+  try {
+    const v = Number(new URLSearchParams(globalThis.location?.search ?? '').get('wellcore'))
+    return gridOf(v) ? v : 32
+  } catch { return 32 }
+})()
 /** How far over the core's top you start, gibsons: you come down onto it. */
 const START_OVER = 2
 /** A wild copy's core is kept at least this far from the placed core along its whole orbit, gibsons (the two cores, their layers, and room to walk between). */
@@ -191,7 +197,7 @@ export function wildCopyNear(near: Position, placed: Position, plane: Plane, t: 
       const ax = rx + i, ay = ry + j, az = rz + l
       if (ax < 0n || ay < 0n || az < 0n) continue
       const w = wellOf(0, ax << s, ay << s, az << s, plane)
-      if (w && w.core >= 16 && !w.pair) real = w
+      if (w && gridOf(w.core) && !w.pair) real = w
     }
   }
   if (!real) return null

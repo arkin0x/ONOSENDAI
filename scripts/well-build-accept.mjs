@@ -13,7 +13,7 @@ import { chromium } from 'playwright'
 import { generateSecretKey, getPublicKey, nip19 } from 'nostr-tools'
 import { mkdirSync } from 'node:fs'
 const [, , URL0 = 'http://127.0.0.1:5173/', OUT = 'well-build-accept', ...SIZES] = process.argv
-const URL = URL0 + (URL0.includes('?') ? '&' : '?') + 'wellbuild=1'
+const URL = URL0 + (URL0.includes('?') ? '&' : '?') + 'wellbuild=1' + (process.env.WELLCORE ? `&wellcore=${process.env.WELLCORE}` : '')
 mkdirSync(OUT, { recursive: true })
 const ONLY = (process.env.ONLY ?? 'explore').split(',')
 const SOURCES = (process.env.SOURCES ?? 'hand,bag,workshop,feed').split(',')
@@ -111,7 +111,9 @@ for (const S of SIZES.length ? SIZES : ['1440x900']) {
       localStorage.setItem('onosendai:well-build:placed', JSON.stringify({ x: at.x.toString(), y: at.y.toString(), z: at.z.toString(), plane: C.plane }))
       wb.resetWellBuildForTest()
       wb.startWellBuild()
-      return well.id
+      // The sandbox keeps its well inside your room: how far its centre ended up from you.
+      const w = wb.useWellBuilds.getState().wells.find((x) => !x.wild)
+      return { id: w?.id ?? well.id, away: w ? Math.hypot(Number(w.at.x - h.x), Number(w.at.y - h.y), Number(w.at.z - h.z)) : 0 }
     }, [dir, lift])
     const float = () => page.evaluate(async () => { const w = (await window.__imp('/src/store/useWalk.ts')).useWalk; w.getState().setGravity(false); w.getState().enter() })
     const fall = () => page.evaluate(async () => { (await window.__imp('/src/store/useWalk.ts')).useWalk.getState().setGravity(true) })
@@ -141,7 +143,7 @@ for (const S of SIZES.length ? SIZES : ['1440x900']) {
     const frame = async (scene, step) => {
       n++
       if (await menu()) { await page.keyboard.press('m'); await page.waitForTimeout(800) }
-      const name = `${S}-${scene}-${String(n).padStart(2, '0')}-${step}`
+      const name = `${S}${process.env.WELLCORE ? `-r${process.env.WELLCORE}` : ''}-${scene}-${String(n).padStart(2, '0')}-${step}`
       await page.screenshot({ timeout: 120000, path: `${OUT}/${name}.png` })
       console.log(name, JSON.stringify(await state()))
     }
@@ -150,8 +152,12 @@ for (const S of SIZES.length ? SIZES : ['1440x900']) {
     const tapSel = async (sel, label) => {
       const el = page.locator(sel).filter({ visible: true }).first()
       if (!(await el.count())) { console.log('  missing', label ?? sel); return false }
-      if (touch) await el.tap({ timeout: 5000 }).catch((e) => console.log('  tap failed', label ?? sel, e.message.split('\n')[0]))
-      else await el.click({ timeout: 5000 }).catch((e) => console.log('  click failed', label ?? sel, e.message.split('\n')[0]))
+      // A loaded machine can keep a button moving (its glow) past a short wait: a longer one, then the press at its place.
+      const press = (o) => (touch ? el.tap(o) : el.click(o))
+      await press({ timeout: 15000 }).catch(async (e) => {
+        console.log('  press waited', label ?? sel, e.message.split('\n')[0])
+        await press({ timeout: 15000, force: true }).catch((e2) => console.log('  press failed', label ?? sel, e2.message.split('\n')[0]))
+      })
       await page.waitForTimeout(1200)
       return true
     }
@@ -269,11 +275,17 @@ for (const S of SIZES.length ? SIZES : ['1440x900']) {
         await done()
       }
       await page.keyboard.press('Escape'); await page.waitForTimeout(600)
+      // A workshop left open by a step that failed is closed, so the next flow starts in the world.
+      await page.evaluate(async () => { const W = (await window.__imp('/src/store/useWorkshop.ts')).useWorkshop.getState(); if (W.open) (W.closeWorkshop ?? W.close)?.() })
+      await page.waitForTimeout(600)
     }
     /** Stand at `where`: 'off' floating far from any sandbox well, 'top' on the well's top with gravity. */
     const standAt = async (where) => {
       await float(); await page.waitForTimeout(1500)
-      if (where === 'off') { await plantAt([1, 0, 0], 400); await page.waitForTimeout(2000); await levelLook(Number(process.env.LOOK_DOWN ?? 14)); return }
+      if (where === 'off') {
+        // Far from the well whichever way the room has space for it.
+        for (const d of [[1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1]]) { const p = await plantAt(d, 400); console.log('  off: the well', Math.round(p.away), 'away'); if (p.away > 300) break }
+        await page.waitForTimeout(2000); await levelLook(Number(process.env.LOOK_DOWN ?? 14)); return }
       const dir = { top: [0, 1, 0], side: [1, 0.05, 0.05], under: [0.05, -1, 0.05], seam: [1, 1, 0.08], corner: [1, 1, 1] }[where]
       await plantAt(dir, 2)
       await page.waitForTimeout(1000)

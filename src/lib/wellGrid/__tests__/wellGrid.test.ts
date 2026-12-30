@@ -37,11 +37,16 @@ describe('the sheet\'s table (WELL-BUILDING-SHEET.md Numbers)', () => {
       expect(g.top / r - 1).toBeCloseTo(wider, 2)
     })
   }
-  it('no grid under r 16; halves round up (r 32: 3 x 32 / 64 = 1.5, two columns)', () => {
+  it('a grid on every core radius (DECK-0014): 2r under 16; halves round up (r 32: 3 x 32 / 64 = 1.5, two columns); none off the powers of two', () => {
+    expect(cellsPerFace(1)).toBe(2)
+    expect(cellsPerFace(8)).toBe(16)
+    expect(gridOf(4)!.layers).toBe(8)
+    expect(gridOf(2)!.layers).toBe(4)
+    expect(gridOf(8)!.columns).toBe(1)
     expect(cellsPerFace(15)).toBe(0)
-    expect(gridOf(8)).toBeNull()
+    expect(cellsPerFace(0)).toBe(0)
+    expect(cellsPerFace(512)).toBe(0)
     expect(cellsPerFace(32)).toBe(64)
-    expect(cellsPerFace(96)).toBe(160)
     expect(heightCap(16)).toBe(8)
     expect(heightCap(256)).toBe(64)
   })

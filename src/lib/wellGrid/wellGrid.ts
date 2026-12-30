@@ -7,11 +7,11 @@
  * | the well frame | the core's centre is the origin; the axes are the world's own (cyberspace x, y, z), never turning with an orbit; units are gibsons |
  * | faces | six, fixed to the world's axes: 0 +x, 1 -x, 2 +y, 3 -y, 4 +z, 5 -z. Each has its outward normal n, its across axis s and its down axis t, the GL cube map's (FACE_BASIS): (s, n, t) is right handed |
  * | which face | the axis of the largest of abs(x), abs(y), abs(z), ties to x before y before z; its sign picks + or - (0 counts as +) |
- * | cells per face edge | N = 32 x max(1, round(3r / 64)), halves rounded up, for a core radius r of 16 or more (MIN_BUILD_RADIUS); none below |
+ * | cells per face edge | N = 2r for a core radius r below 16 (SMALL_RADIUS), else 32 x max(1, round(3r / 64)), halves rounded up; r a power of two from 1 to 256 (DECK-0014 §3.2) |
  * | equiangular | across: alpha = atan(p.s / p.n), cell i = floor((alpha / (pi / 2) + 1/2) N), held to 0..N-1; down likewise with t, cell j |
  * | height | a cell's height h is the ground cell's width, r x (pi / 2) / N; layer k spans radius r + k h to r + (k + 1) h; k < 0 is the core, never dug |
- * | cap | max(8, floor(r / 4)) layers; a shell is 32 layers; v1 builds one shell (layers = min(cap, 32)) |
- * | chunks | a face is (N / 32) by (N / 32) columns of 32 by 32 cells; inside a chunk x is across (i mod 32), z is down (j mod 32), y is outward (k mod 32) |
+ * | cap | max(8, floor(r / 4)) layers; a shell is 32 layers; v1 builds one shell (layers = min(cap, 2r, 32)) |
+ * | chunks | a face is (N / 32) by (N / 32) columns of 32 by 32 cells, or one chunk when N < 32 (its columns at or past N always empty); inside a chunk x is across (i mod 32), z is down (j mod 32), y is outward (k mod 32) |
  *
  * Every cell is bounded by 4 planes through the core's centre and 2 spheres, so a ray is walked exactly from one to the
  * next (rayWalk), and a seam between faces is crossed by the neighbour table (neighbour): along every cube edge both
@@ -24,7 +24,8 @@ export type Vec3 = readonly [number, number, number]
 export interface Cell { f: number; i: number; j: number; k: number }
 
 /** The least core radius a grid is laid on, gibsons: below it a chunk column per face makes cells under 0.4 gibsons. */
-export const MIN_BUILD_RADIUS = 16
+/** Below this core radius N = 2r: every well size has a grid (DECK-0014 §3.2). */
+export const SMALL_RADIUS = 16
 /** Layers in a shell, and cells along a chunk's side. */
 export const SHELL = 32
 export const CHUNK = 32
@@ -45,9 +46,10 @@ export const FACE_NAMES = ['+x', '-x', '+y', '-y', '+z', '-z'] as const
 const QUARTER = Math.PI / 2
 const dot = (a: Vec3, x: number, y: number, z: number): number => a[0] * x + a[1] * y + a[2] * z
 
-/** Cells per face edge for a core radius r (gibsons): 0 below MIN_BUILD_RADIUS. */
+/** Cells per face edge for a core radius r (gibsons): 2r below SMALL_RADIUS, 0 when r is not a core radius. */
 export function cellsPerFace(r: number): number {
-  if (!(r >= MIN_BUILD_RADIUS)) return 0
+  if (!(Number.isInteger(r) && r >= 1 && r <= 256 && (r & (r - 1)) === 0)) return 0
+  if (r < SMALL_RADIUS) return 2 * r
   // round(3r / 64) with halves up, as floor((3r + 32) / 64).
   return CHUNK * Math.max(1, Math.floor((3 * r + 32) / 64))
 }
@@ -76,15 +78,18 @@ export interface WellGrid {
   columns: number
 }
 
-/** The grid for a core of radius r with `shells` shells built (v1: 1), or null below MIN_BUILD_RADIUS. */
+/**
+ * The grid for a core of radius r with `shells` shells built (v1: 1), or null when r is not a core radius. layers =
+ * min(cap, 2r, 32 x shells): the 2r keeps a small well's top cells at most about 2.57 times as wide as its ground cells.
+ */
 export function gridOf(r: number, shells = 1): WellGrid | null {
   const N = cellsPerFace(r)
   if (N === 0) return null
   const delta = QUARTER / N
   const h = r * delta
   const cap = heightCap(r)
-  const layers = Math.min(cap, SHELL * shells)
-  return { r, N, delta, h, cap, layers, top: r + layers * h, columns: N / CHUNK }
+  const layers = Math.min(cap, 2 * r, SHELL * shells)
+  return { r, N, delta, h, cap, layers, top: r + layers * h, columns: Math.ceil(N / CHUNK) }
 }
 
 /** The face a direction lies in: the axis of the largest component, ties x before y before z, + for 0. */

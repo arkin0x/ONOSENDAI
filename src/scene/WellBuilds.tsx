@@ -140,7 +140,9 @@ function seamSlab(grid: WellGrid, blocks: ReadonlyMap<string, number>, c: ChunkC
   const cell: Cell = { f: c.f, i: 0, j: 0, k: 0 }
   const n: Cell = { f: 0, i: 0, j: 0, k: 0 }
   let any = false
-  for (let a = 0; a < 32; a++) for (let y = 0; y < 32; y++) {
+  // A well under 32 cells a face has only N of a chunk's 32 along each edge.
+  const along = Math.min(CHUNK, grid.N)
+  for (let a = 0; a < along; a++) for (let y = 0; y < 32; y++) {
     cell.k = c.shell * SHELL + y
     if (dci !== 0) { cell.i = dci > 0 ? grid.N - 1 : 0; cell.j = c.cj * CHUNK + a }
     else { cell.j = dcj > 0 ? grid.N - 1 : 0; cell.i = c.ci * CHUNK + a }
@@ -154,11 +156,51 @@ function seamSlab(grid: WellGrid, blocks: ReadonlyMap<string, number>, c: ChunkC
   return any ? out : null
 }
 
+/**
+ * On a well under 32 cells a face (N < 32, DECK-0014 §3.5) a face is one chunk and its +i and +j edges lie inside it,
+ * at x = N and z = N: the cells over those seams are copied there, so a face beside them is hidden as at any seam, and
+ * their own faces are left out after (ownQuads).
+ */
+export function seamGhosts(grid: WellGrid, blocks: ReadonlyMap<string, number>, c: ChunkCells): Uint8Array {
+  const out = c.blocks.slice()
+  const N = grid.N
+  const cell: Cell = { f: c.f, i: 0, j: 0, k: 0 }
+  const n: Cell = { f: 0, i: 0, j: 0, k: 0 }
+  for (let a = 0; a < N; a++) for (let y = 0; y < 32; y++) {
+    cell.k = c.shell * SHELL + y
+    cell.i = N - 1; cell.j = a
+    const across = blocks.get(`${neighbour(grid, cell, 1, 0, n).f}:${n.i}:${n.j}:${n.k}`)
+    if (across !== undefined) out[idx(N, y, a)] = across
+    cell.i = a; cell.j = N - 1
+    const down = blocks.get(`${neighbour(grid, cell, 0, 1, n).f}:${n.i}:${n.j}:${n.k}`)
+    if (down !== undefined) out[idx(a, y, N)] = down
+  }
+  return out
+}
+
+/** The indices of the quads whose cell is on the face (x and z below N): the seam copies' own faces left out. */
+export function ownQuads(verts: Float32Array, inds: Uint32Array, N: number): Uint32Array {
+  const out = new Uint32Array(inds.length)
+  let n = 0
+  // One quad a cell face (no merging): six indices, the first its corner nearest the chunk's origin.
+  for (let q = 0; q < inds.length; q += 6) {
+    const o = inds[q] * FLOATS_PER_VERTEX
+    const face = verts[o + 4] % 6
+    const p = [verts[o], verts[o + 1], verts[o + 2]]
+    if (face & 1) p[face >> 1] -= 1
+    if (p[0] >= N || p[2] >= N) continue
+    out.set(inds.subarray(q, q + 6), n)
+    n += 6
+  }
+  return out.slice(0, n)
+}
+
 /** The meshes of a well's blocks: one a chunk, each bent by its own face's numbers. */
 function buildMeshes(grid: WellGrid, blocks: ReadonlyMap<string, number>): Mesh[] {
   const { tiles, clear, see } = tablesNow()
   const chunks = chunksOf(blocks)
   const meshes: Mesh[] = []
+  const small = grid.N < CHUNK
   for (const c of chunks.values()) {
     // Each neighbour's border layer (-x, +x, -y, +y, -z, +z: across, outward, down). On the same face, the next chunk's;
     // over a face's edge, the cells of the next face beside each edge cell (the seam table, lib/wellGrid neighbour), so
@@ -170,15 +212,18 @@ function buildMeshes(grid: WellGrid, blocks: ReadonlyMap<string, number>): Mesh[
         const o = chunks.get(`${c.f}:${ci}:${cj}:${c.shell + dshell}`)
         return o ? borderSlab(o.blocks, face) : null
       }
+      // Under 32 cells a face the +i and +j seams are inside the chunk (seamGhosts), past them is nothing.
+      if (small && (dci > 0 || dcj > 0)) return null
       return seamSlab(grid, blocks, c, dci, dcj)
     }
     const borders: Borders = [nb(-1, 0, 0, 1), nb(1, 0, 0, 0), nb(0, -1, 0, 3), nb(0, 1, 0, 2), nb(0, 0, -1, 5), nb(0, 0, 1, 4)]
     // No merging (a drop group of 1): a merged face is bent as one chord between its corners, which leaves a crack of
     // about L^2 / 8r against its neighbours' (0.04 gibsons over 4 cells on a 32 well). One quad a cell face meets every
     // neighbour corner to corner.
-    const m = meshChunk(c.blocks, borders, tiles, clear, see, 1, 'none', false)
+    const m = meshChunk(small ? seamGhosts(grid, blocks, c) : c.blocks, borders, tiles, clear, see, 1, 'none', false)
     const B = FACE_BASIS[c.f]
-    for (const [verts, inds] of [[m.vertices, m.indices], [m.clearVertices, m.clearIndices]] as const) {
+    for (const [verts, all] of [[m.vertices, m.indices], [m.clearVertices, m.clearIndices]] as const) {
+      const inds = small ? ownQuads(verts, all, grid.N) : all
       if (inds.length === 0) continue
       const g = new BufferGeometry()
       const buf = new InterleavedBuffer(verts, FLOATS_PER_VERTEX)

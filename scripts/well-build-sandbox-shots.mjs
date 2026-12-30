@@ -462,6 +462,63 @@ for (const S of SIZES.length ? SIZES : ['390x844', '1440x900']) {
       await shot('room-chip')
       await page.evaluate(async () => (await window.__imp('/src/hud/statusPanels.ts')).setStatusPanel('auroras', false))
     }
+    if (ONLY.includes('press')) {
+      // Pressed into a wall 3 layers high, then into a corner: first person facing it, then VIEW with your back to it, so
+      // the camera behind you would be in the blocks. TAG names the run (before, after).
+      const tag = process.env.TAG ? `${process.env.TAG}-` : ''
+      await setUp([0, 1, 0], 2)
+      await fall()
+      await page.waitForTimeout(3500)
+      const built = await page.evaluate(async () => {
+        const wb = await window.__imp('/src/store/wellBuilds.ts')
+        const g = await window.__imp('/src/lib/wellGrid/wellGrid.ts')
+        const { wellWalker, wellField } = await window.__imp('/src/store/wellHold.ts')
+        const w = wb.useWellBuilds.getState().wells.find((x) => !x.wild)
+        const C = new Float64Array(3)
+        wellField.centreOf(wellField.slotOf(w.key), C)
+        const me = g.cellOf(w.grid, wellWalker.p[0] - C[0], wellWalker.p[1] - C[1], wellWalker.p[2] - C[2])
+        const b = wb.buildsOf(w.id)
+        b.blocks.clear(); b.shards.clear()
+        // +y face: i runs along +x, j along +z. A wall at i + 2, and one at j + 2 meeting it.
+        for (let d = -24; d <= 2; d++) for (const k of [0, 1, 2]) {
+          b.blocks.set(`${me.f}:${me.i + 2}:${me.j + d}:${k}`, k === 2 ? 8 : 1)
+          b.blocks.set(`${me.f}:${me.i + d}:${me.j + 2}:${k}`, k === 2 ? 8 : 4)
+        }
+        wb.useWellBuilds.setState((s) => ({ version: s.version + 1 }))
+        return { me, blocks: b.blocks.size }
+      })
+      console.log(S, 'press built', JSON.stringify(built))
+      const press = async (dir, ms) => {
+        await look(dir)
+        await page.waitForTimeout(300)
+        await page.keyboard.down('w')
+        await page.waitForTimeout(ms)
+        await page.keyboard.up('w')
+        await page.waitForTimeout(600)
+      }
+      const view = () => page.evaluate(async () => (await window.__imp('/src/store/viewToggle.ts')).pressView())
+      // The wall: walked into along +x, looking a little down at it.
+      await press([1, -0.05, -0.6], 2600)
+      await press([1, -0.05, 0], 1200)
+      await shot(`${tag}press-wall-1p`)
+      await look([-1, -0.25, 0])
+      await page.waitForTimeout(400)
+      await view()
+      await page.waitForTimeout(3000)
+      await shot(`${tag}press-wall-3p`)
+      await view()
+      await page.waitForTimeout(1500)
+      // The corner: walked into along +x +z.
+      await press([1, -0.05, 1], 2600)
+      await shot(`${tag}press-corner-1p`)
+      await look([-1, -0.25, -1])
+      await page.waitForTimeout(400)
+      await view()
+      await page.waitForTimeout(3000)
+      await shot(`${tag}press-corner-3p`)
+      await view()
+      await page.waitForTimeout(1000)
+    }
     if (ONLY.includes('corner')) {
       await setUp([1, 1, 1], 3)
       await fall()

@@ -370,6 +370,62 @@ export function wellAimAt(origin: Position, plane: number, from: { x: number; y:
   return best
 }
 
+// ---------------------------------------------------------------------------
+// THE CAMERA: the builds as the chunk blocks (owner, 2026-12-29: "I can push into a wall and my camera sees through the
+// blocks. We need to fix that so it behaves like the chunks"). The camera's own paths ask these where they ask the
+// field's blocks: VIEW's room behind you and its black inside a block (scene/followRoom.ts), and the WALK eye kept out
+// of the faces (scene/walkEyeRig.ts). A look only, by the same exact ray walk as the aim, in each well's frame.
+
+const camFrom: [number, number, number] = [0, 0, 0]
+const camWay: [number, number, number] = [0, 0, 0]
+
+/**
+ * How much of the segment from `from` along `way` is clear of the builds, 0 to 1 (1: none in the way, 0: it starts in
+ * one). Gibsons, in the field's frame round `origin` (a cell d spans d to d + 1). Every sandbox well in `plane`: what is
+ * drawn, so seen, moving or not.
+ */
+export function wellBuildsOpen(origin: Position, plane: number, from: readonly number[], way: readonly number[]): number {
+  if (!wellBuildOn()) return 1
+  const L = Math.hypot(way[0], way[1], way[2])
+  if (!(L > 0)) return wellBuildAt(origin, plane, from) ? 0 : 1
+  camWay[0] = way[0] / L; camWay[1] = way[1] / L; camWay[2] = way[2] / L
+  let share = 1
+  for (const w of wellsInPlane(plane)) {
+    if (buildsOf(w.id).blocks.size === 0) continue
+    centreInField(w, origin, cScratch)
+    camFrom[0] = from[0] - cScratch[0]; camFrom[1] = from[1] - cScratch[1]; camFrom[2] = from[2] - cScratch[2]
+    if (Math.hypot(camFrom[0], camFrom[1], camFrom[2]) > w.grid.top + L) continue
+    const hit = rayWalk(w.grid, camFrom, camWay, L * share, solidOf(w.id), false)
+    if (!hit) continue
+    if (hit.through === 'start') return 0
+    share = Math.min(share, hit.t / L)
+  }
+  return share
+}
+
+/** Whether the point `p` (the field's frame round `origin`) is inside a build of a sandbox well in `plane`. */
+export function wellBuildAt(origin: Position, plane: number, p: readonly number[]): boolean {
+  if (!wellBuildOn()) return false
+  for (const w of wellsInPlane(plane)) {
+    if (buildsOf(w.id).blocks.size === 0) continue
+    centreInField(w, origin, cScratch)
+    const c = cellOf(w.grid, p[0] - cScratch[0], p[1] - cScratch[1], p[2] - cScratch[2])
+    if (inLayers(w.grid, c) && solidOf(w.id)(c.f, c.i, c.j, c.k)) return true
+  }
+  return false
+}
+
+/** Whether a sandbox well with builds stands within `reach` gibsons of its layers from `p` (the field's frame round `origin`): the camera need not ask otherwise. */
+export function wellBuildsNear(origin: Position, plane: number, p: readonly number[], reach: number): boolean {
+  if (!wellBuildOn()) return false
+  for (const w of wellsInPlane(plane)) {
+    if (buildsOf(w.id).blocks.size === 0) continue
+    centreInField(w, origin, cScratch)
+    if (Math.hypot(p[0] - cScratch[0], p[1] - cScratch[1], p[2] - cScratch[2]) < w.grid.top + reach) return true
+  }
+  return false
+}
+
 /** Whether `from` (the field's frame) is near enough a sandbox well that a block put in open air there would float by it: TERRAIN's air ghost is not offered (no world-aligned floating builds). */
 export function nearWellBuild(origin: Position, plane: number, from: { x: number; y: number; z: number }): boolean {
   if (!wellBuildOn()) return false

@@ -7,7 +7,8 @@
  * lowered by a stair's trail (lib/walkEye.ts walkRise), and placed where it
  * never looks from the far side of a wall or a ceiling, kept out of the near
  * plane's room of every face it can be moved off (store/walkWalls.ts
- * eyePlace). The answer is
+ * eyePlace), the builds on gravity wells' curved surfaces too (`?wellbuild=1`,
+ * store/wellBuilds.ts wellBuildsOpen; wellEye here). The answer is
  * in render cells, ready to add to the orbit's target.
  *
  * The walls are asked from where the camera's line really starts, the eased
@@ -28,6 +29,7 @@ import { walkEyeLead } from '../lib/walkEye'
 import { renderDirection, type AxisDirection, type Position, type ViewAxes } from '../lib/space'
 import { bodyWalls, eyePlace, wallItemsAt, type WallItem } from '../store/walkWalls'
 import { CAMERA_NEAR } from './camera'
+import { useWellBuilds, wellBuildsNear, wellBuildsOpen } from '../store/wellBuilds'
 
 /**
  * How far from any face the eye keeps, in cells: three near planes. The near
@@ -156,7 +158,7 @@ export class WalkEyeRig {
     const lean = f.turn ? csDirection(f.axes, this.lower.set(0, 1, 0).applyQuaternion(f.turn).toArray()) : null
     const step = EYE_ROOM * g * KEY_STEP
     const q = (v: number): number => Math.round(v / step)
-    const key = `${cell}|${f.scaleExp}|${f.up.axis}${f.up.dir}|${f.stand ?? ''}|${lead.map(q).join(',')}|${off.map(q).join(',')}`
+    const key = `${cell}|${f.scaleExp}|${f.up.axis}${f.up.dir}|${f.stand ?? ''}|${lead.map(q).join(',')}|${off.map(q).join(',')}|${useWellBuilds.getState().version}`
     if (key === this.askKey) return
     const p = eyePlace(c, lead, off, EYE_ROOM * g, this.items, f.up, this.pending, f.stand ?? false, this.place, lean)
     // A shard still being built is asked about again next frame; until then
@@ -171,6 +173,12 @@ export class WalkEyeRig {
       if (!same) this.fix.copy(eye).negate()
       return
     }
+    // The builds on gravity wells' surfaces, as the blocks: the eye reached from the walker held short of them, and off
+    // any face nearer than the room (scene/walkEyeRig.ts wellEye).
+    if (wellBuildsNear(c, f.plane, [lead[0] + 0.5, lead[1] + 0.5, lead[2] + 0.5], 4)) {
+      const upW = lean ?? [f.up.axis === 'x' ? f.up.dir : 0, f.up.axis === 'y' ? f.up.dir : 0, f.up.axis === 'z' ? f.up.dir : 0]
+      wellEye(c, f.plane, lead, p, EYE_ROOM * g, upW, csDirection(f.axes, [f.forward.x, f.forward.y, f.forward.z]))
+    }
     this.askKey = key
     this.answered = { cell, off }
     // Back into render cells: each render axis carries one cyberspace axis, with a sign.
@@ -179,5 +187,78 @@ export class WalkEyeRig {
       return ((p[i] - off[i]) * a.dir) / g
     }
     this.fix.set(back(f.axes.right), back(f.axes.up), back(f.axes.out))
+  }
+}
+
+/** Ways round the eye a face is looked for in (wellEye): eight across the walker's up, and up and down along it. */
+const AROUND = 8
+
+/**
+ * The WALK eye and the builds on gravity wells' surfaces (owner, 2026-12-29: "I can push into a wall and my camera sees
+ * through the blocks. We need to fix that so it behaves like the chunks"), as eyePlace treats a block's faces: `eye`
+ * (gibsons from the walker, who is `lead` from the middle of `cursor`'s gibson; changed in place) is reached from the
+ * walker straight, held `margin` short of the first build; then, while a build's face is nearer it than `margin`, moved
+ * straight off it on a clear line. `up` is the walker's up, `forward` where it looks (cyberspace axes). A look only.
+ */
+export function wellEye(cursor: Position, plane: number, lead: readonly number[], eye: number[], margin: number, up: readonly number[], forward: readonly number[]): void {
+  // The field's frame round the cursor: a gibson d spans d to d + 1, so its middle is 0.5.
+  const at = (q: readonly number[]): number[] => [lead[0] + q[0] + 0.5, lead[1] + q[1] + 0.5, lead[2] + q[2] + 0.5]
+  const ul = Math.hypot(up[0], up[1], up[2]) || 1
+  const u = [up[0] / ul, up[1] / ul, up[2] / ul]
+  // How far from `q` along the unit way `w` the eye may go, up to `length`, held `margin` short of the first build.
+  const along = (q: readonly number[], w: readonly number[], length: number): number => {
+    const span = length + margin
+    const share = wellBuildsOpen(cursor, plane, at(q), [w[0] * span, w[1] * span, w[2] * span])
+    return share >= 1 ? length : Math.min(length, Math.max(0, share * span - margin))
+  }
+  const len = Math.hypot(eye[0], eye[1], eye[2])
+  if (len > 1e-9) {
+    const s = along([0, 0, 0], [eye[0] / len, eye[1] / len, eye[2] / len], len) / len
+    if (s < 1) {
+      const straight = [eye[0] * s, eye[1] * s, eye[2] * s]
+      // Up, then over, as eyePlace reaches a head over the feet: straight up to its height, then level out to it; which
+      // ever keeps the eye higher.
+      const ev = eye[0] * u[0] + eye[1] * u[1] + eye[2] * u[2]
+      const flat = [eye[0] - u[0] * ev, eye[1] - u[1] * ev, eye[2] - u[2] * ev]
+      const fl = Math.hypot(flat[0], flat[1], flat[2])
+      let best = straight
+      if (ev > 0 && fl <= ev) {
+        const rv = along([0, 0, 0], u, ev)
+        if (rv > s * ev + 1e-9) {
+          const top = [u[0] * rv, u[1] * rv, u[2] * rv]
+          const rl = fl > 0 ? along(top, [flat[0] / fl, flat[1] / fl, flat[2] / fl], fl) : 0
+          best = fl > 0 ? [top[0] + (flat[0] / fl) * rl, top[1] + (flat[1] / fl) * rl, top[2] + (flat[2] / fl) * rl] : top
+        }
+      }
+      eye[0] = best[0]; eye[1] = best[1]; eye[2] = best[2]
+    }
+  }
+  // Two ways across up: where it looks, laid flat, and square to that.
+  const fu = forward[0] * u[0] + forward[1] * u[1] + forward[2] * u[2]
+  let a = [forward[0] - u[0] * fu, forward[1] - u[1] * fu, forward[2] - u[2] * fu]
+  let al = Math.hypot(a[0], a[1], a[2])
+  if (al < 1e-6) { a = Math.abs(u[0]) < 0.9 ? [1, 0, 0] : [0, 1, 0]; const d = a[0] * u[0] + a[1] * u[1] + a[2] * u[2]; a = [a[0] - u[0] * d, a[1] - u[1] * d, a[2] - u[2] * d]; al = Math.hypot(a[0], a[1], a[2]) }
+  a = [a[0] / al, a[1] / al, a[2] / al]
+  const b = [u[1] * a[2] - u[2] * a[1], u[2] * a[0] - u[0] * a[2], u[0] * a[1] - u[1] * a[0]]
+  const ways: number[][] = []
+  for (let n = 0; n < AROUND; n++) {
+    const t = (2 * Math.PI * n) / AROUND
+    ways.push([a[0] * Math.cos(t) + b[0] * Math.sin(t), a[1] * Math.cos(t) + b[1] * Math.sin(t), a[2] * Math.cos(t) + b[2] * Math.sin(t)])
+  }
+  ways.push(u, [-u[0], -u[1], -u[2]])
+  for (let step = 0; step < 4; step++) {
+    let dist = margin
+    let from: number[] | null = null
+    const here = at(eye)
+    for (const w of ways) {
+      const d = wellBuildsOpen(cursor, plane, here, [w[0] * margin, w[1] * margin, w[2] * margin]) * margin
+      if (d < dist) { dist = d; from = w }
+    }
+    // Clear, or inside a build with no way off it to tell.
+    if (from === null || !(dist > 1e-9)) break
+    const by = margin - dist + margin / 64
+    const move = [-from[0] * by, -from[1] * by, -from[2] * by]
+    if (wellBuildsOpen(cursor, plane, here, move) < 1) break
+    eye[0] += move[0]; eye[1] += move[1]; eye[2] += move[2]
   }
 }

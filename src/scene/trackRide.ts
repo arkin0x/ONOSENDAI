@@ -455,6 +455,8 @@ export function trackFrame(camera: Camera, dt: number): void {
   // What LOOK turns round (lib/ships/rideLook.ts): the bike's eye, and its up, in render space.
   rideLookAbout.valid = !track.shot
   rideLookAbout.orbit = behind > 0.5
+  // Its up is the bike's own (the surface's), whatever way the course has turned it: the look's pitch is read against it.
+  rideLookAbout.own = true
   rideLookAbout.pivot.copy(cEye).applyMatrix4(track.M)
   rideLookAbout.up.set(r.camUp[0], r.camUp[1], r.camUp[2]).applyQuaternion(courseQ).normalize()
 }

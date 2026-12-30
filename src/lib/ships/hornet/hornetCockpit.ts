@@ -42,19 +42,30 @@ export function buildHornetCockpit(): Cockpit {
   const pose = new Matrix4(), turn = new Matrix4(), at = new Matrix4().makeTranslation(-HORNET_EYE[0], -(HORNET_EYE[1] - (HORNET.ground?.seat?.down ?? 0)), -(HORNET_EYE[2] + (HORNET.ground?.seat?.back ?? 0)))
   const size = new Matrix4().makeScale(HORNET_SCALE, HORNET_SCALE, HORNET_SCALE)
   const eyeOf = new Map<Mesh, Matrix4>()
-  // The camera the parts were last drawn for: on a course, the look's pitch is read against the bike's own up from it.
-  let seenBy: Camera | null = null
+  // On a course the look's pitch is read off the camera as it is drawn (after the ride and LOOK have placed it), against
+  // the bike's own up: once a frame, at the first part drawn (ownPitch).
   const camFwd = new Vector3()
+  let drawnFrame = -1, pitchStep = 0, pitchFresh = true
   let order = 0
   const wire = (m: Mesh): void => {
     if (eyeOf.has(m)) return
     eyeOf.set(m, new Matrix4())
     m.frustumCulled = false
     m.renderOrder = COCKPIT_ORDER + (m.material && (m.material as { transparent?: boolean }).transparent ? 50 : 0) + order++
-    m.onBeforeRender = (_r: WebGLRenderer, _s, camera: Camera) => {
-      seenBy = camera
+    m.onBeforeRender = (r: WebGLRenderer, _s, camera: Camera) => {
+      if (r.info.render.frame !== drawnFrame) { drawnFrame = r.info.render.frame; ownPitch(camera) }
       m.matrixWorld.multiplyMatrices(camera.matrixWorld, eyeOf.get(m)!)
     }
+  }
+  const ownPitch = (camera: Camera): void => {
+    if (!(rideLookAbout.valid && rideLookAbout.own)) return
+    camFwd.setFromMatrixColumn(camera.matrixWorld, 2).negate().normalize()
+    const want = Math.asin(Math.max(-1, Math.min(1, camFwd.dot(rideLookAbout.up))))
+    const next = pitchFresh ? want : ease(pitch, want, pitchStep, 0.04)
+    pitchFresh = false
+    if (Math.abs(next - pitch) < 1e-5) return
+    pitch = next
+    set()
   }
   const place = (): void => {
     root.matrix.copy(pose)
@@ -134,15 +145,13 @@ export function buildHornetCockpit(): Cockpit {
       const now = typeof performance !== 'undefined' ? performance.now() : 0
       const fresh = now - seenAt > 150
       seenAt = now
-      // The look's pitch against the bike: on a course, the camera's way against the bike's own up (rideLookAbout), not
-      // the walk's level (owner, 2026-12-31: "going around the loop still causes the bizarre bike bug": up a loop the
-      // walk's level read the climb itself as the look's pitch, and the bike was turned up the screen in front of you).
-      let want = shipFlight.pitch ?? 0
-      if (rideLookAbout.valid && seenBy) {
-        camFwd.setFromMatrixColumn(seenBy.matrixWorld, 2).negate().normalize()
-        want = Math.asin(Math.max(-1, Math.min(1, camFwd.dot(rideLookAbout.up))))
-      }
-      pitch = fresh ? want : ease(pitch, want, step, 0.04)
+      // The look's pitch against the bike: on a course, the camera's way against the bike's own up (rideLookAbout.own),
+      // not against the walk's level (owner, 2026-12-31: "going around the loop still causes the bizarre bike bug", "I
+      // can't see where I'm going when the bike's seat is directly in front of my avatar's line of sight"): up a loop, a
+      // barrel or a bore the walk's level read the surface's own climb or roll as the look's pitch, and the bike was
+      // turned up into the eye by it. Off a course the walk's level is the ground's, and the bike's.
+      pitchStep = step; pitchFresh = fresh
+      if (!(rideLookAbout.valid && rideLookAbout.own)) pitch = fresh ? shipFlight.pitch ?? 0 : ease(pitch, shipFlight.pitch ?? 0, step, 0.04)
       lean = still ? 0 : fresh ? shipFlight.lean ?? 0 : ease(lean, shipFlight.lean ?? 0, step, 0.06)
       ignite(fresh ? 0 : step)
       set()

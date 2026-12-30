@@ -56,6 +56,7 @@ import { useFluidWalk } from '../fluidSwitch'
 import { eventsAhead } from '../walkAhead'
 import { walkFacing } from '../../lib/walkEye'
 import { takeWalkLookRad, clearWalkLook } from '../../lib/walkLook'
+import { ignite } from '../../lib/ships/ignition'
 import { projectCantorMs, sidestepHashes, useCalibration } from '../../lib/calibration'
 import { resetWalkClock } from '../../lib/stallDt'
 import { ANCHOR_EVERY_MS } from '../../lib/walkAnchor'
@@ -145,6 +146,8 @@ async function riding(gravity: boolean, ...boxes: Array<[V3, V3]>): Promise<void
   frame(16)
   await wallsBuilt()
   expect(enterShip(HORNET)).toBe(true)
+  // Its start on getting on (lib/ships/ignition.ts) runs on the clock, not the frames here: done already.
+  ignite(HORNET.ignition, performance.now() - 10_000)
   face(0)
 }
 
@@ -267,7 +270,8 @@ describe('ACCEL and steering', () => {
     up('KeyA')
     expect(leaned).toBeLessThan(-0.05)
     expect(fast).toBeLessThan(0)
-    expect(Math.abs(fast)).toBeLessThan(still * 0.6)
+    // The vehicle table's cut at 128 (ride.ts steerShare: floor 0.65, half at 64) leaves about 0.72 of the turn.
+    expect(Math.abs(fast)).toBeLessThan(still * 0.85)
   })
 
   it('C is ACCEL too, and Z does nothing in the seat', async () => {

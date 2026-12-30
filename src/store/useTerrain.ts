@@ -119,7 +119,7 @@ import { flushInventorySoon, inventoryRecordFor, loadedInventory, noteDelta, hol
 import { LOOK_LINGER_MS, lookCentre, lookKeeps, lookRing, type LookHeld } from '../terrain/lookCentre'
 import { TOUR_BUILDS_NOTHING, tourBuildsNothing } from './tourBuilds'
 import { pulseSlot } from '../terrain/slotPulseState'
-import { ahead, beside, chunkRank, fullMax, fullOffsets, meshWanted } from '../terrain/ahead'
+import { ahead, beside, chunkDist, chunkRank, fullMax, fullOffsets, meshWanted, setFullFit } from '../terrain/ahead'
 import { wallsNear, wallsStillHold, type WallsGiven } from '../terrain/wallsHold'
 import { fieldRing } from '../terrain/fieldRing'
 import { preloadSfx, preloadToolSfx, sfx } from '../lib/sfx'
@@ -3070,11 +3070,28 @@ async function syncOnce(): Promise<TerrainSession | null> {
   const leaning = ahead.on && useCyberspace.getState().walking
   if (leaning) {
     const most = fullMax()
+    // The nearest first, every way round: if not all fit, the radius drawn in full stops short of the first left out,
+    // so no chunk inside it is ever coarse for where it lies on the screen (terrain/ahead.ts A BUDGET).
+    const near: Array<{ off: [number, number, number]; d: number }> = []
     for (const off of fullOffsets()) {
-      if (want.size >= most && !beside(off)) break
       const k = offsetKey(world, off, plane)
-      if (s.surveyedKeys.has(k) || shared.has(k)) want.add(world.slotAt(off[0], off[1], off[2], true)!)
+      if (!s.surveyedKeys.has(k) && !shared.has(k)) continue
+      if (beside(off)) want.add(world.slotAt(off[0], off[1], off[2], true)!)
+      else near.push({ off, d: chunkDist(off) })
     }
+    near.sort((a, b) => a.d - b.d)
+    let fit = Infinity
+    for (let i = 0; i < near.length; i++) {
+      if (want.size >= most) {
+        // Those as far as the first left out go too: the radius ends just short of them.
+        const out = near[i].d
+        for (let j = i - 1; j >= 0 && near[j].d >= out - 1e-6; j--) want.delete(world.slotAt(near[j].off[0], near[j].off[1], near[j].off[2], true)!)
+        fit = Math.max(0, out - 1e-3)
+        break
+      }
+      want.add(world.slotAt(near[i].off[0], near[i].off[1], near[i].off[2], true)!)
+    }
+    setFullFit(fit)
   }
   else for (let cy = -drawRing; cy <= drawRing; cy++) for (let cz = -drawRing; cz <= drawRing; cz++) for (let cx = -drawRing; cx <= drawRing; cx++) {
     const o = world.origin

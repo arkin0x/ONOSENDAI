@@ -14,12 +14,13 @@
  * THE SETTING DRIVES IT. The radius grows with Far terrain (terrain/farTerrain.ts farReach): FULL_RADIUS_* below. When
  * the frames are slow the device's own default falls back (farFallBack), and the radius with it.
  *
- * A BUDGET, THE FARTHEST LET GO FIRST. At most fullMax() chunks are made at once (blocks, light and mesh; drawn or
- * hidden behind you): a phone keeps today's 60, a mouse 140 rising to 220 at the largest setting. Where more chunks
- * than that lie within the radius, the field takes them in rank order (chunkRank): those on the screen (onScreen, the
- * real frustum to every corner, with a margin) or seen there in the last SEEN_HOLD_MS by distance, the rest as if
- * OFF_SCREEN_EXTRA chunks further. So the ones let go are the farthest, those off the screen a little sooner, and never
- * a near one: one beside you behind your back still comes before one far off in front of you.
+ * A BUDGET, AND THE RADIUS SHRINKS TO FIT IT (2.66.3). At most fullMax() chunks are made at once (blocks, light and
+ * mesh; drawn or hidden behind you): a phone keeps 2.66.1's 60, a mouse 140 rising to 220 at the largest setting. Where
+ * more chunks with blocks than that lie within the radius, the field takes the nearest, every way round, and the radius
+ * drawn in full shrinks to just short of the first one left out (setFullFit). So a chunk is coarse only for its
+ * distance, never for where it is on the screen, and a turn finds every chunk inside the radius already made: in 2.66.2
+ * the budget went by where you looked, and a phone at the largest reach showed near chunks coarse after turning round
+ * while they were built. chunkRank, by the screen, is only the order they are built in.
  *
  * KEPT, NOT REBUILT. A chunk once made stays made and drawn while it is within keepRank() (a chunk past the radius)
  * and the budget allows: a turn changes nothing that is drawn, and the graphics card skips what is off the screen
@@ -169,6 +170,7 @@ export function noteAhead(on: boolean, look: V3, at: V3, ship: boolean, ring: nu
     if (!a.on) return false
     a.on = false; a.dir = [0, 0, 0]; a.vel = [0, 0, 0]; a.version++
     seenAt.clear()
+    fit = Infinity
     return true
   }
   a.at[0] = at[0]; a.at[1] = at[1]; a.at[2] = at[2]
@@ -209,6 +211,7 @@ export function resetAhead(): void {
   noteAhead(false, [0, 0, 0], [0, 0, 0], false, 2, 0)
   seenAt.clear()
   view.set = false
+  fit = Infinity
 }
 
 /** How far a chunk is from you, in chunks, middle to middle, counted from where you will be in LEAD_S. */
@@ -227,9 +230,20 @@ export function chunkRank(off: V3): number {
   return seenLately(off) ? d : d + OFF_SCREEN_EXTRA
 }
 
-/** The radius within which chunks are drawn in full now, in chunks (see DISTANCE ALONE DECIDES). */
-export function fullRank(): number {
+/** The radius the setting asks for now, in chunks, before the budget (fullRadius). */
+export function askedRadius(): number {
   return ahead.on ? ahead.radius || fullRadius() : fullRadius()
+}
+
+/** How far the budget lets the radius reach, in chunks: Infinity when every chunk within it fits (store/useTerrain.ts). */
+let fit = Infinity
+export function setFullFit(r: number): void {
+  fit = r
+}
+
+/** The radius within which chunks are drawn in full now, in chunks (see DISTANCE ALONE DECIDES and A BUDGET). */
+export function fullRank(): number {
+  return Math.min(askedRadius(), fit)
 }
 
 /**
@@ -262,11 +276,12 @@ export function meshWanted(off: V3): boolean {
 }
 
 /**
- * Every chunk offset within the radius, the first wanted first: yours, those beside it, then by rank. The field takes
- * the ones with blocks from the front, as many as fullMax() allows (store/useTerrain.ts).
+ * Every chunk offset within the radius the setting asks for, the first wanted first: yours, those beside it, then by
+ * rank (the order they are built in). The field takes the nearest ones with blocks, as many as fullMax() allows, and
+ * fits the radius to them (store/useTerrain.ts).
  */
 export function fullOffsets(): Array<[number, number, number]> {
-  const a = ahead, full = fullRank(), r = Math.ceil(full + Math.hypot(a.vel[0], a.vel[1], a.vel[2]) * LEAD_S) + 1
+  const a = ahead, full = askedRadius(), r = Math.ceil(full + Math.hypot(a.vel[0], a.vel[1], a.vel[2]) * LEAD_S) + 1
   const c = [Math.floor(a.at[0]), Math.floor(a.at[1]), Math.floor(a.at[2])]
   const out: Array<{ off: [number, number, number]; rank: number }> = []
   for (let y = -r; y <= r; y++) for (let z = -r; z <= r; z++) for (let x = -r; x <= r; x++) {

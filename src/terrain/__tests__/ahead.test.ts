@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { setFarReach } from '../farTerrain'
 import {
   FINE_FURTHER, FULL_MAX_TOUCH, SEEN_HOLD_MS, TURN_REST_MS, ahead, beside, chunkDist, chunkRank, drawnFull, fineWanted, fullMax, fullOffsets, fullRadius, fullRank, keepRank,
-  meshWanted, noteAhead, noteSeen, noteView, onScreen, resetAhead, seenLately, type V3,
+  askedRadius, meshWanted, noteAhead, noteSeen, noteView, onScreen, resetAhead, seenLately, setFullFit, type V3,
 } from '../ahead'
 
 const N: V3 = [0, 0, 1], E: V3 = [1, 0, 0], UP: V3 = [0, 1, 0]
@@ -136,7 +136,23 @@ describe('the setting scales the radius', () => {
     expect(fullMax(24, false)).toBe(220)
     expect(fullMax(32, false)).toBeLessThanOrEqual(300)
   })
-  it('the budget lets go of the farthest first, those off the screen a little sooner, never a near one', () => {
+  it('a full budget shrinks the radius for every way round alike: on the screen or not, only distance', () => {
+    setFarReach(24)
+    stand(N, true); screen(412, 915)
+    expect(fullRank()).toBe(askedRadius())
+    setFullFit(3.2)
+    expect(fullRank()).toBe(3.2)
+    // Ahead on the screen and behind off it: the same.
+    for (const d of [N, [0, 0, -1], E, [-1, 0, 0]] as V3[]) expect(reach(d)).toBe(3)
+    expect(onScreen([0, 0, 3])).toBe(true); expect(onScreen([0, 0, -3])).toBe(false)
+    expect(drawnFull([0, 0, 3], false)).toBe(true); expect(drawnFull([0, 0, -3], false)).toBe(true)
+    expect(drawnFull([0, 0, 4], false)).toBe(false)
+    // The offsets the field chooses from still reach as far as the setting asks.
+    expect(fullOffsets().some((o) => chunkDist(o) > 5)).toBe(true)
+    resetAhead()
+    expect(fullRank()).toBe(fullRadius())
+  })
+  it('the build order: on the screen first, then off it, the nearer first', () => {
     setFarReach(24)
     stand(N, true); screen(412, 915)
     const order = fullOffsets()

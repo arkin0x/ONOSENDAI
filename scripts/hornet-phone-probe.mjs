@@ -21,8 +21,9 @@ const SCREENS = [
   { name: '411x525', viewport: { width: 411, height: 525 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2.625 },
   { name: '412x915', viewport: { width: 412, height: 915 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2.625 },
   { name: '1440x900', viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1 },
+  { name: '1440x900@2', viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2 },
 ]
-for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name === process.env.SHOT_SCREEN)) {
+for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || process.env.SHOT_SCREEN.split(',').includes(x.name))) {
   const { name, ...opts } = screen
   const touch = opts.hasTouch
   const ctx = await browser.newContext(opts)
@@ -358,6 +359,37 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name ==
     continue
   }
 
+  // DASH=1: the dash from the saddle on a desktop (owner, 2026-12-31: "the keyring/tag/button look blurry from first
+  // person"), looking down at it: the canvas at its own size, what lies between the eye and each part, the drawing size.
+  if (process.env.DASH) {
+    const { writeFileSync } = await import('node:fs')
+    if (await outside()) { await viewKey(); await page.waitForTimeout(1500) }
+    await page.evaluate(async () => { const m = await import('/src/lib/ships/rideLook.ts'); window.__pitch = -0.42; const keep = () => { if (window.__pitch != null) { m.rideLook.held = true; m.rideLook.pitch = window.__pitch } requestAnimationFrame(keep) }; requestAnimationFrame(keep) })
+    await page.waitForTimeout(3500)
+    const got = await page.evaluate(async () => {
+      const { THREE } = await import('/src/lib/ships/hornet/kit.ts')
+      const scene = window.__scene, cam = window.__camera, canvas = document.querySelector('canvas')
+      const meshes = []; scene.traverse((o) => { if (o.isMesh && o.visible) meshes.push(o) })
+      const ray = new THREE.Raycaster(), eye = new THREE.Vector3().setFromMatrixPosition(cam.matrixWorld), out = {}
+      for (const nm of ['ignTagStrap', 'ignKey', 'ignGlow']) {
+        const t = meshes.find((m) => m.name === nm) ?? (() => { let f = null; scene.traverse((o) => { if (!f && o.name === nm) f = o }); return f })()
+        if (!t) { out[nm] = 'missing'; continue }
+        const c = new THREE.Vector3(); new THREE.Box3().setFromObject(t).getCenter(c)
+        ray.set(eye, c.clone().sub(eye).normalize()); ray.near = 0; ray.far = eye.distanceTo(c) + 0.5
+        out[nm] = ray.intersectObjects(meshes, false).slice(0, 6).map((h) => `${h.object.name || h.object.material?.type}${h.object.material?.transparent ? '(t)' : ''}@${h.distance.toFixed(3)}`).join(' ')
+      }
+      const tag = (() => { let f = null; scene.traverse((o) => { if (!f && o.name === 'ignTagStrap') f = o }); return f })()
+      const map = tag?.material?.map
+      return { css: [canvas.clientWidth, canvas.clientHeight], px: [canvas.width, canvas.height], dpr: devicePixelRatio, tex: map ? { w: map.image?.width, h: map.image?.height, mip: map.generateMipmaps, aniso: map.anisotropy, min: map.minFilter } : null, hits: out }
+    })
+    console.log(`[${name}] dash: ${JSON.stringify(got)}`)
+    const url = await page.evaluate(() => document.querySelector('canvas').toDataURL('image/png'))
+    writeFileSync(`${OUT}/dash-canvas-${name}.png`, Buffer.from(url.split(',')[1], 'base64'))
+    await page.screenshot({ path: `${OUT}/dash-page-${name}.png` })
+    await ctx.close()
+    continue
+  }
+
   // SCEN=jump,wheels,loop: the round's checks, each a frame strip (owner, 2026-12-31). jump: at 0, 8, 64 and 128 g/s
   // from behind, the bike upright through the air; wheels: from the side at 8, 32 and 128 g/s; loop: LOOP-96 at 64 and
   // 128 g/s, from the saddle and from behind.
@@ -373,6 +405,7 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name ==
       const c = track.course, pl = c.placed.find((q) => q.def.id === o.piece) ?? c.placed.find((q) => q.def.id.startsWith(o.piece))
       placeRider(c, track.rider, pl.index, o.at ?? 20)
       track.rider.v = o.v
+      if (o.span) o.every = Math.max(40, ((pl.L - (o.at ?? 20)) / Math.max(1, o.v)) * 1000 / o.n)
       const canvas = document.querySelector('canvas'); window.__f = []; window.__log = []
       const t0 = performance.now()
       const hold = () => {
@@ -414,10 +447,22 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name ==
       await setView(true)
       for (const v of [8, 32, 128]) { await run({ piece: 'ST', at: 20, v, every: 60, n: 8, side: 3.2, wait: 900 }); await collect(`wheels-${v}`, 8) }
     }
+    if (scen.includes('glass')) {
+      // The owner's symptom (2026-12-31): from the saddle, round the Barrel, the Barrel Bend, the Bore, the Braid and
+      // LOOP-96, each piece end to end at 64 g/s.
+      await setView(false)
+      for (const pc of ['BARREL', 'BARREL-BEND', 'BORE', 'BRAID', 'LOOP-96']) { await run({ piece: pc, at: 1, v: 64, span: true, n: 16, wait: 0 }); await collect(`glass-1p-${pc}`, 16) }
+    }
+    if (scen.includes('rolls')) {
+      for (const behind of [false, true]) {
+        await setView(behind)
+        for (const v of [64, 128]) { await run({ piece: 'BORE', at: 1, v, span: true, n: 16, wait: 0 }); await collect(`bore-${behind ? '3p' : '1p'}-${v}`, 16) }
+      }
+    }
     if (scen.includes('loop')) {
       for (const behind of [false, true]) {
         await setView(behind)
-        for (const v of [64, 128]) { await run({ piece: 'LOOP', at: 0.5, v, every: v === 64 ? 160 : 90, n: 16, wait: 0 }); await collect(`loop-${behind ? '3p' : '1p'}-${v}`, 16) }
+        for (const v of [64, 128]) { await run({ piece: 'LOOP-96', at: 1, span: true, v, every: v === 64 ? 160 : 90, n: 16, wait: 0 }); await collect(`loop-${behind ? '3p' : '1p'}-${v}`, 16) }
       }
     }
     await ctx.close()

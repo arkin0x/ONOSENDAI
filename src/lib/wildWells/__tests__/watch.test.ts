@@ -44,7 +44,8 @@ describe('a watched well is followed by its id, never a place', () => {
   const wells = [...found(0, 3, false), ...found(0, 1, true), ...found(1, 1)]
   it('the id gives the very same well again', () => {
     for (const w of wells) expect(wildWellOfId(w.id)).toEqual(w)
-    expect(wildWellOfId('12:1,2,3:0')).toBeNull()
+    // A region with no well (CYBERSPACE_WILD_WELL_V1; under the draft name it was 12:1,2,3:0).
+    expect(wildWellOfId('12:1,2,4:0')).toBeNull()
   })
   it('reaches you within its reach of either core, not past it, and only in its plane', () => {
     const t = T0_MS + 123_456_789

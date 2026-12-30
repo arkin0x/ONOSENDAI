@@ -372,8 +372,11 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name ==
     await shot('trail-a-riding-behind')
     await viewKey(); await page.waitForTimeout(800)
     await thumb(60, 40, 2500)
-    await thumb(-75)
-    await until((x) => x.v < 1, 20000)
+    // stopped: the throttle all the way down
+    await page.waitForTimeout(300); await thumb(-75)
+    if ((await state()).v > 5) await page.locator('.ship-throttle').first().dblclick().catch(() => page.evaluate(async () => (await import('/src/store/useShip.ts')).allStop()))
+    const st = await until((x) => x.v < 1, 30000)
+    console.log(`[${name}] stopped from the saddle: v ${st.v}`)
     await page.waitForTimeout(1000)
     const stopped = await where()
     await viewKey(); await page.waitForTimeout(2000)

@@ -132,6 +132,7 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name ==
   const tapText = async (re) => { await page.locator('button').filter({ hasText: re }).first().tap() }
   const hold = async (re, on) => {
     const b = page.locator('button').filter({ hasText: re }).first()
+    if (!on && !(await b.isVisible().catch(() => false))) { await page.mouse.up().catch(() => {}); return }
     const box = await b.boundingBox()
     await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
     if (on) await page.mouse.down(); else await page.mouse.up()

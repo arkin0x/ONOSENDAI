@@ -9,7 +9,7 @@
  * | solid | WALK's walls, as blocks and shards are (lib/track/walls.ts, given as extra solids): walk, stand and land on it, ships bump it, the Hornet's own grip rides it |
  * | getting on | in a vehicle that rides surfaces (the Cyber Hornet), standing on a piece's deck: sitting down on it, riding onto it, or coming down on it from a jump or a fall. The course takes you from there, where you are, the way you face, at the speed you have |
  * | riding | the course's own surface follow (lib/track/follow.ts), at the throttle's speed, steered by the bike's own steering and held by LANE at speed; JUMP is the walk's own jump |
- * | your published place | where the bike is: the walk asks for nothing of its own while you ride (lib/track/hold.ts), and the walker is stepped along after the bike a gibson at a time (followWalker), so your hops follow you round the course as a walk's do, and VIEW, a reload or getting off finds you where you were |
+ * | your published place | where the bike is: the walk asks for nothing of its own while you ride (lib/track/hold.ts), and the walker is set down on the deck under the bike every tenth of a second (followWalker), so your hops follow you round the course as a walk's do, and VIEW, a reload or getting off finds you where you were |
  * | what you see | the bike drawn on the course (scene/ships/ShipOutside.tsx asks placeTrackBike), and the camera behind it or in its seat, its up easing round loops and walls in time, never in frames |
  * | getting off | out of the seat, or a fall with nothing to catch you (the standard failsafe: out of the bike); you are where the walker was last set down |
  * | laps | crossing the start gate's line starts and ends a lap; the checkpoints must be passed in order (terrain/TrackLapHud.tsx shows them) |
@@ -166,6 +166,7 @@ function startRide(o: Over): void {
 function endRide(): void {
   if (!track.riding) return
   walkerAt.at = null
+  walkerAt.t = -Infinity
   track.riding = false
   trackHold.on = false
   trackHold.speed = 0
@@ -272,42 +273,32 @@ function stepRide(dt: number): void {
   followWalker()
 }
 
-/** The most gibsons the walker is stepped along the bike's way in one frame. */
-export const WALKER_STEPS_MAX = 64
+/** How often the walker is set down where the bike is, seconds at the most. */
+export const WALKER_EVERY_S = 0.1
 /** The walker's settings down on the course, for a picture run's log: taken and refused. */
 export const walkerSet = { ok: 0, no: 0 }
-const walkerAt = { at: null as Position | null }
+const walkerAt = { t: -Infinity, at: null as Position | null }
 const wOff = [0, 0, 0]
 
 /**
  * The walker, and so your published place, kept where the bike is on the course (owner, 2026-12-30: "when I drive a
  * ways and then go into 3rd person and then rotate to go into cursor mode, the bike is back at the beginning of the
- * track???"): every frame on the road the walker is stepped a gibson at a time along the bike's way to the gibson over
- * the deck under it (store/useWalk.ts placeWalker), as a walk's own steps go, so the chain catches up through the walk's
- * own open segment (movement anchoring), hops like any walk's. A step WALK would not make (past this machine's budget,
- * across a line the planner refuses) stops the stepping there for the frame; it is asked again the next. Not in the air:
- * the walk's own jump carries the bike off the lip.
+ * track???"): every WALKER_EVERY_S on the road, the gibson over the deck under the bike is where the walker stands
+ * (store/useWalk.ts placeWalker), so the chain catches up through the walk's own open segment (movement anchoring),
+ * hops like any walk's. (Stepped a gibson at a time instead, the chain fell much farther behind: more segments.) A step
+ * WALK would not make (past this machine's budget, across a line the planner refuses) is skipped: it is asked again a
+ * moment later. Not in the air: the walk's own jump carries the bike off the lip.
  */
 function followWalker(): void {
   const r = track.rider, l = track.laid
   if (!l || r.mode !== 'road' || walkFall.active) return
+  if (track.clock - walkerAt.t < WALKER_EVERY_S) return
   const h = 0.5
   toWorld(l, r.at[0] + r.up[0] * h, r.at[1] + r.up[1] * h, r.at[2] + r.up[2] * h, wOff)
   const to: Position = { x: l.origin.x + BigInt(Math.round(wOff[0])), y: l.origin.y + BigInt(Math.round(wOff[1])), z: l.origin.z + BigInt(Math.round(wOff[2])) }
-  const from = walkerAt.at
-  if (from && from.x === to.x && from.y === to.y && from.z === to.z) return
-  if (!from) { if (placeWalker(to)) { walkerAt.at = to; walkerSet.ok++ } else walkerSet.no++; return }
-  const d = [Number(to.x - from.x), Number(to.y - from.y), Number(to.z - from.z)]
-  const n = Math.max(Math.abs(d[0]), Math.abs(d[1]), Math.abs(d[2]))
-  // Far behind (a long stall): WALKER_STEPS_MAX of the way this frame, the rest the next.
-  const steps = Math.min(n, WALKER_STEPS_MAX)
-  for (let i = 1; i <= steps; i++) {
-    const k = i / n
-    const at: Position = i === n ? to : { x: from.x + BigInt(Math.round(d[0] * k)), y: from.y + BigInt(Math.round(d[1] * k)), z: from.z + BigInt(Math.round(d[2] * k)) }
-    if (!placeWalker(at)) { walkerSet.no++; return }
-    walkerAt.at = at
-    walkerSet.ok++
-  }
+  if (walkerAt.at && walkerAt.at.x === to.x && walkerAt.at.y === to.y && walkerAt.at.z === to.z) return
+  walkerAt.t = track.clock
+  if (placeWalker(to)) { walkerAt.at = to; walkerSet.ok++ } else walkerSet.no++
 }
 
 // The camera behind you on the course, eased in time.

@@ -194,7 +194,7 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name ==
     return { cx: (pl.p[0] + pl.p[e * 3]) / 2, cy: pl.p[1], cz: (pl.p[2] + pl.p[e * 3 + 2]) / 2, ax: pl.p[m * 3], az: pl.p[m * 3 + 2] }
   }, bowlAt)
   const away = [bowl.cx - bowl.ax, bowl.cz - bowl.az], al = Math.hypot(...away)
-  await shotCam({ at: [bowl.cx + (away[0] / al) * 40, bowl.cy + 34, bowl.cz + (away[1] / al) * 40], look: [bowl.ax, bowl.cy + 4, bowl.az], level: 'near' })
+  await shotCam({ at: [bowl.cx + (away[0] / al) * 70, bowl.cy + 58, bowl.cz + (away[1] / al) * 70], look: [bowl.ax, bowl.cy + 6, bowl.az], level: "near" })
   await page.waitForTimeout(2500)
   await shot('hairpin')
   await shotCam(null)

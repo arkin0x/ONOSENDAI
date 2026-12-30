@@ -38,6 +38,8 @@ async function open(size, path, fresh = false) {
   })
   const page = await ctx.newPage()
   page.setDefaultTimeout(120_000)
+  page.on('framenavigated', (f) => { if (f === page.mainFrame()) console.log(`loaded: ${f.url()}`) })
+  page.on('console', (m) => { if (/\[vite\]|reload/i.test(m.text())) console.log(`page: ${m.text()}`) })
   page.on('pageerror', (e) => console.log(`page error: ${e.message}`))
   const sk = generateSecretKey(), pk = getPublicKey(sk), ns = nip19.nsecEncode(sk)
   // `fresh`: a first visit, no key and the tutorial as it comes.
@@ -130,6 +132,9 @@ for (const size of SIZES) {
       await shot(page, 'short-link')
       if (offered) {
         await start.click()
+        await page.waitForTimeout(6000)
+        // The dev server loads the page again when it first meets a module it had not made ready.
+        await page.waitForFunction(() => !!window.__store && !!window.__hyper && !!window.__scene, null, { timeout: 120_000 })
         await page.waitForTimeout(6000)
         const on = await page.evaluate(async () => { const t = (await import('/src/store/useTutorial.ts')).useTutorial.getState(); return t.active && t.script.steps[t.index].id })
         const after = await state(page)

@@ -206,6 +206,12 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name ==
     await shot('sizes-chase')
     await viewKey(); await page.waitForTimeout(2500)
     await shot('sizes-saddle')
+    // The pad's keys on foot again: their own green (owner, 2026-12-31: the ship's colors only while seated).
+    await page.evaluate(async () => { (await import('/src/store/useShip.ts')).exitShip() })
+    await page.waitForTimeout(2500)
+    const keyRgb = await page.evaluate(() => { const e = document.querySelector('.walkside .touchpad__key--jump'); return e ? getComputedStyle(e).borderColor + ' / ' + (document.querySelector('.walkside')?.getAttribute('data-ship-keys') ?? 'none') : 'no pad' })
+    console.log(`[${name}] on foot: JUMP ${keyRgb}`)
+    await shot('keys-on-foot')
     await ctx.close()
     continue
   }

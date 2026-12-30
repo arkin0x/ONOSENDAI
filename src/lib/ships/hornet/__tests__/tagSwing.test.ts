@@ -52,4 +52,17 @@ describe('the tag', () => {
     const k = run(tagState(tip), 0.6, (t) => ({ ...still, key: -Math.min(1, t / 0.3) * (Math.PI / 2) }))
     expect(k.most).toBeGreaterThan(0.02)
   })
+  it('on the Hornet\'s level panel: lies back toward the rider a little off square, a lean swings it part way, it settles', () => {
+    const level = [1, 0, 0, 0, 0, -1, 0, 1, 0]
+    let s = tagState(level)
+    expect(s.d[1]).toBeLessThan(-0.6)
+    expect(Math.abs(s.d[0])).toBeGreaterThan(0.1)
+    const rest = s.d
+    let most = 0
+    for (let t = 0; t < 1.5; t += 1 / 60) { s = tagStep(s, 1 / 60, { ...still, lean: Math.min(0.55, t * 2) }, level); most = Math.max(most, Math.acos(Math.max(-1, Math.min(1, s.d[0] * rest[0] + s.d[1] * rest[1] + s.d[2] * rest[2])))) }
+    expect(most).toBeGreaterThan(0.1)
+    expect(most).toBeLessThan(1.1)
+    for (let t = 0; t < 6; t += 1 / 60) s = tagStep(s, 1 / 60, { ...still, lean: 0.55 }, level)
+    expect(Math.hypot(s.d[0] - rest[0], s.d[1] - rest[1], s.d[2] - rest[2])).toBeLessThan(0.02)
+  })
 })

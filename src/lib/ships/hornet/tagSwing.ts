@@ -18,6 +18,9 @@ export const TAG = {
   ringUp: 0.058,
   /** How far off square it rests (radians about the face normal): never perfectly square. */
   restYaw: 0.3,
+  /** Its lie back down the panel toward the rider (a share of gravity), as a tag drapes from a key: so a little lean
+   *  swings it a little, never all the way round. */
+  lie: 0.4,
   /** The pendulum: about 1.4 swings a second, lightly damped. */
   hz: 1.4,
   zeta: 0.16,
@@ -61,7 +64,7 @@ export function keepOut(d: V3): V3 {
 
 /** Where it settles with `g` pulling (a plate-frame direction): along the pull, laid onto the face, turned off square. */
 export function restDir(g: V3): V3 {
-  const d = keepOut(g)
+  const d = keepOut(add(unit(g), [0, -TAG.lie, 0]))
   const c = Math.cos(TAG.restYaw), s = Math.sin(TAG.restYaw)
   return keepOut([d[0] * c - d[1] * s, d[0] * s + d[1] * c, d[2]])
 }

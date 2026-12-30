@@ -163,15 +163,28 @@ function takeOff(r: Rider, launch: number): void {
 /**
  * Over an edge or along the section: the face you are on after a move across, or 'air' at a blade. Mutates r.face, r.w.
  */
-function settleFace(pl: Placed, r: Rider): 'ok' | 'air' {
+let tipDw = 0
+function settleFace(pl: Placed, r: Rider, ds = 0, dw = 0): 'ok' | 'air' {
+  tipDw = 0
   for (let guard = 0; guard < 4; guard++) {
     surfAt(pl, 'top', Math.max(0, Math.min(pl.L, r.s)), 0, S4)
     const sec = S4.sec, eL = edgeL(sec), eR = edgeR(sec), rad = sec.th / 2
     if (r.face === 'top' || r.face === 'under') {
       const over = r.w > eR ? r.w - eR : r.w < eL ? eL - r.w : 0
       if (over <= 0) return 'ok'
+      // A tube piece (its curls rise into a glass tube: the Barrel, its Bend, the Bore, the Braids, the Drop) is one
+      // surface: across its weld you go on round on the face you are on; where its curls have not met, off a tip you
+      // leave the surface, never round the edge onto the other face (inside the Bore, that was the outside of the pipe).
+      const tube = !!pl.def.open || !!pl.def.glassAll
       if (edgesMeet(pl, r.s)) { r.w = r.w > eR ? eL + over : eR - over; continue }
-      if (sec.th < BLADE_TH) return 'air'
+      // Where a tube opens out under you (its tip drawing back across faster than you are going out across), you ride
+      // the tip as it unwinds; steered off it, you leave.
+      if (tube) {
+        surfAt(pl, 'top', Math.max(0, Math.min(pl.L, r.s - ds)), 0, S5)
+        const back = r.w > eR ? edgeR(S5.sec) - eR : eL - edgeL(S5.sec)
+        if (back > 0 && back >= (r.w > eR ? dw : -dw)) { tipDw = r.w > eR ? -back : back; r.w = r.w > eR ? eR : eL; return 'ok' }
+      }
+      if (tube || sec.th < BLADE_TH) return 'air'
       const right = r.w > eR
       r.w = r.face === 'top' ? over / rad : Math.PI - over / rad
       r.face = right ? 'capR' : 'capL'
@@ -250,8 +263,10 @@ function roadStep(course: Ridden, r: Rider, h: number, input: RideInput, at: num
     r.w = to.w
     pl = prev
   }
-  if (settleFace(pl, r) === 'air') {
-    r.w = Math.max(-40, Math.min(40, r.w))
+  if (settleFace(pl, r, ds, dw) === 'air') {
+    // Off from the tip you went over, not from somewhere back across the face.
+    surfAt(pl, 'top', Math.max(0, Math.min(pl.L, r.s)), 0, S4)
+    r.w = Math.max(edgeL(S4.sec), Math.min(edgeR(S4.sec), r.w))
     basis(pl, r)
     takeOff(r, 0)
     events.push({ kind: 'air', at })
@@ -263,6 +278,8 @@ function roadStep(course: Ridden, r: Rider, h: number, input: RideInput, at: num
   for (let k = 0; k < 3; k++) tmp[k] -= r.up[k] * nUp
   unit(tmp)
   r.psi = Math.atan2(dot(tmp, rs), dot(tmp, ts))
+  // Carried on a tube's tip as it opens: it turns you along with it, as a wall would (what was out past it is lost).
+  if (tipDw !== 0) r.psi = Math.atan2(tipDw, ds)
   // Steering, then the lane (the top face only, near its line down the deck's middle).
   r.psi += input.yawRate * h
   r.lane = 0

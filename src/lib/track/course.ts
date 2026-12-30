@@ -125,7 +125,7 @@ export interface Placed {
   /** The piece ridden on to at the end, and back to at the start; null at an open end (a lip, a mouth), or where more than one part is there (endTo, startTo). */
   next: number | null
   prev: number | null
-  /** More than one part past the end (before the start): which one you go on to (Hand). */
+  /** Past the end (before the start) where it is not a plain joint: which part you go on to and how far across (Hand); before next and prev. */
   endTo: Hand | null
   startTo: Hand | null
   /** The course it is on (its id), and which piece of it: a piece of several parts lays each part as its own, all one shard. */
@@ -241,9 +241,8 @@ const wrapPi = (a: number): number => { let x = a % (2 * Math.PI); if (x > Math.
  */
 export function handOver(course: { placed: readonly Placed[] }, pl: Placed, end: boolean, w: number): { piece: number; w: number } | null {
   const one = end ? pl.next : pl.prev
-  if (one !== null) return { piece: one, w }
   const h = end ? pl.endTo : pl.startTo
-  if (!h) return null
+  if (!h) return one === null ? null : { piece: one, w }
   if (h.kind === 'same') {
     let best = h.to[0], bd = Infinity
     for (const k of h.to) {
@@ -308,10 +307,11 @@ export function layCourse(def: CourseDef, start: Matrix4 = new Matrix4()): Cours
     if (from.length === 1) {
       if (to.length === 1) placed[from[0]].next = to[0]
       else placed[from[0]].endTo = { kind: 'round', R: j.R, from: ang(j.from[0]), to, at: j.to.map(ang) }
-      for (const t of to) placed[t].prev = from[0]
+      // Back from each of several: round too, so the across you have round a tube is the same place round the barrel.
+      to.forEach((t, k) => { placed[t].prev = from[0]; if (to.length > 1) placed[t].startTo = { kind: 'round', R: j.R, from: ang(j.to[k]), to: [from[0]], at: [ang(j.from[0])] } })
     } else {
       if (to.length !== 1) throw new Error(`${sh.id}: a join of several parts to several`)
-      for (const f of from) placed[f].next = to[0]
+      from.forEach((f, k) => { placed[f].next = to[0]; placed[f].endTo = { kind: 'round', R: j.R, from: ang(j.from[k]), to: [to[0]], at: [ang(j.to[0])] } })
       placed[to[0]].startTo = { kind: 'round', R: j.R, from: ang(j.to[0]), to: from, at: j.from.map(ang) }
     }
   }

@@ -189,7 +189,8 @@ for (const screen of SCREENS.filter((x) => (!process.env.SHOT_SCREEN && !x.only)
       while (performance.now() - t0 < 8000) {
         await new Promise((r) => setTimeout(r, 300))
         const st = fl.fluidState?.()
-        out.push(`${Math.round(performance.now() - t0)} cruise${d.cruise} asking${d.asking} fasked${Math.round(f.asked)} facing${(await import('/src/lib/walkEye.ts')).walkFacing.valid ? 1 : 0} wish${JSON.stringify(fl.fluidWish)} fluidOn${(await import('/src/store/fluidSwitch.ts')).fluidOn()} v${Math.round(f.speed)} acc${sh.useShipAccel.getState().on ? 1 : 0} cap${Math.round(d.cap ?? -1)} step${sh.useShip.getState().step} g${w.useWalk.getState().gravity ? 1 : 0} fall${w.fallState() ? 1 : 0} down${JSON.stringify(w.walkDown())} over${gg.groundWraps.over} up${gg.groundWraps.up} fluid${st ? JSON.stringify({ v: st.v ?? st.speed, held: st.held }) : '-'}`)
+        const ga = (await import('/src/store/groundAhead.ts')).groundAheadState
+        out.push(`${Math.round(performance.now() - t0)} ahead${d.ahead} clear${ga.clear} since${ga.since} given${ga.givenUp} cruise${d.cruise} asking${d.asking} fasked${Math.round(f.asked)} facing${(await import('/src/lib/walkEye.ts')).walkFacing.valid ? 1 : 0} wish${JSON.stringify(fl.fluidWish)} fluidOn${(await import('/src/store/fluidSwitch.ts')).fluidOn()} v${Math.round(f.speed)} acc${sh.useShipAccel.getState().on ? 1 : 0} cap${Math.round(d.cap ?? -1)} step${sh.useShip.getState().step} g${w.useWalk.getState().gravity ? 1 : 0} fall${w.fallState() ? 1 : 0} down${JSON.stringify(w.walkDown())} over${gg.groundWraps.over} up${gg.groundWraps.up} fluid${st ? JSON.stringify({ v: st.v ?? st.speed, held: st.held }) : '-'}`)
       }
       sh.holdAccel(false)
       return out
@@ -285,6 +286,8 @@ for (const screen of SCREENS.filter((x) => (!process.env.SHOT_SCREEN && !x.only)
     const say = (seq) => seq.map((s) => `${s.d} v${s.v} over${s.g.over} up${s.g.up}${s.seated ? '' : ' OUT'}`).join(', ')
     const cruise = (speed) => page.evaluate(async (speed) => { const sh = await import('/src/store/useShip.ts'); const { HORNET } = await import('/src/lib/ships/shipDef.ts'); sh.setThrottle(HORNET.steps.indexOf(speed)) }, speed)
     await view(true)
+    let before = await state()
+    if (!process.env.NOBALL) {
     // A round shard, radius 5, sunk 2 into the block 8 ahead: ridden into, up it, over it and down, as Mossveil would be.
     await page.evaluate(async () => {
       const sh = await import('/src/store/useShards.ts'), cs = (await import('/src/store/useCyberspace.ts')).useCyberspace
@@ -295,7 +298,7 @@ for (const screen of SCREENS.filter((x) => (!process.env.SHOT_SCREEN && !x.only)
       sh.useShards.setState({ worldItems: () => [...was(), ball] })
     })
     await page.waitForTimeout(4000)
-    let before = await state()
+    before = await state()
     await cruise(32)
     const ballSeq = await sequence('wrap-shard', before.g.over + before.g.up + 2, 6, 40)
     await stop()
@@ -303,6 +306,7 @@ for (const screen of SCREENS.filter((x) => (!process.env.SHOT_SCREEN && !x.only)
     check(name, 'into the round shard: up it and round it, never stopped, still seated', lastBall.g.over + lastBall.g.up > before.g.over + before.g.up && ballSeq.every((s) => s.seated && s.gravity), say(ballSeq))
     await page.evaluate(async () => { const sh = await import('/src/store/useShards.ts'); const was = sh.useShards.getState().worldItems; sh.useShards.setState({ worldItems: () => was().filter((w) => w.key !== 'shot-ball') }) })
     await page.waitForTimeout(3000)
+    }
     // Off the block's edge at 64: round it onto the next face in one motion.
     before = await state()
     await cruise(64)

@@ -20,13 +20,16 @@ export interface DigPocket {
   cell: [number, number, number]
   /** The way to face, along cyberspace axes: level. */
   face: { x: number; z: number }
-  /** 0 to 1: how lit and how colorful what is ahead is, for the tests. */
+  /** 0 to 1: how lit, how colorful and how roomy what is ahead is, for the tests. */
   score: number
 }
 
 /** The nearest block ahead is this far, in blocks: within a tap (world.ts CURSOR_REACH 5), and not against the eye. */
-const NEAR_MIN = 2
-const NEAR_MAX = 4
+const NEAR_MIN = 3
+const NEAR_MAX = 4.6
+/** From this far on, a block ahead leaves room: nearer counts for less, down to ROOM_LEAST against the eye. */
+const ROOM = 8
+const ROOM_LEAST = 0.3
 /** How far a glance reaches, in blocks. */
 const SIGHT = 16
 /** Cells kept clear of the chunk's sides, so a step or two is not out of it. */
@@ -77,7 +80,7 @@ export function digPocket(blocks: Uint8Array): DigPocket | null {
         if (!hit) continue
         const [i, j, k] = hit.cell, n = hit.normal
         kinds.add(blocks[idx(i, j, k)])
-        sum += lit(i + n[0], j + n[1], k + n[2]) * (0.25 + 0.75 * colorAt(blocks[idx(i, j, k)]))
+        sum += (ROOM_LEAST + (1 - ROOM_LEAST) * Math.min(1, hit.distance / ROOM)) * lit(i + n[0], j + n[1], k + n[2]) * (0.25 + 0.75 * colorAt(blocks[idx(i, j, k)]))
       }
       // Several kinds of block beat a wall of one.
       const score = (sum / rays.length) * (0.55 + 0.15 * Math.min(3, kinds.size))

@@ -24,8 +24,9 @@ describe('digPocket', () => {
       expect(at3(...p.cell)).toBe(EMPTY)
       const hit = raycast(p.cell, [p.face.x, 0, p.face.z], CURSOR_REACH, (x, y, z) => at3(x, y, z) !== EMPTY)!
       expect(hit).not.toBeNull()
+      expect(hit.distance).toBeGreaterThan(2)
       expect(liquid(at3(...hit.cell))).toBe(false)
-      expect(p.score).toBeGreaterThan(0.25)
+      expect(p.score).toBeGreaterThan(0.15)
       // The same ground, the same place.
       expect(digPocket(blocks)).toEqual(p)
     }

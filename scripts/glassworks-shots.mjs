@@ -169,6 +169,12 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name ==
       t.shot = { at, look: [0, 1, 2].map((k) => r.at[k] + r.up[k] * 1.2), up: [0, 1, 2].map((k) => -fr.U[k]) }
     }
     if (spec.at) t.shot = { at: spec.at, look: spec.look, up: spec.up ?? [0, 1, 0] }
+    if (spec.wide) {
+      // A camera off to one side of the bike: `wide` = [behind, above, to its right], gibsons, in the bike's frame.
+      const u = r.up, fw = r.fwd, rt = [fw[1] * u[2] - fw[2] * u[1], fw[2] * u[0] - fw[0] * u[2], fw[0] * u[1] - fw[1] * u[0]]
+      const [b, h, x] = spec.wide
+      t.shot = { at: [0, 1, 2].map((k) => r.at[k] - fw[k] * b + u[k] * h + rt[k] * x), look: [...r.at], up: [...u] }
+    }
     return { mode: r.mode, piece: c.placed[r.piece].def.id, s: Math.round(r.s), w: Math.round(r.w * 10) / 10, face: r.face, up: r.up.map((x) => Math.round(x * 100) / 100), at: r.at.map((x) => Math.round(x)) }
   }, spec)
   const frame = async (what, spec, wait = 1600) => {
@@ -218,6 +224,10 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name ==
   } else if (SET === 'gauntlet') {
     const G = { course: 'gauntlet' }
     for (const [what, id, s] of [['twist-360', 'TWIST-360', 100], ['brink', 'BRINK', 60], ['pillar', 'PILLAR', 300], ['roll-180', 'ROLL-180', 120], ['island', 'ISLAND/0', 150], ['overhang-256', 'OVERHANG-256', 150], ['cove', 'COVE', 100], ['overhang-128', 'OVERHANG-128', 80]]) await frame(`ga-${what}`, { ...G, id, s })
+    await frame('ga-brink-20', { ...G, id: 'BRINK', s: 20 })
+    await frame('ga-brink-100', { ...G, id: 'BRINK', s: 100 })
+    await frame('ga-brink-wide', { ...G, id: 'BRINK', s: 60, wide: [90, 60, -70] })
+    await frame('ga-brink-wide2', { ...G, id: 'BRINK', s: 60, wide: [-40, 80, 90] })
     const L = await page.evaluate(async () => { const t = (await import('/src/scene/trackRide.ts')).track; const L = {}; for (const q of t.course.placed) if (q.course === 'gauntlet') L[q.def.id] = q.L; return L })
     const every = (id, n) => Math.max(1, Math.round(((L[id] / 128) * 30) / n))
     await strip('ga-spire', { ...G, id: 'SPIRE-256', s: 4 }, every('SPIRE-256', 6), 7)

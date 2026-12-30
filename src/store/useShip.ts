@@ -50,6 +50,7 @@
  * | gravity off over nothing (the walk's failsafe: store/useWalk.ts gravityOffOverVoid) | out of the seat, gravity off |
  */
 
+import { keySteerOut, keySteerStep, type KeySteerState } from '../lib/ships/ground/keySteer'
 import { create } from 'zustand'
 import { pullOut } from './wellPull'
 import { forgetCore } from './wellSounds'
@@ -517,6 +518,9 @@ export function holdAccel(on: boolean): void {
  * A ground vehicle's frame (lib/ships/ground/ride.ts), `dt` seconds: ACCEL, and the steering. The throttle's side push
  * and A and D (WALK's side holds) turn the heading, eased in, softened at speed.
  */
+/** The keys' steer wound up (lib/ships/ground/keySteer.ts). */
+const keyWind: KeySteerState = { wind: 0 }
+
 function groundFrame(dt: number): void {
   const s = useShip.getState()
   const k = s.seated
@@ -532,7 +536,12 @@ function groundFrame(dt: number): void {
     if (stage !== s.step || s.ease !== 0 || s.burn || s.reverse) useShip.setState({ step: stage, burn: false, reverse: false, ease: 0 })
   }
   if (before !== accel.asked || stage !== null) apply()
-  const input = open ? Math.max(-1, Math.min(1, heldLevel(stickShipShare).strafe + push)) : 0
+  // Keys (A and D) through the kind's key filter when it has one (lib/ships/ground/keySteer.ts): wound up, let back;
+  // the stick and the thumb are analog already.
+  const all = open ? heldLevel(stickShipShare).strafe : 0, keys = open ? heldLevel(() => 0).strafe : 0
+  let fromKeys = keys
+  if (g.steer.keys) { keySteerStep(keyWind, keys, dt, g.steer.keys); fromKeys = keySteerOut(keyWind, g.steer.keys) }
+  const input = open ? Math.max(-1, Math.min(1, all - keys + fromKeys + push)) : 0
   const k2 = dt > 0 ? 1 - Math.exp(-dt / STEER_TAU_S) : 0
   steer += (input - steer) * k2
   if (Math.abs(steer) < 1e-4 && input === 0) steer = 0

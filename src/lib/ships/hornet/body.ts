@@ -33,6 +33,8 @@ export interface HornetBody {
   /** The rear tyre's half width, for the trail. */
   trackHalf: number
   fans(open: number): void
+  /** The tyres turned `turns` (whole turns, forward), smeared round past `smear` 0..1 when too fast to see. */
+  wheels(turns: number, smear: number): void
   glass: Mesh[]
   materials: Material[]
   /** From the saddle (`seat`): the ignition's moving parts (visor.ts), for the start on getting on. */
@@ -113,6 +115,26 @@ export function buildHornetBody(colour: HornetColour, opts: { logo?: HornetLogo 
     shown = o
   }
   const glass = meshesOf(group).filter((m) => m.name === 'tyre' || m.name === 'glass')
+  // The tyres turn by their pictures going round them (model.ts glassTyreTex, wrapped along u): no mesh moves.
+  const tyreTex = mats.tyreTex as { sharp: Record<string, CanvasTexture>; smear: Record<string, CanvasTexture> } | undefined
+  const tyreMat = mats.tyre as MeshStandardMaterial & { metalnessMap?: CanvasTexture | null }
+  const bumpAt = tyreMat?.bumpScale ?? 0
+  let smeared = false
+  const wheels = (turns: number, smear: number): void => {
+    if (!tyreTex || !tyreMat) return
+    const u = -(((turns % 1) + 1) % 1)
+    for (const set of [tyreTex.sharp, tyreTex.smear]) for (const t of Object.values(set)) t.offset.x = u
+    const on = smear >= 0.5
+    if (on !== smeared) {
+      smeared = on
+      const set = on ? tyreTex.smear : tyreTex.sharp
+      if (tyreMat.map) tyreMat.map = set.map
+      if (tyreMat.bumpMap) tyreMat.bumpMap = set.bump
+      if (tyreMat.emissiveMap) tyreMat.emissiveMap = set.glow
+      if (tyreMat.metalnessMap) tyreMat.metalnessMap = set.metal
+    }
+    tyreMat.bumpScale = bumpAt * (1 - 0.8 * Math.max(0, Math.min(1, smear)))
+  }
   const materials = new Set<Material>()
   const toned = new WeakSet<Material>()
   const tone = (root: Object3D): void => {
@@ -133,6 +155,7 @@ export function buildHornetBody(colour: HornetColour, opts: { logo?: HornetLogo 
     tailZ: built.tailZ,
     trackHalf: 0.29,
     fans,
+    wheels,
     glass,
     ignition: (visor?.ignition ?? null) as SeatIgnition | null,
     get materials() { return [...materials] },

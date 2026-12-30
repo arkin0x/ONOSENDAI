@@ -24,6 +24,9 @@ export const HORNET_REACH = 3.6
 /** Its fans' tips, open, and how far behind the eye they are. */
 export const HORNET_SPAN = 5.2
 export const HORNET_TIPS = 1.45
+/** Its tyres' radius at scale 1 (model.ts hoop R), and the turns a second over which they smear round (strobing past it). */
+export const HORNET_WHEEL_R = 0.9
+export const HORNET_WHEEL_SMEAR = [3, 6] as const
 /** The trail it leaves (owner's design, 2026-12-29): 128 gibsons long. */
 export const HORNET_TRAIL_G = 128
 

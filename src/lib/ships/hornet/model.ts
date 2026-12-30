@@ -352,6 +352,19 @@ function glassTyreTex(chrome, words = 'ONOSENDAI  ///  ') {
   const tex = (c, srgb) => { const t = new THREE.CanvasTexture(c); if (srgb) t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 16; t.wrapS = THREE.RepeatWrapping; return t }
   return { map: tex(cm, true), bump: tex(cb, false), glow: tex(cg, true), metal: tex(cg, false) }
 }
+/**
+ * The same pictures smeared round the tyre, for a wheel turning too fast to see (owner, 2026-12-31: "the wheels don't
+ * look like they spin"; past a few turns a second the tread strobes): each the average of copies stepped along u.
+ */
+function smearTyreTex(tt) {
+  const W = 1024, H = 256, N = 24, step = W / 32 / N * 6
+  const one = (t) => {
+    const c = document.createElement('canvas'); c.width = W; c.height = H; const x = c.getContext('2d')
+    for (let i = 0; i < N; i++) { x.globalAlpha = 1 / (i + 1); for (const o of [0, -W]) x.drawImage(t.image, o + i * step, 0, W, H) }
+    const n = new THREE.CanvasTexture(c); n.colorSpace = t.colorSpace; n.anisotropy = 8; n.wrapS = THREE.RepeatWrapping; return n
+  }
+  return { map: one(tt.map), bump: one(tt.bump), glow: one(tt.glow), metal: one(tt.metal) }
+}
 /** How the lettering is turned on each wall so it reads the right way round from outside, tops toward the tread. */
 const WALL = [-1, -1, 1, 1]
 
@@ -378,6 +391,7 @@ export function materials4(env, col, game = true) {
       attenuationColor: rc, attenuationDistance: GLASS.attenuation, specularIntensity: 1, clearcoat: 1, clearcoatRoughness: 0.02, envMapIntensity: GLASS.env,
       emissive: rc, emissiveMap: tt.glow, emissiveIntensity: GLASS.etch, side: THREE.DoubleSide })
   }
+  m.tyreTex = { sharp: tt, smear: smearTyreTex(tt) }
   return m
 }
 export const GLASS = { transmission: 0.9, thickness: 0.3, attenuation: 0.5, env: 1.9, etch: 1.25 }

@@ -8,7 +8,7 @@
  * laid flush on the tank (visor.ts gives its turn). The direction is the ring to the tag's far end, a unit vector.
  */
 
-import { Matrix4, Vector3, type Object3D } from 'three'
+import { Matrix4, Quaternion, Vector3, type Object3D } from 'three'
 
 export type V3 = [number, number, number]
 
@@ -111,9 +111,18 @@ export function tagAxes(d: V3): { x: V3; y: V3; z: V3 } {
   return { x, y, z }
 }
 
-const basis = new Matrix4(), bx = new Vector3(), by = new Vector3(), bz = new Vector3()
+const basis = new Matrix4(), bx = new Vector3(), by = new Vector3(), bz = new Vector3(), qd = new Quaternion()
 /** The tag's pivot turned to hang down `d`. */
 export function hangTag(swing: Object3D, d: V3): void {
   const a = tagAxes(d)
-  swing.quaternion.setFromRotationMatrix(basis.makeBasis(bx.set(...a.x), by.set(...a.y), bz.set(...a.z)))
+  qd.setFromRotationMatrix(basis.makeBasis(bx.set(...a.x), by.set(...a.y), bz.set(...a.z)))
+  // Two links (owner, 2026-12-31: "disconnect the REMOVE BEFORE FLIGHT tag from the keyring itself"): the split ring
+  // hangs from the key's bow and turns part of the way, the tag hangs from the ring's wire through its grommet and turns
+  // the rest (`swing.userData.tag`, visor.ts); a pivot with no tag link turns whole, as before.
+  const tag = swing.userData.tag as Object3D | undefined
+  if (!tag) { swing.quaternion.copy(qd); return }
+  swing.quaternion.identity().slerp(qd, TAG_RING_SHARE)
+  tag.quaternion.copy(swing.quaternion).invert().multiply(qd)
 }
+/** How much of the tag's swing its ring takes (the rest is the tag about the ring's wire). */
+export const TAG_RING_SHARE = 0.55

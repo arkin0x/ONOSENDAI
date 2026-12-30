@@ -20,6 +20,7 @@
  * The lean into a turn is only how it looks (leanTarget): the path is the walk's.
  */
 
+import type { KeySteer } from './keySteer'
 import type { SideCurve } from '../throttleDrag'
 
 /** What a ground vehicle's kind says of its ride (lib/ships/shipDef.ts ShipKind ground). Every speed in gibsons a second. */
@@ -37,7 +38,7 @@ export interface GroundRide {
    * how sharply the left and right steering responds").
    */
   /** `thumb`: a thumb's sideways curve on the throttle (lib/ships/throttleDrag.ts SideCurve), else the ships' own. */
-  steer: { degS: number; halfAt: number; floor: number; power?: number; thumb?: SideCurve }
+  steer: { degS: number; halfAt: number; floor: number; power?: number; thumb?: SideCurve; keys?: KeySteer }
   /** The lean into a turn: at most `maxDeg`, worked out against `g` (gibsons a second per second), eased over `tau` seconds. */
   lean: { maxDeg: number; g: number; tau: number }
   /** How much of the lean the chase camera rolls with: about a third (owner, 2026-12-29). */

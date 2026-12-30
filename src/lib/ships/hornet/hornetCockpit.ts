@@ -8,10 +8,11 @@
  * The model must have come (data.ts loadHornet): until then it is empty.
  */
 
-import { BufferGeometry, Float32BufferAttribute, Group, Matrix4, Mesh, MeshBasicMaterial, type Camera, type MeshStandardMaterial, type WebGLRenderer } from 'three'
+import { BufferGeometry, Float32BufferAttribute, Group, Matrix4, Mesh, MeshBasicMaterial, Vector3, type Camera, type MeshStandardMaterial, type WebGLRenderer } from 'three'
 import { COCKPIT_ORDER, type Cockpit } from '../look/cockpit'
 import type { ShipFlightState } from '../look/shipFlightState'
 import { shipFlight } from '../flight'
+import { rideLookAbout } from '../rideLook'
 import { HORNET } from '../shipDef'
 import { hornetColourNow } from './colour'
 import { hornetLogo, hornetModule } from './data'
@@ -41,6 +42,9 @@ export function buildHornetCockpit(): Cockpit {
   const pose = new Matrix4(), turn = new Matrix4(), at = new Matrix4().makeTranslation(-HORNET_EYE[0], -(HORNET_EYE[1] - (HORNET.ground?.seat?.down ?? 0)), -(HORNET_EYE[2] + (HORNET.ground?.seat?.back ?? 0)))
   const size = new Matrix4().makeScale(HORNET_SCALE, HORNET_SCALE, HORNET_SCALE)
   const eyeOf = new Map<Mesh, Matrix4>()
+  // The camera the parts were last drawn for: on a course, the look's pitch is read against the bike's own up from it.
+  let seenBy: Camera | null = null
+  const camFwd = new Vector3()
   let order = 0
   const wire = (m: Mesh): void => {
     if (eyeOf.has(m)) return
@@ -48,6 +52,7 @@ export function buildHornetCockpit(): Cockpit {
     m.frustumCulled = false
     m.renderOrder = COCKPIT_ORDER + (m.material && (m.material as { transparent?: boolean }).transparent ? 50 : 0) + order++
     m.onBeforeRender = (_r: WebGLRenderer, _s, camera: Camera) => {
+      seenBy = camera
       m.matrixWorld.multiplyMatrices(camera.matrixWorld, eyeOf.get(m)!)
     }
   }
@@ -129,7 +134,15 @@ export function buildHornetCockpit(): Cockpit {
       const now = typeof performance !== 'undefined' ? performance.now() : 0
       const fresh = now - seenAt > 150
       seenAt = now
-      pitch = fresh ? shipFlight.pitch ?? 0 : ease(pitch, shipFlight.pitch ?? 0, step, 0.04)
+      // The look's pitch against the bike: on a course, the camera's way against the bike's own up (rideLookAbout), not
+      // the walk's level (owner, 2026-12-31: "going around the loop still causes the bizarre bike bug": up a loop the
+      // walk's level read the climb itself as the look's pitch, and the bike was turned up the screen in front of you).
+      let want = shipFlight.pitch ?? 0
+      if (rideLookAbout.valid && seenBy) {
+        camFwd.setFromMatrixColumn(seenBy.matrixWorld, 2).negate().normalize()
+        want = Math.asin(Math.max(-1, Math.min(1, camFwd.dot(rideLookAbout.up))))
+      }
+      pitch = fresh ? want : ease(pitch, want, step, 0.04)
       lean = still ? 0 : fresh ? shipFlight.lean ?? 0 : ease(lean, shipFlight.lean ?? 0, step, 0.06)
       ignite(fresh ? 0 : step)
       set()

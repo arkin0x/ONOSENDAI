@@ -367,8 +367,15 @@ let moved = false
  * The bike you ride drawn on the course (scene/ships/ShipOutside.tsx, at the end of its frame): its pivot (the rider's
  * eye) on the course and the bike turned to it, rolled about its nose by `roll` (radians, as ShipOutside leans it). Off the course it puts the
  * pivot back as ShipOutside keeps it and says false.
+ *
+ * The ride height is the one it has on the ground (lib/ships/outside.ts: a ground vehicle is built about its rider's
+ * eye, a walker's eye over its wheels): the eye MARKER_EYE over the deck along the deck's up, so the tires' contact
+ * patches are on the deck's drawn top, which is the surface the ride follows (lib/track/mesh.ts and surface.ts share
+ * sectionPoint), the same height the camera's eye is at (trackFrame). Upside down, in the loop, on a wall: the same,
+ * along that surface's up (owner, 2026-12-30: "the hornet is sinking into the track so I can't see the bottom of the
+ * tire"; it was drawn about the walker's eye over its lifted marker, half a gibson low).
  */
-export function placeTrackBike(pivot: Object3D, bike: Object3D, eye: number, roll: number): boolean {
+export function placeTrackBike(pivot: Object3D, bike: Object3D, roll: number): boolean {
   if (!track.riding || !track.valid || !useCyberspace.getState().walking) {
     if (moved) { pivot.quaternion.identity(); pivot.scale.set(1, 1, 1); moved = false }
     return false
@@ -387,7 +394,7 @@ export function placeTrackBike(pivot: Object3D, bike: Object3D, eye: number, rol
   parent.updateWorldMatrix(true, false)
   pw.copy(parent.matrixWorld)
   pw.decompose(pPos, pQuat, pScale)
-  bP.addScaledVector(bUp, eye * pScale.x)
+  bP.addScaledVector(bUp, MARKER_EYE * pScale.x)
   want.compose(bP, bQ, pScale)
   pwInv.copy(pw).invert()
   want.premultiply(pwInv)

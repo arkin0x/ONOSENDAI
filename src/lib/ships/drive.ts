@@ -69,6 +69,13 @@ export const shipDrive = {
   ground: null as GroundRide | null,
 }
 
+/**
+ * A ground vehicle's way of facing, kept from the last frame the scene told it (lib/walkEye.ts walkFacing) and turned
+ * with every wrap over an edge or up a wall (store/groundGrip.ts): what its forward goes by in a frame the scene has not
+ * yet read the new view in (store/walkFluid.ts shipWish). Cyberspace axes.
+ */
+export const groundFacing = { valid: false, x: 0, y: 0, z: -1 }
+
 /** Everything back to "no ship": for getting out, and for tests. */
 export function resetShipDrive(): void {
   shipDrive.seated = false

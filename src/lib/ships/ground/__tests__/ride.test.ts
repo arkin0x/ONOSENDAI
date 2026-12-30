@@ -4,7 +4,8 @@
  * safe from going through a thin surface. The Cyber Hornet's own entry in the ship table too.
  */
 import { describe, expect, it } from 'vitest'
-import { accelFrame, camRollFor, fanOpen, freshAccel, leanStep, leanTarget, noTunnel, stageUnder, steerRate, steerShare, type GroundRide } from '../ride'
+import { accelFrame, camRollFor, fanOpen, freshAccel, leanStep, leanTarget, noTunnel, ridePitch, saddleDrop, stageUnder, steerRate, steerShare, tanHalfFor, type GroundRide } from '../ride'
+import { HORNET_EYE, HORNET_FRONT } from '../../hornet/look'
 import { BRAWLER, HORNET, SHIP_CRUISE_MAX, SHIP_KINDS, shipByItem, shipKind, SHIP_ID_BASE, SHIP_ID_END } from '../../shipDef'
 import { FLUID_SUB_DT } from '../../../../store/walkFluid'
 
@@ -188,5 +189,35 @@ describe('the Cyber Hornet in the ship table', () => {
   it('others still see the ships\' fastest as before: a ground vehicle does not raise how fast their moves glide', () => {
     expect(SHIP_CRUISE_MAX).toBe(Math.max(...SHIP_KINDS.filter((k) => !k.ground).flatMap((k) => k.steps)))
     expect(SHIP_CRUISE_MAX).toBeLessThan(128)
+  })
+})
+
+describe("the rider's view (owner, 2026-12-30: \"the horizon is obscured by the bike's front\")", () => {
+  const view = RIDE.view!
+  const deg = (r: number): number => (r * 180) / Math.PI
+  for (const [name, aspect] of [['1440x900', 1440 / 900], ['390x844', 390 / 844]] as const) {
+    it(`${name}: the look tips down so the horizon sits a third of the way down the screen`, () => {
+      const t = tanHalfFor(55, aspect)
+      const p = ridePitch(t, view.horizon)
+      // Where the horizon lands, as a share of the screen from the top: a third.
+      expect(0.5 - Math.tan(p) / t / 2).toBeCloseTo(1 / 3, 6)
+      expect(deg(p)).toBeGreaterThan(5)
+    })
+    it(`${name}: from the saddle the cowl's crown sits under the look's line, the road from a few gibsons on open over it`, () => {
+      const t = tanHalfFor(55, aspect)
+      const drop = saddleDrop(t, view, HORNET_FRONT)
+      expect(drop).toBeGreaterThan(0)
+      // The crown's angle under level, from the eye, once lowered: under the tipped look by clearDeg.
+      const under = Math.atan2(HORNET_FRONT.under + drop, HORNET_FRONT.ahead)
+      expect(deg(under - ridePitch(t, view.horizon))).toBeCloseTo(view.clearDeg, 3)
+      // The ground is seen from this far ahead, in eye heights: a few, never the bike's own length.
+      const ahead = 1 / Math.tan(under)
+      expect(ahead).toBeLessThan(6)
+      expect(drop).toBeLessThan(HORNET_EYE[1] * 0.5)
+    })
+  }
+  it('an upright look and no view asked: nothing tipped', () => {
+    expect(ridePitch(0.5, 0.5)).toBe(0)
+    expect(ridePitch(0, 1 / 3)).toBe(0)
   })
 })

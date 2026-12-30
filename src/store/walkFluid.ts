@@ -52,7 +52,7 @@ import { FOOT_SLOPE, REST_FLOOR, bodyWalls, clearShare, faceDistance, footGround
 import { STEP_DOWN_MAX, STEP_UP_MAX, standing, stepUpMax, walkStep } from './walkStep'
 import { walkerBody } from './walkBody'
 import { DOUBLE_JUMP_SPEED, JUMP_SPEED, WALK_GRAVITY } from './walkGravity'
-import { shipDrive } from '../lib/ships/drive'
+import { groundFacing, shipDrive } from '../lib/ships/drive'
 import { trackHold } from '../lib/track/hold'
 import { rollOver } from '../lib/materials/mossCorner'
 import { mossUnderfoot } from '../lib/materials/mossSteps'
@@ -1148,8 +1148,9 @@ function shipWish(gravity = false, g: AxisDirection | null = null): Vec {
   // On the test course (lib/track/hold.ts, ?track=1): the course carries you; the walk holds still and publishes nothing.
   if (shipDrive.ground && trackHold.on) { shipAsk.speed = 0; shipDrive.asking = 0; return zero() }
   if (shipDrive.ground && gravity && g) {
-    const look: Vec = walkFacing.valid ? walkFacing.forward : axisVec(moveDirection(axes, 'away'))
-    const flat = unitOf({ ...look, [g.axis]: 0 })
+    // The way it faces; for a frame the scene has not yet read a wrap's new view in, the way it faced, turned with the wrap (store/groundGrip.ts).
+    const look: Vec = walkFacing.valid ? walkFacing.forward : groundFacing.valid ? groundFacing : axisVec(moveDirection(axes, 'away'))
+    const flat = unitOf({ x: look.x, y: look.y, z: look.z, [g.axis]: 0 })
     const speed = Math.max(0, shipDrive.cruise)
     shipAsk.speed = Math.min(speed, shipDrive.cap)
     shipDrive.asking = shipAsk.speed
@@ -1395,11 +1396,12 @@ function stopSpeed(a: AxisName, dir: 1 | -1, now: number): void {
  * speed it stopped a moment ago carries on the way `to`, where the turn takes the way you were going, so meeting the
  * wall is no stop (the owner, 2026-12-26: "walking face first into a mossweave isn't smooth").
  */
-export function fluidCarry(into: Readonly<AxisDirection>, to: Readonly<AxisDirection>, now: number = walkNow()): void {
+export function fluidCarry(into: Readonly<AxisDirection>, to: Readonly<AxisDirection>, now: number = walkNow(), most: number = MOSS_WALK_SPEED): void {
   if (stopped.axis !== into.axis || stopped.dir !== into.dir || now - stopped.at > CARRY_MS || stopped.speed <= 0) return
-  // Onto Mossweave: no faster than you walk on it, from the first frame.
-  st.v[to.axis] = to.dir * Math.min(stopped.speed, MOSS_WALK_SPEED)
-  st.moss = 1
+  // Onto Mossweave: no faster than you walk on it, from the first frame. A ground vehicle's seat (store/groundGrip.ts)
+  // asks for all of it (`most`), and is no walker on Mossweave.
+  st.v[to.axis] = to.dir * Math.min(stopped.speed, most)
+  if (most === MOSS_WALK_SPEED) st.moss = 1
   stopped.speed = 0
 }
 

@@ -58,8 +58,9 @@ import { trackHold } from '../lib/track/hold'
 import { shipFlight, shipLook } from '../lib/ships/flight'
 import { EMPTY_CRAWL, EMPTY_DECEL } from '../lib/ships/fuel'
 import { askedSpeed, bandEase, bandLocks, springEase, axisFrame, newAxis } from '../lib/ships/analogThrottle'
-import { accelFrame, fanOpen, freshAccel, leanStep, leanTarget, steerRate } from '../lib/ships/ground/ride'
-import { walkSteerBy } from '../lib/walkLook'
+import { accelFrame, fanOpen, freshAccel, leanStep, leanTarget, ridePitch, steerRate, tanHalfFor } from '../lib/ships/ground/ride'
+import { faceWalkToward, walkSteerBy } from '../lib/walkLook'
+import { FOV } from '../scene/camera'
 import type { ShipKind } from '../lib/ships/shipDef'
 import type { Position } from '../lib/space'
 import { walkFacing } from '../lib/walkEye'
@@ -78,6 +79,7 @@ import { BRIEF_TOAST_MS, useToast } from './useToast'
 import { wellHold } from './wellHold'
 import { useFluidWalk } from './fluidSwitch'
 import { saveGravity } from './walkGravity'
+import { groundGripFrame } from './groundGrip'
 
 export interface ShipState {
   /** The ship you sit in, or null. */
@@ -261,10 +263,31 @@ export function enterShip(kind: ShipKind): boolean {
   last.at = null
   last.valid = false
   writeFlight(0)
+  if (kind.ground?.view) tipLook(kind.ground.view)
   try { shipLook(kind.id).sound?.enter() } catch { /* a sound that fails never keeps you out */ }
   startFrames()
   seatHooks.boarded?.(kind)
   return true
+}
+
+/**
+ * A ground vehicle's seat taken: the look tipped down so the horizon sits where the kind's view says (a third of the way
+ * down the screen), the way you face kept. Its forward is the look laid flat (store/walkFluid.ts shipWish), so this
+ * changes where it goes not at all; the look stays yours to turn after.
+ */
+function tipLook(view: { horizon: number; clearDeg: number }): void {
+  const aspect = typeof window !== 'undefined' && window.innerHeight > 0 ? window.innerWidth / window.innerHeight : 16 / 9
+  const p = ridePitch(tanHalfFor(FOV, aspect), view.horizon)
+  const g = walkDown()
+  const f = walkFacing.valid ? walkFacing.forward : null
+  if (!f) return
+  const flat = { x: f.x, y: f.y, z: f.z }
+  flat[g.axis] = 0
+  const n = Math.hypot(flat.x, flat.y, flat.z)
+  if (!(n > 1e-6)) return
+  const dir = { x: (flat.x / n) * Math.cos(p), y: (flat.y / n) * Math.cos(p), z: (flat.z / n) * Math.cos(p) }
+  dir[g.axis] += g.dir * Math.sin(p)
+  faceWalkToward(dir)
 }
 
 /**
@@ -294,6 +317,8 @@ export function exitShip(): void {
   clearBand()
   clearGround()
   useShip.setState({ seated: null, step: 0, burn: false, reverse: false, ease: 0 })
+  // Out of a ground vehicle's seat on a wall or a ceiling: upright again at once (store/groundGrip.ts).
+  groundGripFrame()
   // Out of a ground vehicle's seat, where gravity was held on: off again if you had it off.
   if (kind.ground && !gravityWas) shipGravityHold(true)
   else shipGravityHold(false, gravityWas)
@@ -635,6 +660,8 @@ let frame: number | null = null
 /** One frame: the flight state, the sound, and the throttle let go when WALK's input closes. */
 export function tickShip(now: number = performance.now()): void {
   const s = useShip.getState()
+  // A ground vehicle's hold on what it rides (store/groundGrip.ts): a wall pushed into is ridden up; out of the seat, upright.
+  groundGripFrame()
   if (!s.seated) return
   const dt = last.at === null ? 0 : Math.min(0.25, Math.max(0, (now - last.at) / 1000))
   last.at = now

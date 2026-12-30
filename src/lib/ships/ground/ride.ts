@@ -56,6 +56,13 @@ export interface GroundRide {
    * Left out, it reads none (the Brawler's way).
    */
   lane?: { strength: number }
+  /**
+   * The rider's view (owner, 2026-12-30: "the horizon is obscured by the bike's front. Need to lower that so I can see
+   * ahead of me"): on taking the seat the look tips down so the horizon sits `horizon` of the way down the screen (a
+   * third), the ride's forward being the look laid flat whatever its pitch; and the vehicle's own front, drawn from the
+   * saddle, sits at least `clearDeg` under the look's line, so the road ahead is open to it. Left out, the look is kept.
+   */
+  view?: { horizon: number; clearDeg: number }
 }
 
 /** ACCEL as it stands between frames: the speed it asks, and how long it has been held (null: not held). */
@@ -142,6 +149,32 @@ export function leanStep(now: number, target: number, dt: number, ride: GroundRi
 
 /** How far the chase camera rolls for a lean, radians: a share of it (camRoll), the same way. */
 export const camRollFor = (lean: number, ride: GroundRide): number => finite(lean) * ride.camRoll
+
+/**
+ * How far the look tips down, radians, for the horizon to sit `horizon` of the way down a screen whose vertical half
+ * angle has tangent `tanHalfFov` (a third: the horizon a sixth of the screen above its middle). 0 for a half or lower.
+ */
+export function ridePitch(tanHalfFov: number, horizon: number): number {
+  const t = finite(tanHalfFov)
+  if (!(t > 0)) return 0
+  return Math.atan(t * Math.max(0, 1 - 2 * finite(horizon, 0.5)))
+}
+
+/** The vertical half angle's tangent of a screen `aspect` wide over high, for a camera of vertical angle `fovDeg` that widens on an upright screen (lib/tv/broadcast.ts portraitFov). */
+export function tanHalfFor(fovDeg: number, aspect: number): number {
+  const t = Math.tan((finite(fovDeg) * Math.PI) / 360)
+  return aspect > 0 && aspect < 1 ? t / aspect : t
+}
+
+/**
+ * How far a vehicle drawn from the saddle is lowered under the eye, in its own units, so that its highest front point
+ * (`ahead` in front of the eye and `under` below it) sits `clearDeg` under a look tipped by ridePitch: the road ahead
+ * and the horizon open over it. Never raised.
+ */
+export function saddleDrop(tanHalfFov: number, view: { horizon: number; clearDeg: number }, front: { ahead: number; under: number }): number {
+  const a = ridePitch(tanHalfFov, view.horizon) + (finite(view.clearDeg) * Math.PI) / 180
+  return Math.max(0, front.ahead * Math.tan(Math.min(a, 1.2)) - front.under)
+}
 
 /** How open the heat sink fans are at `speed`, 0 (folded) to 1 (open), eased in and out between the two speeds. */
 export function fanOpen(speed: number, ride: GroundRide): number {

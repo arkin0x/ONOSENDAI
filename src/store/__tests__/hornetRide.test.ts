@@ -5,7 +5,7 @@
  * - its seat holds gravity on, and gives it back off on getting out if it was off;
  * - it stays on the floor at its top speed, never lifting off, and forward is the look laid flat on the floor;
  * - ACCEL (Shift) climbs to the top while held and eases back to a stage once let go; A and D steer, less at speed;
- * - at 128 gibsons a second into a wall a quarter of a gibson thick it never passes through;
+ * - at 128 gibsons a second into a wall a quarter of a gibson thick it never passes through (it rides up it);
  * - ridden off the end of the floor over nothing, the walk's failsafe turns gravity off and takes you out of the seat;
  * - what a cruise at 128 gibsons a second publishes, measured with a phone's proof times and a slow remote signer (the
  *   brief's question: does the hop standard keep up?).
@@ -287,12 +287,15 @@ describe('never through, and the failsafe', () => {
     // The floor, and 60 gibsons ahead (-z) a wall 0.25 thick, ten high, right across it.
     await riding(true, FLOOR(400), [[-400, 0, -60.25], [400, 10, -60]])
     setThrottle(4)
-    let furthest = 0
+    // It rides up the wall (store/groundGrip.ts) and may go on over it, but it is never beyond it below its top.
+    let furthest = 0, through = 0
     for (let t = 0; t < 4000; t += 16) {
       frame(16)
-      furthest = Math.max(furthest, -rel(start)[2])
+      const at = rel(start)
+      furthest = Math.max(furthest, -at[2])
+      if (-at[2] > 60 && at[1] < 10) through++
     }
-    expect(furthest).toBeLessThanOrEqual(60)
+    expect(through).toBe(0)
     expect(furthest).toBeGreaterThan(50)
   })
 

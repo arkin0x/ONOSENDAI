@@ -283,6 +283,8 @@ export const HORNET: ShipKind = {
     wrapDepth: 2,
     // It reads lanes, at the kit's strength (TRACK-KIT section 6; only the test course has any yet: lib/track/).
     lane: { strength: 1 },
+    // The horizon a third of the way down the screen; the cowl at least 5 degrees under the look's line.
+    view: { horizon: 1 / 3, clearDeg: 5 },
   },
 }
 

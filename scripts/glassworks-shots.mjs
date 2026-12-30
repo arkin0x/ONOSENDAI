@@ -105,7 +105,8 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name ==
     const { HORNET } = await import('/src/lib/ships/shipDef.ts')
     return t.getState().inventory.hotbar.indexOf(HORNET.itemId)
   })
-  const pressHornet = async () => { if (touch) await page.locator('.terrain-slot').nth(slotKey).tap({ timeout: 4000 }).catch(() => page.keyboard.press(`Digit${slotKey + 1}`)); else await page.keyboard.press(`Digit${slotKey + 1}`) }
+  // The slot's key on every screen: these pictures are of the course, not a test of the hotbar.
+  const pressHornet = async () => { await page.keyboard.press(`Digit${slotKey + 1}`) }
   const accel = async (on) => { if (touch) await hold(/ACCEL/, on); else if (on) await page.keyboard.down('ShiftLeft'); else await page.keyboard.up('ShiftLeft') }
 
   // On foot on the asked level's start line, GRAVITY on, then the Hornet.

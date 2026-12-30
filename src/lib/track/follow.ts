@@ -262,7 +262,7 @@ function roadStep(course: Course, r: Rider, h: number, input: RideInput, at: num
       const f = frameAt(pl, Math.max(0, Math.min(pl.L, r.s)), railFrame).sec
       const toR = edgeR(f) - r.w, toL = r.w - edgeL(f)
       const right = toR < toL
-      const rail = railStep(right ? toR : toL, right, r.psi, h, input.rail, input.laneStrength, input.push)
+      const rail = railStep(right ? toR : toL, right, r.psi, h, input.rail, input.laneStrength, input.push, r.v)
       if (rail.scrub > 0 || rail.dw !== 0) { r.psi = rail.psi; r.w += rail.dw; r.v *= 1 - rail.scrub; r.lane = 1 }
     }
   }

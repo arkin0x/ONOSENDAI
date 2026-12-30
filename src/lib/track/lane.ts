@@ -22,7 +22,8 @@
  * | where | within `band` gibsons of a lip (a deck's side, a wall's or a pipe's top edge); never where the edges meet (a tunnel) |
  * | how | a sideways push toward the middle, rising to `push` at the lip, and a turn of your heading of at most `turnDeg` a second toward the road's line, only while you head toward the lip: you always go the way you point, never turned round |
  * | the cost | at full push it takes `scrub` of your speed a second |
- * | steering wins | steering toward that lip eases it off, and from a third of a full push on it is gone: riding off an edge on purpose always works (owner, 2026-12-30: "I can't ride off of edges now?"); off the deck's top it never follows you |
+ * | only sliding out | it acts, and costs, only while you slide toward that lip (faster than `outMin` across) and do not steer toward it: hugging the inside of a corner is free (owner, 2026-12-30: "you need to give me some room there"; the band he set: "I'd say 0.5g for the lip") |
+| steering wins | steering toward that lip at all and it is gone: riding off an edge on purpose always works (owner, 2026-12-30: "I can't ride off of edges now?"); off the deck's top it never follows you |
  */
 
 /** The lane's reach either way, gibsons: half the road (TRACK-KIT section 6, `capture`). */
@@ -65,33 +66,43 @@ export function lanePull(d: number, speed: number, push: number, strength: numbe
 
 /**
  * The vehicle's guard rail (lib/ships/ground/ride.ts GroundRide lane): how near a lip it reaches (gibsons), the sideways
- * push toward the middle at the lip (gibsons a second), the most it turns your heading (degrees a second), and the share
- * of your speed a second it costs at full push.
+ * push toward the middle at the lip (gibsons a second), the most it turns your heading (degrees a second), the share
+ * of your speed a second it costs at full push, and how fast you must be sliding toward the lip (gibsons a second
+ * across) before it acts at all.
  */
-export interface Rail { band: number; push: number; turnDeg: number; scrub: number }
-/** The push toward a lip (of a full one) at which the rail lets go wholly. */
-export const RAIL_LET_GO = 1 / 3
+export interface Rail { band: number; push: number; turnDeg: number; scrub: number; outMin: number }
+/** Steering toward a lip past this much of a full push and the rail leaves you alone. */
+export const RAIL_LET_GO = 0.05
 
 /**
  * The rail at `toLip` gibsons from the nearest lip (that lip on your right: `right`), heading `psi` (radians off the
- * road's way, positive right), steering at `push` (-1 to 1, positive right), over `h` seconds. It never turns you round
- * and never reverses you (owner, 2026-12-30: "I literally get pushed into doing a 180"): it slides you sideways toward
- * the middle (`dw`, gibsons across, positive right), turns your heading by at most `turnDeg` a second toward the road's
- * own line (whichever way along it you face), and only while you head toward the lip; and it takes `scrub` (a share of
- * your speed). Outside the band, steering toward the lip, or heading away from it: nothing.
+ * road's way, positive right), steering at `push` (-1 to 1, positive right), at `speed` gibsons a second, over `h`
+ * seconds. It never turns you round and never reverses you (owner, 2026-12-30: "I literally get pushed into doing a
+ * 180"): it slides you sideways toward the middle (`dw`, gibsons across, positive right), turns your heading by at most
+ * `turnDeg` a second toward the road's own line (whichever way along it you face), and takes `scrub` (a share of your
+ * speed). It acts only while you slide toward the lip faster than `outMin` and are not steering toward it (owner,
+ * 2026-12-30: "When I try to cut my corners, I get slowed down because I get too close to the edge"): running along
+ * the lip, or turning away from it as on the inside of a corner, is free, however near. Outside the band: nothing.
  */
-export function railStep(toLip: number, right: boolean, psi: number, h: number, rail: Rail, strength = 1, push = 0): { psi: number; dw: number; scrub: number } {
+export function railStep(toLip: number, right: boolean, psi: number, h: number, rail: Rail, strength = 1, push = 0, speed = 0): { psi: number; dw: number; scrub: number } {
   const none = { psi, dw: 0, scrub: 0 }
   const toward = right ? push : -push
-  if (toward > 0) strength *= Math.max(0, 1 - toward / RAIL_LET_GO)
+  if (toward > RAIL_LET_GO) return none
   if (!(rail.band > 0) || !(strength > 0) || toLip >= rail.band) return none
-  // Heading toward the lip at all (sin psi toward that side)?
-  const out = Math.sin(psi) * (right ? 1 : -1)
-  if (out <= 0) return none
-  const k = smooth(1 - Math.max(0, toLip) / rail.band) * Math.min(1, strength)
+  // Sliding toward the lip, gibsons a second across?
+  const out = Math.sin(psi) * (right ? 1 : -1) * Math.abs(speed)
+  if (!(out > rail.outMin)) return none
+  // Where the next step leaves you: at speed a step crosses the whole band, so the rail meets you a step early.
+  const ahead = Math.max(0, toLip - out * h)
+  if (ahead >= rail.band) return none
+  const k = smooth(1 - ahead / rail.band) * Math.min(1, strength)
   // Turn a little toward the road's own line, the nearer way along it: 0 when you face along, pi when you face back.
   const line = Math.abs(psi) <= Math.PI / 2 ? 0 : Math.sign(psi) * Math.PI
   const most = ((rail.turnDeg * Math.PI) / 180) * k * h
   const turn = Math.max(-most, Math.min(most, line - psi))
-  return { psi: psi + turn, dw: (right ? -1 : 1) * rail.push * k * h, scrub: Math.min(1, rail.scrub * k * h) }
+  // The slide toward the lip held (a rail you scrape along), and the push back toward the middle; the cost is by how
+  // square you meet it: `scrub` a second meeting it head on, a glance next to nothing.
+  const back = (out + rail.push) * k * h
+  const scrub = Math.min(1, rail.scrub * k * h * Math.min(1, out / Math.max(1e-6, Math.abs(speed))))
+  return { psi: psi + turn, dw: (right ? -1 : 1) * back, scrub }
 }

@@ -8,7 +8,8 @@ import { meridianCourse, type Placed } from '../course'
 import { freshRider, placeRider, stepRider, type RideInput, type Rider } from '../follow'
 import { steerRate } from '../../ships/ground/ride'
 import { HORNET } from '../../ships/shipDef'
-import { CourseIndex, freshSurf, surfAt } from '../surface'
+import { CourseIndex, frameAt, freshFrame, freshSurf, surfAt } from '../surface'
+import { edgeL, edgeR } from '../pieces'
 import { crossCheck, crossStart, freshLaps, lapNow, lapText, dropLap } from '../lap'
 import { LANE_CAPTURE, laneAcrossShare, lanePull, laneSpeedShare, laneStrength } from '../lane'
 
@@ -215,49 +216,91 @@ describe('LANE', () => {
   })
 })
 
-describe('the guard rail (owner, 2026-12-30: hands off beat his best lap)', () => {
+describe('the guard rail (owner, 2026-12-30: hands off beat his best lap; "give me some room there")', () => {
   const g = HORNET.ground!
-  /** A lap at 128 from the gate, hands off or steering to hold the middle; its time, or null if it came off. */
-  function lap(steer: boolean): number | null {
+  const f0 = freshFrame(), f1 = freshFrame()
+  /** Which way the road bends a little ahead: +1 right, -1 left, 0 straight. */
+  function bend(pl: (typeof course.placed)[number], s: number): number {
+    const A = frameAt(pl, Math.max(0, Math.min(pl.L, s)), f0), B = frameAt(pl, Math.max(0, Math.min(pl.L, s + 24)), f1)
+    const d = B.T[0] * A.R[0] + B.T[1] * A.R[1] + B.T[2] * A.R[2]
+    return Math.abs(d) < 0.02 ? 0 : Math.sign(d)
+  }
+  /**
+   * A lap at 128 from the gate: hands off, steering to hold the middle, or racing the inside line (every bend's inside
+   * lip clipped to within 0.3 g, straight again before the jump). Its time, how near the inside lip it came, or null
+   * if it came off.
+   */
+  function lap(how: 'off' | 'middle' | 'apex'): { t: number; near: number } | null {
     const r = freshRider()
     placeRider(course, r, course.gate, course.def.startS)
     r.v = 128
-    let t = 0, start: number | null = null
+    let t = 0, start: number | null = null, near = Infinity
     for (let i = 0; i < 30 * 200; i++) {
-      const push = steer && r.mode === 'road' && r.face === 'top' ? Math.max(-1, Math.min(1, -8 * r.psi - 0.25 * r.w)) : 0
+      let push = 0
+      if (how !== 'off' && r.mode === 'road' && r.face === 'top') {
+        const pl = course.placed[r.piece]
+        const next = pl.next !== null ? course.placed[pl.next] : null
+        const jump = !!pl.def.kicker || (!!next?.def.kicker && pl.L - r.s < 250)
+        let to = 0
+        const b = how === 'apex' && !jump ? bend(pl, r.s) : 0
+        if (b !== 0) {
+          const sec = frameAt(pl, Math.max(0, Math.min(pl.L, r.s)), f0).sec
+          to = b > 0 ? edgeR(sec) - 0.3 : edgeL(sec) + 0.3
+          near = Math.min(near, b > 0 ? edgeR(sec) - r.w : r.w - edgeL(sec))
+        }
+        const want = Math.max(-0.35, Math.min(0.35, -0.05 * (r.w - to)))
+        push = Math.max(-1, Math.min(1, -8 * (r.psi - want)))
+      }
       const ev = stepRider(course, index, r, DT, { target: 128, accel: HORNET.accel, decel: HORNET.decel, yawRate: steerRate(push, r.v, g), push, laneOn: true, laneStrength: g.lane!.strength, rail: g.lane!.rail, jump: 0 }, t)
       t += DT
       for (const e of ev) {
         if (e.kind === 'lost') return null
-        if (e.kind === 'line' && e.line === 'start' && e.forward) { if (start === null) start = e.at; else return e.at - start }
+        if (e.kind === 'line' && e.line === 'start' && e.forward) { if (start === null) start = e.at; else return { t: e.at - start, near } }
       }
     }
     return null
   }
 
-  it('keeps a bike that is not steered on the course, but slowly: a lap of 1:20 or more', () => {
-    const t = lap(false)
-    expect(t).not.toBeNull()
-    expect(t!).toBeGreaterThan(80)
+  it('lets a rider who holds a clean line go at full speed', () => {
+    const m = lap('middle')
+    expect(m).not.toBeNull()
+    expect(m!.t).toBeLessThan(73)
   })
 
-  it('lets a rider who holds a clean line go at full speed: well under the hands-off lap', () => {
-    const t = lap(true)
-    expect(t).not.toBeNull()
-    expect(t!).toBeLessThan(73)
+  it('makes racing the inside line, within half a gibson of each inside lip, faster than the middle', () => {
+    const m = lap('middle'), a = lap('apex')
+    expect(a).not.toBeNull()
+    expect(a!.near).toBeLessThan(0.5)
+    expect(a!.t).toBeLessThan(m!.t)
   })
 
-  it('does nothing across the middle of the deck, and turns you off a lip, costing speed', async () => {
+  it('never lets a bike that is not steered beat one that is', () => {
+    const o = lap('off'), m = lap('middle')
+    // Off the course at the jump, or round slower.
+    if (o !== null) expect(o.t).toBeGreaterThan(m!.t)
+  })
+
+  it('acts only half a gibson from a lip, only while you slide toward it, and costs by how square you meet it', async () => {
     const { railStep } = await import('../lane')
     const rail = g.lane!.rail!
-    expect(railStep(8, true, 0.3, DT, rail)).toEqual({ psi: 0.3, dw: 0, scrub: 0 })
-    const near = railStep(0.5, true, 0.3, DT, rail)
+    expect(rail.band).toBe(0.5)
+    // The middle of the deck, and a gibson from the lip: nothing.
+    expect(railStep(8, true, 0.3, DT, rail, 1, 0, 128)).toEqual({ psi: 0.3, dw: 0, scrub: 0 })
+    expect(railStep(1, true, 0.01, DT, rail, 1, 0, 128)).toEqual({ psi: 0.01, dw: 0, scrub: 0 })
+    // Sliding into it: held, turned off it a little, and slowed.
+    const near = railStep(0.2, true, 0.3, DT, rail, 1, 0, 128)
     expect(near.psi).toBeLessThan(0.3)
+    expect(near.dw).toBeLessThan(0)
     expect(near.scrub).toBeGreaterThan(0)
-    // Heading away from the lip already: nothing.
-    expect(railStep(0.5, true, -0.3, DT, rail).scrub).toBe(0)
+    // A glance costs less than a square hit.
+    expect(railStep(0.2, true, 0.05, DT, rail, 1, 0, 128).scrub).toBeLessThan(near.scrub)
+    // Running along the lip, or turning away from it (the inside of a corner): free, however near.
+    expect(railStep(0.05, true, 0, DT, rail, 1, 0, 128)).toEqual({ psi: 0, dw: 0, scrub: 0 })
+    expect(railStep(0.05, true, -0.2, DT, rail, 1, 0, 128)).toEqual({ psi: -0.2, dw: 0, scrub: 0 })
+    // Barely drifting toward it, under its outMin: free.
+    expect(railStep(0.05, true, Math.asin(0.5 / 128), DT, rail, 1, 0, 128).scrub).toBe(0)
     // The lip on the left, heading left: turned right.
-    expect(railStep(0.5, false, -0.3, DT, rail).psi).toBeGreaterThan(-0.3)
+    expect(railStep(0.2, false, -0.3, DT, rail, 1, 0, 128).psi).toBeGreaterThan(-0.3)
   })
 })
 
@@ -280,13 +323,13 @@ describe('riding off an edge on purpose, the rail on (owner, 2026-12-30: "I can\
     })
   }
 
-  it('lets go wholly from a third of a full push toward the lip, and still holds one drifting with no steering', async () => {
-    const { railStep } = await import('../lane')
+  it('lets go wholly as soon as you steer toward the lip, and still holds one sliding into it with no steering', async () => {
+    const { railStep, RAIL_LET_GO } = await import('../lane')
     const rail = g.lane!.rail!
-    expect(railStep(0.5, true, 0.3, DT, rail, 1, 0.34).scrub).toBe(0)
-    expect(railStep(0.5, true, 0.3, DT, rail, 1, 0).scrub).toBeGreaterThan(0)
-    // Steering away from the lip: it still guards.
-    expect(railStep(0.5, true, 0.3, DT, rail, 1, -1).scrub).toBeGreaterThan(0)
+    expect(railStep(0.2, true, 0.3, DT, rail, 1, RAIL_LET_GO + 0.01, 128).scrub).toBe(0)
+    expect(railStep(0.2, true, 0.3, DT, rail, 1, 0, 128).scrub).toBeGreaterThan(0)
+    // Steering away from the lip but still sliding into it: it still guards.
+    expect(railStep(0.2, true, 0.3, DT, rail, 1, -1, 128).scrub).toBeGreaterThan(0)
   })
 })
 

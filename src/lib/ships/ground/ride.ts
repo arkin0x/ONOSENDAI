@@ -80,7 +80,7 @@ export interface GroundRide {
    * gibsons a second, the most it turns you in degrees a second, and the share of your speed a second it costs at full
    * push), so riding the rail is safe and slow and never turns you round (owner, 2026-12-30).
    */
-  lane?: { strength: number; rail?: { band: number; push: number; turnDeg: number; scrub: number } }
+  lane?: { strength: number; rail?: { band: number; push: number; turnDeg: number; scrub: number; outMin: number } }
   /**
    * The rider's view (owner, 2026-12-30: "the horizon is obscured by the bike's front. Need to lower that so I can see
    * ahead of me"): on taking the seat the look tips down so the horizon sits `horizon` of the way down the screen (a

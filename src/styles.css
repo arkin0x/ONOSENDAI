@@ -24813,6 +24813,9 @@ body:has(.terrainview.is-behind) :is(.terrain-held, .terrain-compiler, .terrain-
    has been placed, so it never shows centred first and then jumps. */
 .ship-speed--edge { left: auto; right: var(--speed-right, 0px); translate: none; visibility: hidden; }
 .ship-speed--edge.is-placed { visibility: visible; }
+/* On a touch layout the right edge sits under ACCEL (coordinator, 2026-12-30, chase-128-390x844): centred just over the
+   hotbar instead, between the throttle panel and JUMP, clear of every touch control. */
+.app:has(.terraindock--touch) .ship-speed--edge { left: 50%; right: auto; translate: calc(-50% + var(--hud-skew, 0px)) 0; visibility: visible; }
 /* A kind's throttle panel with a mouse (TerrainView DeskThrottle): the pad's lever, bottom left; never with a touch dock,
    whose pad has it. */
 .ship-throttle-desk { display: none; }

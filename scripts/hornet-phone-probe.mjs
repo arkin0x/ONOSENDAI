@@ -210,6 +210,40 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name ==
     continue
   }
 
+  // VISOR=1: the saddle's visor (owner's pick, 2026-12-31): straight, leaned and looking down a little at the decal.
+  if (process.env.VISOR) {
+    if (await outside()) await viewKey()
+    await page.waitForTimeout(2500)
+    await shot('visor-straight')
+    // Looking down a little: LOOK held a quarter of a radian down.
+    await page.evaluate(async () => { const m = await import('/src/lib/ships/rideLook.ts'); m.rideLook.held = true; m.rideLook.pitch = -0.3 })
+    await page.waitForTimeout(800)
+    await shot('visor-down')
+    await page.evaluate(async () => { const m = await import('/src/lib/ships/rideLook.ts'); m.rideLook.held = false })
+    await page.waitForTimeout(1500)
+    // Leaned: riding and steering hard right, held while the picture is taken.
+    if (touch) {
+      const b = await page.locator('.ship-throttle').first().boundingBox()
+      const cdp = await ctx.newCDPSession(page)
+      const x0 = b.x + b.width / 2, y0 = b.y + b.height * 0.75
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: x0, y: y0, id: 5 }] })
+      for (let i = 1; i <= 10; i++) { await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: x0 + 4.5 * i, y: y0 - 7.5 * i, id: 5 }] }); await page.waitForTimeout(30) }
+      await page.waitForTimeout(2500)
+      console.log(`[${name}] leaned: ${JSON.stringify(await page.evaluate(async () => { const f = (await import('/src/lib/ships/flight.ts')).shipFlight; return { lean: Math.round((f.lean * 1800) / Math.PI) / 10, speed: Math.round(f.speed) } }))}`)
+      await shot('visor-lean')
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
+    } else {
+      await page.keyboard.press('KeyW'); await page.keyboard.press('KeyW')
+      await page.waitForTimeout(2500)
+      await page.keyboard.down('KeyD'); await page.waitForTimeout(1200)
+      console.log(`[${name}] leaned: ${JSON.stringify(await page.evaluate(async () => { const f = (await import('/src/lib/ships/flight.ts')).shipFlight; return { lean: Math.round((f.lean * 1800) / Math.PI) / 10, speed: Math.round(f.speed) } }))}`)
+      await shot('visor-lean')
+      await page.keyboard.up('KeyD')
+    }
+    await ctx.close()
+    continue
+  }
+
   // SWITCH=1: the switch frame by frame (owner, 2026-12-31: "the bike moving up or down when I go from 3rd to first
   // person"): the canvas of the ten frames after each switch, both ways, at rest and moving, into one strip each.
   if (process.env.SWITCH) {

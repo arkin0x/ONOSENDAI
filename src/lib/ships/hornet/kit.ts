@@ -433,10 +433,12 @@ export function fan(mats, o) {
   const inner = new THREE.Group(); inner.matrixAutoUpdate = false
   inner.matrix.makeBasis(e1, e2, n).setPosition(...pivot); grp.add(inner)
   const N = phis.length, mid = (N - 1) / 2
+  const blades = []
   phis.forEach((ph, i) => {
     const L = lengths[i] ?? lengths[0], poly = BLADES[style](L)
     const phi = (phiFold + (ph - phiFold) * open + (1 - open) * (i - mid) * 1.2) * D
     const blade = new THREE.Group(); blade.rotation.z = phi; blade.position.z = (i - mid) * 0.045
+    blades.push(blade)
     const shape = (pts, holes = []) => { const s = new THREE.Shape(pts.map(([a, b]) => new THREE.Vector2(a, b))); for (const h of holes) s.holes.push(new THREE.Path(h.map(([a, b]) => new THREE.Vector2(a, b)))); return s }
     const ext = (s, t, zc = 0) => { const g = new THREE.ExtrudeGeometry(s, { depth: t, bevelEnabled: false }); g.translate(hub * 0.9, 0, zc - t / 2); return g }
     const cell = o.cell ?? 0.085
@@ -469,6 +471,23 @@ export function fan(mats, o) {
   inner.add(new THREE.Mesh(capg, mats.steel))
   const ringg = new THREE.TorusGeometry(hub * 0.82, 0.008, 6, 32); ringg.translate(0, 0, N * 0.0225 + 0.032)
   inner.add(new THREE.Mesh(ringg, mats.glow)); const r2 = ringg.clone(); r2.translate(0, 0, -(N * 0.045 + 0.064)); inner.add(new THREE.Mesh(r2, mats.glow))
-  if (side < 0) { const m = new THREE.Group(); m.scale.x = -1; m.add(grp); return m }
+  /**
+   * Moved, not built again: the plane's tilt and turn and each blade's angle as at `open` (0 folded, 1 open, a little
+   * past either end allowed for a soft settle), each blade at its own `opens[i]` when given (a stagger), and each blade's
+   * length `reach[i]` of the length it was built at (its span along the blade).
+   */
+  const pose = (open, opens = null, reach = null) => {
+    const t = (tauFold + (tauOpen - tauFold) * open) * D, y = (yawFold + (yaw - yawFold) * open) * D
+    e1.set(Math.cos(y), 0, Math.sin(y)); e2.set(-Math.sin(y) * Math.sin(t), Math.cos(t), Math.cos(y) * Math.sin(t)); n.copy(e1).cross(e2)
+    inner.matrix.makeBasis(e1, e2, n).setPosition(...pivot)
+    inner.matrixWorldNeedsUpdate = true
+    blades.forEach((b, i) => {
+      const o = opens ? opens[i] : open
+      b.rotation.z = (phiFold + (phis[i] - phiFold) * o + (1 - o) * (i - mid) * 1.2) * D
+      b.scale.x = reach ? reach[i] : 1
+    })
+  }
+  if (side < 0) { const m = new THREE.Group(); m.scale.x = -1; m.add(grp); m.userData.pose = pose; return m }
+  grp.userData.pose = pose
   return grp
 }

@@ -57,8 +57,13 @@ export interface ShipFlight {
   lean?: number
   /** A ground vehicle: how open its fans are, 0 folded to 1 open. */
   fans?: number
+  /** A ground vehicle: where the speed puts its fans, which they move toward (lib/ships/ground/ride.ts fansStep): its sounds go by it, so they start as the fans start to move. */
+  fansTo?: number
   /** A ground vehicle: how far the chase camera rolls with the lean, radians (scene/Scene.tsx). */
   camRoll?: number
+  /** A ground vehicle: the chase camera's distance, a share of VIEW's own, and how many degrees wider its view is (lib/ships/ground/ride.ts chaseStep). */
+  chase?: number
+  chaseFov?: number
   /** A ground vehicle: off the ground (a jump, or off a ledge), and whether that began as a jump. */
   air?: boolean
   leapt?: boolean

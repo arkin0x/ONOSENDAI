@@ -12,6 +12,7 @@
  *   KEEP=1        write nothing into src/, only into OUT (for trying a change)
  *   TRY='rim=2;rim=3&wall=0.5'   with OUT: the sheet gets a row for each of these changes to the bay's lights, to compare
  *   BACK=1        with OUT: <id>-bay.png too, the bay's light drawn behind the ship, to see what the metal mirrors
+ *   CAM='cx=40&cy=6&cz=-8'   added to every picture's address: the camera elsewhere (cx cy cz), for a look at one side (use with KEEP=1)
  */
 import { chromium } from 'playwright'
 import { createServer } from 'vite'
@@ -44,7 +45,7 @@ async function take(id, query, size) {
   page.on('console', (m) => { if (m.type() === 'error' && !/favicon|ReadPixels|\[vite\]|WebSocket/.test(m.text())) { bad++; console.log(`[${id}] console: ${m.text().slice(0, 300)}`) } })
   try {
     // ?skiff=full: the full metal whatever this machine's pace (lib/ships/skiff/quality.ts).
-    await page.goto(`${BASE}__ship-icon?ship=${encodeURIComponent(id)}&skiff=full&size=${size}&${query}`)
+    await page.goto(`${BASE}__ship-icon?ship=${encodeURIComponent(id)}&skiff=full&size=${size}&${query}${process.env.CAM ? `&${process.env.CAM}` : ''}`)
     await page.waitForFunction(() => window.__ready === true, null, { timeout: 240_000 })
     const got = await page.evaluate(() => ({ error: window.__error, stats: window.__stats, png: window.__png }))
     if (got.error) throw new Error(got.error)

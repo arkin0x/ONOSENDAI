@@ -120,6 +120,11 @@ export interface ShipKind {
    * STOP X.
    */
   keys?: ReadonlyArray<{ label: string; keys: readonly string[] }>
+  /**
+   * Its throttle panel shows with a mouse and keys too, not only under a finger (owner, 2026-12-30, of the Cyber Hornet:
+   * "i think we should show the throttle UI on desktop regardless"): terrain/TerrainView.tsx DeskThrottle.
+   */
+  deskThrottle?: boolean
 }
 
 /** A ship's key strip, where its kind names none. */
@@ -303,10 +308,16 @@ export const HORNET: ShipKind = {
     view: { horizon: 1 / 3, crown: 0.6 },
     // In the chase camera the bike's fan tips sit about 60% down the screen (portrait and wide alike), the horizon a
     // fifth to a quarter down: the road ahead open over the bike (lib/ships/ground/ride.ts chase).
-    chase: { rise: 0.8 },
+    // Close at rest to see the bike, a fifth farther at 128 and the view 13 degrees wider (the speed is felt in the
+    // widening; the bike stays big), a little farther while ACCEL gains, all eased (owner, 2026-12-30).
+    chase: { rise: 0.35, near: 0.66, far: 0.22, fov: 13, surge: 0.12, ease: 0.45 },
+    // The fans deploy and fold in about half a second, a little past the end and back (lib/ships/ground/ride.ts fansStep).
+    fansEase: { hz: 1.4, zeta: 0.7 },
     // Its way asked for 2.5 s ahead (320 gibsons at the top); held to stop 8 short of ground still coming.
     ahead: { seconds: 2.5, margin: 8 },
   },
+  // Its throttle panel with a mouse too (owner, 2026-12-30).
+  deskThrottle: true,
   // Its own controls: the throttle's up and down for speed and to brake, its sides to steer, ACCEL in DOWN's place, JUMP.
   keys: [
     { label: 'THROTTLE', keys: ['W', 'S'] },

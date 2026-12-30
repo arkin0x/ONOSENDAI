@@ -20,7 +20,8 @@ const ONLY = (process.env.ONLY ?? 'view,wrap,keys').split(',')
 mkdirSync(OUT, { recursive: true })
 const browser = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] })
 let bad = 0, sent = 0
-const check = (screen, what, ok, extra = '') => { if (!ok) bad++; console.log(`[${screen}] ${ok ? 'ok  ' : 'FAIL'} ${what}${extra ? ` ${extra}` : ''}`) }
+let outsOf = async () => ''
+const check = (screen, what, ok, extra = '') => { if (!ok) bad++; console.log(`[${screen}] ${ok ? 'ok  ' : 'FAIL'} ${what}${extra ? ` ${extra}` : ''}`); if (!ok) outsOf().then((o) => { if (o) console.log(`   out of the seat: ${o}`) }).catch(() => {}) }
 
 const SCREENS = [
   { name: '390x844', viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 },
@@ -40,6 +41,7 @@ for (const screen of SCREENS.filter((x) => (!process.env.SHOT_SCREEN && !x.only)
     ws.onMessage((raw) => { let m; try { m = JSON.parse(String(raw)) } catch { return } if (m[0] === 'REQ') ws.send(JSON.stringify(['EOSE', m[1]])); else if (m[0] === 'EVENT') { sent++; ws.send(JSON.stringify(['OK', m[1]?.id ?? '', true, ''])) } })
   })
   const page = await ctx.newPage()
+  outsOf = () => page.evaluate(() => (window.__outs ?? []).join(' || '))
   page.setDefaultTimeout(120_000); page.setDefaultNavigationTimeout(120_000)
   page.on('pageerror', (e) => { bad++; console.log(`[${name}] page error: ${e.message}`) })
   page.on('console', (m) => { if (m.type() === 'error' && /shader|WebGL|GLSL|program|hornet/i.test(m.text())) { bad++; console.log(`[${name}] console: ${m.text().slice(0, 600)}`) } })
@@ -123,7 +125,7 @@ for (const screen of SCREENS.filter((x) => (!process.env.SHOT_SCREEN && !x.only)
     const at = t.offsetOf(s, t.headNow()).map(Number)
     const lay = () => {
       let n = 0
-      for (let x = -12; x <= 11; x++) for (let z = -12; z <= 11; z++) for (let y = -24; y <= -1; y++) {
+      for (let x = -12; x <= 11; x++) for (let z = -40; z <= 11; z++) for (let y = -24; y <= -1; y++) {
         const X = at[0] + x, Y = at[1] + y, Z = at[2] + z
         if (w.blockCs(X, Y, Z) !== 1 && w.setCs(X, Y, Z, 1)) n++
       }
@@ -154,6 +156,24 @@ for (const screen of SCREENS.filter((x) => (!process.env.SHOT_SCREEN && !x.only)
     return `${sh.useShip.getState().seated?.id ?? 'not seated'} gravity:${(await import('/src/store/useWalk.ts')).useWalk.getState().gravity}`
   })
   check(name, 'seated in the Hornet, gravity held on', sat.startsWith('hornet') && sat.includes('gravity:true'), sat)
+  // Out of the seat: who took it out (the stack of the store's change), said with any check that fails after.
+  await page.evaluate(async () => {
+    const sh = await import('/src/store/useShip.ts'), w = await import('/src/store/useWalk.ts')
+    window.__outs = []
+    sh.useShip.subscribe((s, p) => { if (p.seated && !s.seated) window.__outs.push(new Error('out').stack.split('\n').slice(2, 9).map((l) => l.trim().replace(/https?:\/\/[^/]+/, '')).join(' < ')) })
+    const t = await import('/src/store/useTerrain.ts'), walls = await import('/src/lib/terrain/walls.ts'), ga = (await import('/src/store/groundAhead.ts')).groundAheadState
+    const f = (await import('/src/lib/ships/flight.ts')).shipFlight, fl = await import('/src/store/walkFluid.ts')
+    // Where it was and what was under it and ahead when gravity went off: the chunks down the road from the head.
+    const where = () => {
+      const s = t.terrainSession, wd = s.world, at = t.offsetOf(s, t.headNow()), c = (window.useCyberspaceRef?.getState?.().cursor) ?? null
+      const cx = Math.floor(at[0] / 32), cy = Math.floor(at[1] / 32), cz = Math.floor(at[2] / 32)
+      const sl = (x, y, z) => { const q = wd.slotAt(x, y, z); return q ? `${q.blocks ? 'B' : '-'}${walls.wallsHeld(q) ? 'W' : '-'}${s.surveyedKeys.has(q.key) ? 'S' : '-'}` : 'none' }
+      const row = []
+      for (let k = 1; k >= -4; k--) row.push(`${cz + k}:${sl(cx, cy, cz + k)}/${sl(cx, cy - 1, cz + k)}`)
+      return `head ${at.map((v) => Math.round(v)).join(',')} speed ${Math.round(f.speed)} v ${JSON.stringify(fl.fluidState().v)} ahead clear ${ga.clear} most ${ga.most} given ${ga.givenUp} chunks(here/below) ${row.join(' ')}`
+    }
+    w.useWalk.subscribe((s, p) => { if (p.gravity && !s.gravity) window.__outs.push('gravity off: ' + where() + ' :: ' + new Error('g').stack.split('\n').slice(2, 7).map((l) => l.trim().replace(/https?:\/\/[^/]+/, '')).join(' < ')) })
+  })
   await dismiss()
 
   const accel = (on) => page.evaluate(async (on) => { (await import('/src/store/useShip.ts')).holdAccel(on) }, on)
@@ -272,6 +292,31 @@ for (const screen of SCREENS.filter((x) => (!process.env.SHOT_SCREEN && !x.only)
     return got
   }, [want, ms])
   if (ONLY.includes('view')) {
+    // From behind at rest first, on the road where it starts (after a ride at 128 it may have left the road's side).
+    await view(true)
+    await page.waitForTimeout(1500)
+    await shot('view-chase-rest')
+    // The way back into the seat, timed: the longest frame in the 3 s after it, against the frames before it (owner,
+    // 2026-12-30: "a hard screen freeze when going from 3rd person to 1st person").
+    const switchTimes = async (out) => {
+      await page.evaluate(() => { window.__ft = []; let last = performance.now(); const f = (t) => { window.__ft.push(t - last); last = t; if (window.__ft.length < 400) requestAnimationFrame(f) }; requestAnimationFrame(f) })
+      await page.waitForTimeout(2500)
+      const before = await page.evaluate(() => window.__ft.splice(0))
+      // What the switch had to make: shader programs compiled and geometries built (renderer.info), which on this
+      // machine's software GPU stand for the freeze better than its frame times.
+      const made = () => page.evaluate(() => ({ p: window.__gl?.info.programs?.length ?? -1, g: window.__gl?.info.memory.geometries ?? -1 }))
+      const m0 = await made()
+      await page.keyboard.press('KeyV')
+      await page.waitForTimeout(3000)
+      const m1 = await made()
+      const after = await page.evaluate(() => window.__ft.splice(0))
+      const med = (a) => [...a].sort((x, y) => x - y)[Math.floor(a.length / 2)] ?? 0
+      return `${out ? 'to chase' : 'to saddle'}: ${m1.p - m0.p} programs compiled, ${m1.g - m0.g} geometries made; longest frame ${Math.round(Math.max(...after))} ms after the switch (median frame before ${Math.round(med(before))} ms, longest before ${Math.round(Math.max(...before))} ms)`
+    }
+    for (let k = 0; k < 2; k++) {
+      console.log(`[${name}] switch ${k + 1} ${await switchTimes(false)}`)
+      console.log(`[${name}] switch ${k + 1} ${await switchTimes(true)}`)
+    }
     await view(false)
     const share = await pitchShare()
     await shot('view-saddle-rest')
@@ -295,8 +340,6 @@ for (const screen of SCREENS.filter((x) => (!process.env.SHOT_SCREEN && !x.only)
     check(name, 'leaned at speed from behind', Math.abs(leaning.lean) > 0.1, JSON.stringify(leaning))
     await accel(false)
     await stop()
-    await page.waitForTimeout(3000)
-    await shot('view-chase-rest')
   }
 
   if (ONLY.includes('wrap')) {
@@ -315,8 +358,8 @@ for (const screen of SCREENS.filter((x) => (!process.env.SHOT_SCREEN && !x.only)
       }
       return seq
     }
-    const say = (seq) => seq.map((s) => `${s.d} v${s.v} over${s.g.over} up${s.g.up}${s.seated ? '' : ' OUT'}`).join(', ')
-    const cruise = (speed) => page.evaluate(async (speed) => { const sh = await import('/src/store/useShip.ts'); const { HORNET } = await import('/src/lib/ships/shipDef.ts'); sh.setThrottle(HORNET.steps.indexOf(speed)) }, speed)
+    const say = (seq) => seq.map((s) => `${s.d} v${s.v} over${s.g.over} up${s.g.up} off${s.g.off ?? 0}${s.seated ? '' : ' OUT'}`).join(', ')
+    const cruise = (speed) => page.evaluate(async (speed) => { const sh = await import('/src/store/useShip.ts'); const { HORNET } = await import('/src/lib/ships/shipDef.ts'); sh.setThrottle(HORNET.steps.findIndex((x) => x >= speed)); (await import('/src/lib/ships/drive.ts')).shipDrive.cap = HORNET.steps.includes(speed) ? Infinity : speed }, speed)
     await view(true)
     let before = await state()
     if (!process.env.NOBALL) {
@@ -331,8 +374,9 @@ for (const screen of SCREENS.filter((x) => (!process.env.SHOT_SCREEN && !x.only)
     })
     await page.waitForTimeout(4000)
     before = await state()
-    await cruise(32)
-    const ballSeq = await sequence('wrap-shard', before.g.over + before.g.up + 2, 6, 40)
+    // Slowly (10 g/s), so this machine's few frames a second still show each part: up, over, off its back, down.
+    await cruise(10)
+    const ballSeq = await sequence('wrap-shard', before.g.over + before.g.up + 3, 8, 40)
     await stop()
     const lastBall = ballSeq[ballSeq.length - 1]
     check(name, 'into the round shard: up it and round it, never stopped, still seated', lastBall.g.over + lastBall.g.up > before.g.over + before.g.up && ballSeq.every((s) => s.seated && s.gravity), say(ballSeq))

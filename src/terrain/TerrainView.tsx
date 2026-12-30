@@ -155,7 +155,7 @@ import { useStarredChunks } from '../store/starredChunks'
 import { closeSavedChunks, toggleSavedChunks, useSavedChunksUi } from './savedChunksUi'
 import { TerrainDock } from './TerrainDock'
 import { HotbarSlots, tapSlot } from './Hotbar'
-import { useStowPulse } from '../hud/ShipThrottle'
+import { ShipThrottle, useStowPulse } from '../hud/ShipThrottle'
 import { mainPlacing } from '../store/mainPlace'
 import { useNudge } from '../store/nudge'
 import { HudLine } from './HudLine'
@@ -331,6 +331,16 @@ export function SlotCount({ id, n }: { id: number; n: number | null }): JSX.Elem
  * (hooks/useKeyboard.ts walkKeyDown). Hidden with a finger, as GRAVITY is: the lever is the throttle there
  * (hud/ShipThrottle.tsx).
  */
+/**
+ * A kind's throttle panel with a mouse and keys (ShipKind deskThrottle): the touch pad's own lever (hud/ShipThrottle.tsx),
+ * at the bottom left where a thumb would have it, beside the key strip; a touch screen has it in its pad already.
+ */
+function DeskThrottle(): JSX.Element | null {
+  const desk = useShip((s) => !!s.seated?.deskThrottle)
+  if (!desk) return null
+  return <span className="ship-throttle-desk"><ShipThrottle finger terrain /></span>
+}
+
 export function ShipKeysChip(): JSX.Element | null {
   const kind = useShip((s) => s.seated)
   const step = useShip((s) => s.step)
@@ -2057,6 +2067,7 @@ export function TerrainScreen({ covered }: { covered: boolean }): JSX.Element {
         <TerrainCrew />
         <HotbarSlots view={behind} after={<ShipOrGravityChip />} />
         <ShipSpeed />
+        <DeskThrottle />
         <ShipScreenHud />
         {/* The test course's lap timer, on a preview's ?track=1 only (TrackLapHud.tsx). */}
         <TrackLapHud />

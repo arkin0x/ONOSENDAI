@@ -44,11 +44,26 @@ export interface GroundRide {
    * eye, in place of VIEW's own (FOLLOW_RISE), so the camera stands higher and the vehicle sits lower on the screen, the
    * road ahead open over it up to the horizon (the coordinator, 2026-12-30: "the chase view still hides the road").
    * Left out, VIEW's own.
+   *
+   * Speed-sensitive, as racing games are (owner, 2026-12-30: "the 3rd person view of the bike seems really far away. I
+   * want to appreciate the bike up closer" and "maybe the camera gets farther when you get faster"), each part eased:
+   *   near   the camera's distance at rest, a share of VIEW's own for a body this size (1 VIEW's own)
+   *   far    how much farther at the top speed, a share of `near` (0.25: a quarter farther at 128)
+   *   fov    degrees the view widens at the top speed (most of the feeling of speed, the bike staying big)
+   *   surge  how much farther still while gaining speed at ACCEL's rate (the bike pulls ahead, the camera catches up),
+   *          and nearer while braking
+   *   ease   how quickly all of it follows, seconds
    */
-  chase?: { rise: number }
+  chase?: { rise: number; near?: number; far?: number; fov?: number; surge?: number; ease?: number }
   /** The heat sink fans: folded below `fansFrom`, fully open at `fansFull`. */
   fansFrom: number
   fansFull: number
+  /**
+   * How the fans move toward where the speed puts them (owner, 2026-12-30: "the heat sink fins fold out stiffly. I'd
+   * like them to deploy and retract gracefully and smoothly"): a spring of `hz` turns a second, damped by `zeta` (under
+   * 1: a soft settle a little past the end). Left out, they are where the speed puts them at once.
+   */
+  fansEase?: { hz: number; zeta: number }
   /**
    * Which blocks hold it to their faces: 'solid', every solid block, as if all of them were Mossweave (owner, 2026-12-29:
    * "as if all shards and blocks are mossveil to the cyber hornet"). An edge is wrapped only when the face round it is
@@ -211,6 +226,51 @@ export function fanOpen(speed: number, ride: GroundRide): number {
   const span = ride.fansFull - ride.fansFrom
   const t = span > 0 ? Math.min(1, Math.max(0, (Math.abs(finite(speed)) - ride.fansFrom) / span)) : Math.abs(finite(speed)) >= ride.fansFrom ? 1 : 0
   return t * t * (3 - 2 * t)
+}
+
+/**
+ * The fans one frame on (`dt` seconds): `open` and its rate `rate` moved toward `target` by the ride's spring (fansEase),
+ * in steps of at most 1/120 s, so a long frame moves them as many short ones do. Folded is folded: they never go past it,
+ * and a hair from it with nothing more asked they are there. Without a spring, the target at once.
+ */
+export function fansStep(open: number, rate: number, target: number, dt: number, ride: GroundRide): { open: number; rate: number } {
+  const e = ride.fansEase
+  if (!e || !(e.hz > 0) || !(dt > 0)) return { open: target, rate: 0 }
+  const w = 2 * Math.PI * e.hz
+  let x = finite(open), v = finite(rate)
+  let left = Math.min(dt, 0.5)
+  while (left > 1e-9) {
+    const h = Math.min(left, 1 / 120)
+    v += (w * w * (target - x) - 2 * e.zeta * w * v) * h
+    x += v * h
+    left -= h
+  }
+  if (x <= 0) { x = 0; v = Math.max(0, v) }
+  if (target === 0 && x < 1e-3 && Math.abs(v) < 0.02) { x = 0; v = 0 }
+  return { open: x, rate: v }
+}
+
+/** The chase camera's state one frame on (chaseStep): its distance share and its widening, degrees, and the speed it last saw. */
+export interface ChaseState { share: number; fov: number; was: number }
+export const freshChase = (): ChaseState => ({ share: NaN, fov: 0, was: NaN })
+
+/**
+ * The chase camera one frame on (`dt` seconds) at `speed` of `top` gibsons a second (GroundRide chase): its distance as
+ * a share of VIEW's own and how many degrees wider the view is, eased toward where the speed puts them; gaining speed
+ * at ACCEL's top rate (accel.to gibsons a second each second) puts it `surge` farther still, braking as much nearer. The
+ * first frame is where it belongs, with no ease. Without `chase`, 1 and 0.
+ */
+export function chaseStep(c: ChaseState, speed: number, top: number, dt: number, ride: GroundRide): ChaseState {
+  const ch = ride.chase
+  if (!ch || ch.near === undefined) return { share: 1, fov: 0, was: speed }
+  const x = top > 0 ? Math.min(1, Math.max(0, Math.abs(finite(speed)) / top)) : 0
+  const gain = c.was === c.was && dt > 0 ? (Math.abs(finite(speed)) - Math.abs(c.was)) / dt : 0
+  const surge = (ch.surge ?? 0) * Math.max(-1, Math.min(1, ride.accel.to > 0 ? gain / ride.accel.to : 0))
+  const share = ch.near * (1 + (ch.far ?? 0) * x + surge)
+  const fov = (ch.fov ?? 0) * x
+  if (!(c.share === c.share) || !(dt > 0)) return { share, fov, was: speed }
+  const k = 1 - Math.exp(-dt / Math.max(0.01, ch.ease ?? 0.4))
+  return { share: c.share + (share - c.share) * k, fov: c.fov + (fov - c.fov) * k, was: speed }
 }
 
 /**

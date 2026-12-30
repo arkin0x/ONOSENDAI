@@ -45,10 +45,9 @@ const AXES: readonly AxisName[] = ['x', 'y', 'z']
  * A step from `from` to `to`, gibsons, on a face whose down is `down`. `to` is where the walk's own step would stand:
  * settled onto a floor up to two lower, or lifted one. `floored`: the walk stands at `to` (a floor of any kind under
  * it). `moss` and `solid` read a gibson's block. `toward(axis)`: the walk goes more that way than across it. `first`:
- * of a slanted step's two ways, the one asked first. `deep`: how many blocks deep the face round an edge must be to be
- * gone over (1 for Mossweave; a ground vehicle's wrapDepth, lib/ships/ground/ride.ts, so a thin sheet is a ledge).
+ * of a slanted step's two ways, the one asked first.
  */
-export function cornerStep(from: Cell, to: Cell, down: Readonly<AxisDirection>, floored: boolean, moss: (c: Cell) => boolean, solid: (c: Cell) => boolean, toward: (axis: AxisName) => boolean = () => true, first: AxisName | null = null, deep = 1): CornerStep {
+export function cornerStep(from: Cell, to: Cell, down: Readonly<AxisDirection>, floored: boolean, moss: (c: Cell) => boolean, solid: (c: Cell) => boolean, toward: (axis: AxisName) => boolean = () => true, first: AxisName | null = null): CornerStep {
   const a = AXES.indexOf(down.axis)
   const by = (c: Cell, i: number, n: number): Cell => { const o: [number, number, number] = [c[0], c[1], c[2]]; o[i] += n; return o }
   const d = [to[0] - from[0], to[1] - from[1], to[2] - from[2]]
@@ -64,8 +63,7 @@ export function cornerStep(from: Cell, to: Cell, down: Readonly<AxisDirection>, 
   // An outer edge of the Mossweave you stand on, across one of the ways the step goes: nothing level ahead, nothing
   // beside the block under you, no Mossweave a step down, and room for you on its side.
   const edge = (i: number): AxisDirection | null => {
-    if (Math.abs(d[i]) !== 1) return null
-    for (let n = 1; n <= Math.max(1, deep); n++) if (!moss(by(from, a, n * down.dir))) return null
+    if (Math.abs(d[i]) !== 1 || !moss(by(from, a, down.dir))) return null
     const level = by(from, i, d[i]), beside = by(level, a, down.dir)
     if (solid(level) || solid(beside) || moss(by(beside, a, down.dir)) || solid(by(beside, i, d[i]))) return null
     return { axis: AXES[i], dir: d[i] > 0 ? 1 : -1 }

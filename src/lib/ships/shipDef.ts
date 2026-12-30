@@ -281,6 +281,8 @@ export const HORNET: ShipKind = {
     fansFull: 128,
     grip: 'solid',
     wrapDepth: 2,
+    // The horizon a third of the way down the screen; the cowl at least 5 degrees under the look's line.
+    view: { horizon: 1 / 3, clearDeg: 5 },
   },
 }
 

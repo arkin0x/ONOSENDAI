@@ -9,6 +9,12 @@ import { hornetColourNow } from './colour'
 
 /** The rider's eye in the bike (the study's crucible: 1.78 over the body, which stands 0.27 up on its hoops). */
 export const HORNET_EYE = [0, 2.05, 0.05] as const
+/**
+ * The highest point of its front seen from the saddle, from the eye, at scale 1: the cowl's crown, 1.45 ahead and 0.02
+ * under the eye (model.ts, the cowl's loft at z -1.4). The saddle's view lowers the bike under the look by it
+ * (lib/ships/ground/ride.ts saddleDrop).
+ */
+export const HORNET_FRONT = { ahead: 1.45, under: 0.02 } as const
 /** Drawn so its rider's eye is where a walker's is: its glass hoops stand on the ground you ride on. */
 export const HORNET_SCALE = MARKER_EYE / HORNET_EYE[1]
 /** Nose to tail from the eye, at scale 1: the front hoop 3.2 ahead, the tail 2.5 behind. */

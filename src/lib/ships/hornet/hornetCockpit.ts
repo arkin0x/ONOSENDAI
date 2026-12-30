@@ -15,7 +15,8 @@ import { shipFlight } from '../flight'
 import { HORNET } from '../shipDef'
 import { hornetColourNow } from './colour'
 import { hornetLogo, hornetModule } from './data'
-import { HORNET_EYE, HORNET_SCALE } from './look'
+import { HORNET_EYE, HORNET_FRONT, HORNET_SCALE } from './look'
+import { saddleDrop } from '../ground/ride'
 
 /** The saddle's share of the bike's reflections. */
 export const SADDLE_ENV = 0.35
@@ -72,12 +73,14 @@ export function buildHornetCockpit(): Cockpit {
   // Kept out of the scene's own update: the parts' places are worked out here, from the eye.
   group.matrixAutoUpdate = false
   group.updateMatrixWorld = () => undefined
-  let lean = 0, pitch = 0
+  let lean = 0, pitch = 0, drop = 0, tanWas = -1
   const ride = HORNET.ground!
   const set = (): void => {
     pose.identity()
-    // Level: the look's pitch taken back out; leaned by the share the camera does not take.
+    // Level: the look's pitch taken back out; lowered under the eye so the cowl clears the road ahead and the horizon
+    // (owner, 2026-12-30: "the horizon is obscured by the bike's front"); leaned by the share the camera does not take.
     pose.multiply(turn.makeRotationX(-pitch))
+    if (drop > 0) pose.multiply(turn.makeTranslation(0, -drop * HORNET_SCALE, 0))
     pose.multiply(turn.makeRotationZ(-lean * (1 - ride.camRoll)))
     pose.multiply(size)
     pose.multiply(at)
@@ -86,7 +89,14 @@ export function buildHornetCockpit(): Cockpit {
   set()
   return {
     group,
-    layout() { /* the Chevron lays itself out on the screen (hud.ts) */ },
+    // The Chevron lays itself out on the screen (hud.ts); here only how far the bike sits under the eye, by the screen's angle.
+    layout(_aspect, view) {
+      const tan = view?.tanHalfFov ?? 0
+      if (!(tan > 0) || Math.abs(tan - tanWas) < 1e-4 || !ride.view) return
+      tanWas = tan
+      drop = saddleDrop(tan, ride.view, HORNET_FRONT)
+      set()
+    },
     update(_state: ShipFlightState, dt: number, still: boolean) {
       const step = Math.min(0.1, Math.max(0, dt))
       body.fans(shipFlight.fans ?? 0)

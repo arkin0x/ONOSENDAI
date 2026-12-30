@@ -356,7 +356,7 @@ export function ChainPanel(): JSX.Element {
         Entering a game must start where you stood and must not move you, and
         the exit must put you back exactly where you entered.
         <br /><br />
-        A grey SKIPPED row is an action this client does not recognize, from an
+        A gray SKIPPED row is an action this client does not recognize, from an
         extension it does not implement. The chain is followed through it and
         it is passed over: it does not move you, and your next move continues
         after it from where your last recognized action put you. A red BROKEN
@@ -376,7 +376,7 @@ export function ChainPanel(): JSX.Element {
         On the chain explorer's rail, every action is a tick. A full-height
         tick is your spawn or one of your moves. A pink tick is one of a game's
         actions, its entry and exit included; none of them moves you through
-        cyberspace. A short grey tick is an action no verifier counts as a
+        cyberspace. A short gray tick is an action no verifier counts as a
         move: a SKIPPED action, which leaves you where you were, or a BROKEN
         action. From the first BROKEN action on, every tick stands at your last
         valid position, wherever the actions claim to go; the explorer shows

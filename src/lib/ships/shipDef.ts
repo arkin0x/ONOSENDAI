@@ -194,7 +194,7 @@ export const BRAWLER: ShipKind = {
   name: 'The Brawler',
   itemId: 1102,
   cardId: 'game:ship-brawler',
-  about: 'A heavy armoured ship on a Singularity core. Your swarm pod fires from its two launchers.',
+  about: 'A heavy mining ship with multiple weapons and utilities, including a chain gun, swarm pods, tractor beam, construction pad, and ultrascan radar.',
   recipe: BRAWLER_BUILD,
   keyHex: '0f234677083096a36a11f08d7aa0eee7874adcba6cb54a2c610409328c88bfde',
   lookup: '25a6c009aa01014d2e6f4682ab0682c3bd76eb24865115cd8f27deed26de00cc',

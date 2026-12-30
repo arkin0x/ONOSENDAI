@@ -76,7 +76,7 @@ async function seek(cls: number): Promise<void> {
         if (!p || p.hold) continue
         const at = { x: t.bx + BigInt(Math.floor(p.P[0] / 65536)), y: t.by + BigInt(Math.floor(p.P[1] / 65536) - UNDER * 2 ** spriteViewScale(t.n)), z: t.bz + BigInt(Math.floor(p.P[2] / 65536)) }
         if (at.x < 0n || at.y < 0n || at.z < 0n) continue
-        useCyberspace.getState().viewAt(at, t.plane, `TRAVELLER, CLASS ${t.n}`, spriteViewScale(t.n))
+        useCyberspace.getState().viewAt(at, t.plane, `TRAVELER, CLASS ${t.n}`, spriteViewScale(t.n))
         return
       }
     }

@@ -326,7 +326,7 @@ export const HORNET: ShipKind = {
     // jitter, full lock at 45 px, a mild 30% expo (a touch finer near the middle; `&steer=linear` for none, to feel
     // both), the push itself linear (power 1). At speed it keeps most of its turn (floor 0.65: 93% at 32, 83% at 64,
     // 72% at 128; it was 87, 68 and 48%, the cut at 128 too strong).
-    steer: { degS: 110, halfAt: 64, floor: 0.65, power: 1, thumb: { take: 6, dead: 1.5, full: 45, power: 1, expo: 0.3 } },
+    steer: { degS: 110, halfAt: 64, floor: 0.65, power: 1, thumb: { take: 6, dead: 1.5, full: 45, power: 1, expo: 0.3 }, keys: { rise: 0.28, fall: 0.17, reverse: 0.12, gamma: 1.4 } },
     lean: { maxDeg: 45, g: 66.7, tau: 0.16 },
     camRoll: 1 / 3,
     // The saddle's eye over the tank, 0.12 over the model's, as the visor's study has it (owner's pick, 2026-12-31): the

@@ -12,6 +12,7 @@
  */
 import { THREE, D, Build, curve, prism, rod, box, put, bolt, crease, flat } from './kit'
 import { TAG, hangTag, tagState } from './tagSwing'
+import { BLOOM_PART, holdsBloomPart } from '../look/hudGlow'
 
 
 // ---------------------------------------------------------------- the body's own surfaces (model.ts keys), to sit parts on
@@ -286,8 +287,24 @@ function tagTex() {
  */
 function crisp(m, on) {
   if (!on) return m
-  const c = m.clone(); c.transparent = true; c.opacity = 1; c.depthWrite = true; c.fog = false; return c
+  // Seen from the saddle, inside the glass: no fog, and only a little of the world's bloom (owner, 2026-12-31: "the
+  // keyring/tag/button look blurry from first person"). The bloom (scene/worldBloom.tsx) spreads everything lit, from a
+  // threshold of almost nothing at 2.6, so the red cap, the steel and the tag's white letters each wore a soft halo
+  // wider than themselves; each now marks its light as taking DASH_BLOOM of it (look/hudGlow.ts bloomPart), opaque so
+  // the mark is its own. Nothing of the canopy lies between the eye and the dash: the glass is all above it.
+  const c = m.clone(); c.transparent = false; c.opacity = 1; c.depthWrite = true; c.fog = false
+  const part = { value: 0 }
+  c.onBeforeCompile = (sh) => {
+    sh.uniforms.uDashPart = part
+    sh.fragmentShader = sh.fragmentShader.replace('void main() {', `uniform float uDashPart;\n${BLOOM_PART}\nvoid main() {`)
+      .replace(/}\s*$/, `  if (uDashPart > 0.5) gl_FragColor.a = bloomPart(${DASH_BLOOM.toFixed(3)});\n}`)
+  }
+  c.customProgramCacheKey = () => 'hornetDashCrisp'
+  c.onBeforeRender = (renderer) => { part.value = holdsBloomPart(renderer) ? 1 : 0 }
+  return c
 }
+/** How much of the world's bloom the dash's parts take, seen from the saddle. */
+const DASH_BLOOM = 0.12
 const IGN_ORDER = 3
 
 /** The tag: long and narrow, a little thick, its corners rounded, hanging down -Y from its grommet at the top. */
@@ -295,7 +312,7 @@ function tagGeo(w, L) {
   const r = 0.003, sh = new THREE.Shape(), x0 = -w / 2, x1 = w / 2, y0 = -L, y1 = 0
   sh.moveTo(x0 + r, y0); sh.lineTo(x1 - r, y0); sh.quadraticCurveTo(x1, y0, x1, y0 + r); sh.lineTo(x1, y1 - r); sh.quadraticCurveTo(x1, y1, x1 - r, y1)
   sh.lineTo(x0 + r, y1); sh.quadraticCurveTo(x0, y1, x0, y1 - r); sh.lineTo(x0, y0 + r); sh.quadraticCurveTo(x0, y0, x0 + r, y0)
-  const hole = new THREE.Path(); hole.absarc(0, -0.0085, 0.0028, 0, Math.PI * 2, true); sh.holes.push(hole)
+  const hole = new THREE.Path(); hole.absarc(0, -0.0085, 0.0034, 0, Math.PI * 2, true); sh.holes.push(hole)
   const g = new THREE.ExtrudeGeometry(sh, { depth: 0.0022, bevelEnabled: true, bevelThickness: 0.0006, bevelSize: 0.0006, bevelSegments: 1, curveSegments: 4 })
   g.translate(0, 0, -0.0011)
   // The text along the length from the grommet: u down the tag, v across it.
@@ -353,14 +370,19 @@ function ignition(mats, seat) {
   mesh(new THREE.TorusGeometry(0.003, 0.0012, 6, 12), dark, key).position.set(0, 0, 0.043)
   // the tag's pivot at the ring, in the plate's frame (not the key's: it hangs by its own weight whatever the turn)
   const swing = new THREE.Group(); swing.position.set(0, 0, TAG.ringUp); swing.name = 'ignTag'; swing.userData.tip = right.userData.toPlate; right.add(swing)
-  // the split ring, through the bow and the grommet: two turns of flat wire, edge on to the tag
-  const ring = mesh(new THREE.TorusGeometry(0.0085, 0.0011, 6, 24), steel, swing); ring.rotation.y = Math.PI / 2; ring.position.y = -0.006
-  const ring2 = mesh(new THREE.TorusGeometry(0.0085, 0.0011, 6, 24), steel, swing); ring2.rotation.set(0.12, Math.PI / 2, 0); ring2.position.y = -0.006
-  // the tag: a steel grommet each side, the strap
-  const tagMat = crisp(new THREE.MeshStandardMaterial({ map: tagTex(), color: '#b8b8b8', roughness: 0.95, metalness: 0, envMapIntensity: 0 }), seat)
-  const strap = new THREE.Group(); strap.position.y = -0.0145; swing.add(strap)
+  // The split ring, its own loop of flat wire hanging from the bow (two turns, edge on to the tag), and the tag its own
+  // part hanging from the ring's lowest wire through its grommet: the wire rests at the top of the grommet's hole with
+  // the hole's gap all round below it, so they are two links that swing apart (tagSwing.ts hangTag), never one piece.
+  const RING_R = 0.0085, WIRE = 0.0011, HOLE = 0.0042, TUBE = 0.0011, ringC = -0.006, ringLow = ringC - RING_R
+  const ring = mesh(new THREE.TorusGeometry(RING_R, WIRE, 6, 24), steel, swing); ring.rotation.y = Math.PI / 2; ring.position.y = ringC
+  const ring2 = mesh(new THREE.TorusGeometry(RING_R, WIRE, 6, 24), steel, swing); ring2.rotation.set(0.12, Math.PI / 2, 0); ring2.position.y = ringC
+  // the tag's own pivot on the ring's wire
+  const hang = new THREE.Group(); hang.position.y = ringLow; hang.name = 'ignTagLink'; swing.add(hang); swing.userData.tag = hang
+  // the strap, its grommet's hole centered under the wire so the wire rests at the top of the hole, a gap below it
+  const below = HOLE - TUBE - WIRE - 0.0002, grommetDown = 0.0085
+  const strap = new THREE.Group(); strap.position.y = -below + grommetDown; hang.add(strap)
   mesh(tagGeo(0.0275, 0.122), tagMat, strap, 'ignTagStrap')
-  for (const s of [1, -1]) mesh(new THREE.TorusGeometry(0.0036, 0.0011, 6, 16), steel, strap).position.set(0, -0.0085, s * 0.0013)
+  for (const s of [1, -1]) mesh(new THREE.TorusGeometry(HOLE, TUBE, 6, 16), steel, strap).position.set(0, -grommetDown, s * 0.0013)
   hangTag(swing, tagState(right.userData.toPlate).d)
   return { parts: [left, right], handles: { key, swing, cap, capMat, halo, haloMat } }
 }

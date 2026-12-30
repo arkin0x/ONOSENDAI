@@ -47,14 +47,17 @@ export interface GroundRide {
    *
    * Speed-sensitive, as racing games are (owner, 2026-12-30: "the 3rd person view of the bike seems really far away. I
    * want to appreciate the bike up closer" and "maybe the camera gets farther when you get faster"), each part eased:
+   *   riseOpen  `rise` with the fans fully open (they stand over the bike), mixed by how open they are
+   *   level  how far over level the camera looks, radians (0: the horizon at the screen's middle, owner 2026-12-30)
    *   near   the camera's distance at rest, a share of VIEW's own for a body this size (1 VIEW's own)
+   *   nearest  the nearest it may come, cells from the rider's eye (VIEW keeps the body's reach and more)
    *   far    how much farther at the top speed, a share of `near` (0.25: a quarter farther at 128)
    *   fov    degrees the view widens at the top speed (most of the feeling of speed, the bike staying big)
    *   surge  how much farther still while gaining speed at ACCEL's rate (the bike pulls ahead, the camera catches up),
    *          and nearer while braking
    *   ease   how quickly all of it follows, seconds
    */
-  chase?: { rise: number; near?: number; far?: number; fov?: number; surge?: number; ease?: number }
+  chase?: { rise: number; riseOpen?: number; level?: number; near?: number; nearest?: number; far?: number; fov?: number; surge?: number; ease?: number }
   /** The heat sink fans: folded below `fansFrom`, fully open at `fansFull`. */
   fansFrom: number
   fansFull: number
@@ -239,6 +242,15 @@ export function fansStep(open: number, rate: number, target: number, dt: number,
   if (x <= 0) { x = 0; v = Math.max(0, v) }
   if (target === 0 && x < 1e-3 && Math.abs(v) < 0.02) { x = 0; v = 0 }
   return { open: x, rate: v }
+}
+
+/** The chase camera's rise over the eye (GroundRide chase), the fans `fans` open (0 folded to 1). */
+export function chaseRise(ride: GroundRide, fans: number): number | undefined {
+  const ch = ride.chase
+  if (!ch) return undefined
+  if (ch.riseOpen === undefined) return ch.rise
+  const k = Math.min(1, Math.max(0, finite(fans)))
+  return ch.rise + (ch.riseOpen - ch.rise) * k
 }
 
 /** The chase camera's state one frame on (chaseStep): its distance share and its widening, degrees, and the speed it last saw. */

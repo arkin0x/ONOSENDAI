@@ -12,7 +12,7 @@ import { PerspectiveCamera, Quaternion, Vector3 } from 'three'
 import { FollowCam, type FollowFrame } from '../followCam'
 import { CAMERA_NEAR, FOV } from '../camera'
 import { HORNET } from '../../lib/ships/shipDef'
-import { chaseStep, freshChase, ridePitch, tanHalfFor } from '../../lib/ships/ground/ride'
+import { chaseRise, chaseStep, freshChase, ridePitch, tanHalfFor } from '../../lib/ships/ground/ride'
 import { shipReach, shipViewShare } from '../../lib/ships/outside'
 import { HORNET_EYE, HORNET_SCALE } from '../../lib/ships/hornet/look'
 
@@ -25,7 +25,7 @@ const HOOPS = new Vector3(0, -HORNET_EYE[1] * HORNET_SCALE, 0)
 /** Where a point lands on the screen, as a share of its height from the top. */
 const down = (p: Vector3, cam: PerspectiveCamera): number => 0.5 - p.clone().project(cam).y / 2
 
-function chase(width: number, height: number, burn: number, roll = 0): { horizon: number; top: number; hoops: number; tall: number; wide: number; low: number; arm: number } {
+function chase(width: number, height: number, burn: number, roll = 0): { horizon: number; top: number; hoops: number; tall: number; wide: number; low: number; arm: number; restLow: number; restTop: number; finW: number } {
   const aspect = width / height
   const cam = new PerspectiveCamera(FOV, aspect, CAMERA_NEAR, 6000)
   // A tall screen widens the camera as the rig does (tanHalfFor); the chase widens it more with speed (chaseStep).
@@ -40,7 +40,7 @@ function chase(width: number, height: number, burn: number, roll = 0): { horizon
   const eye = new Vector3(0, 0, 0)
   const f = new FollowCam()
   const zoom = shipViewShare(HORNET.id, aspect, tanHalfFor(FOV, aspect), 0) * c.share
-  const frame: FollowFrame = { on: true, dt: 1 / 30, shift: [0, 0, 0], up: UP, body: shipReach(HORNET.id), zoom, slidesIn: true, free: open, roll, rise: HORNET.ground!.chase?.rise }
+  const frame: FollowFrame = { on: true, dt: 1 / 30, shift: [0, 0, 0], up: UP, body: shipReach(HORNET.id), zoom, slidesIn: true, free: open, roll, rise: chaseRise(g, burn > 0 ? 1 : 0), nearest: HORNET.ground!.chase?.nearest, level: HORNET.ground!.chase?.level }
   for (let i = 0; i < 60; i++) { f.restore(cam); cam.position.copy(eye); cam.quaternion.copy(look); f.apply(cam, frame) }
   cam.updateMatrixWorld()
   const horizon = down(new Vector3(0, cam.position.y, -1e5), cam)
@@ -53,7 +53,12 @@ function chase(width: number, height: number, burn: number, roll = 0): { horizon
     const p = new Vector3(x - HORNET_EYE[0], y - HORNET_EYE[1], z - HORNET_EYE[2]).multiplyScalar(HORNET_SCALE)
     ys.push(down(p, cam)); xs.push(p.project(cam).x / 2)
   }
-  return { horizon, top, hoops, tall: Math.max(...ys) - Math.min(...ys), wide: Math.max(...xs) - Math.min(...xs), low: Math.max(...ys), arm: cam.position.length() }
+  // At rest, as the owner's picture shows it (owner-2026-12-30-chase-target.webp): the rear tyre's foot, the tail's top
+  // (the seat hump, the bike's top with the fans folded), the folded fans' tips either side.
+  const at = (x: number, y: number, z: number): Vector3 => new Vector3(x - HORNET_EYE[0], y - HORNET_EYE[1], z - HORNET_EYE[2]).multiplyScalar(HORNET_SCALE)
+  const restLow = down(at(0, -0.27, 2.2), cam), restTop = down(at(0, 2.0, 2.0), cam)
+  const finW = (at(1.0, 1.2, 1.6).project(cam).x - at(-1.0, 1.2, 1.6).project(cam).x) / 2
+  return { horizon, top, hoops, tall: Math.max(...ys) - Math.min(...ys), wide: Math.max(...xs) - Math.min(...xs), low: Math.max(...ys), arm: cam.position.length(), restLow, restTop, finW }
 }
 
 describe("the Cyber Hornet's chase camera", () => {
@@ -81,19 +86,21 @@ describe("the Cyber Hornet's chase camera", () => {
   })
   for (const [w, h] of [[390, 844], [1440, 900], [1280, 800]]) {
     for (const [what, burn, roll] of [['at rest', 0, 0], ['at 128', 1, 0], ['leaned', 1, 0.3]] as const) {
-      it(`${w}x${h}, ${what}: the horizon well above the bike's top, the road open over it, the bike whole on the screen`, () => {
+      it(`${w}x${h}, ${what}: the horizon at the middle, the bike wholly under it with a gap, as large as that allows`, () => {
         const c = chase(w, h, burn, roll)
         if (process.env.CHASE_DBG) appendFileSync(process.env.CHASE_DBG, `${w}x${h} ${what} ${JSON.stringify(c)}\n`)
-        // The road ahead shows over the bike: a fifth of the screen at least between the horizon and the fan tips.
-        expect(c.top - c.horizon, JSON.stringify(c)).toBeGreaterThan(0.2)
-        // The horizon in the upper third, and the bike's hoops on the screen.
-        expect(c.horizon).toBeLessThan(1 / 3)
-        expect(c.hoops).toBeLessThan(0.85)
-        // Close enough to see the bike (owner, 2026-12-30: "seems really far away"): over a quarter of the screen tall at
-        // rest, a fifth at 128 with the view widened, and whole on it.
-        expect(c.tall, JSON.stringify(c)).toBeGreaterThan(burn > 0 ? 0.18 : 0.26)
-        expect(c.wide).toBeLessThan(0.9)
-        expect(c.low).toBeLessThan(0.97)
+        // The horizon and the road's vanishing point at the middle of the screen, the bike wholly under it with a gap
+        // of at least 5% of the screen between its top and the horizon (owner, 2026-12-30: "the horizon and oncoming track
+        // are dead center and have clearance above the bike"): at rest its top is the seat hump (the fans folded), at
+        // speed the fans' tips, open.
+        expect(Math.abs(c.horizon - 0.5), JSON.stringify(c)).toBeLessThan(0.02)
+        const gap = (burn > 0 ? c.top : c.restTop) - c.horizon
+        expect(gap, JSON.stringify(c)).toBeGreaterThan(0.05)
+        // As large as that allows: the rear tyre's foot near the bottom of the screen and on it, the bike a good size.
+        expect(c.restLow, JSON.stringify(c)).toBeLessThan(0.99)
+        if (burn === 0) expect(c.restLow - c.restTop, JSON.stringify(c)).toBeGreaterThan(0.25)
+        // About a third of the screen wide or more with its fins (the owner's picture: four tenths).
+        if (burn === 0) expect(c.finW, JSON.stringify(c)).toBeGreaterThan(w < h ? 0.3 : 0.15)
       })
     }
   }

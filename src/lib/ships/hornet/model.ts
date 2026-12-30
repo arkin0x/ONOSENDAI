@@ -156,7 +156,9 @@ export function crucible(mats, col, opt = {}) {
   }
   const tilt = -0.62
   b.add('dark', box(0.4, 0.34, 0.3, { y: 1.02, z: -0.66, rx: tilt }))
-  for (let k = 0; k < 7; k++) b.add('steel', box(0.5, 0.012, 0.37, { y: 0.92 + k * 0.034, z: -0.585 - k * 0.025, rx: tilt }))
+  // the grate's slats stop short of the coolant hoses at their front (owner, 2026-12-30: "make it smaller on the inside
+  // so it doesnt cut other geometry"): 0.26 deep, not 0.37, their back edges where they were
+  for (let k = 0; k < 7; k++) b.add('steel', box(0.5, 0.012, 0.26, { y: 0.92 + k * 0.034 + 0.032, z: -0.585 - k * 0.025 + 0.045, rx: tilt }))
   b.add('black', put(prism([[-0.19, -0.04], [0.19, -0.04], [0.17, 0.04], [-0.17, 0.04]], -0.24, 0.24, 0.015), { y: 1.17, z: -0.77, rx: tilt }))
   // radiator with a real mesh face
   b.add('dark', box(0.52, 0.62, 0.05, { y: 0.84, z: -1.27, rx: 0.22 }))
@@ -207,15 +209,9 @@ export function crucible(mats, col, opt = {}) {
   const fp = FAN_PIVOT
   const fans = opt.fans === false ? [] : fanPair(mats, open)
   for (const s of [-1, 1]) { b.add('gun', rod([s * 0.14, fp[1], fp[2]], [s * (fp[0] + 0.02), fp[1], fp[2]], 0.07, 14), box(0.22, 0.05, 0.3, { x: s * 0.34, y: fp[1] - 0.085, z: fp[2] - 0.13 })); b.add('steel', bolt(s * 0.38, fp[1] - 0.06, fp[2] - 0.22, 0.018, 1, 'y'), bolt(s * 0.38, fp[1] - 0.06, fp[2] - 0.09, 0.018, 1, 'y')) }
-  // ---- Singularity core only: a faint black smoke hangs round the lights instead of a glow
+  // ---- Singularity core: no smoke round it (owner, 2026-12-30: "we can get rid of the fog puffs on the singularity
+  //      colorway"); its black and chrome stay
   const extra = []
-  if (chrome) {
-    const sm = new THREE.Group(); let q = 11; const rnd = () => ((q = (q * 16807) % 2147483647) / 2147483647)
-    for (const [z, w] of [[zF, wF], [zR, wR]]) for (const s of [-1, 1]) for (let i = 0; i < 12; i++) { const a = (i / 12) * 2 * Math.PI + rnd(); sm.add(puff(s * (w + 0.1 + rnd() * 0.15), cy + (rim - 0.02) * Math.cos(a), z + (rim - 0.02) * Math.sin(a), 0.5 + rnd() * 0.35, 0.75, rnd())) }
-    for (let i = 0; i < 5; i++) sm.add(puff((rnd() - 0.5) * 0.4, 1.9 + rnd() * 0.12, 3.05 + rnd() * 0.25, 0.32 + rnd() * 0.2, 0.5, rnd()))
-    for (let i = 0; i < 3; i++) sm.add(puff((rnd() - 0.5) * 0.3, 1.3 + rnd() * 0.06, -2.45 - rnd() * 0.15, 0.3 + rnd() * 0.2, 0.7, rnd()))
-    extra.push(sm)
-  }
 
   const paint = (p, view) => {
     p.fill(INK)

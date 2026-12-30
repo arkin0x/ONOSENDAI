@@ -25,11 +25,11 @@ import { clearTable, seeThroughTable, tileTable } from '../lib/terrain/blocks'
 import { idx } from '../lib/terrain/coords'
 import { ATLAS, CELL, PER_ROW, buildAtlas } from '../lib/terrain/tiles'
 import { stateAt } from '../lib/wildWells/wildWells'
-import { buildsOf, inBody, placeableOnWell, startWellBuild, useWellBuilds, wellAim, type SandboxWell } from '../store/wellBuilds'
+import { blockForWell, buildsOf, inBody, placeableOnWell, startWellBuild, useWellBuilds, wellAim, wellAirRefusal, type SandboxWell } from '../store/wellBuilds'
 import { useCyberspace } from '../store/useCyberspace'
 import { useWorkshop } from '../store/useWorkshop'
 import { wildClock } from '../store/wildClock'
-import { drawnScale, originMatrix } from './TerrainLayer'
+import { drawnScale, originMatrix, paintAirGhost } from './TerrainLayer'
 import { WellLook } from './GravityWells'
 import { WildLook } from './WildWells'
 import { ShardMesh } from './ShardMesh'
@@ -336,12 +336,19 @@ function WellFrame({ well, axes }: { well: SandboxWell; axes: ViewAxes }): JSX.E
     for (const mesh of meshes) (mesh.material as ShaderMaterial).uniforms.unit.value = 1 / 2 ** zoom
     // The aim, when it is on this well.
     const a = wellAim.now && wellAim.now.well.key === well.key ? wellAim.now : null
-    const hitKey = a && !a.hit.core ? `${a.hit.cell.f}:${a.hit.cell.i}:${a.hit.cell.j}:${a.hit.cell.k}` : ''
-    const target = a && a.target && placeableOnWell() && !inBody(well, a.target) ? a.target : null
-    const ghostKey = target ? `${target.f}:${target.i}:${target.j}:${target.k}` : ''
+    const hitKey = a && !a.hit.core && !a.air ? `${a.hit.cell.f}:${a.hit.cell.i}:${a.hit.cell.j}:${a.hit.cell.k}` : ''
+    // In open air (store/wellBuilds.ts wellAirAt), as world air place's ghost: the block's colour, dim red where it cannot
+    // go (your own body's cell too). On a face, white, and none in your body's cell.
+    const air = a?.air === true
+    const target = a && a.target && placeableOnWell() && (air || !inBody(well, a.target)) ? a.target : null
+    const bad = air && a ? wellAirRefusal(a) !== null : false
+    const id = air ? blockForWell() ?? 0 : 0
+    const ghostKey = target ? `${target.f}:${target.i}:${target.j}:${target.k}|${air ? `air${id}${bad ? 'x' : ''}` : ''}` : ''
     const key = `${hitKey}|${ghostKey}`
     if (key !== aim.last) {
       aim.last = key
+      if (air) paintAirGhost(aim.fill, aim.ghostLine, id, bad)
+      else { aim.fill.color.set('#ffffff'); aim.fill.opacity = 0.3; aim.ghostLine.color.set('#ffffff') }
       if (a && hitKey) {
         aim.outlineGeo.setAttribute('position', new BufferAttribute(bentBox(well.grid, a.hit.cell, 0.004).edges, 3))
         aim.outlineGeo.computeBoundingSphere()

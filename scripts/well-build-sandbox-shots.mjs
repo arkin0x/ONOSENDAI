@@ -519,6 +519,45 @@ for (const S of SIZES.length ? SIZES : ['390x844', '1440x900']) {
       await view()
       await page.waitForTimeout(1000)
     }
+    if (ONLY.includes('air')) {
+      // Open-air PLACE on the well grid: standing on the core, looking level, nothing met; the ghost is the well's cell at
+      // arm's length, bent to the curve. Then PLACE puts a block there, and a second beside it, floating in the shell.
+      await setUp([0, 1, 0], 2)
+      await fall()
+      await page.waitForTimeout(3500)
+      await page.evaluate(async () => {
+        const wb = await window.__imp('/src/store/wellBuilds.ts')
+        for (const w of wb.useWellBuilds.getState().wells) { const b = wb.buildsOf(w.id); b.blocks.clear(); b.shards.clear() }
+        wb.useWellBuilds.setState((s) => ({ version: s.version + 1 }))
+      })
+      const airNow = () => page.evaluate(async () => {
+        const wb = await window.__imp('/src/store/wellBuilds.ts')
+        const a = wb.wellAim.now
+        const { useAirPlace } = await window.__imp('/src/store/useAirPlace.ts')
+        return a ? { air: !!a.air, target: a.target, refused: a.air ? wb.wellAirRefusal(a) : null, ghost: useAirPlace.getState().ghost, distance: useAirPlace.getState().distance } : null
+      })
+      await look([1, 0.05, 0.35])
+      await page.waitForTimeout(1500)
+      console.log(S, 'air aim', JSON.stringify(await airNow()))
+      await shot('air-1p')
+      const place = () => page.evaluate(async () => { (await window.__imp('/src/terrain/terrainInput.ts')).terrainInput.action = { kind: 'place', at: null } })
+      await place()
+      await page.waitForTimeout(500)
+      await look([1, 0.05, 0.05])
+      await page.waitForTimeout(800)
+      await place()
+      await page.waitForTimeout(500)
+      await look([1, 0.05, 0.65])
+      await page.waitForTimeout(1500)
+      console.log(S, 'air after', JSON.stringify(await airNow()), JSON.stringify(await page.evaluate(async () => { const wb = await window.__imp('/src/store/wellBuilds.ts'); return wb.useWellBuilds.getState().wells.map((w) => [...wb.buildsOf(w.id).blocks.keys()]) })))
+      await shot('air-placed-1p')
+      await page.evaluate(async () => (await window.__imp('/src/store/viewToggle.ts')).pressView())
+      await page.waitForTimeout(3500)
+      console.log(S, 'air 3p', JSON.stringify(await airNow()))
+      await shot('air-3p')
+      await page.evaluate(async () => (await window.__imp('/src/store/viewToggle.ts')).pressView())
+      await page.waitForTimeout(1500)
+    }
     if (ONLY.includes('corner')) {
       await setUp([1, 1, 1], 3)
       await fall()

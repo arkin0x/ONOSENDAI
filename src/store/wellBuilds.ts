@@ -35,6 +35,7 @@ import { isAurora, isQuarry, placeable } from '../lib/terrain/terrainDb'
 import { isFlareSlot } from '../lib/flare/flareItem'
 import { heldInHand } from '../lib/terrain/hotbarSlots'
 import { CURSOR_REACH } from '../lib/terrain/world'
+import { AIR_OCCUPIED, airProblem, clampAirDistance } from '../lib/terrain/airPlace'
 import { sfx } from '../lib/sfx'
 import { useCyberspace } from './useCyberspace'
 import { useTerrain } from './useTerrain'
@@ -325,6 +326,11 @@ export interface WellAim {
   hit: RayHit
   /** The cell PLACE would fill (the one before the face hit), or null. */
   target: Cell | null
+  /**
+   * Open-air PLACE (wellAirAt): nothing was met along the ray, and `target` is the cell at arm's length. `hit` then
+   * names that same open cell (through 'start', no face): nothing is outlined and MINE takes nothing there.
+   */
+  air?: boolean
 }
 export const wellAim: { now: WellAim | null } = { now: null }
 
@@ -426,6 +432,53 @@ export function wellBuildsNear(origin: Position, plane: number, p: readonly numb
   return false
 }
 
+const airPoint: [number, number, number] = [0, 0, 0]
+
+/**
+ * TERRAIN's open-air PLACE on a well's grid (owner, 2026-12-30: "I can't do proper air placement unless I'm attaching to
+ * the block or ground. needs to work in the air"): for a ray that meets nothing in reach (no build, no core, no block;
+ * the caller asks), the cell at arm's length along it, `distance` blocks as world air place's ghost stands
+ * (lib/terrain/airPlace.ts clampAirDistance), when that point is in a well's buildable shell (k from 0 to its top layer).
+ * Null outside every shell: world air place goes on there as anywhere (scene/TerrainLayer.tsx). The field's frame.
+ */
+export function wellAirAt(origin: Position, plane: number, from: { x: number; y: number; z: number }, toward: { x: number; y: number; z: number }, distance: number): WellAim | null {
+  if (!wellBuildOn()) return null
+  const l = Math.hypot(toward.x, toward.y, toward.z)
+  if (!(l > 0)) return null
+  const d = clampAirDistance(distance)
+  for (const w of wellsInPlane(plane)) {
+    centreInField(w, origin, cScratch)
+    airPoint[0] = from.x + (toward.x / l) * d - cScratch[0]
+    airPoint[1] = from.y + (toward.y / l) * d - cScratch[1]
+    airPoint[2] = from.z + (toward.z / l) * d - cScratch[2]
+    const c = cellOf(w.grid, airPoint[0], airPoint[1], airPoint[2])
+    if (!inLayers(w.grid, c)) continue
+    return { well: w, hit: { cell: c, prev: null, t: d, normal: [0, 0, 0], through: 'start', core: false }, target: c, air: true }
+  }
+  return null
+}
+
+/**
+ * What the cross points at on a gravity well, for a ray from `from` along `toward` (the field's frame): a well's cell or
+ * core it meets, when no nearer than the world's block it met (`blockAt`, its distance along the ray, or null); else, with
+ * nothing met at all and air placing on with something to place (`airOn`), the well's cell at arm's length when that is
+ * in its shell (wellAirAt). Null: the world's, as ever (its block, or world air place's ghost). scene/TerrainLayer.tsx.
+ */
+export function wellPlaceAim(origin: Position, plane: number, from: { x: number; y: number; z: number }, toward: { x: number; y: number; z: number }, blockAt: number | null, airDistance: number, airOn: boolean): WellAim | null {
+  const met = wellAimAt(origin, plane, from, toward)
+  if (met) return blockAt === null || met.hit.t <= blockAt ? met : null
+  if (blockAt !== null || !airOn || !placeableOnWell()) return null
+  return wellAirAt(origin, plane, from, toward, airDistance)
+}
+
+/** Why open-air PLACE on a well will not take the block, in world air place's own words (lib/terrain/airPlace.ts airProblem), or null. */
+export function wellAirRefusal(aim: WellAim): string | null {
+  if (!aim.target) return AIR_OCCUPIED
+  const key = cellKey(aim.target)
+  const b = buildsOf(aim.well.id)
+  return airProblem([0, 0, 0], () => b.blocks.has(key) || b.shards.has(key), inBody(aim.well, aim.target) ? [[0, 0, 0]] : [])
+}
+
 /** Whether `from` (the field's frame) is near enough a sandbox well that a block put in open air there would float by it: TERRAIN's air ghost is not offered (no world-aligned floating builds). */
 export function nearWellBuild(origin: Position, plane: number, from: { x: number; y: number; z: number }): boolean {
   if (!wellBuildOn()) return false
@@ -480,6 +533,11 @@ export function placeOnWell(aim: WellAim): boolean {
   if (!t) return true
   const b = buildsOf(aim.well.id)
   const key = cellKey(t)
+  if (aim.air) {
+    // In open air, refused as world air place refuses (lib/terrain/airPlace.ts).
+    const why = wellAirRefusal(aim)
+    if (why) { st.say(why); return true }
+  }
   if (b.blocks.has(key) || b.shards.has(key)) return true
   if (inBody(aim.well, t)) { st.say('Step back to place it.'); return true }
   const shard = shardInHand()
@@ -500,7 +558,7 @@ export function placeOnWell(aim: WellAim): boolean {
 
 /** MINE on a well: a built cell back into the bag (a shard just goes). The core is never dug. True when it took the press. */
 export function mineOnWell(aim: WellAim): boolean {
-  if (aim.hit.core) return true
+  if (aim.hit.core || aim.air) return true
   const b = buildsOf(aim.well.id)
   const key = cellKey(aim.hit.cell)
   if (b.shards.delete(key)) { keep(aim.well.id); sfx.play('mine'); return true }

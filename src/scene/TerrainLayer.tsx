@@ -81,7 +81,7 @@ import { ahead, beside, chunkMode, chunkRank, drawnFull, fullEnd, keepRank, note
 import { dropFaces, faceTo, keepFaces, type Faces } from './chunkFaces'
 import { headlampUniforms } from './headlamp'
 import { NO_BLOOM_BLEND } from './shardFaces'
-import { mineOnWell, nearWellBuild, placeOnWell, wellAim, wellAimAt } from '../store/wellBuilds'
+import { mineOnWell, placeOnWell, wellAim, wellAirRefusal, wellPlaceAim, type WellAim } from '../store/wellBuilds'
 import { alignedOrigin } from '../store/useCyberspace'
 import type { Position, ViewAxes } from '../lib/space'
 import { committedAnchor, committedScale } from '../lib/renderFrame'
@@ -1064,6 +1064,18 @@ const GHOST_FILL = 0.32
 const GHOST_BAD_FILL = 0.12
 const GHOST_LINE_COLOUR = new Color(GHOST_LINE)
 const GHOST_BAD_COLOUR = new Color(OUTLINE_FAR)
+
+/**
+ * The air ghost's colours: the block in hand's (a quarry's orange), see through, or dim red where it cannot go; `shaped`,
+ * a crafted block's own ghost drawn instead, leaves the fill clear. Also the ghost at arm's length on a gravity well's
+ * grid (scene/WellBuilds.tsx), so both look the same.
+ */
+export function paintAirGhost(fill: { color: Color; opacity: number }, line: { color: Color }, id: number, bad: boolean, shaped = false): void {
+  if (bad) fill.color.copy(GHOST_BAD_COLOUR)
+  else fill.color.set(isQuarry(id) ? ITEM_ORANGE : blockKind(id)?.color ?? GHOST_LINE)
+  fill.opacity = bad ? GHOST_BAD_FILL : shaped ? 0 : GHOST_FILL
+  line.color.copy(bad ? GHOST_BAD_COLOUR : GHOST_LINE_COLOUR)
+}
 /** How often a ghost that stays in one cell asks again whether a block can go there (a chunk surveyed meanwhile), in milliseconds. */
 const GHOST_RECHECK_MS = 250
 /** What PLACE would put down from the hand, or null (an empty slot, none left, the Compiler): a block, or the charges (terrainDb.ts placeable). */
@@ -1088,6 +1100,15 @@ const followCell: Cell = [0, 0, 0]
  * casts them), written into `out`: none when a block was hit, none is in
  * hand, or air placing is switched off (store/airSwitch.ts; lib/terrain/airPlace.ts).
  */
+/**
+ * What the cross points at on a gravity well (`?wellbuild=1`, store/wellBuilds.ts), for the ray `aim` just cast (`from`,
+ * `toward`): a well's cell or core it meets, when nearer than the block `hit`; else, with nothing met at all and a block
+ * in hand with air placing on, the well's cell at arm's length when that is in its shell. Null: the world's, as ever.
+ */
+function wellTarget(s: TerrainSession, hit: RayHit | null, airDistance: number): WellAim | null {
+  return wellPlaceAim(s.world.origin, s.plane, from, toward, hit ? hit.distance : null, airDistance, airPlacing())
+}
+
 function airAimInto(out: AirScratch, hit: RayHit | null, origin: Vector3, dir: Vector3, distance: number): AirAim | null {
   if (hit || heldPlaceable() === null || !airPlacing()) return null
   out.eye[0] = origin.x - 0.5; out.eye[1] = origin.y - 0.5; out.eye[2] = origin.z - 0.5
@@ -1199,11 +1220,10 @@ export function Marks({ axes }: { axes: ViewAxes }): JSX.Element {
     terrainCursor.hit = aim(terrainInput.hover)
     terrainCursor.air = airAimInto(hoverAir, terrainCursor.hit, from, toward, airDistance)
     // Building on a gravity well's curved surface (`?wellbuild=1`, store/wellBuilds.ts): the well's own aim, exact in its
-    // frame, takes the cross when it is nearer than a block; and by a well no block goes into open air (nothing world-aligned floats there).
-    const onWell = wellAimAt(s.world.origin, s.plane, from, toward)
-    wellAim.now = onWell && (!terrainCursor.hit || onWell.hit.t <= terrainCursor.hit.distance) ? onWell : null
+    // frame, takes the cross when it is nearer than a block; with nothing met at all, the ghost at arm's length is the
+    // well's cell there when that is in its shell (wellAirAt), else world air place's as anywhere.
+    wellAim.now = wellTarget(s, terrainCursor.hit, airDistance)
     if (wellAim.now) { terrainCursor.hit = null; terrainCursor.air = null }
-    else if (terrainCursor.air && nearWellBuild(s.world.origin, s.plane, from)) terrainCursor.air = null
     // Where a placement from MAIN lands with no block met and no ghost (a shard in hand): as far along as the ghost would stand.
     terrainCursor.ahead = airCellInto(aheadCell, from.x - 0.5, from.y - 0.5, from.z - 0.5, toward.x, toward.y, toward.z, airDistance) ? aheadCell : null
     eyeNow[0] = from.x - 0.5; eyeNow[1] = from.y - 0.5; eyeNow[2] = from.z - 0.5
@@ -1218,14 +1238,13 @@ export function Marks({ axes }: { axes: ViewAxes }): JSX.Element {
       let hit = act.at ? aim(act.at) : terrainCursor.hit
       let air = act.at ? airAimInto(pressAir, hit, from, toward, airDistance) : terrainCursor.air
       // On a well's surface (`?wellbuild=1`): the well takes the press, kept on this device (store/wellBuilds.ts).
-      const pressWell = act.at ? wellAimAt(s.world.origin, s.plane, from, toward) : wellAim.now
-      if (pressWell && (!hit || pressWell.hit.t <= hit.distance)) {
+      const pressWell = act.at ? wellTarget(s, hit, airDistance) : wellAim.now
+      if (pressWell) {
         if (act.kind === 'mine') mineOnWell(pressWell)
         else placeOnWell(pressWell)
         hidden.current = false
         return
       }
-      if (act.at && air && nearWellBuild(s.world.origin, s.plane, from)) air = null
       // One ray for the press: a shard in front takes the tap (R3F's click) and the block behind stays, or the ghost's cell stays open.
       if (hit && shardInFront(hit.distance)) hit = null
       if (air && shardInFront(airDistance)) air = null
@@ -1276,13 +1295,13 @@ export function Marks({ axes }: { axes: ViewAxes }): JSX.Element {
       const id = heldPlaceable() ?? 0
       if (id !== g.drawnId || bad !== g.drawnBad) {
         g.drawnId = id; g.drawnBad = bad
-        if (bad) ghost.fill.color.copy(GHOST_BAD_COLOUR)
-        else ghost.fill.color.set(isQuarry(id) ? ITEM_ORANGE : blockKind(id)?.color ?? GHOST_LINE)
-        ghost.fill.opacity = bad ? GHOST_BAD_FILL : shaped ? 0 : GHOST_FILL
-        ghost.line.color.copy(bad ? GHOST_BAD_COLOUR : GHOST_LINE_COLOUR)
+        paintAirGhost(ghost.fill, ghost.line, id, bad, !!shaped)
       }
       sizeOutline(ghost.line, state.size)
       useAirPlace.getState().setGhost(bad ? 'bad' : 'ok')
+    } else if (wellAim.now?.air) {
+      // The well's ghost at arm's length (scene/WellBuilds.tsx draws it): the stepper as world air place's.
+      useAirPlace.getState().setGhost(wellAirRefusal(wellAim.now) ? 'bad' : 'ok')
     } else {
       // Switched off where a ghost would stand (no block at the cross, one in hand): none drawn, and the stepper shows
       // its off state there, so a tap on it turns air placing back on (store/airSwitch.ts).

@@ -22,6 +22,11 @@
  * returning. Nothing is offered or counted for that load, and the next
  * plain load can offer it as usual.
  *
+ * On the city's short link (/city, gate.ts isCityPath) it is offered to a
+ * brand-new arrival too, whom the tutorial does not start for by itself
+ * there, and the caps neither hold it back nor count it: the link promises
+ * it. Finished or declined is still a no.
+ *
  * When: judged once per identity per load, once the identity is settled and
  * its saved chain is in; offered TOAST_IDLE_MS later, and only once the app
  * is quiet: the relays have said where the player stands (headUnsettled), no
@@ -48,7 +53,7 @@
  */
 
 import { create } from 'zustand'
-import { arrivalModeAsked, readProgress, tutorialDeclined, tutorialOn } from './gate'
+import { arrivalModeAsked, isCityPath, landedPath, readProgress, tutorialDeclined, tutorialOn } from './gate'
 import { cannotStageHere, headUnsettled, identitySettled, isNewArrival, resumeStepFor, resumeTutorial, tutorialStarts, useTutorial } from '../store/useTutorial'
 import { savedChainLoaded, useCyberspace, shownProof, shownPlan } from '../store/useCyberspace'
 import { useDemo } from '../store/useDemo'
@@ -123,6 +128,9 @@ export function toastFits(pubkey: string): boolean {
   return !cannotStageHere()
 }
 
+/** This load came by the city's short link. */
+const fromCity = (): boolean => isCityPath(landedPath())
+
 /** Nothing under way that the toast would land on: no hop lined up or computing, no modal open. */
 function quiet(): boolean {
   const cs = useCyberspace.getState()
@@ -141,7 +149,7 @@ const counted = new Set<string>()
  * offer was made, and then this one goes without a show.
  */
 export function noteToastOnScreen(pubkey: string, now: number = Date.now()): void {
-  if (useTutorialToast.getState().offer !== pubkey || counted.has(pubkey)) return
+  if (useTutorialToast.getState().offer !== pubkey || counted.has(pubkey) || fromCity()) return
   const r = readToastRecord(pubkey)
   if (!capsAllow(r, now)) { dismissTutorialToast(); return }
   counted.add(pubkey)
@@ -190,16 +198,17 @@ export function watchTutorialToast(): () => void {
     timer = null
     if (stopped || judgedFor !== pubkey || useCyberspace.getState().identity.pubkey !== pubkey) return
     // Finished or declined since, the switch turned off, or the caps say not today: nothing on this load.
-    if (!tutorialOn() || readProgress(pubkey)?.ended === 'finished' || tutorialDeclined(pubkey) || !capsAllow(readToastRecord(pubkey), Date.now())) return
+    if (!tutorialOn() || readProgress(pubkey)?.ended === 'finished' || tutorialDeclined(pubkey) || (!fromCity() && !capsAllow(readToastRecord(pubkey), Date.now()))) return
     // Not yet: wait for a quiet moment, free of the tour, TV, a ride or a game.
-    if (headUnsettled(pubkey) || !quiet() || !toastFits(pubkey)) { timer = setTimeout(() => offer(pubkey), TOAST_RETRY_MS); return }
+    // A key made here has no chain anywhere to wait for.
+    if ((headUnsettled(pubkey) && !(fromCity() && isNewArrival())) || !quiet() || !toastFits(pubkey)) { timer = setTimeout(() => offer(pubkey), TOAST_RETRY_MS); return }
     useTutorialToast.setState({ offer: pubkey })
   }
 
   const judge = (pubkey: string): void => {
     if (stopped || judgedFor !== pubkey || useCyberspace.getState().identity.pubkey !== pubkey) return
     // A brand-new arrival, or one the tutorial starts or resumes for by itself: no toast on this load.
-    if (useTutorial.getState().active || tutorialStarts(pubkey) || (isNewArrival() && !readProgress(pubkey))) return
+    if (useTutorial.getState().active || tutorialStarts(pubkey) || (!fromCity() && isNewArrival() && !readProgress(pubkey))) return
     // A region link's visit (?mode=view or ?mode=region): no toast on this load, and no show counted.
     if (arrivalModeAsked()) return
     clear()

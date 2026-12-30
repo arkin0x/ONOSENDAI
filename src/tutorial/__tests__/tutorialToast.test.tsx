@@ -202,6 +202,33 @@ describe('who is offered the toast', () => {
     stop()
   })
 
+  it('on the city\'s short link a brand-new arrival too, whose tutorial never starts by itself there, and the caps neither hold it back nor count it (2026-12-30)', async () => {
+    for (const who of ['minted', 'known', 'returning'] as const) {
+      forgetTutorialToast()
+      load('/city')
+      if (who === 'returning') returning(); else brandNew()
+      // A key made on this load is asked about at no relay yet.
+      if (who === 'minted') { minted.onLoad = true; useCyberspace.setState({ selfCheck: { pubkey: pubkey(), status: 'checking' } }) } else minted.onLoad = false
+      const full = { shows: TOAST_MAX_SHOWS, last: Date.UTC(2026, 10, 13, 11) }
+      localStorage.setItem(TOAST_PREFIX + pubkey(), JSON.stringify(full))
+      const stop = await arrive()
+      expect(useTutorial.getState().active, who).toBe(false)
+      expect(offer(), who).toBe(pubkey())
+      noteToastOnScreen(pubkey())
+      expect(offer(), who).toBe(pubkey())
+      expect(readToastRecord(pubkey()), who).toEqual(full)
+      stop()
+    }
+    // Finished, or a no: still nothing.
+    for (const p of [{ step: 'choices', ended: 'finished' as const }, { step: 'welcome', ended: 'skipped' as const, declined: true as const }]) {
+      forgetTutorialToast()
+      writeProgress(pubkey(), p)
+      const stop = await arrive()
+      expect(offer()).toBe(null)
+      stop()
+    }
+  })
+
   it.each(['?mode=view', '?mode=region'])('nobody on a visit that came by a %s link, returning or not, and nothing counted: the next plain visit can offer it', async (search) => {
     for (const ended of [undefined, 'skipped'] as const) {
       localStorage.removeItem(TOAST_PREFIX + pubkey())

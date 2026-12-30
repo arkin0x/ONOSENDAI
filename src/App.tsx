@@ -50,6 +50,7 @@ import { MutedChip, NowPlayingChip, SoundChip } from './hud/NowPlaying'
 import { watchNearbyReturn } from './lib/nearbyReturn'
 import { watchDoorReturn } from './lib/doorReturn'
 import { startCoordRoute, watchCoordRouteHistory } from './store/useCoordRoute'
+import { startCityRoute } from './store/cityView'
 import { startGlyphRoute } from './store/useCairns'
 import { watchPortals } from './store/usePortals'
 import { PortalChip } from './hud/PortalChip'
@@ -230,6 +231,8 @@ export default function App(): JSX.Element {
     const unwatch = watchCoordRouteHistory()
     return () => { stop(); unwatch() }
   }, [])
+  // onosendai.tech/city: the Cyber City (store/cityView.ts).
+  useEffect(() => startCityRoute(), [])
   // ?traveller on a preview build: the view is taken to one passing (scene/sprites/seekTraveller.ts).
   useEffect(() => { startSeekTraveller() }, [])
   // PREVIEW ONLY: the Mossweave test course laid where you stand, on a page opened with ?mosscourse=1 (lib/materials/mossCourse.ts). Nothing elsewhere.

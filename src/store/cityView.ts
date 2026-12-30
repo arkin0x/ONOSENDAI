@@ -10,6 +10,7 @@
  */
 
 import { CITY_FROM, CITY_HEIGHT, CITY_LABEL, CITY_SCALE_EXP, cityFrameDistance, cityPlace } from '../lib/hyperspace/city'
+import { isCityPath } from '../tutorial/gate'
 import { sceneAspect, sceneFov } from './portraitFov'
 import { useCyberspace } from './useCyberspace'
 import { useHyperspace, viewHyperspace } from './useHyperspace'
@@ -41,6 +42,14 @@ export function viewCity(label = CITY_LABEL): void {
   const { position, plane } = cityPlace()
   viewHyperspace(position, plane, label, CITY_SCALE_EXP, CITY_HEIGHT)
   askCamera()
+}
+
+/** onosendai.tech/city: the city, on arrival and on Back or Forward onto the address. Returns what stops the watching. */
+export function startCityRoute(): () => void {
+  const open = (): void => { if (isCityPath(window.location.pathname)) viewCity() }
+  open()
+  window.addEventListener('popstate', open)
+  return () => window.removeEventListener('popstate', open)
 }
 
 useCyberspace.subscribe((s, prev) => {

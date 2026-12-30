@@ -58,7 +58,7 @@ import { CONTROLS, FINER_KEY, PAD_ARROWS } from '../controls'
 import { useNudge } from '../../store/nudge'
 import { useTerrain } from '../../store/useTerrain'
 import { PLOT_STAND, START_STAND, TARGET, courseToWorld, targetAt } from '../course'
-import { arrivalCell, chestCell, digChunk, holdsTutorial, inRegion, regionBase, toWorld } from '../layout'
+import { arrivalCell, chestCell, digChunk, holdsTutorial, inDigChunk, inRegion, regionBase, toWorld } from '../layout'
 import { TUTORIAL_DNA_EVENT } from '../dna'
 import { useWalk } from '../../store/useWalk'
 import { clearTutorialZoom, noteZoomFrom, setTutorialFrame, setTutorialRestore, setTutorialZoom, takeTutorialRestore, useTutorialCam } from '../../store/useTutorialCam'
@@ -472,7 +472,7 @@ describe('the director', () => {
     useTutorial.getState().start({ at: 'inventory' })
     expect(menu.calls).toEqual([true])
     useTutorial.getState().back()
-    expect(useTutorial.getState().script.steps[useTutorial.getState().index].id).toBe('take')
+    expect(useTutorial.getState().script.steps[useTutorial.getState().index].id).toBe('city-first')
     expect(menu.calls).toEqual([true])
     useTutorial.getState().goTo('inventory')
     expect(menu.calls).toEqual([true, true])
@@ -492,9 +492,11 @@ describe('the director', () => {
     expect(inRegion(dig.stand, layout!.cover.base, layout!.cover.height)).toBe(true)
     useTutorial.getState().start({ at: 'to-chunk' })
     await staged()
-    expect(useCyberspace.getState().cursor).toEqual(dig.stand)
+    // In the dig chunk, wherever in it the ground is best to land (tutorial/digPocket.ts).
+    const landing = useCyberspace.getState().cursor
+    expect(inDigChunk(dig, landing)).toBe(true)
     expect(useTutorial.getState().done).toBe(false)
-    useCyberspace.setState({ events: [{ id: 'e', tags: [] } as never], position: { ...dig.stand }, headPlane: layout!.plane })
+    useCyberspace.setState({ events: [{ id: 'e', tags: [] } as never], position: { ...landing }, headPlane: layout!.plane })
     expect(useTutorial.getState().done).toBe(true)
     // Back: the plot by the course, one COMMIT away.
     useTutorial.getState().start({ at: 'back-to-course' })

@@ -28,7 +28,7 @@ import { selectStopInScene, viewStation, viewStop } from '../../hud/HyperspacePa
 import { CITY_COORD, CITY_FROM, CITY_HEIGHT, CITY_LABEL, CITY_SCALE_EXP, cityFrameDistance, cityPlace, isCityPort } from '../../lib/hyperspace/city'
 import { insertStop } from '../../lib/hyperspace/station'
 import type { Stop } from '../../lib/hyperspace/stops'
-import { cityViewUp, viewCity } from '../cityView'
+import { cityViewUp, startCityRoute, viewCity } from '../cityView'
 import { sceneAspect, sceneFov } from '../portraitFov'
 import { startCoordRoute } from '../useCoordRoute'
 import { useCyberspace } from '../useCyberspace'
@@ -172,4 +172,21 @@ it("the city's port is only that gibson in ideaspace", () => {
   expect(isCityPort({ x, y: y - 32n, z }, 1)).toBe(true)
   expect(isCityPort({ x, y: y - 32n, z }, 0)).toBe(false)
   expect(isCityPort({ x, y, z }, 1)).toBe(false)
+})
+
+it('/city opens on the city, on arrival and on Back onto it; no other address does', () => {
+  const pop: Array<() => void> = []
+  const at = { pathname: '/city' }
+  vi.stubGlobal('window', { location: at, innerWidth: 412, innerHeight: 915, addEventListener: (_: string, l: () => void) => pop.push(l), removeEventListener: () => {} })
+  try {
+    startCityRoute()()
+    showsCity()
+    cs().clearFocus()
+    at.pathname = '/cityscape'
+    pop[0]()
+    expect(cityViewUp()).toBe(false)
+    at.pathname = '/City/'
+    pop[0]()
+    showsCity()
+  } finally { vi.unstubAllGlobals() }
 })

@@ -34,6 +34,7 @@ describe('coarseRoute', () => {
     expect(coarseRoute('/workshop.html')).toBe('/workshop')
     expect(coarseRoute('/tutorial')).toBe('/tutorial')
     expect(coarseRoute('/TUTORIAL/')).toBe('/tutorial')
+    expect(coarseRoute('/City/')).toBe('/city')
   })
   it('reports any other address as /other, whatever it holds', () => {
     for (const p of ['/nsec1qqqqqqqq', '/speakeasy', '/tvx', '/workshop/x', '/tutorial/x', '/demox', `/${FULL}`, '//evil', '/ncryptsec1abc']) {

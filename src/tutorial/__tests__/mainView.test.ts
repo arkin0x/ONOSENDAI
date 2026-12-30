@@ -54,7 +54,7 @@ import { useBuilder } from '../../store/useBuilder'
 import { buildCursorOf } from '../../lib/buildCursor'
 import { useHyperspace } from '../../store/useHyperspace'
 import { holdsGravity } from '../terrainRoute'
-import { aimInView, digChunkKey, inMain, inView, standInMain, standInView, STRAY_TAP_MS } from '../mainView'
+import { aimInView, digChunkKey, digLanding, inMain, inView, useDigLanding, standInMain, standInView, STRAY_TAP_MS } from '../mainView'
 import { chestCell, digChunk, toWorld, tutorialLayout, type TutorialLayout } from '../layout'
 import { courseToWorld, PLOT_STAND } from '../course'
 import { guideBagsFor, onGuideBags } from '../guideBags'
@@ -196,31 +196,21 @@ describe('past the basics, through the real pad (review, 2026-12-08)', () => {
     // The first card past the basics loads everything they use.
   }, 20_000)
 
-  it('BACK from the choices to the Cyber City and the workshop card shuts TERRAIN', async () => {
+  it('BACK from the choices is the workshop card, in MAIN at your head as the course leaves it', async () => {
     tut().start({ at: 'choice' })
     await settle(40)
     expect(useTerrain.getState().active).toBe(true)
     tut().back()
     await settle(40)
-    expect(stepId()).toBe('city')
-    expect(useTerrain.getState().active).toBe(false)
-    expect(useHyperspace.getState().viewedStop).toBe(CITY_HEIGHT)
-    tut().back()
-    await settle(40)
     expect(stepId()).toBe('workshop')
-    expect(useTerrain.getState().active).toBe(false)
-    // The city's view went with its card (review of #1218): the workshop's PLACE aims at your head, not at the city.
+    expect(inMain()).toBe(true)
     expect(useCyberspace.getState().viewing()).toBe(false)
     expect(useHyperspace.getState().viewOwned).toBe(false)
     expect(useCyberspace.getState().cursor).toEqual(HEAD)
   }, 20_000)
 
-  it('the Cyber City (owner, 2026-12-10): a free look at the port of block 500,000, and the choices card after it brings the player home', async () => {
-    tut().start({ at: 'workshop' })
-    await settle(40)
-    tut().next()
-    await settle(40)
-    expect(stepId()).toBe('city')
+  /** The city's view up, and only a look. */
+  const looksAtCity = (): void => {
     const cs = useCyberspace.getState()
     const city = cityPlace()
     // A port: its block's merkle root read as a coordinate, in ideaspace.
@@ -233,6 +223,29 @@ describe('past the basics, through the real pad (review, 2026-12-08)', () => {
     // Only a look: the player stands where they stood, with nothing lined up to move.
     expect(cs.position).toEqual(HEAD)
     expect(cs.pendingTarget).toBeNull()
+  }
+
+  it('the Cyber City (owner, 2026-12-10): a free look at the port of block 500,000 right after the first chest, and the view goes with the card', async () => {
+    const ids = TUTORIAL_SCRIPT.steps.map((s) => s.id)
+    expect(ids[ids.indexOf('take') + 1]).toBe('city-first')
+    tut().start({ at: 'city-first' })
+    await settle(40)
+    looksAtCity()
+    tut().next()
+    await settle(40)
+    expect(stepId()).toBe('inventory')
+    // The city's view went with its card (review of #1218): nothing aims at the city.
+    expect(useHyperspace.getState().viewOwned).toBe(false)
+    expect(useCyberspace.getState().viewing()).toBe(false)
+    expect(useCyberspace.getState().cursor).toEqual(HEAD)
+  })
+
+  it('the Cyber City from "Where next?", where a run saved on its old card picks up too, and FINISH back to the choices in MAIN', async () => {
+    expect(TUTORIAL_SCRIPT.steps.find((s) => s.id === 'choice')!.choices!.find((c) => c.id === 'city')?.step).toBe('city')
+    tut().start({ at: 'city' })
+    await settle(40)
+    expect(stepId()).toBe('city')
+    looksAtCity()
     tut().next()
     await settle(40)
     expect(stepId()).toBe('choice')
@@ -623,10 +636,38 @@ describe('the VIEW aim', () => {
     tut().pause()
     useCyberspace.getState().clearFocus(true)
 
-    runOf([{ id: 'out', title: 'O', caption: 'o', effect: 'view-aim-chunk', wait: waits }])
+    runHere([{ id: 'out', title: 'O', caption: 'o', effect: 'view-aim-chunk', wait: waits }])
     await settle(0)
-    expect(useCyberspace.getState().cursor).toEqual(digChunk(layout)!.stand)
+    expect(useCyberspace.getState().cursor).toEqual(digLanding(layout))
   })
+})
+
+describe('the landing in the dig chunk (2026-12-30)', () => {
+  it('is the plain one until the ground is known, then the lit place in it, and a view already on the plain one moves over', async () => {
+    useDigLanding.setState({ key: null, at: null, face: null })
+    const plain = digChunk(layout)!.stand
+    expect(digLanding(layout)).toEqual(plain)
+    registerTutorialWatcher('test-never' as never, () => () => {})
+    runHere([{ id: 'out', title: 'O', caption: 'o', effect: 'view-aim-chunk', wait: 'test-never' as never }])
+    await vi.waitFor(() => expect(useDigLanding.getState().at).not.toBeNull(), 10_000)
+    await settle(0)
+    const lit = digLanding(layout)!
+    expect(lit).not.toEqual(plain)
+    expect(chunkKey(chunkOf(lit.x, lit.y, lit.z, 0))).toBe(digChunkKey(layout))
+    expect(useCyberspace.getState().cursor).toEqual(lit)
+    // A place found later: the view moves over while the cursor is where it was put, and never once the player has it.
+    useDigLanding.setState({ at: plain })
+    await settle(0)
+    expect(useCyberspace.getState().cursor).toEqual(plain)
+    vi.useFakeTimers({ toFake: ['Date'], now: Date.now() + STRAY_TAP_MS + 1 })
+    try {
+      const mine = { ...plain, x: plain.x + 2n }
+      useCyberspace.setState({ cursor: mine })
+      useDigLanding.setState({ at: lit })
+      await settle(0)
+      expect(useCyberspace.getState().cursor).toEqual(mine)
+    } finally { vi.useRealTimers() }
+  }, 20_000)
 })
 
 describe('the chest is found by being in the green box, not by VIEW looking into it', () => {
@@ -682,7 +723,7 @@ describe('HOP HERE kept ready on a hop step', () => {
     try {
       runHere(HOP)
       await settle(0)
-      const stand = digChunk(layout)!.stand
+      const stand = digLanding(layout)!
       const tap = async (): Promise<void> => { useCyberspace.setState({ cursor: { ...stand, y: stand.y + 9n } }); await settle(0) }
       // Nothing drawn for longer than the time given: the player still sees PLACE there.
       vi.setSystemTime(Date.now() + STRAY_TAP_MS * 2)
@@ -701,7 +742,7 @@ describe('HOP HERE kept ready on a hop step', () => {
   it('RECALL, or a hop that landed somewhere else, lines it up again; a cursor the player moved is theirs', async () => {
     runHere(HOP)
     await settle(0)
-    const stand = digChunk(layout)!.stand
+    const stand = digLanding(layout)!
     expect(cursor()).toEqual(stand)
     // One more tap on the step before's button, as the view changed under it: put right.
     useCyberspace.setState({ cursor: { ...stand, y: stand.y + 9n } })
@@ -748,7 +789,7 @@ describe('HOP HERE kept ready on a hop step', () => {
     openFreeView()
     await settle(20)
     expect(tut().stepNote).toBe(null)
-    expect(cursor()).toEqual(digChunk(layout)!.stand)
+    expect(cursor()).toEqual(digLanding(layout))
   })
 
   it('the way back to first person: behind you is not there yet, and the card says VIEW', async () => {

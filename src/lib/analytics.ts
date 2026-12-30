@@ -45,6 +45,7 @@ const ROUTES: ReadonlyArray<readonly [RegExp, string]> = [
   [/^\/demo(\/.*)?$/i, '/demo'],
   [/^\/workshop(\/|\.html)?$/i, '/workshop'],
   [/^\/tutorial\/?$/i, '/tutorial'],
+  [/^\/city\/?$/i, '/city'],
 ]
 
 /** What an address the app does not serve is reported as. */

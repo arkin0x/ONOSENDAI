@@ -242,32 +242,29 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name ==
     }
     // The start on getting on (owner, 2026-12-31): off and on again, looking down at the dash; the canvas every 0.2 s.
     if (process.env.RITUAL) {
-      const { writeFileSync, mkdirSync } = await import('node:fs')
-      const { execFileSync } = await import('node:child_process')
       await page.evaluate(async () => { (await import('/src/store/useShip.ts')).exitShip() })
       await page.waitForTimeout(2500)
       await page.evaluate(async () => { const m = await import('/src/lib/ships/rideLook.ts'); m.rideLook.held = true; m.rideLook.pitch = -0.42 })
-      await page.evaluate(async () => {
-        const c = document.querySelector('canvas'); window.__ritual = []
-        const { useShip } = await import('/src/store/useShip.ts')
-        const t0 = { v: -1 }
-        const tick = () => {
-          if (useShip.getState().seated && t0.v < 0) t0.v = performance.now()
-          if (t0.v >= 0 && performance.now() - t0.v >= window.__ritual.length * 200) window.__ritual.push(c.toDataURL('image/jpeg', 0.85))
-          if (window.__ritual.length < 7) requestAnimationFrame(tick)
-        }
-        requestAnimationFrame(tick)
-      })
       await pressHornet()
-      const t1 = Date.now()
-      while (Date.now() - t1 < 90000 && (await page.evaluate(() => window.__ritual.length)) < 7) await page.waitForTimeout(250)
-      const urls = await page.evaluate(() => window.__ritual)
-      const dir = `${OUT}/ritual-${name}`; mkdirSync(dir, { recursive: true })
-      urls.forEach((u, i) => writeFileSync(`${dir}/${String(i).padStart(2, '0')}.jpg`, Buffer.from(u.split(',')[1], 'base64')))
-      try { execFileSync('/data/bin/ffmpeg', ['-loglevel', 'error', '-y', '-i', `${dir}/%02d.jpg`, '-vf', 'scale=360:-1,tile=7x1', '-frames:v', '1', `${OUT}/ritual-strip-${name}.png`]) } catch (e) { console.log(`[${name}] strip failed: ${e.message}`) }
-      await page.waitForTimeout(1500)
+      await page.waitForTimeout(3000)
+      await page.evaluate(async () => { const m = await import('/src/lib/ships/rideLook.ts'); m.rideLook.held = true; m.rideLook.pitch = -0.42 })
+      // Six moments of the start held still in turn (lib/ships/ignition.ts hold): before, the key turning, turned, the
+      // button in and lighting, lit, running.
+      const moments = [0, 0.15, 0.3, 0.37, 0.6, 1.2]
+      const dir = `${OUT}/ritual-${name}`
+      const { mkdirSync } = await import('node:fs'); mkdirSync(dir, { recursive: true })
+      for (const [i, t] of moments.entries()) {
+        await page.evaluate(async (t) => { (await import('/src/lib/ships/ignition.ts')).ignition.hold = t }, t)
+        await page.waitForTimeout(1200)
+        await page.screenshot({ path: `${dir}/${i}-t${t.toFixed(2)}.png`, timeout: 120000 })
+        if (i === 0) await shot('visor-dash-unlit')
+      }
+      await page.evaluate(async () => { (await import('/src/lib/ships/ignition.ts')).ignition.hold = null })
+      const { execFileSync } = await import('node:child_process')
+      try { execFileSync('/data/bin/ffmpeg', ['-loglevel', 'error', '-y', '-pattern_type', 'glob', '-i', `${dir}/*.png`, '-vf', 'scale=480:-1,tile=6x1', '-frames:v', '1', `${OUT}/ritual-strip-${name}.png`]) } catch (e) { console.log(`[${name}] strip failed: ${e.message}`) }
+      await page.waitForTimeout(800)
       await shot('visor-dash-lit')
-      console.log(`[${name}] ritual: ${urls.length} frames, 0.2 s apart, from sitting in`)
+      console.log(`[${name}] ritual: ${moments.length} moments held still: ${moments.join(', ')} s`)
     }
     await ctx.close()
     continue

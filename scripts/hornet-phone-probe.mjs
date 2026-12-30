@@ -370,8 +370,11 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name ==
     await until((x) => x.v >= 30, 30000)
     await page.waitForTimeout(2500)
     await shot('trail-a-riding-behind')
+    console.log(`[${name}] where: end of riding behind ${await where()}`)
     await viewKey(); await page.waitForTimeout(800)
+    console.log(`[${name}] where: just in the saddle ${await where()}`)
     await thumb(60, 40, 2500)
+    console.log(`[${name}] where: after the saddle ride ${await where()}`)
     // stopped: the throttle all the way down
     await page.waitForTimeout(300); await thumb(-75)
     if ((await state()).v > 5) await page.locator('.ship-throttle').first().dblclick().catch(() => page.evaluate(async () => (await import('/src/store/useShip.ts')).allStop()))
@@ -380,6 +383,7 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name ==
     await page.waitForTimeout(1000)
     const stopped = await where()
     await viewKey(); await page.waitForTimeout(2000)
+    console.log(`[${name}] where: back behind ${await where()}`)
     await shot('trail-b-stopped-behind')
     // The trail as drawn: every lit stretch between two points laid, its length (render units); a beam joining where it
     // was left to the bike would be one stretch many times longer than the rest.
@@ -393,11 +397,50 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name ==
         const L = []
         for (let i = 1; i < n; i++) if (on(i) && on(i - 1)) L.push(Math.hypot(pos.getX(i * 3) - pos.getX(i * 3 - 3), pos.getY(i * 3) - pos.getY(i * 3 - 3), pos.getZ(i * 3) - pos.getZ(i * 3 - 3)))
         L.sort((x, y) => x - y)
-        out.push({ points: n, lit: L.length, median: L[Math.floor(L.length / 2)] ?? 0, longest: L[L.length - 1] ?? 0 })
+        const P = (i) => [pos.getX(i * 3), pos.getY(i * 3), pos.getZ(i * 3)].map((v) => Math.round(v * 100) / 100)
+        const litIdx = []; for (let i = 0; i < n; i++) if (on(i)) litIdx.push(i)
+        out.push({ points: n, lit: L.length, median: L[Math.floor(L.length / 2)] ?? 0, longest: L[L.length - 1] ?? 0, head: P(0), p1: P(1), p5: P(Math.min(5, n - 1)), lastLit: litIdx.length ? P(litIdx[litIdx.length - 1]) : null, firstLit: litIdx.length ? litIdx[0] : null, cam: window.__camera ? [window.__camera.position.x, window.__camera.position.y, window.__camera.position.z].map((v) => Math.round(v * 100) / 100) : null })
       })
       return out
     })
     console.log(`[${name}] trail stretches when back behind, stopped: ${JSON.stringify(lit)}`)
+    // What is drawn at a few points of the screen under the bike (the owner's "veers off" wedge): every mesh the ray from
+    // the camera meets there, nearest first.
+    const picks = await page.evaluate(() => {
+      const cam = window.__camera, sc = window.__scene, V = cam.position.constructor
+      const res = []
+      for (const [cx, cy] of [[0.5, 0.85], [0.4, 0.9], [0.3, 0.75], [0.6, 0.8]]) {
+        const o = new V().setFromMatrixPosition(cam.matrixWorld)
+        const d = new V(cx * 2 - 1, -(cy * 2 - 1), 0.5).unproject(cam).sub(o).normalize()
+        const hits = []
+        const a = new V(), b = new V(), c = new V(), e1 = new V(), e2 = new V(), pv = new V(), tv = new V(), qv = new V()
+        sc.traverseVisible((m) => {
+          if (!(m.isMesh || m.isPoints || m.isLine) || !m.geometry?.getAttribute('position')) return
+          const g = m.geometry, pos = g.getAttribute('position'), idx = g.index
+          const total = idx ? idx.count : pos.count
+          const end = Math.min(total, Number.isFinite(g.drawRange.count) ? g.drawRange.start + g.drawRange.count : total)
+          if (end > 900000 || !m.isMesh) { if (!m.isMesh) hits.push({ t: -1, kind: m.type, path: m.name || m.parent?.name || '' }); return }
+          let best = Infinity
+          for (let i = g.drawRange.start || 0; i + 2 < end; i += 3) {
+            const ia = idx ? idx.getX(i) : i, ib = idx ? idx.getX(i + 1) : i + 1, ic = idx ? idx.getX(i + 2) : i + 2
+            a.fromBufferAttribute(pos, ia).applyMatrix4(m.matrixWorld); b.fromBufferAttribute(pos, ib).applyMatrix4(m.matrixWorld); c.fromBufferAttribute(pos, ic).applyMatrix4(m.matrixWorld)
+            e1.subVectors(b, a); e2.subVectors(c, a); pv.crossVectors(d, e2)
+            const det = e1.dot(pv); if (Math.abs(det) < 1e-14) continue
+            tv.subVectors(o, a); const u = tv.dot(pv) / det; if (u < 0 || u > 1) continue
+            qv.crossVectors(tv, e1); const v = d.dot(qv) / det; if (v < 0 || u + v > 1) continue
+            const t = e2.dot(qv) / det; if (t > 0 && t < best) best = t
+          }
+          if (best < Infinity) {
+            const chain = []; let p = m; while (p && chain.length < 6) { chain.push(p.name || p.type); p = p.parent }
+            hits.push({ t: Math.round(best * 1000) / 1000, path: chain.join('<'), mat: m.material?.type, blend: m.material?.blending, color: m.material?.color?.getHexString?.(), vc: !!m.material?.vertexColors, ro: m.renderOrder, tris: Math.round(end / 3), inst: !!m.isInstancedMesh })
+          }
+        })
+        hits.sort((x, y) => x.t - y.t)
+        res.push({ at: [cx, cy], hits: hits.filter((h) => h.t >= 0).slice(0, 6) })
+      }
+      return res
+    })
+    console.log(`[${name}] picked: ${JSON.stringify(picks)}`)
     const tr = lit.find((t) => t.lit > 3)
     check(name, 'no lit stretch of the trail is a beam (longest under 6x the median)', !!tr && tr.longest < 6 * Math.max(tr.median, 1e-6), JSON.stringify(lit))
     const b = await page.locator('.walklook').first().boundingBox().catch(() => null)

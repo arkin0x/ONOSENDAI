@@ -20,12 +20,12 @@ const SIDE: ViewAxes = { right: { axis: 'x', dir: 1 }, up: { axis: 'z', dir: -1 
 const COLOUR = { main: '#ffd400' } as never
 /** A render origin on the gibson at `v` (cyberspace axes). */
 const originAt = (v: Vector3) => ({ x: BigInt(Math.round(v.x)), y: BigInt(Math.round(v.y)), z: BigInt(Math.round(v.z)) })
-/** The ribbon's centre points, back in cyberspace from a render origin at `at` (top view axes). */
+/** The wall's foot, back in cyberspace from a render origin at `at` (top view axes). */
 function laid(trail: ReturnType<typeof buildHornetTrail>, axes: ViewAxes, at: Vector3): Vector3[] {
   const pos = trail.mesh.geometry.getAttribute('position')
   const n = trail.mesh.geometry.drawRange.count / 12 + 1
   const pts: Vector3[] = []
-  for (let i = 0; i < n; i++) pts.push(renderToAxes(new Vector3(pos.getX(i * 3 + 1), pos.getY(i * 3 + 1), pos.getZ(i * 3 + 1)), axes, new Vector3()).add(at))
+  for (let i = 0; i < n; i++) pts.push(renderToAxes(new Vector3(pos.getX(i * 3), pos.getY(i * 3), pos.getZ(i * 3)), axes, new Vector3()).add(at))
   return pts
 }
 
@@ -61,7 +61,7 @@ describe('the trail over an edge', () => {
     const n = trail.mesh.geometry.drawRange.count / 12 + 1
     const pts: Vector3[] = []
     for (let i = 0; i < n; i++) {
-      const r = new Vector3(pos.getX(i * 3 + 1), pos.getY(i * 3 + 1), pos.getZ(i * 3 + 1))
+      const r = new Vector3(pos.getX(i * 3), pos.getY(i * 3), pos.getZ(i * 3))
       pts.push(renderToAxes(r, SIDE, new Vector3()).add(at))
     }
     // From the bike back up the side to the edge, then back along the top toward the start: never above the top (y > 0.1),
@@ -123,5 +123,24 @@ describe('the trail is a path laid in the world (owner, 2026-12-30: "the light l
     expect(Math.max(...left.map((p) => Math.abs(p.x)))).toBeLessThan(0.01)
     expect(Math.min(...left.map((p) => p.z))).toBeLessThan(-9)
     trail.dispose()
+  })
+})
+
+describe('the trail stands upright (owner, 2026-12-30: "a vertical column left from the back tire")', () => {
+  it('its foot just over the surface, its top up the up it was laid on, on the top face and upside down', () => {
+    for (const upSign of [1, -1]) {
+      const at = new Vector3(), up = new Vector3(0, upSign, 0)
+      const trail = buildHornetTrail(COLOUR, 0.4, (out, u, n) => { out.set(0, 0, 0); u.copy(up); n.set(0, 0, -1); return 1 }, () => TOP, () => ({ origin: originAt(at), scaleExp: 0 }))
+      let frame = 0
+      for (let i = 0; i <= 6; i++) { at.set(0, 0, -i); (trail.mesh.onBeforeRender as unknown as (r: unknown) => void)({ info: { render: { frame: ++frame } } }) }
+      const pos = trail.mesh.geometry.getAttribute('position')
+      for (let i = 0; i < 5; i++) {
+        expect(pos.getY(i * 3) * upSign).toBeGreaterThan(0.04)
+        expect(pos.getY(i * 3) * upSign).toBeLessThan(0.15)
+        expect(pos.getY(i * 3 + 2) * upSign).toBeGreaterThan(0.45)
+        expect(pos.getX(i * 3 + 2)).toBeCloseTo(pos.getX(i * 3), 6)
+      }
+      trail.dispose()
+    }
   })
 })

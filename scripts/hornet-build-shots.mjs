@@ -117,6 +117,8 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name ==
     const log = []
     const u1 = sh0.useShip.subscribe((s, p) => { if (s.seated !== p.seated) log.push(`seat ${p.seated?.id ?? '-'}>${s.seated?.id ?? '-'} g:${wk0.useWalk.getState().gravity}`) })
     const u2 = wk0.useWalk.subscribe((s, p) => { if (s.gravity !== p.gravity) log.push(`gravity ${p.gravity}>${s.gravity} seat:${sh0.useShip.getState().seated?.id ?? '-'} ${new Error().stack.split('\n').slice(2, 5).map((l) => l.trim().split(' ')[1]).join('<')}`) })
+    t.getState().selectSlot(i)
+    await new Promise((r) => setTimeout(r, 800))
     ;(await import('/src/terrain/Hotbar.tsx')).pressSlot(i)
     await new Promise((r) => setTimeout(r, 1500))
     if (!sh0.useShip.getState().seated) log.push(`enterShip:${sh0.enterShip(HORNET)}`)

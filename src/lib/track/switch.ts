@@ -9,6 +9,7 @@ import { previewHost } from '../blueprint/devGrant'
 
 let on = false
 let braidIn = false
+let startOn: string | null = null
 
 /** Whether a `track` query value asks for the course. */
 export const trackAsked = (value: string | null): boolean => value === '1' || value === 'on'
@@ -18,12 +19,21 @@ if (typeof window !== 'undefined') {
     const q = new URLSearchParams(location.search)
     on = previewHost() && trackAsked(q.get('track'))
     braidIn = q.get('braid') === 'in'
+    startOn = q.get('course')
   } catch { on = false }
 }
 
 /** The Glassworks with THE BRAID (INSIDE) swapped in for the outside one: `&braid=in` (the same length, the same ends). */
 export function trackBraidInside(): boolean {
   return braidIn
+}
+
+/**
+ * Which course of the stack starts under you: `&course=glassworks` (the level above THE MERIDIAN) or `&course=gauntlet`
+ * (the level below); anything else, THE MERIDIAN. Only where the stack is laid: all three are there either way.
+ */
+export function trackStartCourse(): string {
+  return startOn === 'glassworks' || startOn === 'gauntlet' ? startOn : 'meridian'
 }
 
 /** Whether this page draws the test course (never on production). */

@@ -27,7 +27,7 @@ import { courseTris, courseWallItems, toCourse, toWorld, type LaidAxes } from '.
 import { frameAt, freshFrame, type Over } from '../lib/track/surface'
 import { crossCheck, crossStart, dropLap, freshLaps, loadBest, saveBest, type LapState } from '../lib/track/lap'
 import { trackHold } from '../lib/track/hold'
-import { trackBraidInside, trackOn } from '../lib/track/switch'
+import { trackBraidInside, trackOn, trackStartCourse } from '../lib/track/switch'
 import { itemCentre, renderDirection, type AxisName, type Position } from '../lib/space'
 import { upOf } from '../lib/walkDown'
 import { walkFacing, walkFall } from '../lib/walkEye'
@@ -123,9 +123,12 @@ function lay(): boolean {
   let right: Laid['right'] = { axis: 'x', dir: 1 }
   for (const a of AXES) { const d = renderDirection(axes, a); const v = d[0] * rr[0] + d[1] * rr[1] + d[2] * rr[2]; if (Math.abs(v) > 0.5) right = { axis: a, dir: v > 0 ? 1 : -1 } }
   const c = course()
-  // The start's bays under you: the course's start is the start's distance behind you.
+  // The start's bays under you: the course's start is the start's distance behind you, and the level asked for
+  // (`&course=`, lib/track/switch.ts) at your feet, the others above and below it.
+  const on = c.courses.find((k) => k.def.id === trackStartCourse()) ?? c.courses.find((k) => k.def.id === MERIDIAN.id)!
   const origin: Position = { ...cs.anchor }
-  origin[fwd.axis] -= BigInt(Math.round(MERIDIAN.startS) * fwd.dir)
+  origin[fwd.axis] -= BigInt(Math.round(on.def.startS) * fwd.dir)
+  origin[up.axis] -= BigInt(Math.round(on.placed[on.gate].p[1]) * up.dir)
   track.laid = { origin, up, fwd, right, back: { axis: fwd.axis, dir: (-fwd.dir) as 1 | -1 }, rise: COURSE_RISE, plane: cs.plane }
   // Solid from now on, as blocks and shards are (lib/track/walls.ts).
   track.walls = courseWallItems(courseTris(c), track.laid, cs.plane)

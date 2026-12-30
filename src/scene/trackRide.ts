@@ -5,12 +5,13 @@
  *
  * | Part | What |
  * |---|---|
- * | where the course is | laid once, the first time you walk with the switch on: its start gate 64 g above where you stand, over you, running the way you face, so it never cuts the ground under you |
- * | getting on | sit in a vehicle that rides surfaces (the Cyber Hornet): you start on the start line, mounted and still |
+ * | where the course is | laid once, the first time you walk with the switch on: you stand on its start line, between the gate's bays, the straight running the way you face (owner, 2026-12-30, on the preview: "I can't stand or ride on them") |
+ * | solid | WALK's walls, as blocks and shards are (lib/track/walls.ts, given as extra solids): walk, stand and land on it, ships bump it, the Hornet's own grip rides it |
+ * | getting on | in a vehicle that rides surfaces (the Cyber Hornet), standing on a piece's deck: sitting down on it, riding onto it, or coming down on it from a jump or a fall. The course takes you from there, where you are, the way you face, at the speed you have |
  * | riding | the course's own surface follow (lib/track/follow.ts), at the throttle's speed, steered by the bike's own steering and held by LANE at speed; JUMP is the walk's own jump |
  * | your published place | held where you sat down (lib/track/hold.ts): the walk asks for nothing while you ride, so not one hop is published for a road that is not in the world |
  * | what you see | the bike drawn on the course (scene/ships/ShipOutside.tsx asks placeTrackBike), and the camera behind it or in its seat, its up easing round loops and walls in time, never in frames |
- * | getting off | out of the seat, or a fall with nothing to catch you (the standard failsafe: out of the bike); you are where you sat down |
+ * | getting off | out of the seat, or a fall with nothing to catch you (the standard failsafe: out of the bike); you are where you got on |
  * | laps | crossing the start gate's line starts and ends a lap; the checkpoints must be passed in order (terrain/TrackLapHud.tsx shows them) |
  *
  * The camera is put back as the rig left it at the start of the rig's next frame (trackRestore), as followCam's view
@@ -21,6 +22,8 @@ import { Matrix4, Quaternion, Vector3, type Camera, type Object3D } from 'three'
 import { meridianCourse, type Course } from '../lib/track/course'
 import { CourseIndex } from '../lib/track/surface'
 import { freshRider, placeRider, stepRider } from '../lib/track/follow'
+import { courseTris, courseWallItems, toCourse, type LaidAxes } from '../lib/track/walls'
+import { frameAt, freshFrame, type Over } from '../lib/track/surface'
 import { crossCheck, crossStart, dropLap, freshLaps, loadBest, saveBest } from '../lib/track/lap'
 import { trackHold } from '../lib/track/hold'
 import { trackOn } from '../lib/track/switch'
@@ -35,14 +38,19 @@ import { alignedOrigin, useCyberspace } from '../store/useCyberspace'
 import { exitShip, useShip } from '../store/useShip'
 import { walkDown } from '../store/useWalk'
 import { walkInputOpen } from '../store/walkInput'
+import { extraWallsChanged, setExtraWalls, type WallItem } from '../store/walkWalls'
+import { fluidMotion } from '../store/walkFluid'
 import { JUMP_SPEED } from '../store/walkGravity'
 import { followCam } from './followCam'
 
-/** How high over where you stand the course is laid, gibsons (the coordinator's brief: about 64 g above the local ground). */
-export const COURSE_LIFT = 64
+/**
+ * Where the deck's top sits against the gibson you stand in when it is laid, along up: half a gibson under its middle,
+ * where the top of a block you stand on is (lib/terrain/walls.ts), so you stand on the start line at once.
+ */
+export const COURSE_RISE = -0.5
 
-/** The course as laid in the world: its start's gibson and its two axes, by cyberspace axis. */
-interface Laid { origin: Position; up: { axis: AxisName; dir: 1 | -1 }; fwd: { axis: AxisName; dir: 1 | -1 } }
+/** The course as laid in the world: its start's gibson, course +X, +Y and +Z as cyberspace axes, the way it runs at the start, and the deck's rise. */
+interface Laid extends LaidAxes { fwd: { axis: AxisName; dir: 1 | -1 }; plane: number }
 
 const AXES: readonly AxisName[] = ['x', 'y', 'z']
 
@@ -56,6 +64,8 @@ export const track = {
   valid: false,
   /** On the course now. */
   riding: false,
+  /** The course as WALK's walls (lib/track/walls.ts), once laid. */
+  walls: [] as WallItem[],
   rider: freshRider(),
   laps: freshLaps(),
   /** The ride's own clock, seconds: what laps are timed by. */
@@ -74,7 +84,7 @@ function course(): Course {
   return track.course
 }
 
-/** Lay the course where you stand, once: the gate over you, the way you face (snapped to an axis across your up). */
+/** Lay the course where you stand, once: you on its start line, the way you face (snapped to an axis across your up). */
 function lay(): boolean {
   if (track.laid) return true
   const cs = useCyberspace.getState()
@@ -84,16 +94,29 @@ function lay(): boolean {
   let best: AxisName = up.axis === 'z' ? 'x' : 'z', bestV = -1
   for (const a of AXES) { if (a === up.axis) continue; const v = Math.abs(f[a]); if (v > bestV) { bestV = v; best = a } }
   const fwd = { axis: best, dir: (f[best] < 0 ? -1 : 1) as 1 | -1 }
+  // Course +X is the way you face crossed with your up, as the scene draws it (render space), read back as a cyberspace axis.
+  const axes = cs.axes()
+  const ru = renderDirection(axes, up.axis).map((v) => v * up.dir), rf = renderDirection(axes, fwd.axis).map((v) => v * fwd.dir)
+  const rr = [rf[1] * ru[2] - rf[2] * ru[1], rf[2] * ru[0] - rf[0] * ru[2], rf[0] * ru[1] - rf[1] * ru[0]]
+  let right: Laid['right'] = { axis: 'x', dir: 1 }
+  for (const a of AXES) { const d = renderDirection(axes, a); const v = d[0] * rr[0] + d[1] * rr[1] + d[2] * rr[2]; if (Math.abs(v) > 0.5) right = { axis: a, dir: v > 0 ? 1 : -1 } }
   const c = course()
-  // The start's bays over you: the gate's entry is the start's distance behind you.
+  // The start's bays under you: the course's start is the start's distance behind you.
   const origin: Position = { ...cs.anchor }
-  origin[up.axis] += BigInt(COURSE_LIFT * up.dir)
   origin[fwd.axis] -= BigInt(Math.round(c.def.startS) * fwd.dir)
-  track.laid = { origin, up, fwd }
+  track.laid = { origin, up, fwd, right, back: { axis: fwd.axis, dir: (-fwd.dir) as 1 | -1 }, rise: COURSE_RISE, plane: cs.plane }
+  // Solid from now on, as blocks and shards are (lib/track/walls.ts).
+  track.walls = courseWallItems(courseTris(c), track.laid, cs.plane)
+  extraWallsChanged()
   return true
 }
 
-const vUp = new Vector3(), vFwd = new Vector3(), vRight = new Vector3(), vBack = new Vector3(), vAt = new Vector3()
+if (typeof window !== 'undefined') {
+  setExtraWalls('track', (plane) => (trackOn() && track.laid && track.laid.plane === plane ? track.walls : NO_WALLS))
+}
+const NO_WALLS: readonly WallItem[] = []
+
+const vUp = new Vector3(), vRight = new Vector3(), vBack = new Vector3(), vAt = new Vector3()
 
 /** The course's place in render space this frame (track.M), or false while it is not laid. */
 export function placeCourse(): boolean {
@@ -102,14 +125,13 @@ export function placeCourse(): boolean {
   const cs = useCyberspace.getState()
   const axes = cs.axes()
   const l = track.laid
-  const u = renderDirection(axes, l.up.axis), f = renderDirection(axes, l.fwd.axis)
+  const u = renderDirection(axes, l.up.axis), r = renderDirection(axes, l.right.axis), b = renderDirection(axes, l.back.axis)
   vUp.set(u[0], u[1], u[2]).multiplyScalar(l.up.dir)
-  vFwd.set(f[0], f[1], f[2]).multiplyScalar(l.fwd.dir)
-  vRight.crossVectors(vFwd, vUp)
-  vBack.copy(vFwd).negate()
+  vRight.set(r[0], r[1], r[2]).multiplyScalar(l.right.dir)
+  vBack.set(b[0], b[1], b[2]).multiplyScalar(l.back.dir)
   const at = itemCentre(l.origin, alignedOrigin(cs.anchor, cs.scaleExp), cs.scaleExp, axes)
   const k = 1 / 2 ** cs.scaleExp
-  track.M.makeBasis(vRight, vUp, vBack).scale(vAt.set(k, k, k)).setPosition(at[0], at[1], at[2])
+  track.M.makeBasis(vRight, vUp, vBack).scale(vAt.set(k, k, k)).setPosition(at[0] + vUp.x * l.rise * k, at[1] + vUp.y * l.rise * k, at[2] + vUp.z * l.rise * k)
   track.inv.copy(track.M).invert()
   track.valid = true
   return true
@@ -117,13 +139,27 @@ export function placeCourse(): boolean {
 
 // ---------------------------------------------------------------- getting on and off
 
-function startRide(): void {
+/** The course takes you where `o` says you stand on it, the way you face, at the speed you have. */
+function startRide(o: Over): void {
   const c = course()
-  placeRider(c, track.rider, c.gate, c.def.startS)
+  const r = track.rider
+  placeRider(c, r, o.piece, Math.max(0, Math.min(c.placed[o.piece].L, o.s)))
+  const f = frameAt(c.placed[o.piece], r.s, fr)
+  r.w = Math.max(-f.sec.aL, Math.min(f.sec.aR, o.u))
+  // Your heading off the road's way, from the way you face laid on the deck.
+  const l = track.laid!
+  const look = walkFacing.valid ? walkFacing.forward : null
+  if (look) {
+    const lc = toCourse({ ...l, rise: 0 }, [look.x, look.y, look.z], [0, 0, 0])
+    const along = lc[0] * f.T[0] + lc[1] * f.T[1] + lc[2] * f.T[2], across = lc[0] * f.R[0] + lc[1] * f.R[1] + lc[2] * f.R[2]
+    if (Math.hypot(along, across) > 1e-3) r.psi = Math.atan2(across, along)
+  }
+  r.v = Math.max(0, shipFlight.speed)
+  track.rider.lane = 0
   dropLap(track.laps)
   track.riding = true
   trackHold.on = true
-  trackHold.speed = 0
+  trackHold.speed = r.v
   cam.fresh = true
 }
 
@@ -135,10 +171,51 @@ function endRide(): void {
   dropLap(track.laps)
 }
 
+const fr = freshFrame()
+const overAt: Over = { piece: 0, s: 0, u: 0, h: 0 }
+const cWalk = [0, 0, 0], cAt = [0, 0, 0]
+/** How high over a deck's top a walker's middle may be and still be standing on it, gibsons (its middle is half a gibson over what it stands on). */
+const ON_DECK_LO = -0.25
+const ON_DECK_HI = 1.5
+
+/**
+ * Where the walker stands on the course, or null when it is not on a deck: on the flat of a piece's top, its middle
+ * between ON_DECK_LO and ON_DECK_HI over it, the deck's up within about 45 degrees of the walker's own.
+ */
+export function walkerOnDeck(): Over | null {
+  const l = track.laid
+  if (!l || !track.index) return null
+  const cs = useCyberspace.getState()
+  const m = fluidMotion()
+  const anchor = m.anchor ?? cs.anchor
+  if (!anchor) return null
+  cWalk[0] = Number(anchor.x - l.origin.x) + m.offset.x * m.stepGibsons
+  cWalk[1] = Number(anchor.y - l.origin.y) + m.offset.y * m.stepGibsons
+  cWalk[2] = Number(anchor.z - l.origin.z) + m.offset.z * m.stepGibsons
+  toCourse(l, cWalk, cAt)
+  const o = track.index.over([cAt[0], cAt[1], cAt[2]], overAt)
+  if (!o) return null
+  const pl = course().placed[o.piece]
+  if (o.s < -0.5 || o.s > pl.L + 0.5) return null
+  const f = frameAt(pl, Math.max(0, Math.min(pl.L, o.s)), fr)
+  if (o.u < -f.sec.aL - 0.5 || o.u > f.sec.aR + 0.5 || o.h < ON_DECK_LO || o.h > ON_DECK_HI) return null
+  // The deck's up against the walker's, in course space (+Y is the walker's up as laid).
+  if (f.U[1] < 0.7) return null
+  return o
+}
+
+/** In a ground vehicle's seat, standing on a deck, not yet on the course: the course takes you. */
+function tryGetOn(): void {
+  if (track.riding || !useShip.getState().seated?.ground || !useCyberspace.getState().walking || walkFall.active) return
+  if (!lay()) return
+  const o = walkerOnDeck()
+  if (o) startRide(o)
+}
+
 if (typeof window !== 'undefined') {
   useShip.subscribe((s, prev) => {
     if (!trackOn() || s.seated === prev.seated) return
-    if (s.seated?.ground && useCyberspace.getState().walking) { if (lay()) startRide() }
+    if (s.seated?.ground) tryGetOn()
     else endRide()
   })
 }
@@ -206,7 +283,9 @@ const FWD_TAU = 0.07
  */
 export function trackFrame(camera: Camera, dt: number): void {
   if (!trackOn()) return
-  if (!placeCourse() || !track.riding) return
+  if (!placeCourse()) return
+  if (!track.riding) tryGetOn()
+  if (!track.riding) return
   const cs = useCyberspace.getState()
   if (!cs.walking) return
   if (!track.paused) stepRide(dt)

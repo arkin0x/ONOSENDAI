@@ -185,7 +185,6 @@ function settleFace(pl: Placed, r: Rider): 'ok' | 'air' {
   return 'ok'
 }
 
-const over: Over = { piece: 0, s: 0, u: 0, h: 0 }
 
 /**
  * One frame of `dt` seconds. `t` is the ride's clock at the frame's start, so events say when they happened. Returns

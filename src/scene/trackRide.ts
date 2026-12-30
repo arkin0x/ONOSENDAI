@@ -19,14 +19,15 @@
  */
 
 import { Matrix4, Quaternion, Vector3, type Camera, type Object3D } from 'three'
-import { meridianCourse, type Course } from '../lib/track/course'
-import { CourseIndex } from '../lib/track/surface'
+import { MERIDIAN } from '../lib/track/course'
+import { courseOf, stackChecks, trackStack, type Stack } from '../lib/track/stack'
+import { CourseIndex, freshNear } from '../lib/track/surface'
 import { freshRider, placeRider, stepRider } from '../lib/track/follow'
 import { courseTris, courseWallItems, toCourse, toWorld, type LaidAxes } from '../lib/track/walls'
 import { frameAt, freshFrame, type Over } from '../lib/track/surface'
-import { crossCheck, crossStart, dropLap, freshLaps, loadBest, saveBest } from '../lib/track/lap'
+import { crossCheck, crossStart, dropLap, freshLaps, loadBest, saveBest, type LapState } from '../lib/track/lap'
 import { trackHold } from '../lib/track/hold'
-import { trackOn } from '../lib/track/switch'
+import { trackBraidInside, trackOn, trackStartCourse } from '../lib/track/switch'
 import { itemCentre, renderDirection, type AxisName, type Position } from '../lib/space'
 import { upOf } from '../lib/walkDown'
 import { walkFacing, walkFall } from '../lib/walkEye'
@@ -56,7 +57,8 @@ interface Laid extends LaidAxes { fwd: { axis: AxisName; dir: 1 | -1 }; plane: n
 const AXES: readonly AxisName[] = ['x', 'y', 'z']
 
 export const track = {
-  course: null as Course | null,
+  /** Every course at once, stacked (lib/track/stack.ts): The Glassworks above, The Meridian, The Gauntlet below. */
+  course: null as Stack | null,
   index: null as CourseIndex | null,
   laid: null as Laid | null,
   /** Course space to render space, this frame, and back. */
@@ -68,7 +70,11 @@ export const track = {
   /** The course as WALK's walls (lib/track/walls.ts), once laid. */
   walls: [] as WallItem[],
   rider: freshRider(),
+  /** The laps of the course you are on (each course its own gate, its own timer, its own best: lapsBy). */
   laps: freshLaps(),
+  lapsBy: {} as Record<string, LapState>,
+  /** The course you are on (its id). */
+  on: MERIDIAN.id,
   /** The ride's own clock, seconds: what laps are timed by. */
   clock: 0,
   /**
@@ -80,9 +86,24 @@ export const track = {
   paused: false,
 }
 
-function course(): Course {
-  if (!track.course) { track.course = meridianCourse(); track.index = new CourseIndex(track.course.placed); track.laps = freshLaps(loadBest(track.course.def.id)) }
+function course(): Stack {
+  if (!track.course) {
+    track.course = trackStack(trackBraidInside())
+    track.index = new CourseIndex(track.course.placed)
+    for (const c of track.course.courses) track.lapsBy[c.def.id] = freshLaps(loadBest(c.def.id))
+    track.on = MERIDIAN.id
+    track.laps = track.lapsBy[track.on]
+  }
   return track.course
+}
+
+/** The laps of the course a piece is on, made the ones running (each course keeps its own); a lap on the one you left is thrown away. */
+function lapsFor(piece: number): void {
+  const c = courseOf(course(), piece)
+  if (c.def.id === track.on) return
+  dropLap(track.laps)
+  track.on = c.def.id
+  track.laps = track.lapsBy[track.on] ?? (track.lapsBy[track.on] = freshLaps(loadBest(track.on)))
 }
 
 /** Lay the course where you stand, once: you on its start line, the way you face (snapped to an axis across your up). */
@@ -102,9 +123,14 @@ function lay(): boolean {
   let right: Laid['right'] = { axis: 'x', dir: 1 }
   for (const a of AXES) { const d = renderDirection(axes, a); const v = d[0] * rr[0] + d[1] * rr[1] + d[2] * rr[2]; if (Math.abs(v) > 0.5) right = { axis: a, dir: v > 0 ? 1 : -1 } }
   const c = course()
-  // The start's bays under you: the course's start is the start's distance behind you.
+  // The start's bays under you: the course's start is the start's distance behind you, and the level asked for
+  // (`&course=`, lib/track/switch.ts) at your feet, the others above and below it.
+  // (The Glassworks with the inside Braid swapped in is its own course, glassworks-in: its own laps and best.)
+  const want = trackStartCourse()
+  const on = c.courses.find((k) => k.def.id === want || k.def.id.startsWith(`${want}-`)) ?? c.courses.find((k) => k.def.id === MERIDIAN.id)!
   const origin: Position = { ...cs.anchor }
-  origin[fwd.axis] -= BigInt(Math.round(c.def.startS) * fwd.dir)
+  origin[fwd.axis] -= BigInt(Math.round(on.def.startS) * fwd.dir)
+  origin[up.axis] -= BigInt(Math.round(on.placed[on.gate].p[1]) * up.dir)
   track.laid = { origin, up, fwd, right, back: { axis: fwd.axis, dir: (-fwd.dir) as 1 | -1 }, rise: COURSE_RISE, plane: cs.plane }
   // Solid from now on, as blocks and shards are (lib/track/walls.ts).
   track.walls = courseWallItems(courseTris(c), track.laid, cs.plane)
@@ -157,6 +183,7 @@ function startRide(o: Over): void {
   }
   r.v = Math.max(0, shipFlight.speed)
   track.rider.lane = 0
+  lapsFor(o.piece)
   dropLap(track.laps)
   track.riding = true
   trackHold.on = true
@@ -177,6 +204,7 @@ function endRide(): void {
 
 const fr = freshFrame()
 const overAt: Over = { piece: 0, s: 0, u: 0, h: 0 }
+const nearAt = freshNear()
 const cWalk = [0, 0, 0], cAt = [0, 0, 0]
 /** How high over a deck's top a walker's middle may be and still be standing on it, gibsons (its middle is half a gibson over what it stands on). */
 const ON_DECK_LO = -0.25
@@ -197,15 +225,17 @@ export function walkerOnDeck(): Over | null {
   cWalk[1] = Number(anchor.y - l.origin.y) + m.offset.y * m.stepGibsons
   cWalk[2] = Number(anchor.z - l.origin.z) + m.offset.z * m.stepGibsons
   toCourse(l, cWalk, cAt)
-  const o = track.index.over([cAt[0], cAt[1], cAt[2]], overAt)
-  if (!o) return null
-  const pl = course().placed[o.piece]
-  if (o.s < -0.5 || o.s > pl.L + 0.5) return null
-  const f = frameAt(pl, Math.max(0, Math.min(pl.L, o.s)), fr)
-  if (o.u < -f.sec.aL - 0.5 || o.u > f.sec.aR + 0.5 || o.h < ON_DECK_LO || o.h > ON_DECK_HI) return null
+  // The nearest deck top to the walker (lib/track/surface.ts near: any course, a flat or a curl).
+  const n = track.index.near([cAt[0], cAt[1], cAt[2]], nearAt)
+  if (!n) return null
+  const pl = course().placed[n.piece]
+  if (n.s < -0.5 || n.s > pl.L + 0.5) return null
+  const f = frameAt(pl, Math.max(0, Math.min(pl.L, n.s)), fr)
+  if (n.u < -f.sec.aL - 0.5 || n.u > f.sec.aR + 0.5 || n.h < ON_DECK_LO || n.h > ON_DECK_HI || n.d - Math.abs(n.h) > 0.5) return null
   // The deck's up against the walker's, in course space (+Y is the walker's up as laid).
-  if (f.U[1] < 0.7) return null
-  return o
+  if (n.n[1] < 0.7) return null
+  overAt.piece = n.piece; overAt.s = n.s; overAt.u = n.u; overAt.h = n.h
+  return overAt
 }
 
 /** In a ground vehicle's seat, standing on a deck, not yet on the course: the course takes you. */
@@ -259,6 +289,7 @@ function stepRide(dt: number): void {
     top: k?.burn,
     rail: g.lane?.rail,
     jump: jumped && open ? JUMP_SPEED : 0,
+    airRight: g.airRight,
   }, track.clock)
   track.clock += Math.max(0, Math.min(0.25, dt))
   // The bike's own air carries its sounds (lib/ships/flight.ts airCarrier; owner, 2026-12-31): one takeoff, one jump
@@ -271,11 +302,15 @@ function stepRide(dt: number): void {
   airCarrier.leapt = inAir && leaptOff
   for (const e of events) {
     if (e.kind === 'line') {
+      // The course whose line it is: its own timer and its own best.
+      lapsFor(e.piece)
+      const own = courseOf(c, e.piece)
       if (e.line === 'start') {
-        const done = crossStart(track.laps, e.at, c.checks.length, e.forward)
-        if (done !== null && track.laps.best === done) saveBest(c.def.id, done)
-      } else crossCheck(track.laps, c.checks.indexOf(e.piece), e.forward)
+        const done = crossStart(track.laps, e.at, own.checks.length, e.forward)
+        if (done !== null && track.laps.best === done) saveBest(own.def.id, done)
+      } else crossCheck(track.laps, stackChecks(c, own).indexOf(e.piece), e.forward)
     }
+    if (e.kind === 'land') lapsFor(e.piece)
     if (e.kind === 'lost') {
       // Nothing caught you: the standard failsafe takes you out of the bike, where you sat down.
       endRide()

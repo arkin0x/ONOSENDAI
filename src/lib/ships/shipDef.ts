@@ -324,10 +324,10 @@ export const HORNET: ShipKind = {
     steer: { degS: 110, halfAt: 64, floor: 0.65, power: 1, thumb: { take: 6, dead: 1.5, full: 45, power: 1, expo: 0.3 } },
     lean: { maxDeg: 45, g: 66.7, tau: 0.16 },
     camRoll: 1 / 3,
-    // The saddle's eye back over the tank and a little down, seeing the cowl and its lettering (owner, 2026-12-31, the
-    // view he liked); the bike felt under you: the camera takes 70% of the lean, a faint buzz with speed, a nod on
-    // landing, tipped back on ACCEL and forward braking.
-    seat: { back: 0.9, down: 0.15, roll: 0.7, rollTau: 0.08, buzz: { deg: 0.06, hz: 29 }, land: { degPerS: 2.2, most: 1.6, tau: 0.09 }, accelDeg: 0.9, brakeDeg: 0.9, pitchTau: 0.3 },
+    // The saddle's eye over the tank, 0.12 over the model's, as the visor's study has it (owner's pick, 2026-12-31): the
+    // cowl's crown 5 to 6 degrees under the horizon and the body's decal under the eye; the bike felt under you: the
+    // camera takes 70% of the lean, a faint buzz with speed, a nod on landing, tipped back on ACCEL and forward braking.
+    seat: { back: 0, down: -0.12, roll: 0.7, rollTau: 0.08, buzz: { deg: 0.06, hz: 29 }, land: { degPerS: 2.2, most: 1.6, tau: 0.09 }, accelDeg: 0.9, brakeDeg: 0.9, pitchTau: 0.3 },
     fansFrom: 32,
     fansFull: HORNET_TOP,
     grip: 'solid',

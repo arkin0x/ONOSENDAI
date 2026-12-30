@@ -13,6 +13,7 @@
  */
 
 import { CanvasTexture, CubeTexture, Group, Material, Mesh, SRGBColorSpace, type MeshBasicMaterial, type MeshStandardMaterial, type Object3D } from 'three'
+import { buildVisor } from './visor'
 import { crucible, fanRig, materials4 } from './model'
 import type { HornetColour } from './palette'
 
@@ -84,12 +85,14 @@ const meshesOf = (o: Object3D): Mesh[] => {
 }
 
 /** Build the bike in `colour`. `lite`: no fans and no logo, for the light ship. */
-export function buildHornetBody(colour: HornetColour, opts: { logo?: HornetLogo | null; lite?: boolean } = {}): HornetBody {
+export function buildHornetBody(colour: HornetColour, opts: { logo?: HornetLogo | null; lite?: boolean; seat?: boolean } = {}): HornetBody {
   const col = { main: colour.main, accent: colour.accent, chrome: colour.chrome, two: colour.accent ?? colour.main }
   const mats = materials4(studioCube(), col, true)
-  const built = crucible(mats, col, { open: 0, logo: opts.logo ?? null, fans: false })
+  const built = crucible(mats, col, { open: 0, logo: opts.logo ?? null, fans: false, seat: !!opts.seat })
   const group: Group = built.group
   const body: Group = group.children[0] as Group
+  // From the saddle: the visor in the canopy's place (visor.ts; owner's pick, 2026-12-31).
+  if (opts.seat) body.add(buildVisor(mats, col).group)
   // The fans, built once and moved (model.ts fanRig): no step of their own, so they open and fold as smoothly as asked.
   const rig = opts.lite ? null : fanRig(mats)
   if (rig) for (const f of rig.fans as Object3D[]) body.add(f)
@@ -132,6 +135,7 @@ export function buildHornetBody(colour: HornetColour, opts: { logo?: HornetLogo 
         m.geometry.dispose()
         for (const x of Array.isArray(m.material) ? m.material : [m.material]) {
           for (const v of Object.values(x)) if (v && (v as CanvasTexture).isTexture && v !== studio) textures.add(v as CanvasTexture)
+          for (const u of Object.values((x as { uniforms?: Record<string, { value: unknown }> }).uniforms ?? {})) if (u?.value && (u.value as CanvasTexture).isTexture) textures.add(u.value as CanvasTexture)
           x.dispose()
         }
       })

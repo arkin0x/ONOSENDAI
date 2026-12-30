@@ -155,3 +155,13 @@ export function rideLookApply(camera: Camera, up: Vector3, pivot: Vector3 | null
   camera.quaternion.premultiply(q)
   camera.updateMatrixWorld()
 }
+
+/**
+ * How far a seat's own display on the screen turns with the bike, radians, positive clockwise (owner, 2026-12-31: "in
+ * first person the hud should lean with the bike, not stay upright"): as if mounted on the cowl, the bike's own lean on
+ * the screen, the share the camera does not take, eased as the camera's roll is. 0 with no feel (reduced motion).
+ */
+export function seatHudRoll(f: GroundRide['seat'] | undefined): number {
+  if (!f || !seatFeel.on || !(f.roll > 0)) return 0
+  return (seatFeel.roll / f.roll) * (1 - f.roll)
+}

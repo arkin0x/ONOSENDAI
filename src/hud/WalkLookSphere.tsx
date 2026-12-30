@@ -86,7 +86,8 @@ export function WalkLookSphere(): JSX.Element | null {
     const ball = <OrbitSphere className={`walklook is-riding${tag}`} square onTurn={() => {}} label="LOOK" title="" ariaLabel="Look around" />
     return under ? <>{ball}<LookBallPicture riding /></> : ball
   }
-  if (!walking || !(on || (behind && finger)) || !padOpen) return null
+  // Riding, on a touch screen, LOOK is always there, in the saddle as behind (owner, 2026-12-31).
+  if (!walking || !(on || ((behind || riding) && finger)) || !padOpen) return null
   const ball = (
     <OrbitSphere
       className={`walklook${tag}`}

@@ -81,7 +81,14 @@ const ARC = (R: number, deg: number): PathSpec => ({ kind: 'turtle', segs: [{ le
 const WALL_L = (12 * Math.PI) / 2 + 12
 const PIPE_L = (16 * Math.PI) / 2 + 6
 const TUN_R = 10
-export const TUNNEL_CURL = TUN_R * Math.PI + 11.4
+/**
+ * A tunnel's curl: half a turn of radius TUN_R up its side, then exactly the flat's half width across the roof, so the
+ * two edges meet at the roof's middle, at one point with one normal: a closed section is one loop of road (owner,
+ * 2026-12-31: "I whip around the seam because the two sides aren't actually connected"). It overlapped by 0.4 g a side,
+ * so going over the top threw you back 0.8 g. Use closedCurl for any section closed overhead (the barrels to come).
+ */
+export const closedCurl = (r: number, halfFlat: number): number => r * Math.PI + halfFlat
+export const TUNNEL_CURL = closedCurl(TUN_R, 11)
 
 /** The kit's road pieces (TRACK-KIT section 2), left-hand; the right-hand twin is the same piece mirrored. */
 export const PIECES: readonly PieceDef[] = [

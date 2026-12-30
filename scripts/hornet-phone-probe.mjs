@@ -204,6 +204,16 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name ==
     const ov = rects.speed && rects.pad && rects.pad[0] < rects.speed[2] && rects.pad[2] > rects.speed[0] && rects.pad[1] < rects.speed[3] && rects.pad[3] > rects.speed[1]
     check(name, 'from behind: the readout right edge on the hotbar right edge, just over it, JUMP/ACCEL clear', !!rects.speed && !!rects.hotbar && Math.abs(rects.speed[2] - rects.hotbar[2]) <= 1 && rects.speed[3] <= rects.hotbar[1] && !ov, JSON.stringify(rects))
     await shot('sizes-chase')
+    if (process.env.LAYOUT) console.log(`[${name}] fixed: ${JSON.stringify(await page.evaluate(() => {
+      const out = [], W = innerWidth, H = innerHeight
+      for (const e of document.querySelectorAll('body *')) {
+        const cs = getComputedStyle(e); if (cs.position !== 'fixed' && cs.position !== 'absolute') continue
+        const b = e.getBoundingClientRect(); if (!b.width || !b.height || b.width * b.height > W * H * 0.4 || cs.visibility === 'hidden' || cs.display === 'none') continue
+        const p = e.parentElement && getComputedStyle(e.parentElement).position; if (p === 'fixed' || p === 'absolute') continue
+        out.push(`${(e.className && e.className.baseVal === undefined ? e.className : e.tagName).toString().split(' ').slice(0, 2).join('.')} ${[b.left, b.top, b.right, b.bottom].map(Math.round).join(',')}`)
+      }
+      return out
+    }))}`)
     await viewKey(); await page.waitForTimeout(2500)
     await shot('sizes-saddle')
     // The pad's keys on foot again: their own green (owner, 2026-12-31: the ship's colors only while seated).
@@ -233,7 +243,7 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name ==
       const cdp = await ctx.newCDPSession(page)
       const x0 = b.x + b.width / 2, y0 = b.y + b.height * 0.75
       await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: x0, y: y0, id: 5 }] })
-      for (let i = 1; i <= 10; i++) { await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: x0 + 4.5 * i, y: y0 - 7.5 * i, id: 5 }] }); await page.waitForTimeout(30) }
+      for (let i = 1; i <= 10; i++) { await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: x0 + Number(process.env.LEANX ?? 4.5) * i, y: y0 - 7.5 * i, id: 5 }] }); await page.waitForTimeout(30) }
       await page.waitForTimeout(2500)
       console.log(`[${name}] leaned: ${JSON.stringify(await page.evaluate(async () => { const f = (await import('/src/lib/ships/flight.ts')).shipFlight; return { lean: Math.round((f.lean * 1800) / Math.PI) / 10, speed: Math.round(f.speed) } }))}`)
       await shot('visor-lean')
@@ -272,6 +282,44 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name ==
       await shot('visor-dash-lit')
       console.log(`[${name}] ritual: ${moments.length} moments held still: ${moments.join(', ')} s`)
     }
+    await ctx.close()
+    continue
+  }
+
+  // ROLL=1: a full roll round the inside of the tunnel from the chase camera (owner, 2026-12-31: "I whip around the
+  // seam"): put in the tunnel's middle, held heading across, a frame strip of the roll.
+  if (process.env.ROLL) {
+    const { writeFileSync, mkdirSync } = await import('node:fs')
+    const { execFileSync } = await import('node:child_process')
+    if (!(await outside())) await viewKey()
+    await page.waitForTimeout(1500)
+    if (touch) await thumb(75); else { await page.keyboard.down('KeyW'); await page.waitForTimeout(800); await page.keyboard.up('KeyW') }
+    await until((x) => x.v >= 40, 30000)
+    const got = await page.evaluate(async () => {
+      const { track } = await import('/src/scene/trackRide.ts')
+      const { placeRider } = await import('/src/lib/track/follow.ts')
+      const c = track.course, tun = c.placed.find((q) => q.def.id === 'TUN')
+      const v = track.rider.v
+      placeRider(c, track.rider, tun.index, tun.L / 2 - 60)
+      track.rider.v = v
+      const canvas = document.querySelector('canvas'); window.__roll = []; window.__ups = []
+      const t0 = performance.now()
+      const hold = () => {
+        track.rider.psi = Math.PI / 2 - 0.12
+        const t = performance.now() - t0
+        if (t >= window.__roll.length * 220 && window.__roll.length < 14) { window.__roll.push(canvas.toDataURL('image/jpeg', 0.7)); window.__ups.push([...track.rider.up].map((x) => +x.toFixed(2)).join(' ') + ' w ' + track.rider.w.toFixed(1)) }
+        if (window.__roll.length < 14 && t < 60000) requestAnimationFrame(hold)
+      }
+      requestAnimationFrame(hold)
+      return { v, L: tun.L }
+    })
+    const t1 = Date.now()
+    while (Date.now() - t1 < 90000 && (await page.evaluate(() => window.__roll.length)) < 14) await page.waitForTimeout(300)
+    const urls = await page.evaluate(() => window.__roll), ups = await page.evaluate(() => window.__ups)
+    const dir = `${OUT}/roll-${name}`; mkdirSync(dir, { recursive: true })
+    urls.forEach((u, i) => writeFileSync(`${dir}/${String(i).padStart(2, '0')}.jpg`, Buffer.from(u.split(',')[1], 'base64')))
+    try { execFileSync('/data/bin/ffmpeg', ['-loglevel', 'error', '-y', '-i', `${dir}/%02d.jpg`, '-vf', 'scale=300:-1,tile=7x2', '-frames:v', '1', `${OUT}/roll-strip-${name}.png`]) } catch (e) { console.log(`[${name}] strip failed: ${e.message}`) }
+    console.log(`[${name}] roll at ${got.v.toFixed(0)} g/s: ${urls.length} frames; up and across: ${ups.join(' | ')}`)
     await ctx.close()
     continue
   }

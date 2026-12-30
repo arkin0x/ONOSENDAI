@@ -29,6 +29,8 @@
 .track-lap__row { display: flex; gap: 12px; font-size: 11px; line-height: 1; opacity: 0.82; }
 .track-lap__row > span { display: flex; align-items: center; gap: 4px; }
 .track-lap.is-idle .track-lap__now { opacity: 0.45; }
+.track-lap { transition: opacity 0.25s ease; }
+.track-lap.is-under { opacity: 0.12; }
 .track-lap.is-new .track-lap__last { color: #ffffff; opacity: 1; }
 .track-lap.is-best { --border-c: #ffc400; }
 .track-lap.is-best .track-lap__best { color: #ffc400; }

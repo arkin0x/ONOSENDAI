@@ -7,6 +7,7 @@
 import { Vector3 } from 'three'
 import { describe, expect, it, vi } from 'vitest'
 
+vi.mock('../../../../store/followView', () => ({ useFollowView: { getState: () => ({ outside: true }), subscribe: () => () => undefined } }))
 vi.mock('../../../../store/useCyberspace', () => ({ alignedOrigin: (p: unknown) => p, useCyberspace: { getState: () => ({ scaleExp: 0, axes: () => ({ right: { axis: 'x', dir: 1 }, up: { axis: 'y', dir: 1 }, out: { axis: 'z', dir: 1 } }) }) } }))
 
 import type { ViewAxes } from '../../../space'
@@ -171,6 +172,31 @@ describe('the trail through a view switch (owner, 2026-12-31: "when i stop and g
     const far = new Vector3(pos.getX((n - 1) * 3), 0, pos.getZ((n - 1) * 3))
     expect(far.x).toBeCloseTo(-20, 1)
     expect(far.z).toBeCloseTo(20, 1)
+    now.mockRestore()
+    trail.dispose()
+  })
+  it('cut on the switch to the saddle even when back behind in a moment; a slow frame alone never cuts it', () => {
+    const at = new Vector3(0, 0, 0)
+    const trail = buildHornetTrail(COLOUR, 0.3, (out, u, n) => { out.set(0, 0, 0); u.set(0, 1, 0); n.set(0, 0, -1); return 1 }, () => TOP, () => ({ origin: originAt(at), scaleExp: 0 }))
+    shipFlight.seated = true
+    let frame = 0, t = 1000
+    const now = vi.spyOn(performance, 'now')
+    const draw = (): void => { now.mockReturnValue(t); (trail.mesh.onBeforeRender as unknown as (r: unknown) => void)({ info: { render: { frame: ++frame } } }) }
+    const longestLit = (): number => {
+      const pos = trail.mesh.geometry.getAttribute('position'), col = trail.mesh.geometry.getAttribute('color')
+      const n = trail.mesh.geometry.drawRange.count / 12 + 1
+      let most = 0
+      for (let i = 1; i < n; i++) if (col.getX(i * 3) + col.getY(i * 3) > 0.01 && col.getX((i - 1) * 3) + col.getY((i - 1) * 3) > 0.01) most = Math.max(most, Math.hypot(pos.getX(i * 3) - pos.getX((i - 1) * 3), pos.getZ(i * 3) - pos.getZ((i - 1) * 3)))
+      return most
+    }
+    for (let i = 0; i <= 6; i++) { at.set(0, 0, -i); t += 16; draw() }
+    // a slow frame (0.8 s) riding on: joined, as ridden
+    at.set(0, 0, -8); t += 800; draw()
+    expect(longestLit()).toBeLessThan(2.5)
+    // to the saddle and back within a second, 15 gibsons off to the side meanwhile: cut
+    trail.cut()
+    at.set(15, 0, -8); t += 900; draw()
+    expect(longestLit()).toBeLessThan(2.5)
     now.mockRestore()
     trail.dispose()
   })

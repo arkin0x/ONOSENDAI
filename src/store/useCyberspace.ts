@@ -5454,7 +5454,7 @@ export function dropWalkLanes(): void {
 }
 
 /** Said when the lanes are ended by something other than the walk (an X, a HOSAKA flow, a retired old-format hop). */
-export const WALK_LANES_ENDED_MESSAGE = 'WALK stopped: the steps on their way were cancelled. Walk on from where you are.'
+export const WALK_LANES_ENDED_MESSAGE = 'WALK stopped: the steps on their way were canceled. Walk on from where you are.'
 /** Said when a step would be signed differently from how the steps after it were proved (another signer, the tutorial's broadcast hold turned on). */
 export const WALK_STEP_CHANGED_MESSAGE = 'WALK stopped: a step changed while it waited for your signer, so it was not signed. Walk on from where you are.'
 /** Said when a signer returns a different event than the one asked for: the steps after it were proved from the one asked for. */
@@ -10038,7 +10038,7 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
       // With the HOSAKA it came from: a poll token is only ever sent back there (review of #637).
       return { ok: true, result: r, job: { id: done.id, pollToken: outcome.record.pollToken, apiUrl: client.apiUrl } }
     } catch (err) {
-      if (abort.signal.aborted) { set({ cloud: { ...get().cloud, ...idle } }); return { ok: false, error: 'Cancelled.' } }
+      if (abort.signal.aborted) { set({ cloud: { ...get().cloud, ...idle } }); return { ok: false, error: 'Canceled.' } }
       if (id === requestId) {
         set({ cloud: { ...get().cloud, ...idle } })
         sayUnfinished('KEY', err, bought === null ? moneyAfterSubmit(err) : moneyAfter(err, bought, false), owner)

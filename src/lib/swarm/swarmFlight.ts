@@ -34,12 +34,14 @@
  * Reduced motion: no sweep (P1 = P0 + 2 F), no approach jitter, no wobble, no
  * roll, no correction.
  *
- * The packed layout (PATH_FLOATS per missile, seven vec4s, one row of the
+ * The packed layout (PATH_FLOATS per missile, eight vec4s, one row of the
  * scene's data texture): P0 and the launch time; P1 and t_f; P2 and the seed;
  * P3 and the side; the correction vector and the wobble amplitude; the dash's
  * end and its time (setDash: P3 and 0 until a missile flies on); its own whip
  * (the exponent) and wobble growth, so a profile switched while it flies
- * (lib/swarm/swarmProfiles.ts) never bends it.
+ * (lib/swarm/swarmProfiles.ts) never bends it; the ship's way and speed it
+ * carries as it leaves (carry) and the seat's tube it left plus one (0 for none); before them how far the seat's
+ * launchers were swung out as it left (0 to 1, lib/ships/brawler/splay.ts).
  *
  * The sweep's floor (SWEEP_MIN) shrinks with a sweep under the 12-16 default,
  * so a narrow profile (FOCUS, owner 2026-12-18: "very narrow and directed")
@@ -89,7 +91,7 @@ export const JINK_SHARE = 0.05
 export const JINK_MAX = 1.25
 
 /** Floats a missile's path takes in the data texture: five vec4s. */
-export const PATH_FLOATS = 28
+export const PATH_FLOATS = 32
 /** A sweep's length, clamped (DESIGN §2.2). */
 export const SWEEP_MIN = 3
 export const SWEEP_MAX = 12
@@ -127,8 +129,12 @@ export function launcherAt(eye: readonly number[], f: Frame, side: 1 | -1, out: 
 /**
  * One missile's path, written into `out` at `at` (PATH_FLOATS floats): from the launcher `p0` (side 1 right, -1 left)
  * to the target `p3`, launched at `launchS` (the scene's clock, s), with its seed. Returns its flight time, s.
+ * `lead`: cells it first flies straight along the look before it turns for the target, its sweep mostly given up, or
+ * 'sweep': the sweep's own length (the pod's peel-back, chaos and all). `leadDir` (unit): the way that first straight
+ * goes in place of the look (the way the Brawler's tube points), and none of the sweep's own way, so the missile
+ * leaves along its tube (round 9: its tubes flipped up, back and out, so it peels back as the pod's do).
  */
-export function planFlight(out: Float32Array, at: number, o: { p0: readonly number[]; p3: readonly number[]; frame: Frame; side: 1 | -1; launchS: number; seed: number; reduced?: boolean; tuning?: FlightTuning }): number {
+export function planFlight(out: Float32Array, at: number, o: { p0: readonly number[]; p3: readonly number[]; frame: Frame; side: 1 | -1; launchS: number; seed: number; reduced?: boolean; tuning?: FlightTuning; lead?: number | 'sweep'; leadDir?: readonly number[]; carry?: readonly number[]; tube?: number; splay?: number }): number {
   const tun = o.tuning ?? DEFAULT_TUNING
   const rand = seeded(o.seed)
   const { F, R, U } = o.frame
@@ -138,7 +144,8 @@ export function planFlight(out: Float32Array, at: number, o: { p0: readonly numb
   const p1 = [0, 0, 0], p2 = [0, 0, 0], jink = [0, 0, 0]
   let wobble = tun.wobble
   if (o.reduced) {
-    for (let a = 0; a < 3; a++) p1[a] = p0[a] + 2 * F[a]
+    const L = o.leadDir ?? F
+    for (let a = 0; a < 3; a++) p1[a] = p0[a] + 2 * L[a]
     for (let a = 0; a < 3; a++) p2[a] = p3[a] + 0.35 * (p1[a] - p3[a])
     wobble = 0
   } else {
@@ -155,6 +162,12 @@ export function planFlight(out: Float32Array, at: number, o: { p0: readonly numb
       -0.5 * F[2] + Math.cos(phi) * R[2] + Math.sin(phi) * U[2] + 0.25 * U[2],
     ])
     for (let a = 0; a < 3; a++) p1[a] = p0[a] + len * s[a]
+    // Fired along the flight line: straight ahead first, with a fifth of the sweep left so no two fly the same line.
+    const lead = o.lead === 'sweep' ? len : o.lead
+    if (lead !== undefined && lead > 0) {
+      const L = o.leadDir ?? F, sweep = o.leadDir ? 0 : 0.2 * len
+      for (let a = 0; a < 3; a++) p1[a] = p0[a] + lead * L[a] + sweep * s[a]
+    }
     // Never past half way along the axis (launcher to target): a sweep longer than a near target is far would carry
     // the missile beyond it and back, a turn back on itself.
     const axis = norm([p3[0] - p0[0], p3[1] - p0[1], p3[2] - p0[2]])
@@ -170,7 +183,7 @@ export function planFlight(out: Float32Array, at: number, o: { p0: readonly numb
     }
   }
   const seed01 = (o.seed % 100003) / 100003
-  out.set([p0[0], p0[1], p0[2], o.launchS, p1[0], p1[1], p1[2], tf, p2[0], p2[1], p2[2], seed01, p3[0], p3[1], p3[2], o.side, jink[0], jink[1], jink[2], wobble, p3[0], p3[1], p3[2], 0, tun.exponent, o.reduced ? 0 : tun.wobbleGrowth, 0, 0], at)
+  out.set([p0[0], p0[1], p0[2], o.launchS, p1[0], p1[1], p1[2], tf, p2[0], p2[1], p2[2], seed01, p3[0], p3[1], p3[2], o.side, jink[0], jink[1], jink[2], wobble, p3[0], p3[1], p3[2], 0, tun.exponent, o.reduced ? 0 : tun.wobbleGrowth, o.lead === 'sweep' || (o.lead !== undefined && o.lead > 0) ? 1 : 0, o.splay !== undefined && Number.isFinite(o.splay) ? Math.min(1, Math.max(0, o.splay)) : 0, ...carried(o.carry), o.tube !== undefined && o.tube >= 0 ? Math.floor(o.tube) + 1 : 0], at)
   return tf
 }
 
@@ -181,16 +194,76 @@ export const DASH_MAX_S = 0.15
  * How long a missile takes to fly on `distance` cells past the end of its curve (owner, 2026-12-18, the fly-on): at the
  * speed it arrives with (the curve's end, 3 |P3 - P2| x exponent / t_f, cells a second), no longer than DASH_MAX_S.
  */
-export function dashTime(p: Float32Array, at: number, distance: number, exponent: number = p[at + 24] || DEFAULT_TUNING.exponent): number {
+export function dashTime(p: Float32Array, at: number, distance: number, exponent: number = p[at + 24] || DEFAULT_TUNING.exponent, late = 0): number {
   if (!(distance > 0)) return 0
   const tf = Math.max(1e-3, p[at + 7])
-  const end = 3 * Math.hypot(p[at + 12] - p[at + 8], p[at + 13] - p[at + 9], p[at + 14] - p[at + 10]) * exponent / tf
-  return Math.min(DASH_MAX_S, distance / Math.max(1e-3, end))
+  const end = Math.max(1e-3, 3 * Math.hypot(p[at + 12] - p[at + 8], p[at + 13] - p[at + 9], p[at + 14] - p[at + 10]) * exponent / tf)
+  const even = distance / end
+  let ext = Math.min(DASH_MAX_S, even)
+  // Said `late` s after the curve's end, while the missile already flew on at its arriving speed (posAt): the dash gains
+  // its speed gently enough that where it is drawn now moves by no more than DASH_SNAP cells.
+  const d = Number.isFinite(late) ? Math.max(0, late) : 0
+  if (d > 0 && ext < even) {
+    const a = DASH_SNAP, b = end * d * d, c = distance * d * d
+    ext = Math.max(ext, (-b + Math.sqrt(b * b + 4 * a * c)) / (2 * a))
+  }
+  return Math.min(even, ext)
 }
+
+/** The most a dash said late may move where the missile is drawn, cells (dashTime). */
+export const DASH_SNAP = 0.1
 
 /** A dash past the curve's end: straight on from P3 to `to` over `ext` s, the impact there at its end (scene/SwarmFx.tsx). */
 export function setDash(p: Float32Array, at: number, to: readonly number[], ext: number): void {
   p[at + 20] = to[0]; p[at + 21] = to[1]; p[at + 22] = to[2]; p[at + 23] = Math.max(0, ext)
+}
+
+/**
+ * How long past its curve's end a missile flies on along the way it arrives while the app has not yet said whether it
+ * strikes there or dashes on, s (owner, 2026-12-29: "some of the missiles seem to jump after they exit the launcher";
+ * the app's word comes on a timer, often a frame or more late, and the missile used to vanish at the curve's end and
+ * come back further along its dash, at the dash's own speed). Then it is gone.
+ */
+export const DASH_WAIT_S = 0.1
+
+/** The missile struck at its curve's end (no dash): it is drawn no further (p[at + 23] < 0). */
+export function settle(p: Float32Array, at: number): void {
+  p[at + 20] = p[at + 12]; p[at + 21] = p[at + 13]; p[at + 22] = p[at + 14]; p[at + 23] = -1
+}
+
+/** The flight's end, s after launch: the curve's once struck there, the dash's, or DASH_WAIT_S on while not yet known. */
+export function endOf(p: Float32Array, at: number): number {
+  const ext = p[at + 23]
+  return p[at + 7] + (ext > 0 ? ext : ext < 0 ? 0 : DASH_WAIT_S)
+}
+
+/**
+ * Where the missile is drawn `t` s after launch, wobble included (scene/SwarmFx.tsx posAt, the same sums), into `out`:
+ * on the curve, the seat's carry given up by its end (carryTime); then on along the way it arrives at the speed it
+ * arrives with (3 |P3 - P2| x exponent / t_f), through a dash gaining speed so it ends where it strikes. Continuous in
+ * place and in speed at the curve's end.
+ */
+export function posAt(p: Float32Array, at: number, t: number, out: number[]): number[] {
+  const tf = p[at + 7], ex = Math.max(0.1, p[at + 24] || DEFAULT_TUNING.exponent)
+  if (t <= tf) {
+    const u = pathU(t, tf, ex), v = 1 - u, c = Math.max(t, 0) * v * v
+    drawnPoint(p, at, u, p[at + 25], out)
+    for (let a = 0; a < 3; a++) out[a] += p[at + 28 + a] * c
+    return out
+  }
+  const d = [p[at + 12] - p[at + 8], p[at + 13] - p[at + 9], p[at + 14] - p[at + 10]]
+  const len = Math.hypot(d[0], d[1], d[2]), tau = t - tf
+  const v = (3 * len * ex) / Math.max(tf, 1e-3)
+  const ext = p[at + 23]
+  if (ext > 0) {
+    const to = [p[at + 20] - p[at + 12], p[at + 21] - p[at + 13], p[at + 22] - p[at + 14]]
+    const D = Math.hypot(to[0], to[1], to[2]), x = Math.min(tau, ext), k = x / ext
+    const s = v * x + Math.max(0, D - v * ext) * k * k
+    for (let a = 0; a < 3; a++) out[a] = p[at + 12 + a] + (to[a] / Math.max(D, 1e-6)) * s
+    return out
+  }
+  for (let a = 0; a < 3; a++) out[a] = p[at + 12 + a] + (d[a] / Math.max(len, 1e-6)) * v * tau
+  return out
 }
 
 /** Where the missile strikes: the dash's end (P3 itself until it flies on). */
@@ -252,4 +325,28 @@ function smooth(e0: number, e1: number, x: number): number {
 export function arrival(p: Float32Array, at: number, out: number[]): number[] {
   out[0] = p[at + 12] - p[at + 8]; out[1] = p[at + 13] - p[at + 9]; out[2] = p[at + 14] - p[at + 10]
   return norm(out)
+}
+
+/** The most a missile carries of the ship it leaves, cells a second. */
+export const CARRY_MAX = 64
+
+/** A carry, cells a second: finite and at most CARRY_MAX, else none. */
+function carried(c: readonly number[] | undefined): [number, number, number] {
+  if (!c || !c.every((x) => Number.isFinite(x))) return [0, 0, 0]
+  const l = Math.hypot(c[0], c[1], c[2])
+  const k = l > CARRY_MAX ? CARRY_MAX / l : 1
+  return [c[0] * k, c[1] * k, c[2] * k]
+}
+
+/**
+ * How far the ship's motion has carried a missile `t` s after it left, as seconds of that motion (owner, 2026-12-28,
+ * from the seat: "missiles are still behind the swarm pod tubes during launch"): a missile from a moving seat leaves
+ * at the ship's own speed, so it slides out of its tube ahead of the ship rather than falling back into it, and gives
+ * that up as it flies (all of it gone at the curve's end, u 1), so it still strikes its target. In step with the
+ * shader's (scene/SwarmFx.tsx posAt).
+ */
+export function carryTime(t: number, u: number): number {
+  if (!(t > 0)) return 0
+  const v = 1 - Math.min(1, Math.max(0, u))
+  return t * v * v
 }

@@ -44,6 +44,9 @@
  * and a press waiting from the HUD is done here, where the camera is.
  */
 
+import { ParkedShip } from './ships/ParkedShip'
+import { PadBlocks } from './PadBlocks'
+import { padAimAt } from '../lib/ships/workPad'
 import { useEffect, useMemo, useRef } from 'react'
 import { useFrame } from '@react-three/fiber'
 import {
@@ -56,9 +59,9 @@ import { AIM_COLORS, aimAt, sceneDraws, sharedKeys } from '../store/terrainShare
 import { useCyberspace, ownStand } from '../store/useCyberspace'
 import { useLayers } from '../store/useLayers'
 import { aimTest, raycast, type RayHit } from '../lib/terrain/raycast'
-import { mainCell, terrainCursor } from '../lib/terrain/terrainCursor'
-import { toolsRest } from '../store/followView'
-import { eyePoint } from './followCam'
+import { mainCell, terrainCursor, trackEye } from '../lib/terrain/terrainCursor'
+import { following, seatAimOf, toolsRest } from '../store/followView'
+import { eyePoint, followCam } from './followCam'
 import { CURSOR_REACH, stampOf, TerrainWorld, type ChunkSlot } from '../lib/terrain/world'
 import { borderSlab, FLOATS_PER_VERTEX, type Borders } from '../lib/terrain/mesh'
 import { lightChunkAsync, meshChunkAsync } from '../lib/terrain/blocksClient'
@@ -81,7 +84,7 @@ import { ahead, beside, chunkMode, chunkRank, drawnFull, fullEnd, keepRank, note
 import { dropFaces, faceTo, keepFaces, type Faces } from './chunkFaces'
 import { headlampUniforms } from './headlamp'
 import { NO_BLOOM_BLEND } from './shardFaces'
-import { mineOnWell, placeOnWell, wellAim, wellAirRefusal, wellPlaceAim, type WellAim } from '../store/wellBuilds'
+import { mineOnWell, placeOnWell, wellAim, wellCellAt, wellCursor, wellPending, wellShardAim, wellAirRefusal, wellPlaceAim, type WellAim } from '../store/wellBuilds'
 import { alignedOrigin } from '../store/useCyberspace'
 import type { Position, ViewAxes } from '../lib/space'
 import { committedAnchor, committedScale } from '../lib/renderFrame'
@@ -94,6 +97,9 @@ import { QuarryFx } from './QuarryFx'
 import { LooseFx } from './LooseFx'
 import { HammerPickup } from './HammerPickup'
 import { SwarmFx } from './SwarmFx'
+import { SeatMarks } from './SeatMarks'
+import { GatlingFx } from './GatlingFx'
+import { UtilityFx } from './UtilityFx'
 import { SmashKick } from './SmashKick'
 import { LaunchKick } from './LaunchKick'
 import { SmashPreview } from './SmashPreview'
@@ -122,9 +128,12 @@ import { tvIsOn } from '../store/tvOn'
 import { lockSwallowedPress } from '../hooks/useMouseLock'
 import { ChunkOutlines } from './ChunkOutlines'
 import { shipDrive } from '../lib/ships/drive'
+import { useShip } from '../store/useShip'
 import { keepOutOfMirror } from './wellMirror'
-import { lineUpOnWell, linedUpBesideWell, wellQuarters, wellTakesPlacing } from '../store/wellShardTurn'
-import { wellTakes } from '../store/wellTakes'
+import { lineUpOnWell, placePendingOnWell, wellQuarters, wellSpot, wellTakesPlacing } from '../store/wellShardTurn'
+import { setWellSpot, wellTakes } from '../store/wellTakes'
+import { buildAt } from '../lib/buildCursor'
+import { wellBuildOn } from '../lib/wellGrid/switch'
 
 /** Chunks meshing at once. */
 const meshInFlight = (): number => Math.max(2, workersNow())
@@ -213,6 +222,8 @@ export const MAX_SCALE = 6
  * as they are (scene/LooseFx.tsx). None for a chunk drawn in full light (Block shading off, or not worked out yet).
  */
 export const chunkLights = new WeakMap<object, Uint8Array>()
+/** Counts every change to chunkLights (a chunk's light set, worked out again or let go): what reads it again only on a change (scene/quarryDrops.ts). */
+export const chunkLightsEpoch = { n: 0 }
 
 /**
  * What the cursor points at now, for the HUD and the buttons (MINE and PLACE
@@ -450,6 +461,7 @@ function Chunks({ axes }: { axes: ViewAxes }): JSX.Element {
     l.tex.dispose(); l.mats.dispose()
     lights.current.delete(slot)
     chunkLights.delete(slot)
+    chunkLightsEpoch.n++
   }
   /**
    * A chunk's materials with no light of its own (full light: Block shading
@@ -868,6 +880,7 @@ function Chunks({ axes }: { axes: ViewAxes }): JSX.Element {
         if (had) {
           ;(had.tex.image.data as Uint8Array).set(bytes)
           chunkLights.set(slot, had.tex.image.data as Uint8Array)
+          chunkLightsEpoch.n++
           had.tex.needsUpdate = true
           reveal(slot)
           return
@@ -876,6 +889,7 @@ function Chunks({ axes }: { axes: ViewAxes }): JSX.Element {
         const mats = made.forChunk(tex, slot.off, appearFor(slot))
         lights.current.set(slot, { tex, mats })
         chunkLights.set(slot, bytes)
+        chunkLightsEpoch.n++
         for (const m of meshes.current.get(slot) ?? []) m.material = dressed(m, mats)
         dropPlain(slot)
         reveal(slot)
@@ -974,7 +988,8 @@ const readers = new WeakMap<TerrainSession, { blockAt: (i: number, j: number, k:
 export function cellReaders(s: TerrainSession): { blockAt: (i: number, j: number, k: number) => number; solid: (i: number, j: number, k: number) => boolean } {
   let r = readers.get(s)
   if (!r) {
-    const blockAt = (i: number, j: number, k: number): number => s.world.blockCs(i, j, k)
+    // A ship's WORK PAD set down here (lib/ships/workPad.ts): its blocks and its floor stop the cursor too.
+    const blockAt = (i: number, j: number, k: number): number => s.world.blockCs(i, j, k) || padAimAt(s, i, j, k)
     r = { blockAt, solid: (i, j, k) => isSolid(blockAt(i, j, k)) }
     readers.set(s, r)
   }
@@ -1107,6 +1122,11 @@ const followCell: Cell = [0, 0, 0]
  * `toward`): a well's cell or core it meets, when nearer than the block `hit`; else, with nothing met at all and a block
  * in hand with air placing on, the well's cell at arm's length when that is in its shell. Null: the world's, as ever.
  */
+/** Scratch for the build cursor's well cell (wellCursor): the cursor in the field's frame, the camera there, the inverse frame. */
+const cursorAt = { x: 0, y: 0, z: 0 }
+const camAt = new Vector3()
+const cursorM = new Matrix4()
+
 function wellTarget(s: TerrainSession, hit: RayHit | null, airDistance: number): WellAim | null {
   return wellPlaceAim(s.world.origin, s.plane, from, toward, hit ? hit.distance : null, airDistance, airPlacing())
 }
@@ -1186,6 +1206,19 @@ export function Marks({ axes }: { axes: ViewAxes }): JSX.Element {
     if (!f || !o || !sv || !rg || !gg) return
     const st = useTerrain.getState()
     const cs = useCyberspace.getState()
+    // A shard lined up with the build cursor inside a sandbox well's height (`?wellbuild=1`): VIEW's cursor in third person,
+    // MAIN's aim when the cross meets no cell. The well takes it there (store/wellShardTurn.ts), seen from the camera.
+    // VIEW and BUILD too, where the terrain is not the active mode but the field and the wells stand.
+    if (s && s.plane === cs.plane && wellBuildOn() && wellPending.shard()) {
+      const at = buildAt(cs)
+      const o = s.world.origin
+      cursorAt.x = Number(at.x - o.x) + 0.5; cursorAt.y = Number(at.y - o.y) + 0.5; cursorAt.z = Number(at.z - o.z) + 0.5
+      fieldMatrix(s, axes, drawnScale(), cursorM).invert()
+      camAt.copy(state.camera.position).applyMatrix4(cursorM)
+      const dx = cursorAt.x - camAt.x, dy = cursorAt.y - camAt.y, dz = cursorAt.z - camAt.z
+      const dl = Math.hypot(dx, dy, dz) || 1
+      wellCursor.now = wellCellAt(o, s.plane, cursorAt, [dx / dl, dy / dl, dz / dl])
+    } else wellCursor.now = null
     // Looking back along your chain from MAIN (store/mainHistory.ts), the eye is out of your head: no outline, no ghost,
     // and a press that reached here is dropped, never made from the past position or later at your head.
     // VIEW behind you (store/followView.ts) the same: the tools are first person's, so nothing is outlined or aimed at, until the camera is back in your eye.
@@ -1198,13 +1231,43 @@ export function Marks({ axes }: { axes: ViewAxes }): JSX.Element {
     const flying = shipDrive.seated
     if (lookingBackNow || flying) { terrainInput.action = null; terrainCursor.ahead = null }
     const on = !!s && st.active && s.plane === cs.plane && !lookingBackNow && !flying
+    // A seat with a WEAPON (store/useSeatWeapon.ts) aims along the flight line: the eye and the look are kept, so its
+    // LAUNCH and FIRE know where they point, while still nothing is outlined, ghosted, mined or placed from the seat.
+    // From VIEW behind you (owner, 2026-12-28: "i cant use the weapons in 3rd person") it aims from the ship itself: its
+    // pilot's eye and its nose, as the ship is drawn there (scene/ships/ShipOutside.tsx).
+    // And with the camera slid back into the cockpit for want of room, through the camera at the eye (store/followView.ts
+    // seatAimOf): held weapons go on firing (owner, 2026-12-29, round 11).
+    const seatAim = seatAimOf(flying, lookingBackNow, following(), followCam.applied)
+    const seatAims = !!s && seatAim !== null && st.active && s.plane === cs.plane && !!useShip.getState().seated?.weapon?.length
+    shipDrive.outsideAim = seatAims && seatAim === 'ship'
     f.visible = on
     // The eye and the look go too: nothing (crossToy, SMASH over a toy) is aimed by the last frame's ray.
-    if (!s || !on) { terrainCursor.hit = null; terrainCursor.air = null; terrainCursor.eye = null; terrainCursor.look = null; useAirPlace.getState().setGhost('off'); wellAim.now = null; wellTakes.now = linedUpBesideWell(); return }
+    if (!s || (!on && !seatAims)) { terrainCursor.hit = null; terrainCursor.air = null; terrainCursor.eye = null; terrainCursor.look = null; useAirPlace.getState().setGhost('off'); wellAim.now = null; wellTakes.now = wellTakesPlacing(); wellTakes.aim = false; setWellSpot(wellTakes.now ? wellSpot(wellShardAim()!) : null); return }
     fieldMatrix(s, axes, drawnScale(), f.matrix)
     f.matrixWorldNeedsUpdate = true
     // The cross, the mouse or a tap, cast into the blocks: in the field's frame, where a cell d is centred on d + 0.5.
     inverse.copy(f.matrix).invert()
+    if (!on) {
+      terrainCursor.hit = null; terrainCursor.air = null
+      useAirPlace.getState().setGhost('off')
+      if (shipDrive.outsideAim) {
+        from.copy(followCam.eye).applyMatrix4(inverse)
+        toward.set(0, 0, -1).applyQuaternion(followCam.pilot).add(followCam.eye).applyMatrix4(inverse).sub(from)
+      } else {
+        ndc.set(0, 0)
+        ray.setFromCamera(ndc, state.camera)
+        from.copy(ray.ray.origin).applyMatrix4(inverse)
+        toward.copy(ray.ray.origin).add(ray.ray.direction).applyMatrix4(inverse).sub(from)
+      }
+      eyeNow[0] = from.x - 0.5; eyeNow[1] = from.y - 0.5; eyeNow[2] = from.z - 0.5
+      terrainCursor.eye = eyeNow
+      trackEye(eyeNow, performance.now())
+      const len = Math.hypot(toward.x, toward.y, toward.z) || 1
+      lookNow[0] = toward.x / len; lookNow[1] = toward.y / len; lookNow[2] = toward.z / len
+      terrainCursor.look = lookNow
+      wellAim.now = null; wellTakes.now = wellTakesPlacing(); wellTakes.aim = false; setWellSpot(wellTakes.now ? wellSpot(wellShardAim()!) : null)
+      return
+    }
     const aim = (p: { x: number; y: number } | null): RayHit | null => {
       ndc.set(p?.x ?? 0, p?.y ?? 0)
       ray.setFromCamera(ndc, state.camera)
@@ -1226,11 +1289,14 @@ export function Marks({ axes }: { axes: ViewAxes }): JSX.Element {
     // well's cell there when that is in its shell (wellAirAt), else world air place's as anywhere.
     wellAim.now = wellTarget(s, terrainCursor.hit, airDistance)
     if (wellAim.now) { terrainCursor.hit = null; terrainCursor.air = null }
-    wellTakes.now = wellTakesPlacing() || linedUpBesideWell()
+    wellTakes.now = wellTakesPlacing()
+    wellTakes.aim = !!wellAim.now?.target
+    setWellSpot(wellTakes.now ? wellSpot(wellShardAim()!) : null)
     // Where a placement from MAIN lands with no block met and no ghost (a shard in hand): as far along as the ghost would stand.
     terrainCursor.ahead = airCellInto(aheadCell, from.x - 0.5, from.y - 0.5, from.z - 0.5, toward.x, toward.y, toward.z, airDistance) ? aheadCell : null
     eyeNow[0] = from.x - 0.5; eyeNow[1] = from.y - 0.5; eyeNow[2] = from.z - 0.5
     terrainCursor.eye = eyeNow
+    trackEye(eyeNow, performance.now())
     const lookLen = Math.hypot(toward.x, toward.y, toward.z) || 1
     lookNow[0] = toward.x / lookLen; lookNow[1] = toward.y / lookLen; lookNow[2] = toward.z / lookLen
     terrainCursor.look = lookNow
@@ -1244,7 +1310,8 @@ export function Marks({ axes }: { axes: ViewAxes }): JSX.Element {
       const pressWell = act.at ? wellTarget(s, hit, airDistance) : wellAim.now
       if (pressWell) {
         if (act.kind === 'mine') mineOnWell(pressWell)
-        // A shard is lined up first, as anywhere (its cards, TURN among them), then put in the well's cell (store/wellShardTurn.ts).
+        // A shard lined up (from the hand, the bag, the workshop or the shard feed) goes in; else one in hand is lined up first, as anywhere (store/wellShardTurn.ts).
+        else if (placePendingOnWell(pressWell)) { /* placed */ }
         else if (lineUpOnWell()) { /* lined up */ }
         else placeOnWell(pressWell, wellQuarters())
         hidden.current = false
@@ -1399,6 +1466,11 @@ export function TerrainLayer({ axes }: { axes: ViewAxes }): JSX.Element {
       <LooseFx axes={axes} />
       <HammerPickup axes={axes} />
       <SwarmFx axes={axes} />
+      <GatlingFx axes={axes} />
+      <UtilityFx axes={axes} />
+      <ParkedShip axes={axes} />
+      <PadBlocks axes={axes} />
+      <SeatMarks axes={axes} />
       <SmashKick />
       <LaunchKick />
       {/* What the blocks hide takes no tap, in every mode; in TERRAIN a tap on them mines (TapOccluder.tsx). */}

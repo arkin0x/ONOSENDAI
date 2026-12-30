@@ -325,7 +325,7 @@ export const PRIZED: ReadonlySet<number> = new Set([197, 192, 196, 43, 195, 194,
 
 const RANK = new Map(RARITY.map((id, i) => [id, i]))
 /** Where a kind sorts: its place in RARITY; an unlisted kind after the finds, before the common rock. */
-function rankOf(id: number): number {
+export function rankOf(id: number): number {
   return RANK.get(id) ?? RARITY.indexOf(9) - 0.5 + id / 1000
 }
 

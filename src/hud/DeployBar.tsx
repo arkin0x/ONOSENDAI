@@ -169,7 +169,7 @@ import { PayTerms } from './ui/PayTerms'
 import { CardControls, CardFoot, CardValue, Choice, DeployCards, type DeployCardSpec } from './deploy/DeployCards'
 import { stripFor, type Strip, type StripIcon } from './deploy/strip'
 import { useAskArmed } from './deploy/askGuard'
-import { deployOnWell } from '../store/wellShardTurn'
+import { useWellSpot } from '../store/wellTakes'
 
 /**
  * Where a placement left OUTSIDE goes from `h` when `h` is a room's own height
@@ -388,7 +388,9 @@ export function fitNoteLine(cause: 'size' | 'edge' | 'contents', autoMax: number
 export function useAtLastSpot(): boolean {
   const a = useShards((s) => atLastSpot(s, useCyberspace.getState()))
   const b = useCyberspace((c) => atLastSpot(useShards.getState(), c))
-  return a && b
+  // A gravity well's cell taking the placement (`?wellbuild=1`) changes it too.
+  const c = useWellSpot((w) => w.spot !== null && atLastSpot(useShards.getState(), useCyberspace.getState()))
+  return useWellSpot.getState().spot !== null ? c : a && b
 }
 
 /**
@@ -1294,7 +1296,7 @@ function DeployBarOpen({ pad }: { pad: boolean }): JSX.Element | null {
               disabled={selecting ? working || selfLoop : empty || working || here || !!lookRefusal || tooBig || portalTooBig || pasteBad}
               aria-busy={working || undefined}
               title={selecting ? (selfLoop ? 'Move the cursor off the portal to pick where it leads' : 'Lead the portal here') : pasteBad ? 'Not a coordinate: paste its 64 hex or a /C/ link' : portalTooBig ? PORTAL_TOO_BIG : lookRefusal ?? (meter?.objectRefusal ? OBJECT_TOO_BIG_LINE : tooBig ? bagTooBigLine(bagRows.length > 0, sealingId !== null) : placing ? 'Place it here, then fill it' : here ? 'The last one is here. Move, or change how it goes out, to place another' : route === 'cloud' ? 'Its key is computed by HOSAKA' : localEst)}
-              onClick={() => { if (selecting) confirmPortalSelect(); else if (placing) st().placeChest(); else if (!deployOnWell()) void st().deploy() }}
+              onClick={() => { if (selecting) confirmPortalSelect(); else if (placing) st().placeChest(); else void st().deploy() }}
               {...noCallout}
             >
               {working && <LoaderCircle className="deploybar__spin" size={12} strokeWidth={2.5} aria-hidden />}

@@ -16,7 +16,8 @@
  */
 
 import { create } from 'zustand'
-import { destroyedIn, groundFor, groundRevisionFor, terrainSession, useTerrain, type TerrainSession } from '../store/useTerrain'
+import { destroyedIn, groundFor, groundRevisionFor, slotSurveyed, terrainSession, useTerrain, type TerrainSession } from '../store/useTerrain'
+import { cellOffset, ultraReport, type ReportCell, type UltraReportData } from '../lib/terrain/ultraReport'
 import { explicitCells, othersRevision } from '../store/terrainShare'
 import { baseClaimAt, firstSurveyedAt } from '../store/terrainShare'
 import { useTutorial } from '../store/useTutorial'
@@ -29,21 +30,48 @@ import { chunkInSpace, chunkKey, type ChunkBase } from '../lib/terrain/coords'
 interface SurveyCardState {
   /** The chunk whose card is open (its key), or null. */
   open: string | null
+  /**
+   * The ULTRASURVEY report (terrain/UltraReport.tsx; owner, 2026-12-29): the middle chunk of the side x side x side
+   * block it covers, or null. A chunk's card opened from it (`open` set too) covers it, with BACK to it.
+   */
+  report: string | null
+  /** The report's block: side x side x side chunks (the seat's ShipKind ultrasurvey side). */
+  side: number
 }
 
-export const useSurveyCard = create<SurveyCardState>(() => ({ open: null }))
+export const useSurveyCard = create<SurveyCardState>(() => ({ open: null, report: null, side: 3 }))
 
 /** Chunks whose card has opened by itself this page: never twice. */
 const autoShown = new Set<string>()
 
-/** Open the card for the chunk `key`. */
+/** Open the card for the chunk `key` (a report open behind it closes). */
 export function openSurveyCard(key: string): void {
-  useSurveyCard.setState({ open: key })
+  useSurveyCard.setState({ open: key, report: null })
 }
 
+/** Close the card, and the report behind it if there is one. */
 export function closeSurveyCard(): void {
-  if (useSurveyCard.getState().open !== null) useSurveyCard.setState({ open: null })
+  const st = useSurveyCard.getState()
+  if (st.open !== null || st.report !== null) useSurveyCard.setState({ open: null, report: null })
 }
+
+/** Open the ULTRASURVEY report for the side x side x side chunks round `middle` (a card open closes). */
+export function openUltraReport(middle: string, side = 3): void {
+  useSurveyCard.setState({ open: null, report: middle, side })
+}
+
+/** A FIND tapped on the report: that chunk's own card, over the report, with BACK. */
+export function openFromReport(key: string): void {
+  if (useSurveyCard.getState().report !== null) useSurveyCard.setState({ open: key })
+}
+
+/** BACK on a card opened from the report: the report again. */
+export function backToReport(): void {
+  if (useSurveyCard.getState().report !== null && useSurveyCard.getState().open !== null) useSurveyCard.setState({ open: null })
+}
+
+/** Whether the report is what shows (no card over it). */
+export const reportShown = (): boolean => useSurveyCard.getState().report !== null && useSurveyCard.getState().open === null
 
 /**
  * A survey of `key` completed: its card opens by itself, the first time only,
@@ -60,7 +88,7 @@ export function autoOpenSurveyCard(key: string): boolean {
 /** For tests: forget which cards have opened by themselves, and close the card. */
 export function resetSurveyCards(): void {
   autoShown.clear()
-  useSurveyCard.setState({ open: null })
+  useSurveyCard.setState({ open: null, report: null, side: 3 })
 }
 
 /**
@@ -203,3 +231,58 @@ export function stampDate(at: number | null): string {
   const d = new Date(at)
   return `${d.getDate()} ${MONTHS[d.getMonth()]} ${d.getFullYear()}`
 }
+
+/**
+ * The ULTRASURVEY report for the side x side x side chunks round `middle` (lib/terrain/ultraReport.ts): each chunk
+ * scanned when it has a survey card for you (store/useTerrain.ts slotSurveyed), and each scanned chunk whose blocks are
+ * in counted as its own card is (cardFor), one at a time. Null when the middle chunk is not loaded or the field changed.
+ */
+export async function reportFor(middle: string, side = 3): Promise<UltraReportData | null> {
+  const s = terrainSession
+  const mid = s?.world.slotByKey(middle)
+  if (!s || !mid) return null
+  const cells: ReportCell[] = []
+  for (let i = 0; i < side * side * side; i++) {
+    const o = cellOffset(i, side)
+    const sl = s.world.slotAt(mid.off[0] + o[0], mid.off[1] + o[1], mid.off[2] + o[2])
+    if (!sl) { cells.push({ key: null, scanned: false, card: null, at: null }); continue }
+    const scanned = slotSurveyed(s, sl)
+    const got = scanned && sl.blocks ? await cardFor(sl.key) : null
+    if (terrainSession !== s) return null
+    cells.push({ key: sl.key, scanned, card: got?.card ?? null, at: got?.at ?? null })
+  }
+  return ultraReport(cells, side)
+}
+
+/** How often an open report looks at its chunks: a light look, as the card's watch is, never a count. */
+export const REPORT_WATCH_MS = 1000
+
+/** What the report's count depends on: each chunk's card stamp and whether it is scanned. */
+function reportStamp(middle: string, side: number): { field: object; stamp: string } | null {
+  const s = terrainSession
+  const mid = s?.world.slotByKey(middle)
+  if (!s || !mid) return null
+  const parts: string[] = []
+  for (let i = 0; i < side * side * side; i++) {
+    const o = cellOffset(i, side)
+    const sl = s.world.slotAt(mid.off[0] + o[0], mid.off[1] + o[1], mid.off[2] + o[2])
+    if (!sl) { parts.push('-'); continue }
+    parts.push(slotSurveyed(s, sl) ? `${cardStamp(sl.key)?.stamp ?? ''}` : '0')
+  }
+  return { field: s, stamp: parts.join(';') }
+}
+
+/** Watch an open report: `changed` after any of its chunks changes or is surveyed, at most once every REPORT_WATCH_MS. */
+export function watchReport(middle: string, side: number, changed: () => void, every = REPORT_WATCH_MS): () => void {
+  let last = reportStamp(middle, side)
+  const id = setInterval(() => {
+    const now = reportStamp(middle, side)
+    const same = now === null ? last === null : last !== null && now.field === last.field && now.stamp === last.stamp
+    last = now
+    if (!same) changed()
+  }, every)
+  return () => clearInterval(id)
+}
+
+/** Whether a survey card or the report is up. */
+export const surveyCardUp = (): boolean => useSurveyCard.getState().open !== null || useSurveyCard.getState().report !== null

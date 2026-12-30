@@ -115,8 +115,57 @@ export const WELL_FILES = {
 } as const
 export type WellFileSound = keyof typeof WELL_FILES
 
+/**
+ * The Brawler's gatling (public/audio/brawler; owner, 2026-12-28: "sound demo A is good"): the spin-up, the fire loop,
+ * the spin-down, the thunder tail and three hits on a block, about 145 KB together. Built from real rotary cannon
+ * recordings (public domain and CC0), Mixkit recordings and our own synthesis (public/audio/brawler/CREDITS.md); not
+ * under the code licence (NOTICE.md). lib/ships/sound/gatlingSound.ts plays them itself (the loop and its crossfades),
+ * so they are not lib/sfx.ts sounds; fetched when you sit in a seat with FIRE (preloadSfxFiles 'brawler').
+ */
+/**
+ * Which of the sound designer's dry spins the gatling plays once its rounds run out (owner, 2026-12-29, round 11: "it
+ * should change to a rapid metallic spinning noise, indicating its out of ammo"; onosendai brawler-dry-spin-sound-
+ * 2026-12-29): A, the owner's pick (2026-12-29). Swapping is this one line, with the set's file in public/audio/brawler
+ * as gun-dry-spin-<set>.mp3 and its sources in CREDITS.md.
+ */
+export const DRY_SPIN_SET = 'a' as const
+
+export const GUN_FILES = {
+  spinUp: ['gun-spin-up'],
+  /** The 3 s loop twice over: the app loops GUN_LOOP_START to GUN_LOOP_END, inside it. */
+  fireLoop: ['gun-fire-loop'],
+  spinDown: ['gun-spin-down'],
+  tail: ['gun-tail'],
+  hit: ['gun-hit-1', 'gun-hit-2', 'gun-hit-3'],
+  /** Out of rounds: the barrels spinning dry, the 3 s loop three times over (looped GUN_DRY_LOOP, the middle one), and the bolt closing on nothing. */
+  drySpin: [`gun-dry-spin-${DRY_SPIN_SET}`],
+  dryClack: ['gun-dry-clack'],
+} as const
+export type GunFile = typeof GUN_FILES[keyof typeof GUN_FILES][number]
+
+/**
+ * The Brawler's other sounds (public/audio/brawler; owner, 2026-12-29: "these sound great"): a block the gatling breaks
+ * loose, GATHER's tractor beam (its start, the loop three times over, played from TRACTOR_LOOP_START to TRACTOR_LOOP_END
+ * inside it, its stop, a block docking), ULTRASURVEY's charge and burst, the WORK PAD set down and folded, and an Ammo Can fed to the gun. Real
+ * recordings (Freesound CC0 and Mixkit) with a synthesised layer under them (CREDITS.md). Played by
+ * lib/ships/sound/utilitySounds.ts, gatlingSound.ts (blockBreak) and ammoCanSound.ts, in the 'brawler' bank.
+ */
+export const BRAWLER_MORE_FILES = {
+  blockBreak: ['block-break-c-1', 'block-break-c-2', 'block-break-c-3', 'block-break-c-4', 'block-break-c-5'],
+  canLoaded: ['ammo-loaded'],
+  tractorStart: ['tractor-start'],
+  tractorLoop: ['tractor-loop'],
+  tractorStop: ['tractor-stop'],
+  tractorCatch: ['tractor-catch-1', 'tractor-catch-2', 'tractor-catch-3'],
+  ultraCharge: ['ultrasurvey-charge'],
+  ultraBurst: ['ultrasurvey-burst'],
+  padOn: ['workpad-on'],
+  padOff: ['workpad-off'],
+} as const
+export type BrawlerMoreFile = typeof BRAWLER_MORE_FILES[keyof typeof BRAWLER_MORE_FILES][number]
+
 export type SfxFileSound = keyof typeof SFX_FILES | RareSound | ToolSound | WellFileSound
-export type SfxFile = typeof SFX_FILES[keyof typeof SFX_FILES][number] | typeof RARE_FILES[RareSound][number] | typeof TOOL_FILES[ToolSound][number] | typeof WELL_FILES[WellFileSound][number]
+export type SfxFile = typeof SFX_FILES[keyof typeof SFX_FILES][number] | typeof RARE_FILES[RareSound][number] | typeof TOOL_FILES[ToolSound][number] | typeof WELL_FILES[WellFileSound][number] | GunFile | BrawlerMoreFile
 export type SfxFileBuffers = Partial<Record<SfxFile, AudioBuffer>>
 
 /** Every sound's variants. */
@@ -180,7 +229,7 @@ const RETRY_MAX_MS = 10 * 60_000
  * TERRAIN opens or WALK runs under GRAVITY, and `rare` (the rare tiers),
  * asked for only when TERRAIN opens, since only mining plays them.
  */
-export type SfxBank = 'blocks' | 'rare' | 'tools' | 'wells'
+export type SfxBank = 'blocks' | 'rare' | 'tools' | 'wells' | 'brawler'
 
 interface BankState {
   files: readonly SfxFile[]
@@ -195,6 +244,7 @@ const banks: Record<SfxBank, BankState> = {
   rare: { files: Object.values(RARE_FILES).flat(), loading: null, retryAt: -Infinity, wait: 0 },
   tools: { files: Object.values(TOOL_FILES).flat(), loading: null, retryAt: -Infinity, wait: 0 },
   wells: { files: Object.values(WELL_FILES).flat(), loading: null, retryAt: -Infinity, wait: 0 },
+  brawler: { files: [...Object.values(GUN_FILES).flat(), ...Object.values(BRAWLER_MORE_FILES).flat()], loading: null, retryAt: -Infinity, wait: 0 },
 }
 
 /** The bank a sound's files are in. */
@@ -202,10 +252,11 @@ export const bankOf = (sound: SfxFileSound): SfxBank => (isRareSound(sound) ? 'r
 
 const TOOL_FILE_NAMES: ReadonlySet<string> = new Set(Object.values(TOOL_FILES).flat())
 const WELL_FILE_NAMES: ReadonlySet<string> = new Set(Object.values(WELL_FILES).flat())
+const GUN_FILE_NAMES: ReadonlySet<string> = new Set([...Object.values(GUN_FILES).flat(), ...Object.values(BRAWLER_MORE_FILES).flat()])
 
 /** Where a file is served from. */
 export function sfxFileUrl(name: SfxFile): string {
-  return `${import.meta.env.BASE_URL}audio/${TOOL_FILE_NAMES.has(name) ? 'tools' : WELL_FILE_NAMES.has(name) ? 'wells' : 'blocks'}/${name}.mp3`
+  return `${import.meta.env.BASE_URL}audio/${TOOL_FILE_NAMES.has(name) ? 'tools' : WELL_FILE_NAMES.has(name) ? 'wells' : GUN_FILE_NAMES.has(name) ? 'brawler' : 'blocks'}/${name}.mp3`
 }
 
 /**
@@ -251,6 +302,9 @@ export function preloadSfxFiles(now: number = Date.now(), bank: SfxBank = 'block
     } else b.wait = 0
   })
 }
+
+/** A file's decoded sound, once it has come; null before (or when it would not decode). */
+export const sfxBuffer = (name: SfxFile): AudioBuffer | null => buffers[name] ?? null
 
 const lastPick = new Map<SfxFileSound, SfxFile>()
 

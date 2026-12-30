@@ -6,9 +6,10 @@
  * the menu's third button or one of its tiles (BlueprintsGrid) on that tab.
  *
  * Tabs, as the design page has them (FEED comes later):
- * - TOOLS, MATERIALS, SHARDS: the blueprints you obtained, by what they make (gameCard.ts makesOf): the game's own are
- *   tools and materials, every player's is a shard's (owner, 2026-12-23: "I want the new tabs to be thus: Tools,
- *   materials, shards, obtained, my designs (created), built").
+ * - TOOLS, VEHICLES, MATERIALS, SHARDS: the blueprints you obtained, by what they make (gameCard.ts makesOf): the
+ *   game's own are tools, vehicles and materials, every player's is a shard's (owner, 2026-12-23: "I want the new tabs
+ *   to be thus: Tools, materials, shards, obtained, my designs (created), built"; 2026-12-29: "In blueprints, same
+ *   order. Tools, vehicles, materials, shards"). VEHICLES has every ship's, the Skiff's found card among them.
  * - OBTAINED: all of them, the game's own and those you found, in the world, a chest or behind a door.
  * - MY DESIGNS: the blueprints you made. The picture shows the whole arrangement;
  *   EXAMINE opens on what a finder gets, with a switch to every block.
@@ -60,7 +61,7 @@ import { formatAgo, formatStamp } from '../../lib/time'
 import { blueprintSeenAs, isNewBlueprint } from '../../lib/itemsSeen'
 import type { BlueprintCard, ToyRow } from '../../lib/blueprint/blueprintDb'
 import { takeToy } from '../../lib/blueprint/smashRun'
-import { GAME_MAKER, gameNoDeploy, gamePrizeName, gameRequires, isGameCard, makesOf, isAuroraPrize, isBlockPrize, isFlarePrize, isMissilePrize, isPodPrize, isQuarryPlusPrize, isQuarryPrize, isSalvagePrize, isVoidsirenPrize, toolWhat, toolsFirst } from '../../lib/blueprint/gameCard'
+import { GAME_MAKER, gameNoDeploy, gamePrizeName, gameRequires, isGameCard, makesOf, isAmmoCanPrize, isAuroraPrize, isBlockPrize, isFlarePrize, isMissilePrize, isPodPrize, isQuarryPlusPrize, isQuarryPrize, isSalvagePrize, isVoidsirenPrize, toolWhat, toolsFirst } from '../../lib/blueprint/gameCard'
 import { flareModel } from '../../lib/flare/flareModel'
 import { quarryModelNow, useQuarryModel } from '../../lib/blueprint/quarryModel'
 import { podModelNow, usePodModel } from '../../lib/blueprint/podModel'
@@ -130,7 +131,7 @@ export function settingsLine(v: Pick<CardViews, 'record' | 'finder'>, game = fal
 }
 
 /** Which tab a card is looked for under: an obtained one by what it makes, or OBTAINED, which has them all, where that is not known. */
-export function tabOf(card: Pick<BlueprintCard, 'source' | 'archived' | 'rowKey' | 'record'>): BlueprintsTab {
+export function tabOf(card: Pick<BlueprintCard, 'source' | 'archived' | 'rowKey' | 'record' | 'lookup'>): BlueprintsTab {
   if (card.archived) return 'archived'
   return card.source === 'made' ? 'mine' : makesOf(card) ?? 'held'
 }
@@ -138,6 +139,7 @@ export function tabOf(card: Pick<BlueprintCard, 'source' | 'archived' | 'rowKey'
 /** The tabs in their order (owner, 2026-12-23), and what each says when it is empty. BUILT has its own words. */
 const LISTS: ReadonlyArray<{ id: Exclude<BlueprintsTab, 'archived'>; label: string; none: string }> = [
   { id: 'tools', label: 'TOOLS', none: NO_BLUEPRINTS },
+  { id: 'vehicles', label: 'VEHICLES', none: NO_BLUEPRINTS },
   { id: 'materials', label: 'MATERIALS', none: NO_BLUEPRINTS },
   { id: 'shards', label: 'SHARDS', none: NO_HELD },
   { id: 'held', label: 'OBTAINED', none: NO_HELD },
@@ -370,7 +372,7 @@ export function PrizeRow({ toy }: { toy: ToyRow }): JSX.Element {
   const [refusal, setRefusal] = useState<string | null>(null)
   const tool = toy.prize.type !== 'sno'
   // The game's own earned prizes name no source (owner, 2026-12-27).
-  const unsourced = toy.maker === 'game' && (isQuarryPlusPrize(toy.prize) || isVoidsirenPrize(toy.prize) || isShipPrize(toy.prize))
+  const unsourced = toy.maker === 'game' && (isQuarryPlusPrize(toy.prize) || isVoidsirenPrize(toy.prize) || isShipPrize(toy.prize) || isAmmoCanPrize(toy.prize))
   return (
     <li className="secrets__row held__row held__row--loot bp-items__row bp-items__row--prize" data-prize={toy.rowKey}>
       {shard
@@ -444,7 +446,7 @@ export function BagBlueprints(): JSX.Element {
   const toys = useBlueprints((s) => s.toys)
   const owner = useBlueprints((s) => s.owner)
   const by = useMemo(() => {
-    const t: Record<BlueprintsTab, Listed[]> = { tools: [], materials: [], shards: [], held: [], mine: [], built: [], archived: [] }
+    const t: Record<BlueprintsTab, Listed[]> = { tools: [], vehicles: [], materials: [], shards: [], held: [], mine: [], built: [], archived: [] }
     for (const l of listed) {
       const tab = tabOf(l.card)
       t[tab].push(l)

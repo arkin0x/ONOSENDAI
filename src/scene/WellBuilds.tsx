@@ -6,8 +6,8 @@
  * |---|---|
  * | the wells | the placed one drawn as every placed well is (GravityWells.tsx WellLook), the wild copy as every wild one (WildWells.tsx WildLook) |
  * | the blocks | terrain blocks, as the ground's own tiles: each chunk of a face meshed by the terrain mesher in the grid's own cells, one quad a cell face (no merges: a merged face bent as one chord cracks against its neighbours), the walls between blocks meeting over a seam left out, and bent onto the sphere in the vertex shader (sheet rule 6) |
- * | a shard | standing in its cell on the well's local up there, turned to its spin about that up (lib/wellGrid/shardPose.ts; DECK-0003 §1.7 with the well for the Earth): never mirrored, moving and turning with the well's frame |
-| the shard in hand | see-through, standing where PLACE would put it, facing the player in quarter steps and the TURN card's Y on top |
+ * | a shard | standing in its cell on the well's local up there, turned to its spin about that up (lib/wellGrid/shardPose.ts; DECK-0003 §1.7 with the well for the Earth): rigid and at the world's own size (never bent, never fitted to the cell), never mirrored, moving and turning with the well's frame |
+ * | the shard lined up | see-through, standing where PLACE would put it, from any source (the hand, the bag, the workshop, the shard feed), facing the player in quarter steps and the TURN card's Y on top |
  * | the aim | the cell the cross points at, outlined; where PLACE would go, a see-through ghost of that cell, bent to the curve |
  *
  * All of it in the well frame: one matrix a frame, the core's centre now (for a wild copy, where its orbit has it).
@@ -26,7 +26,7 @@ import { clearTable, seeThroughTable, tileTable } from '../lib/terrain/blocks'
 import { idx } from '../lib/terrain/coords'
 import { ATLAS, CELL, PER_ROW, buildAtlas } from '../lib/terrain/tiles'
 import { stateAt } from '../lib/wildWells/wildWells'
-import { aimSpin, blockForWell, buildsOf, inBody, placeableOnWell, startWellBuild, useWellBuilds, wellAim, wellAirRefusal, type SandboxWell } from '../store/wellBuilds'
+import { aimSpin, blockForWell, buildsOf, inBody, placeableOnWell, shardInHand, wellModel, wellPending, wellShardAim, startWellBuild, useWellBuilds, wellAirRefusal, type SandboxWell } from '../store/wellBuilds'
 import { useCyberspace } from '../store/useCyberspace'
 import { useWorkshop } from '../store/useWorkshop'
 import { wildClock } from '../store/wildClock'
@@ -36,8 +36,7 @@ import { WildLook } from './WildWells'
 import { ShardMesh } from './ShardMesh'
 import { heldShardBox } from '../terrain/HeldShard'
 import { wellShardMatrix } from '../lib/wellGrid/shardPose'
-import { heldInHand } from '../lib/terrain/hotbarSlots'
-import { useTerrain } from '../store/useTerrain'
+import { useShards } from '../store/useShards'
 import { wellQuarters } from '../store/wellShardTurn'
 import { NO_BLOOM_BLEND } from './shardFaces'
 import { keepOutOfMirror } from './wellMirror'
@@ -246,29 +245,30 @@ function bentBox(grid: WellGrid, c: Cell, grow: number): { faces: Float32Array; 
   return { faces: Float32Array.from(tris), edges: Float32Array.from(lines) }
 }
 
-/** A shard's model fitted to about a cell: its scale, and the offset that sets its floor on the cell's and its middle over it. */
-function useFit(model: ShardModel | null, h: number): { s: number; x: number; y: number; z: number } {
-  return useMemo(() => {
-    if (!model) return { s: 1, x: 0, y: 0, z: 0 }
-    const box = heldShardBox(model)
-    const size = Math.max(box.max[0] - box.min[0], box.max[1] - box.min[1], box.max[2] - box.min[2], 1e-6)
-    return { s: (h * 0.95) / size, x: -(box.min[0] + box.max[0]) / 2, y: -box.min[1], z: -(box.min[2] + box.max[2]) / 2 }
-  }, [model, h])
+/**
+ * Where a shard's model sits in its standing frame: at the world's own size, a model unit 2^unit gibsons (the well's frame
+ * is in gibsons; scene/ShardGhost.tsx draws the same model at 2^(unit - scaleExp) cells of the zoom it is drawn at, which
+ * is the same size), never fitted to a cell and never bent: one bigger than a cell overhangs its neighbours, as in the
+ * world. Its origin over the cell's floor middle, lifted so its lowest point stands on the floor.
+ */
+export function wellShardFit(model: ShardModel, unit: number): { s: number; lift: number } {
+  const s = 2 ** unit
+  const box = heldShardBox(model)
+  const low = Number.isFinite(box.min[1]) ? box.min[1] : 0
+  return { s, lift: -low * s }
 }
 
 /**
- * A shard's model in its standing frame (lib/wellGrid/shardPose.ts wellShardMatrix), fitted to about a cell. ShardMesh
- * draws a model in the render mapping (z flipped, lib/pose.ts); this frame is the well's own axes, so the flip is undone
- * here (FLIP_Z) and the model's +X, +Y and +Z land on the frame's exactly, never mirrored.
+ * A shard's model in its standing frame (lib/wellGrid/shardPose.ts wellShardMatrix), at the world's size (wellShardFit).
+ * ShardMesh draws a model in the render mapping (z flipped, lib/pose.ts); this frame is the well's own axes, so the flip
+ * is undone here (FLIP_Z) and the model's +X, +Y and +Z land on the frame's exactly, never mirrored.
  */
-function Fitted({ model, h, ghost = false }: { model: ShardModel; h: number; ghost?: boolean }): JSX.Element {
-  const fit = useFit(model, h)
+function Fitted({ model, unit, ghost = false }: { model: ShardModel; unit: number; ghost?: boolean }): JSX.Element {
+  const fit = useMemo(() => wellShardFit(model, unit), [model, unit])
   return (
-    <group scale={fit.s}>
-      <group position={[fit.x, fit.y, fit.z]}>
-        <group scale={FLIP_Z}>
-          {ghost ? <ShardMesh shard={model} ghost headlamp world noBloom edges /> : <ShardMesh shard={model} world headlamp />}
-        </group>
+    <group position={[0, fit.lift, 0]}>
+      <group scale={FLIP_Z}>
+        {ghost ? <ShardMesh shard={model} scale={fit.s} ghost headlamp world noBloom edges /> : <ShardMesh shard={model} scale={fit.s} world headlamp />}
       </group>
     </group>
   )
@@ -278,7 +278,7 @@ function Fitted({ model, h, ghost = false }: { model: ShardModel; h: number; gho
 const FLIP_Z: [number, number, number] = [1, 1, -1]
 
 /** One shard standing on the well, at its spin. */
-function WellShard({ grid, cell, spin, model }: { grid: WellGrid; cell: Cell; spin: number; model: ShardModel }): JSX.Element {
+function WellShard({ grid, cell, spin, unit, model }: { grid: WellGrid; cell: Cell; spin: number; unit: number; model: ShardModel }): JSX.Element {
   const ref = useRef<Group>(null)
   useEffect(() => {
     const g = ref.current
@@ -288,7 +288,7 @@ function WellShard({ grid, cell, spin, model }: { grid: WellGrid; cell: Cell; sp
   }, [grid, cell, spin])
   return (
     <group ref={ref} matrixAutoUpdate={false}>
-      <Fitted model={model} h={grid.h} />
+      <Fitted model={model} unit={unit} />
     </group>
   )
 }
@@ -299,11 +299,14 @@ function WellShard({ grid, cell, spin, model }: { grid: WellGrid; cell: Cell; sp
  */
 function WellShardGhost({ well, model }: { well: SandboxWell; model: ShardModel }): JSX.Element {
   const ref = useRef<Group>(null)
+  // The size the cards say (SCALE), as the world's ghost.
+  const unit = useShards((s) => s.deployUnit)
   const m = useMemo(() => new Array<number>(16), [])
   useFrame(() => {
     const g = ref.current
     if (!g) return
-    const a = wellAim.now && wellAim.now.well.key === well.key ? wellAim.now : null
+    const now = wellShardAim()
+    const a = now && now.well.key === well.key ? now : null
     const t = a && a.target && (a.air || !inBody(well, a.target)) ? a.target : null
     g.visible = t !== null
     if (!a || !t) return
@@ -311,8 +314,8 @@ function WellShardGhost({ well, model }: { well: SandboxWell; model: ShardModel 
     g.matrixWorldNeedsUpdate = true
   })
   return (
-    <group ref={ref} matrixAutoUpdate={false} visible={false}>
-      <Fitted model={model} h={well.grid.h} ghost />
+    <group ref={ref} matrixAutoUpdate={false} visible={false} userData={{ wellGhost: true }}>
+      <Fitted model={model} unit={unit} ghost />
     </group>
   )
 }
@@ -323,17 +326,17 @@ function WellFrame({ well, axes }: { well: SandboxWell; axes: ViewAxes }): JSX.E
   const version = useWellBuilds((s) => s.version)
   const shards = useWorkshop((s) => s.shards)
   const builds = buildsOf(well.id)
-  // The shard in hand, for its ghost.
-  const heldId = useTerrain((s) => { const e = heldInHand(s.inventory); return e && e.kind === 'shard' ? e.id : null })
-  const held = useMemo(() => (heldId ? (shards.find((x) => x.id === heldId) as ShardModel | undefined) ?? null : null), [heldId, shards])
+  // The shard lined up, from wherever it came (the hand, the bag, the workshop, a copy from the shard feed), for its
+  // ghost: as off a well, the ghost comes with the cards, not with the shard in hand.
+  const held = useShards((s) => (s.pending?.type === 'shard' && !s.pending.intoChest && !s.pending.edit && !s.deployLink ? s.pendingShard() : null))
   const meshes = useMemo(() => buildMeshes(well.grid, builds.blocks),
     [well, version])
   useEffect(() => () => { for (const m of meshes) { m.geometry.dispose(); (m.material as ShaderMaterial).dispose() } }, [meshes])
   const standing = useMemo(() => [...builds.shards.entries()].flatMap(([key, id]) => {
-    const model = shards.find((s) => s.id === id) as ShardModel | undefined
+    const model = (shards.find((s) => s.id === id) as ShardModel | undefined) ?? wellModel(id) ?? undefined
     if (!model) return []
     const [f, i, j, k] = key.split(':').map(Number)
-    return [{ key, cell: { f, i, j, k }, spin: builds.spins.get(key) ?? 0, model }]
+    return [{ key, cell: { f, i, j, k }, spin: builds.spins.get(key) ?? 0, unit: builds.units.get(key) ?? 0, model }]
   }), [well, version, shards])
   // The aim: the hit cell's outline and the ghost where PLACE would go.
   const aim = useMemo(() => {
@@ -375,20 +378,23 @@ function WellFrame({ well, axes }: { well: SandboxWell; axes: ViewAxes }): JSX.E
     f.matrixWorldNeedsUpdate = true
     for (const mesh of meshes) (mesh.material as ShaderMaterial).uniforms.unit.value = 1 / 2 ** zoom
     // The aim, when it is on this well.
-    const a = wellAim.now && wellAim.now.well.key === well.key ? wellAim.now : null
+    const now = wellShardAim()
+    const a = now && now.well.key === well.key ? now : null
     const hitKey = a && !a.hit.core && !a.air ? `${a.hit.cell.f}:${a.hit.cell.i}:${a.hit.cell.j}:${a.hit.cell.k}` : ''
     // In open air (store/wellBuilds.ts wellAirAt), as world air place's ghost: the block's colour, dim red where it cannot
     // go (your own body's cell too). On a face, white, and none in your body's cell.
     const air = a?.air === true
     const target = a && a.target && placeableOnWell() && (air || !inBody(well, a.target)) ? a.target : null
     const bad = air && a ? wellAirRefusal(a) !== null : false
-    const id = air ? blockForWell() ?? 0 : 0
-    const ghostKey = target ? `${target.f}:${target.i}:${target.j}:${target.k}|${air ? `air${id}${bad ? 'x' : ''}` : ''}` : ''
+    // A shard to place: its own ghost stands there, the cell only faintly outlined, never a block's colours.
+    const shardGhost = wellPending.shard() || shardInHand() !== null
+    const id = air && !shardGhost ? blockForWell() ?? 0 : 0
+    const ghostKey = target ? `${target.f}:${target.i}:${target.j}:${target.k}|${air ? `air${id}${bad ? 'x' : ''}` : ''}|${shardGhost ? 's' : ''}` : ''
     const key = `${hitKey}|${ghostKey}`
     if (key !== aim.last) {
       aim.last = key
-      if (air) paintAirGhost(aim.fill, aim.ghostLine, id, bad)
-      else { aim.fill.color.set('#ffffff'); aim.fill.opacity = 0.3; aim.ghostLine.color.set('#ffffff') }
+      if (air && !shardGhost) paintAirGhost(aim.fill, aim.ghostLine, id, bad)
+      else { aim.fill.color.set(bad ? '#ff5a5a' : '#ffffff'); aim.fill.opacity = shardGhost ? 0.06 : 0.3; aim.ghostLine.color.set(bad ? '#ff5a5a' : '#ffffff') }
       if (a && hitKey) {
         aim.outlineGeo.setAttribute('position', new BufferAttribute(bentBox(well.grid, a.hit.cell, 0.004).edges, 3))
         aim.outlineGeo.computeBoundingSphere()
@@ -408,7 +414,7 @@ function WellFrame({ well, axes }: { well: SandboxWell; axes: ViewAxes }): JSX.E
   return (
     <group ref={frame} name="well-builds" matrixAutoUpdate={false}>
       {meshes.map((mesh) => <primitive key={mesh.id} object={mesh} />)}
-      {standing.map((s) => <WellShard key={s.key} grid={well.grid} cell={s.cell} spin={s.spin} model={s.model} />)}
+      {standing.map((s) => <WellShard key={s.key} grid={well.grid} cell={s.cell} spin={s.spin} unit={s.unit} model={s.model} />)}
       {held && <WellShardGhost well={well} model={held} />}
       <primitive object={aim.ghost} />
       <primitive object={aim.ghostLines} />

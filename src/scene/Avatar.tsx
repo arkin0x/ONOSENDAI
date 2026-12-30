@@ -79,7 +79,7 @@
  * avatar is otherwise never see-through (AvatarShape, DECK-0003 §3.3).
  */
 
-import { useEffect, useMemo, useRef } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useFrame } from '@react-three/fiber'
 import { avatarDrawn } from '../lib/avatarDrawn'
 import { Group, Material, Vector3, type Quaternion } from 'three'
@@ -109,6 +109,9 @@ import { useDrawReach } from './buildZoom'
 import { useFollowView } from '../store/followView'
 import { useShip } from '../store/useShip'
 import { ShipOutside } from './ships/ShipOutside'
+import { ShipGlow } from './ships/ShipGlow'
+import { parkedEye } from '../lib/ships/workPad'
+import { useWorkPad } from '../store/workPadStore'
 import { walkEyeLocal } from '../lib/avatarEye'
 import { spectatorScale } from '../lib/avatar'
 import { useAvatars } from '../store/useAvatars'
@@ -144,6 +147,21 @@ function MirrorBody({ own, children }: { own: { readonly current: Group | null }
 
 /** Scratch for the lift's direction, so a frame allocates nothing. */
 const upVec = new Vector3()
+
+/** How long you take to fade in on a WORK PAD just set down, ms. */
+const PAD_FADE_MS = 450
+
+/** How much of you is drawn as you fade in on a WORK PAD just set down (seen from behind only; from inside, the camera glides there). */
+function usePadFadeIn(outside: boolean): number {
+  const since = useWorkPad((s) => s.since)
+  const [fade, setFade] = useState(1)
+  useFrame(() => {
+    const e = performance.now() - since
+    const want = outside && since > 0 && e < PAD_FADE_MS ? Math.max(0.02, Math.min(1, e / PAD_FADE_MS)) ** 2 : 1
+    if (Math.abs(want - fade) > 0.04 || (want === 1 && fade !== 1)) setFade(want)
+  })
+  return fade
+}
 
 export function Avatar(): JSX.Element | null {
   const group = useRef<Group>(null)
@@ -261,8 +279,12 @@ export function Avatar(): JSX.Element | null {
   const mirrored = walking && !outside && wellHere
   // Made while you sit, not in the middle of a flight as a well comes up or you first look at your ship.
   useShipsMade(seated ? ship.id : null)
+  // Stood on a ship's WORK PAD as it is set down (store/workPadStore.ts): seen from behind, you fade in there.
+  const padFade = usePadFadeIn(outside)
   // Where the pilot's eye is over your feet: the ship is drawn round it.
   const pilotEye = (): number => walkEyeLocal(worn, scaleExp, spectatorScale(scaleExp))[1] - lift
+  // And for the ship left on its WORK PAD (scene/ships/ParkedShip.tsx): drawn round the same eye.
+  if (seated) parkedEye.eye = pilotEye()
 
   useFrame(({ camera }, dt) => {
     const g = group.current
@@ -358,12 +380,14 @@ export function Avatar(): JSX.Element | null {
           frame rather than by distance (review of #494). */}
       <group ref={drawn}>
         <group ref={forEye}>
-          {!aboard && !(walking && hiddenInWalk && !outside) && <AvatarShape pubkey={pubkey} color="#ff2323" renderOrder={9.5} depthTest={false} firstPerson={walking && !outside} dim={dim} />}
+          {!aboard && !(walking && hiddenInWalk && !outside) && <AvatarShape pubkey={pubkey} color="#ff2323" renderOrder={9.5} depthTest={false} firstPerson={walking && !outside} dim={dim} fade={padFade} />}
         </group>
         {/* Seen from behind in VIEW you are whole already, and a well shows that: no second body (store/followView.ts). */}
         {mirrored && !seated && <MirrorBody own={forEye}><AvatarShape pubkey={pubkey} color="#ff2323" /></MirrorBody>}
       </group>
       {aboard && <ShipOutside id={ship.id} eye={pilotEye()} />}
+      {/* Its lights on the blocks round it, from inside it or out (scene/ships/ShipGlow.tsx). */}
+      {seated && <ShipGlow id={ship.id} eye={pilotEye()} />}
       {mirrored && seated && <MirrorBody own={forEye}><ShipOutside id={ship.id} eye={pilotEye()} fromSeat /></MirrorBody>}
       {(!walking || outside) && <TapTarget measure={drawn} yields={!outside} occluder={occluder} onTap={() => { if (!(outside && mouseLocked())) usePersonCard.getState().open(pubkey) }} />}
     </group>

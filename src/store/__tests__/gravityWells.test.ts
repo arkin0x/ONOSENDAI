@@ -684,6 +684,20 @@ describe('a held write is never lost (review of #1345)', () => {
 })
 
 describe('the room (§8.12.6, §8.12.8)', () => {
+  it('a well placed before cores became blocks (owner, 2026-12-30), a 3345 entry in your own bag, still loads: it stands, pulls, and is picked up with its cores back', async () => {
+    const placed = nowS() - 3600
+    const at = { x: BASE.x + 50n, y: BASE.y + 60n, z: BASE.z + 70n }
+    bags = [bagOf(MY_SK, [{ dx: 0n, cores: 4, strength: '1', placed }], placed + 10)]
+    await read()
+    expect(wellsOf(ME).map((w) => [w.cores, w.strength])).toEqual([[4, '1']])
+    expect(wellField.any()).toBe(true)
+    const standing = ownWellStandingAt(at, 0)
+    expect(standing).not.toBeNull()
+    expect(await pickUpWell(LOOKUP, standing!.id)).toBe(true)
+    expect(back).toHaveBeenCalledWith(4, false)
+    expect(wellsOf(ME)).toEqual([])
+  })
+
   it('its wells count as read once the relays have answered and they are in the field, for that room alone', async () => {
     const here = { x: BASE.x + 5n, y: BASE.y + 5n, z: BASE.z + 5n }
     bags = [bagOf(A_SK, [{ dx: 0n, cores: 1, strength: '1', placed: Math.floor(now / 1000) - 50 }], Math.floor(now / 1000) - 40)]

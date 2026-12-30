@@ -22,8 +22,10 @@ import { shipGranted } from './shipGrant'
 export const SAILFIN_RELEASED: boolean = true
 /** The Skiff, the one that is found: off until it has its hiding place. */
 export const SKIFF_RELEASED: boolean = false
+/** The Brawler, the third ship: out, its blueprint the game's own like the Sailfin's (owner, 2026-12-28). */
+export const BRAWLER_RELEASED: boolean = true
 
-const RELEASED: Readonly<Record<string, boolean>> = { sailfin: SAILFIN_RELEASED, skiff: SKIFF_RELEASED }
+const RELEASED: Readonly<Record<string, boolean>> = { sailfin: SAILFIN_RELEASED, skiff: SKIFF_RELEASED, brawler: BRAWLER_RELEASED }
 let forTest: Record<string, boolean> = {}
 
 /** Whether this kind is out for everyone. */

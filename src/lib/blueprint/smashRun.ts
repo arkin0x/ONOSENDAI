@@ -13,7 +13,9 @@
  * grey dust and one line.
  */
 
+import { withPadBlocks } from '../ships/workPad'
 import { useSmashPreview } from './smashPreview'
+import { AMMO_CAN_NAME } from '../ships/ammoCan'
 import { knownNow } from '../../store/knownBuildsNow'
 import { knownName } from './knownBuilds'
 import { sha256 } from '@noble/hashes/sha2.js'
@@ -25,6 +27,8 @@ import { SALVAGE_SHARES, salvageCounting, salvageName } from '../salvage/salvage
 import { salvageGranted } from '../salvage/salvageGrant'
 import { packDrops, type Drop } from '../terrain/quarry'
 import { holdLaunch, releaseLaunch, useSwarm } from '../../store/useSwarm'
+import { useShip } from '../../store/useShip'
+import { seatPodReady } from '../../store/useSeatWeapon'
 import { useSmashFx } from '../../store/useSmashFx'
 import { setVerifyBusy, useBlueprints } from '../../store/useBlueprints'
 import { useCyberspace } from '../../store/useCyberspace'
@@ -81,6 +85,9 @@ export function holdSmash(now: number = performance.now()): void {
   if (toolsRest()) return
   // The swarm pod in hand: SMASH is LAUNCH (store/useSwarm.ts). In a tour its missiles fly and burst, writing nothing.
   if (podInHand()) { holdLaunch(); return }
+  // In a ship's seat nothing is smashed (owner, 2026-12-21): a seat whose WEAPON launches fires the pod from its own
+  // launchers instead (store/useSeatWeapon.ts), whatever is in hand.
+  if (useShip.getState().seated) { if (seatPodReady()) holdLaunch(); return }
   // Neither the Hammer nor the Compiler in hand: nothing, and nothing said (SMASH is not even shown then).
   const tool = strikerInHand()
   if (!tool) return
@@ -115,7 +122,7 @@ export function holdSmash(now: number = performance.now()): void {
       setTimeout(() => { void strike(target, b, { field, me }) }, SWING_MS)
     }
     // A recipe built wrong, or a smash that will not compile and would destroy placed rare materials, asks first (smashConfirm.ts).
-    const ask = terrainSession === field ? askDue(me, smashAsk((x, y, z) => field.world.blockCs(x, y, z), target, b, naturalOf(field.world), knownNow(), shipsOwnedBy(me), () => hasVoidsirens(me))) : null
+    const ask = terrainSession === field ? askDue(me, smashAsk(withPadBlocks(field), target, b, naturalOf(field.world), knownNow(), shipsOwnedBy(me), () => hasVoidsirens(me))) : null
     if (!ask) { go(); return true }
     askBeforeSmash(ask, () => { startSwing(); go() })
     return false
@@ -201,7 +208,8 @@ export async function strike(target: readonly [number, number, number], bare: bo
   if (!s) return
   // Started in another field or as another identity: nothing is spent.
   if (from && (from.field !== s || from.me !== useCyberspace.getState().identity.pubkey)) { useTerrain.getState().say('Smash stopped: identity or place changed.'); return }
-  const read = (x: number, y: number, z: number): number => s.world.blockCs(x, y, z)
+  // A ship's WORK PAD's own blocks too (lib/ships/workPad.ts): a build on the pad smashes as one on the ground.
+  const read = withPadBlocks(s)
   // Who struck, as the impact lands.
   const owner0 = useCyberspace.getState().identity.pubkey
   const natural = naturalOf(s.world)
@@ -454,6 +462,11 @@ async function takeNow(rowKey: string): Promise<boolean> {
       // The Missile Battery's 400 are missiles like any others: the battery itself is marked for the milestone ladder.
       if (isBatteryPrize(toy.prize)) noteCraft(me, MISSILE_BATTERY_MARK)
       useTerrain.getState().say(`+${n} missiles${slotWord(useTerrain.getState().inventory.hotbar.findIndex(isPod))}.`)
+    } else if (toy.prize.type === 'tool' && toy.prize.tool === 'ammo-can') {
+      // A count in the bag, no slot of its own: one opens by itself in a seat with FIRE as the rounds run out.
+      const n = toolCount(toy.prize)
+      useTerrain.getState().gainAmmoCans(n)
+      useTerrain.getState().say(n === 1 ? `${AMMO_CAN_NAME}: in your bag.` : `+${n} ${AMMO_CAN_NAME}s: in your bag.`)
     } else if (toy.prize.type === 'tool' && toy.prize.tool === 'quarry-charge') {
       // No cap: each compile adds its count (DECK-0010 §8.6). The line names the slot they are in, wherever it is (any
       // slot takes anything: owner, 2026-12-05), or none when every slot is full and they are off the bar.

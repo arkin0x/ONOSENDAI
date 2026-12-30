@@ -10,6 +10,20 @@ export const DART_BODY = '#f4f6fa'
 export const DART_FIN = '#d4202c'
 /** The Prismite nose. */
 export const DART_TIP = '#a24bff'
+/** How far the dart's Prismite nose reaches ahead of its middle, cells (dartTriangles NOSE). */
+export const DART_NOSE = 0.48
+/** The Prismite nose's base: how far ahead of the middle it starts, and its radius (to a corner, six corners), cells. */
+export const DART_NOSE_BASE = 0.22
+export const DART_NOSE_R = 0.075
+/**
+ * The Prismite nose's light, one for every missile drawn (the darts in flight, scene/SwarmFx.tsx, and the missiles in
+ * the Brawler's tubes, lib/ships/brawler/tubeMissiles.ts; owner, 2026-12-28: "the pointy missiles in the tubes need to
+ * be the same purple prismite color that the tips of the actual missiles are"): DART_TIP in linear light, lit by
+ * itself, brighter at the rim (`rim` 0 face on to 1 edge on), so the bloom takes it.
+ */
+export const PRISMITE_TIP_GLSL = /* glsl */ `
+vec3 prismiteTip(vec3 tip, float rim) { return tip * (1.6 + 0.8 * clamp(rim, 0.0, 1.0)); }
+`
 
 /**
  * The dart, +z forward, about 0.9 cells long: a four-sided Prismite nose, a six-sided Basaltine body, four fins and a
@@ -24,7 +38,7 @@ export function dartTriangles(): { pos: number[]; nor: number[]; part: number[] 
     const l = Math.hypot(n[0], n[1], n[2]) || 1
     for (const p of [a, b, c]) { pos.push(p[0], p[1], p[2]); nor.push(n[0] / l, n[1] / l, n[2] / l); part.push(tip) }
   }
-  const R = 0.075, SIDES = 6, FRONT = 0.22, BACK = -0.42, NOSE = 0.48
+  const R = DART_NOSE_R, SIDES = 6, FRONT = DART_NOSE_BASE, BACK = -0.42, NOSE = DART_NOSE
   const ring = (z: number, r: number, k: number): number[][] => Array.from({ length: k }, (_, i) => [Math.cos((i / k) * Math.PI * 2) * r, Math.sin((i / k) * Math.PI * 2) * r, z])
   const f = ring(FRONT, R, SIDES), b = ring(BACK, R * 0.85, SIDES)
   for (let i = 0; i < SIDES; i++) {

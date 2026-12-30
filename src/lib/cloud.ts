@@ -556,7 +556,7 @@ export function retainsRecord(err: unknown): boolean {
 /** One line for the HUD. */
 export function describeCloudError(err: unknown): string {
   if (err instanceof HosakaError) {
-    if (err.code === 'aborted') return 'Cancelled.'
+    if (err.code === 'aborted') return 'Canceled.'
     if (err.hopPaused) return hopPausedWords(err.hint, err.retryAfterSeconds)
     if (err.jobNotRunnable) return `HOSAKA will not run this job: ${err.hint ?? 'no reason given'} The job was dropped.`
     if (err.code === 'network') return `HOSAKA unreachable: ${err.message}`

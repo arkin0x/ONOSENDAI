@@ -1,7 +1,7 @@
 /**
  * wellCard.test.tsx - the gravity well's placing card (hud/WellPlaceCard.tsx) and the touch pad (review of #1345):
  * the card's aim and ghost go when TERRAIN goes, by every way out, and when the hand changes; the pad steps aside only
- * while the card is drawn; PLACE with the Compiler or Pod never opens the card for cores it was not asked to place.
+ * while the card is drawn; PLACE never opens the card (owner, 2026-12-30: cores place as blocks).
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -156,12 +156,12 @@ describe('PLACE with the Compiler or the Pod in hand', () => {
   })
   afterEach(() => { useTerrain.setState({ say: real }); setTerrainSession(null) })
 
-  it('never opens the well card for cores that are only carried: cores are placed by choosing them', () => {
+  it('never opens the well card: carried cores are a block like any other, so the Compiler reaches for them (owner, 2026-12-30)', () => {
     const inv = useTerrain.getState().inventory
     useTerrain.setState({ say, inventory: { ...inv, hotbar: [COMPILER_ID, CORE_BLOCK, ...inv.hotbar.slice(2).map(() => 0)], counts: { [CORE_BLOCK]: 3 }, slot: 0 } })
-    expect(useTerrain.getState().place(null, { cell: [0, 0, -3], eye: null })).toBe(false)
+    useTerrain.getState().place(null, { cell: [0, 0, -3], eye: null })
     expect(placing()).toBeNull()
-    expect(say).toHaveBeenCalledWith('Nothing to place: mine a block.')
+    expect(say).not.toHaveBeenCalledWith('Nothing to place: mine a block.')
   })
 })
 

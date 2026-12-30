@@ -23,13 +23,13 @@ import { useEffect, useMemo, useState } from 'react'
 import { Binoculars, Crosshair, Eye, House, Orbit } from 'lucide-react'
 import { heightWords } from '../lib/codex'
 import { cragSeed } from '../scene/wellCrags'
-import { driftBetween, driftWords, effectWords, farBothWords, homeDistance, memberDistances, nearerMemberAt, orbitWords, wildCentreAt, wildHomeAt, wildSizeWords, wildWellOfId, type WildMark } from '../lib/wildWells/watch'
+import { currentWatched, draftWatched, driftBetween, driftWords, effectWords, farBothWords, homeDistance, memberDistances, nearerMemberAt, orbitWords, speedRangeWords, speedWords, wildCentreAt, wildHomeAt, wildSizeWords, wildSpeedAt, wildWellOfId, type WildMark } from '../lib/wildWells/watch'
 import { hideWildOrbit, orbitLabel, showWildOrbit, useWildOrbit } from '../store/wildOrbit'
 import { routeScale } from '../lib/sprites/route'
 import type { WildWell } from '../lib/wildWells/wildWells'
 import { useCyberspace } from '../store/useCyberspace'
 import { useTerrain } from '../store/useTerrain'
-import { loadWildWatch, setWildWatch, useWildWatch } from '../store/wildWatch'
+import { dropDraftWatches, loadWildWatch, setWildWatch, useWildWatch } from '../store/wildWatch'
 import { wildClock } from '../store/wildClock'
 import { sceneFov } from '../store/portraitFov'
 import { Chamfer } from '../hud/ui/Chamfer'
@@ -55,8 +55,18 @@ export function CodexWells(): JSX.Element {
   useEffect(() => { loadWildWatch() }, [me])
   const [now, setNow] = useState(() => wildClock.now())
   useEffect(() => { const t = setInterval(() => setNow(wildClock.now()), WELLS_TICK_MS); return () => clearInterval(t) }, [])
-  // Oldest watch first, as a list that only grows at its end.
-  const rows = useMemo(() => (owner === me ? Object.entries(record.watched).sort((a, b) => a[1].at - b[1].at) : []), [owner, me, record])
+  // Oldest watch first, as a list that only grows at its end: the watches made under the wells' name now.
+  const rows = useMemo(() => (owner === me ? Object.entries(currentWatched(record)).sort((a, b) => a[1].at - b[1].at) : []), [owner, me, record])
+  // Draft-era watches (before 2.66.0, lib/wildWells/watch.ts WELL_NAME): their wells moved with the update. Shown here
+  // once, as MOVED, and taken off at once, on every device: the next time the CODEX opens they are gone.
+  const [moved, setMoved] = useState<ReadonlyArray<[string, WildMark]>>([])
+  useEffect(() => {
+    if (!me || owner !== me) return
+    const old = Object.entries(draftWatched(record))
+    if (old.length === 0) return
+    setMoved((had) => [...had, ...old.filter(([id]) => !had.some(([k]) => k === id))].sort((a, b) => a[1].at - b[1].at))
+    void dropDraftWatches(old.map(([id]) => id))
+  }, [owner, me, record])
   // Which way you face, followed once for the whole list (as SAVED does), not once a row.
   const facing = useFacing(true)
   return (
@@ -73,9 +83,47 @@ export function CodexWells(): JSX.Element {
           </ul>
         )}
       </section>
+      {moved.length > 0 && (
+        <section className="codex__group" aria-label="MOVED">
+          <h3 className="bagsection codex__head">
+            <span className="bagsection__word">MOVED</span>
+            <span className="bagsection__rule" aria-hidden="true" />
+            <span className="codex__count">{heightWords(moved.length)}</span>
+          </h3>
+          <ul className="codexwatch">
+            {moved.map(([id, mark]) => <MovedRow key={id} id={id} mark={mark} />)}
+          </ul>
+        </section>
+      )}
     </div>
   )
 }
+
+/**
+ * A draft-era watch (lib/wildWells/watch.ts WELL_NAME): the well it named moved with the update, and its region may
+ * hold another well now, so nothing of a well is worked out from it. Its picture and code as they were, and when you
+ * began to watch it.
+ */
+function MovedRow({ id, mark }: { id: string; mark: WildMark }): JSX.Element {
+  return (
+    <li className="codexwatch__row codexwatch__row--well codexwatch__row--moved" data-moved={id}>
+      <div className="codexwatch__hit codexwatch__hit--well">
+        <WellArt id={id} pinned={false} size={DETAILS_ART_PX} />
+        <span className="codexwatch__words">
+          <span className="codexwatch__name">Wild well<span className="wellcode wellcode--name">{wildCode(id)}</span></span>
+          <span className="codexwatch__kind">{MOVED_WORDS}</span>
+        </span>
+        <span className="codexwatch__facts codexwatch__facts--all">
+          <span className="codexwatch__fact"><span className="codexwatch__label">Since</span><span className="codexwatch__value">{capital(sinceWords(mark))}</span></span>
+        </span>
+      </div>
+    </li>
+  )
+}
+
+/** What a draft-era watch's row says. */
+export const MOVED_WORDS = 'Moved by the update'
+
 
 /** VIEW WELL: a VIEW on where the well is now, its reach on the screen; the bag closes, with a way back to the CODEX. */
 export function routeToWell(w: WildWell, now: number): void {
@@ -120,7 +168,7 @@ function WellRow({ id, mark, now, facing }: { id: string; mark: WildMark; now: n
 
 /**
  * A wild well's details, as its WELLS row shows them: its core, size, pull, EFFECT (how far its pull reaches), its orbit,
- * the block you began to watch it at and how far it has drifted since (with no mark: not watched), how far it is and its
+ * its SPEED (the CODEX its slowest to fastest, the gravity chip how fast it goes now: `speed`), the block you began to watch it at and how far it has drifted since (with no mark: not watched), how far it is and its
  * HOME, VIEW WELL, VIEW HOME, ORBIT and TARGET, and UNWATCH where asked. The gravity chip's DETAILS shows the same, for a
  * well watched or not (hud/AuroraChip.tsx), less TARGET, which its row has.
  *
@@ -128,7 +176,7 @@ function WellRow({ id, mark, now, facing }: { id: string; mark: WildMark; now: n
  * it."): its picture, small, with its name and size beside it, then every fact in one table across the whole width
  * (one label column, one value column), then its buttons in one row under everything.
  */
-export function WellDetails({ id, mark, now, unwatch = false, target = true, artPx, facing: given }: { id: string; mark: WildMark | null; now: number; unwatch?: boolean; target?: boolean; artPx?: number; facing?: Facing }): JSX.Element {
+export function WellDetails({ id, mark, now, unwatch = false, target = true, artPx, facing: given, speed = 'range' }: { id: string; mark: WildMark | null; now: number; unwatch?: boolean; target?: boolean; artPx?: number; facing?: Facing; speed?: 'range' | 'live' }): JSX.Element {
   const well = useMemo(() => wildWellOfId(id), [id])
   const targeted = useStarredChunks((s) => wellTargeted(s, id))
   const here = useCyberspace((c) => c.cursor ?? c.position)
@@ -158,6 +206,7 @@ export function WellDetails({ id, mark, now, unwatch = false, target = true, art
           {fact('Pull', well ? `${well.strength}X` : 'Not known')}
           {well && fact('Effect', effectWords(well.core))}
           {well && <span className="codexwatch__fact"><span className="codexwatch__label">Orbit</span><span className="codexwatch__value codexwatch__value--wrap" aria-label={orbitWords(well)}><span className="codexwatch__parts">{orbitWords(well).split(' · ').map((part, i) => <span key={i}>{part}</span>)}</span></span></span>}
+          {well && <span className="codexwatch__fact"><span className="codexwatch__label">Speed</span>{speed === 'live' ? <LiveSpeed well={well} /> : <span className="codexwatch__value">{speedRangeWords(well)}</span>}</span>}
           <span className="codexwatch__fact"><span className="codexwatch__label">Since</span><span className="codexwatch__value">{mark ? capital(sinceWords(mark)) : NOT_WATCHED}</span></span>
           <span className="codexwatch__fact"><span className="codexwatch__label">Drifted</span><span className="codexwatch__value">{!mark ? NOT_WATCHED : drift === null ? 'Not known' : driftWords(drift)}</span></span>
           <span className="codexwatch__fact"><span className="codexwatch__label">Distance</span><span className="codexwatch__value">{away === null ? 'Another plane' : <>{wellWay && <Arrow w={wellWay} size={11} />}{farBothWords(away)}</>}</span></span>
@@ -173,6 +222,26 @@ export function WellDetails({ id, mark, now, unwatch = false, target = true, art
       </span>
     </div>
   )
+}
+
+/** How often the chip's SPEED is read again, ms: often enough to move smoothly, never once a frame. */
+export const SPEED_TICK_MS = 250
+
+/**
+ * SPEED as the gravity chip shows it (owner, 2026-12-29: "the speed in Gibson's per second of a wild well"): how fast it
+ * goes now, in gibsons a second, read a few times a second; only this one value renders again, and only when its words
+ * change. The number always has its tenth and tabular figures, so it never changes width.
+ */
+function LiveSpeed({ well }: { well: WildWell }): JSX.Element {
+  const [words, setWords] = useState(() => speedWords(wildSpeedAt(well, wildClock.now())))
+  useEffect(() => {
+    // The same string again is no change, so React renders nothing for it.
+    const read = (): void => setWords(speedWords(wildSpeedAt(well, wildClock.now())))
+    read()
+    const t = setInterval(read, SPEED_TICK_MS)
+    return () => clearInterval(t)
+  }, [well])
+  return <span className="codexwatch__value" data-speed="live">{words}</span>
 }
 
 /**

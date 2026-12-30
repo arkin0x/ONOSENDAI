@@ -15,7 +15,7 @@
 /** A press-and-hold action, as the ring shows it. */
 export interface HoldAction {
   /** Which hold. */
-  id: 'smash' | 'launch' | 'survey' | 'develop'
+  id: 'smash' | 'launch' | 'survey' | 'develop' | 'workpad'
   /** The word under the ring. */
   label: string
   /** The ring's colour. */
@@ -32,6 +32,8 @@ export const HOLD_ACTIONS: Readonly<Record<HoldAction['id'], HoldAction>> = {
   launch: { id: 'launch', label: 'LAUNCH', colour: '#ff9a3c' },
   survey: { id: 'survey', label: 'SURVEY', colour: '#7cffc4' },
   develop: { id: 'develop', label: 'DEVELOP', colour: DEVELOP_BLUE },
+  // A ship's WORK PAD warming up to be set down (store/workPadStore.ts holdWorkPad; owner, 2026-12-29, round 11), in the pad's hologram cyan.
+  workpad: { id: 'workpad', label: 'WORK PAD', colour: '#a8f2ff' },
 }
 
 /** The ring's radius and the length of its circle, in the ring's own units (a 48 unit box). */

@@ -43,7 +43,7 @@ describe('the prototype, ported', () => {
   })
 })
 
-describe('the build\'s own vectors (DECK-0013 draft: coord_bytes and terrain K)', () => {
+describe('the build\'s own vectors (DECK-0013, the V1 name: coord_bytes and terrain K)', () => {
   it('rolls, reads and places each region as the vectors say', () => {
     for (const c of deck.cases) {
       const [bx, by, bz] = c.base.map(BigInt)

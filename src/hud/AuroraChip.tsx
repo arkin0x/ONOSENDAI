@@ -71,7 +71,7 @@ import { wellField } from '../store/wellHold'
 import { followWildHere, loadWildWatch, setWildWatch, useWildHere, useWildWatch } from '../store/wildWatch'
 import { WELLS_TICK_MS, WellDetails } from '../terrain/BagCodexWells'
 import { wildClock } from '../store/wildClock'
-import { effectWords, isWildId, wildKeysOf, wildSizeWords } from '../lib/wildWells/watch'
+import { currentMark, effectWords, isWildId, wildKeysOf, wildSizeWords } from '../lib/wildWells/watch'
 import { placedCode, wildCode } from '../lib/wildWells/wellCode'
 import type { WildWell } from '../lib/wildWells/wildWells'
 import { setWellTarget, useStarredChunks, wellTargeted, type WellTarget } from '../store/starredChunks'
@@ -133,7 +133,7 @@ function AuroraPicker({ from, onDone }: { from: string; onDone: () => void }): J
   }
   return (
     <div className="aurorapick">
-      <div className="aurorapick__sky chamfer-clip" style={{ ['--sky' as string]: sky }} aria-label="The sky in this colour" role="img" />
+      <div className="aurorapick__sky chamfer-clip" style={{ ['--sky' as string]: sky }} aria-label="The sky in this color" role="img" />
       <div className="aurorapick__swatches" role="radiogroup" aria-label="Colors">
         {AURORA_SWATCHES.map((c) => (
           <button
@@ -194,7 +194,7 @@ function AuroraRow({ a, me, lookupId, onColor }: { a: RoomAurora; me: string; lo
       <span className="auroralist__swatch chamfer-clip" aria-hidden />
       {mine ? (
         <span className="auroralist__acts">
-          <button type="button" className="auroralist__act chamfered" onClick={onColor} aria-label="Change the colour" title="Colour"><Palette size={14} strokeWidth={2.25} aria-hidden /></button>
+          <button type="button" className="auroralist__act chamfered" onClick={onColor} aria-label="Change the color" title="Color"><Palette size={14} strokeWidth={2.25} aria-hidden /></button>
           <button type="button" className="auroralist__act chamfered" onClick={() => void pickUpAurora(lookupId)} aria-label="Pick it up" title="Pick up"><ArrowDownToLine size={14} strokeWidth={2.25} aria-hidden /></button>
         </span>
       ) : muted ? (
@@ -440,7 +440,8 @@ function WildWellRow({ w, details, onDetails, inline }: { w: WildWell; details: 
   const pulling = useWellPull((s) => keys.map((k) => (s.warned.has(k) ? '1' : '0')).join(''))
   const pulls = [...pulling].map((c) => c === '1')
   const me = useCyberspace((s) => s.identity.pubkey)
-  const watched = useWildWatch((s) => s.owner === me && s.record.watched[w.id] !== undefined)
+  // A draft-era watch of this id was of a well that has moved: this one is not watched (lib/wildWells/watch.ts WELL_NAME).
+  const watched = useWildWatch((s) => s.owner === me && currentMark(s.record, w.id) !== null)
   const can = isWildId(w.id)
   const cores = w.core === 1 ? '1 CORE' : `${w.core} CORES`
   return (
@@ -487,15 +488,15 @@ function WildWellRow({ w, details, onDetails, inline }: { w: WildWell; details: 
 /** DETAILS: the well as the CODEX's WELLS row shows it (terrain/BagCodexWells.tsx WellDetails), watched or not, worked out again each second while open. */
 function WildDetails({ id, card = false }: { id: string; card?: boolean }): JSX.Element {
   const me = useCyberspace((s) => s.identity.pubkey)
-  const mark = useWildWatch((s) => (s.owner === me ? s.record.watched[id] ?? null : null))
+  const mark = useWildWatch((s) => (s.owner === me ? currentMark(s.record, id) : null))
   const [now, setNow] = useState(() => wildClock.now())
   useEffect(() => { const t = setInterval(() => setNow(wildClock.now()), WELLS_TICK_MS); return () => clearInterval(t) }, [])
   // Opened at the foot of the list: the list scrolls to show them, never past DETAILS and WATCH; nothing else moves.
   const at = useRef<HTMLSpanElement>(null)
   useEffect(() => { if (!card) showDetails(at.current) }, [card])
   // No TARGET in them: the well's row has it, beside DETAILS.
-  if (card) return <div className="hudplate chamfered welllist__card" role="region" aria-label="Wild well details"><WellDetails id={id} mark={mark} now={now} artPx={CARD_ART_PX} target={false} /></div>
-  return <span ref={at} className="welllist__details"><WellDetails id={id} mark={mark} now={now} target={false} /></span>
+  if (card) return <div className="hudplate chamfered welllist__card" role="region" aria-label="Wild well details"><WellDetails id={id} mark={mark} now={now} artPx={CARD_ART_PX} target={false} speed="live" /></div>
+  return <span ref={at} className="welllist__details"><WellDetails id={id} mark={mark} now={now} target={false} speed="live" /></span>
 }
 
 /**
@@ -724,7 +725,7 @@ export function AuroraChip(): JSX.Element | null {
       {open && (
         <div className="hyperbar presence is-open hudplate hudpanel chamfered auroralist">
           <div className="presence__droptop">
-            <span className="hyperbar__label">{picking ? 'COLOUR' : label}</span>
+            <span className="hyperbar__label">{picking ? 'COLOR' : label}</span>
             <span className="presence__dropacts"><ModalClose onClose={() => (picking ? setPicking(false) : setStatusPanel('auroras', false))} title="Close (Esc)" /></span>
           </div>
           {picking && own ? (

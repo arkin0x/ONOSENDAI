@@ -54,7 +54,9 @@ import { AURORA_KEY_HEX, AURORA_LOOKUP, AURORA_RECIPE, AURORA_TYPES } from '../a
 import { AURORA_CARD_ID, AURORA_NAME, SALVAGE_CARD_IDS, SALVAGE_KEYS, VOIDSIREN_CARD_ID, salvageWhat } from './gameCard'
 import { VOIDPEARL, VOIDSIREN_KEY_HEX, VOIDSIREN_LOOKUP, VOIDSIREN_NAME, VOIDSIREN_RECIPE } from '../voidsiren/recipe'
 import { CELLS_NEEDED, ROOMS_NEEDED, salvageName, salvageProgress, type SalvageTier } from '../salvage/salvage'
-import { BLUEPRINT_SHIPS, type BlueprintShip, type ShipKind } from '../ships/shipDef'
+import { BLUEPRINT_SHIPS, SHIP_KINDS, shipToolName, type BlueprintShip, type ShipKind } from '../ships/shipDef'
+import { AMMO_CAN_CARD_ID, AMMO_CAN_COUNT, AMMO_CAN_KEY_HEX, AMMO_CAN_LOOKUP, AMMO_CAN_NAME, AMMO_CAN_RECIPE, AMMO_CAN_WHAT } from '../ships/ammoCan'
+import { ownsShip } from '../terrain/terrainDb'
 import { shipOpen } from '../ships/released'
 import { craftAny, unlocked, type UnlockRule } from './unlockRules'
 import type { ShardModel } from 'sno-core/shards'
@@ -178,7 +180,7 @@ export const FLARE_FOUND = 'You found the Beacon Flare blueprint'
  * not ANY block"): the centre is never among its types, so no other block, the unknown one included, reveals it.
  */
 export const FLARE_GIFT: GameGift = {
-  cardId: FLARE_CARD_ID, title: 'Beacon Flare', text: 'A beacon flare in the colour of the block in the bottom centre. Place it to light it.',
+  cardId: FLARE_CARD_ID, title: 'Beacon Flare', text: 'A beacon flare in the color of the block in the bottom center. Place it to light it.',
   recipe: FLARE_RECIPE, keyHex: FLARE_KEY_HEX, lookup: FLARE_LOOKUP, prize: { type: 'tool', tool: 'beacon-flare', block: FLARE_GLOWCORE },
   types: FLARE_TYPES, found: FLARE_FOUND, hidePrize: true,
   // Its prize hidden (owner, 2026-12-11): no picture is drawn, and the sealed one is never opened; a smash of a recipe
@@ -251,7 +253,7 @@ export const AURORA_FOUND = 'You found the Aurora blueprint'
  * DECK's suggestion of the Auroric alone is the client's to take or not).
  */
 export const AURORA_GIFT: GameGift = {
-  cardId: AURORA_CARD_ID, title: AURORA_NAME, text: 'The Aurora: place it and it colours the sky of the h12 region you are in, in a colour you pick.',
+  cardId: AURORA_CARD_ID, title: AURORA_NAME, text: 'The Aurora: place it and it colors the sky of the h12 region you are in, in a color you pick.',
   recipe: AURORA_RECIPE, keyHex: AURORA_KEY_HEX, lookup: AURORA_LOOKUP, prize: { type: 'tool', tool: 'aurora' },
   // The Sky Projector (owner, 2026-12-18), the prize toy and the machine in the room (lib/aurora/auroraModel.ts), as
   // the pod's card shows the Hex Hive: a card granted before it, drawn with the crystal at 1_795_000_000, is made
@@ -264,6 +266,8 @@ export const AURORA_GIFT: GameGift = {
 async function drawShip(kind: ShipKind): Promise<Pictures> {
   try {
     const [{ shipToyGeometry }, { geometryImages }, { shipLook }] = await Promise.all([import('../ships/shipToy'), import('./prizeViews'), import('../ships/flight'), import('../ships/looks')])
+    // A model in a chunk of its own (the Brawler's) is waited for, or its pictures would be empty.
+    await shipLook(kind.id).model?.load()
     return geometryImages((shipLook(kind.id).geometry ?? (() => shipToyGeometry(kind)))(), 'render', ['iso', 'z', 'y', 'x'])
   } catch { return {} }
 }
@@ -330,8 +334,40 @@ export const VOIDSIREN_GIFT: GameGift = {
   draw: async () => { try { return await (await import('../voidsiren/pictures')).voidsirenPictures() } catch { return {} } },
 }
 
-/** Every gift given on this page, in the order they are checked: the game's, a ship's once it is out, the materials' where they can be made, the Voidsiren's, the Quarry Charge+'s, and Salvage's. */
-export const gameGifts = (): readonly GameGift[] => [...GAME_GIFTS, ...shipGifts(), ...(materialsOn() ? MATERIAL_GIFTS : []), VOIDSIREN_GIFT, QUARRY_PLUS_GIFT, ...SALVAGE_GIFTS]
+/** What a screen reader hears when the Ammo Can's blueprint arrives. */
+export const AMMO_CAN_FOUND = 'You found the Ammo Can blueprint'
+
+/** The kinds of ship with a gatling: WEAPON has FIRE (lib/ships/shipDef.ts). */
+const GUN_SHIPS: readonly ShipKind[] = SHIP_KINDS.filter((k) => k.weapon?.includes('fire'))
+
+/**
+ * Whether `owner` owns a ship with a gatling: one made on any device (the synced record), or one on this device's bag,
+ * a preview's grant included (made or granted, coordinator 2026-12-29).
+ */
+export const ownsGunShip = (owner: string): boolean =>
+  GUN_SHIPS.some((k) => inventoryRecordFor(owner).tools[shipToolName(k)] !== undefined || ((!terrainSession || terrainSession.owner === owner) && ownsShip(useTerrain.getState().inventory, k.id)))
+
+/**
+ * The Ammo Can's (Brawler slice 3; coordinator, 2026-12-29, the owner may change it; lib/ships/ammoCan.ts): due once you
+ * own a ship with a gatling, made or granted. Not among GAME_GIFTS, as the Quarry Charge+'s is not: a build of it is
+ * named, and warned about, only for somebody who has it (knownBuilds.ts CARD_BUILDS). Its pictures are the can itself.
+ */
+export const AMMO_CAN_GIFT: GameGift = {
+  cardId: AMMO_CAN_CARD_ID, title: AMMO_CAN_NAME, text: AMMO_CAN_WHAT,
+  recipe: AMMO_CAN_RECIPE, keyHex: AMMO_CAN_KEY_HEX, lookup: AMMO_CAN_LOOKUP, prize: { type: 'tool', tool: 'ammo-can', count: AMMO_CAN_COUNT },
+  types: [], due: (owner) => ownsGunShip(owner), found: AMMO_CAN_FOUND, lookAt: 1_798_300_000,
+  draw: async () => {
+    try {
+      const [{ ammoCanGeometry }, { geometryImages }] = await Promise.all([import('../ships/ammoCanModel'), import('./prizeViews')])
+      return geometryImages(ammoCanGeometry(), 'render', ['iso', 'z', 'y', 'x'])
+    } catch { return {} }
+  },
+}
+/** Given where its materials can be made and a ship with a gatling is out (lib/ships/released.ts). */
+const ammoGifts = (): GameGift[] => (materialsOn() && GUN_SHIPS.some((k) => shipOpen(k.id)) ? [AMMO_CAN_GIFT] : [])
+
+/** Every gift given on this page, in the order they are checked: the game's, a ship's once it is out, the materials' where they can be made, the Ammo Can's once a ship with a gatling is out, the Voidsiren's, the Quarry Charge+'s, and Salvage's. */
+export const gameGifts = (): readonly GameGift[] => [...GAME_GIFTS, ...shipGifts(), ...(materialsOn() ? MATERIAL_GIFTS : []), ...ammoGifts(), VOIDSIREN_GIFT, QUARRY_PLUS_GIFT, ...SALVAGE_GIFTS]
 
 /**
  * A game blueprint's record: every block shown, the prize public with its pictures (or described, with none). A record
@@ -540,7 +576,8 @@ export function startCompilerGrant(draw?: () => Promise<Pictures>): void {
     const giveUp = setTimeout(release, UNLOCK_HOLD_MS)
     void (async () => { try { for (const g of gameGifts()) await grantGiftIfDue(g, me, counts, draw, mine) } finally { running--; clearTimeout(giveUp); release() } })()
   }
-  useTerrain.subscribe((t, prev) => { if (t.inventory.counts !== prev.inventory.counts) check() })
+  // A ship made or granted can make a gift due (the Ammo Can's) with no block changing hands.
+  useTerrain.subscribe((t, prev) => { if (t.inventory.counts !== prev.inventory.counts || t.inventory.ships !== prev.inventory.ships) check() })
   useBlueprints.subscribe((b, prev) => { if (b.loadedFor !== prev.loadedFor) check() })
   useInventorySync.subscribe((v, prev) => { if (v.flips !== prev.flips) check() })
   // MINING changes with every block; only a charge placed can make a gift due.

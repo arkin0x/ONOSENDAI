@@ -127,7 +127,7 @@ export function scanLine(job: ScanJob | null, result: ScanResult | null, percent
     return `SCANNING 2^${job.height} · ${percent !== null ? `${percent}%` : `${elapsed} S`}`
   }
   if (!result) return null
-  if (result.kind === 'cancelled') return 'CANCELLED'
+  if (result.kind === 'cancelled') return 'CANCELED'
   if (result.kind === 'failed') return result.message
   // Said with its height: a scan at 2^H opens what was hidden at H, not below it.
   return result.count > 0 ? `FOUND ${result.count} AT 2^${result.height}` : `NOTHING AT 2^${result.height}`

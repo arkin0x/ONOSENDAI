@@ -60,3 +60,39 @@ describe('a shard placed on a well', () => {
     expect(buildsOf(W).spins.has(key)).toBe(false)
   })
 })
+
+describe('a copy from the shard feed placed on a well', () => {
+  it('goes into the cell the deploy takes, at the cards’ size, and draws after a reload from its kept model', async () => {
+    const { useShards } = await import('../useShards')
+    const { deployOnWell } = await import('../wellShardTurn')
+    const { wellAim, wellModel } = await import('../wellBuilds')
+    const eye = pointAt(g, 2, 30.5, 36.5, 2.2)
+    const ground = pointAt(g, 2, 30.5, 32.5, 0.0)
+    const toward = { x: ground[0] - eye[0], y: ground[1] - eye[1], z: ground[2] - eye[2] }
+    const aim = wellPlaceAim(AT, 0, field(eye), toward, null, 3, true)
+    expect(aim?.target).toBeTruthy()
+    const t = aim!.target!
+    const key = `${t.f}:${t.i}:${t.j}:${t.k}`
+    const shard = { id: 'feed-x', name: 'Feed', unit: 0, extent: 16, mode: 'solid', vertices: [{ p: [0, 0, 0], c: [1, 1, 1] }, { p: [1, 0, 0], c: [1, 1, 1] }, { p: [0, 2, 0], c: [1, 1, 1] }], faces: [[0, 1, 2]] }
+    const address = `33331:${'ab'.repeat(32)}:feed-x`
+    const object = { id: 'cd'.repeat(32), pubkey: 'ab'.repeat(32), createdAt: 1, d: 'feed-x', address, shard, event: { id: 'cd'.repeat(32), pubkey: 'ab'.repeat(32), created_at: 1, kind: 33331, tags: [['d', 'feed-x']], content: '', sig: '' } }
+    useShards.getState().startDeployObject(object as never)
+    useShards.setState({ deployUnit: 1 })
+    wellAim.now = aim
+    // HIDE and every other way into deploy(): the well takes it, nothing is signed or sent.
+    expect(deployOnWell()).toBe(true)
+    const W = useWellBuilds.getState().wells[0].id
+    expect(buildsOf(W).shards.get(key)).toBe(address)
+    expect(buildsOf(W).units.get(key)).toBe(1)
+    // The cards go on as after any placement: lined up again, counted.
+    expect(useShards.getState().placedLast?.count).toBe(1)
+    expect(useShards.getState().pending?.type).toBe('shard')
+    resetWellBuildForTest()
+    useWellBuilds.setState({ wells: [placedWell(AT, 0)] })
+    expect(buildsOf(W).shards.get(key)).toBe(address)
+    expect(buildsOf(W).units.get(key)).toBe(1)
+    expect(wellModel(address)?.vertices.length).toBe(3)
+    wellAim.now = null
+    useShards.getState().cancelDeploy()
+  })
+})

@@ -21,6 +21,7 @@
  * burst is over (the hammer's flash has the screen).
  */
 
+import { withPadBlocks } from '../lib/ships/workPad'
 import { useEffect, useMemo, useRef } from 'react'
 import { useFrame } from '@react-three/fiber'
 import { BufferAttribute, BufferGeometry, DoubleSide, MeshBasicMaterial, type Mesh } from 'three'
@@ -109,7 +110,7 @@ export function SmashPreview(): JSX.Element {
   const aim = useRef<PreviewAim>({ field: {}, x: 0, y: 0, z: 0, bare: false, version: 0 })
   const tracker = useMemo(() => new PreviewTracker((a) => {
     const s = a.field as TerrainSession
-    return smashPreview((x, y, z) => s.world.blockCs(x, y, z), [a.x, a.y, a.z], a.bare, naturalOf(s.world), (a.known as KnownBuild[] | undefined) ?? knownNow())
+    return smashPreview(withPadBlocks(s), [a.x, a.y, a.z], a.bare, naturalOf(s.world), (a.known as KnownBuild[] | undefined) ?? knownNow())
   }), [])
   useEffect(() => () => {
     geometry.current?.dispose()

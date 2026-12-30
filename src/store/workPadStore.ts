@@ -228,14 +228,53 @@ function spotOn(s: TerrainSession, p: PadPlace, box: PadBox): [number, number, n
 export const seatPadOut = (): boolean => { const k = useShip.getState().seated; return !!k && useWorkPad.getState().placed?.kind === k.id }
 
 /**
- * WORK PAD (E) in the seat: set the pad down under the ship, wherever it is, or with it set down, stow it. True when
- * something happened; false with nothing done (and the line saying why where there is no room).
+ * WORK PAD (E) in the seat at once: set the pad down under the ship, wherever it is, or with it set down, stow it. True
+ * when something happened; false with nothing done (and the line saying why where there is no room). The button and the
+ * key go through holdWorkPad: the pad is only set down once held for its warm-up.
  */
 export function toggleWorkPad(): boolean {
   const k = useShip.getState().seated
   if (!k?.pad) return false
   if (seatPadOut()) { stowWorkPad(); return true }
   return deployWorkPad(k)
+}
+
+/**
+ * The WORK PAD's warm-up (owner, 2026-12-29, round 11: "let's have a 2 second warm-up on deploying the build pad so I
+ * don't bump it accidentally. putting away can be instant"): when the hold began (performance.now) and how long it
+ * lasts (the kind's pad holdMs), or null with none under way. Its button's bar and the ring at the cross
+ * (terrain/HoldRing.tsx) fill over it.
+ */
+export const usePadHold = create<{ since: number | null; ms: number }>(() => ({ since: null, ms: 0 }))
+let padTimer: ReturnType<typeof setTimeout> | null = null
+
+/**
+ * WORK PAD (or its key) taken hold of in the seat. With the pad set down: stowed at once ('stowed'). Otherwise the
+ * warm-up begins ('warming'), and the pad is set down when it is full, unless let go first (releaseWorkPad). Nothing in
+ * a seat without a pad, or with a warm-up already under way (null).
+ */
+export function holdWorkPad(now: number = performance.now()): 'stowed' | 'warming' | null {
+  const k = useShip.getState().seated
+  if (!k?.pad) return null
+  if (seatPadOut()) { stowWorkPad(); return 'stowed' }
+  if (usePadHold.getState().since !== null) return null
+  const ms = Math.max(0, k.pad.holdMs ?? 0)
+  usePadHold.setState({ since: now, ms })
+  padTimer = setTimeout(() => {
+    padTimer = null
+    usePadHold.setState({ since: null })
+    // Still in the same seat: set down (no room, and the line says so).
+    if (useShip.getState().seated === k) deployWorkPad(k)
+  }, ms)
+  return 'warming'
+}
+
+/** WORK PAD let go: a warm-up not yet full is cancelled, and nothing is set down. True when one was. */
+export function releaseWorkPad(): boolean {
+  if (padTimer !== null) { clearTimeout(padTimer); padTimer = null }
+  if (usePadHold.getState().since === null) return false
+  usePadHold.setState({ since: null })
+  return true
 }
 
 function deployWorkPad(k: ShipKind): boolean {
@@ -356,6 +395,7 @@ if (typeof setInterval === 'function') setInterval(() => { if (useWorkPad.getSta
 
 /** For tests: nothing set down, nothing kept for `who`. */
 export function resetWorkPadForTest(who?: string): void {
+  releaseWorkPad()
   if (who) save(who, null)
   useWorkPad.setState({ placed: null, pad: null, since: 0 })
   padWall.items = []; padWall.field = null; padWall.block = null; padWall.floor = null

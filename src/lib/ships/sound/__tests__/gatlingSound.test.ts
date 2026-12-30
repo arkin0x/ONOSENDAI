@@ -17,13 +17,14 @@ vi.mock('../../../sfxFiles', async (orig) => ({
 }))
 
 import { canLoaded, CAN_LOADED_LEVEL } from '../ammoCanSound'
-import { BLOCK_BREAK_GAP_MS, blockBreak, GUN_HIT_GAP_MS, GUN_LEVEL, GUN_LOOP_AT, GUN_LOOP_END, GUN_LOOP_START, GUN_XFADE_S, gunHit, gunHold, gunRound, resetGatlingSoundForTest } from '../gatlingSound'
+import { BLOCK_BREAK_GAP_MS, blockBreak, DRY_CLACK_AT_S, DRY_SPIN_AT_S, GUN_DRY_LOOP, GUN_HIT_GAP_MS, GUN_LEVEL, GUN_LOOP_AT, GUN_LOOP_END, GUN_LOOP_START, GUN_RELOAD_S, GUN_XFADE_S, RELOAD_DRY_SHARE, gunDry, gunHit, gunHold, gunReload, gunRound, resetGatlingSoundForTest } from '../gatlingSound'
+import { DRY_SPIN_SET, GUN_FILES } from '../../../sfxFiles'
 import { useSoundMutes } from '../../../../store/useSoundMutes'
 import { forgetSfxSwitch } from '../../../../store/sfxSwitch'
 import { setTvOn } from '../../../../store/tvOn'
 import { setBroadcastForTest } from '../../../tv/broadcast'
 
-const FILES: Record<string, number> = { 'gun-spin-up': 2, 'gun-fire-loop': 6, 'gun-spin-down': 1.5, 'gun-tail': 4.6, 'gun-hit-1': 0.62, 'gun-hit-2': 0.62, 'gun-hit-3': 0.62 }
+const FILES: Record<string, number> = { 'gun-spin-up': 2, 'gun-fire-loop': 6, 'gun-spin-down': 1.5, 'gun-tail': 4.6, 'gun-hit-1': 0.62, 'gun-hit-2': 0.62, 'gun-hit-3': 0.62, 'gun-dry-spin-a': 9, 'gun-dry-clack': 0.3 }
 
 let ac: FakeContext
 const sources = (): FakeNode[] => ac.made.filter((n) => n.kind === 'source' && (n.buffer as { name?: string } | null)?.name)
@@ -179,5 +180,79 @@ describe('the app\'s switches', () => {
     gunRound()
     expect(ac.made.length).toBeGreaterThan(before)
     gunHold(false, 1)
+  })
+})
+
+describe('run dry, and an Ammo Can opened while held (owner, 2026-12-29, round 11: set A)', () => {
+  it('the owner\'s pick is set A, and the files are its', () => {
+    expect(DRY_SPIN_SET).toBe('a')
+    expect(GUN_FILES.drySpin).toEqual(['gun-dry-spin-a'])
+    expect(GUN_FILES.dryClack).toEqual(['gun-dry-clack'])
+  })
+
+  it('held with no rounds: the spin-up goes into the dry spin, the clack where the first round would leave; no tail on release', () => {
+    ac.currentTime = 10
+    gunHold(true, 0, true)
+    expect(named('gun-fire-loop')).toHaveLength(0)
+    const [dry] = named('gun-dry-spin-a'), [clack] = named('gun-dry-clack')
+    expect(dry).toMatchObject({ loop: true, loopStart: GUN_DRY_LOOP[0], loopEnd: GUN_DRY_LOOP[1] })
+    expect(startOf(clack)[0]).toBeCloseTo(12, 6)
+    ac.currentTime = 15
+    gunHold(false, 1)
+    expect(dry.stoppedAt).toBe(true)
+    expect(named('gun-spin-down')).toHaveLength(1)
+    expect(named('gun-tail')).toHaveLength(0)
+  })
+
+  it('running dry while held: the loop out, its tail, the clack, then the dry spin; rounds back, the loop again; no second tail on release', () => {
+    ac.currentTime = 10
+    gunHold(true, 1)
+    const [loop] = named('gun-fire-loop')
+    ac.currentTime = 12
+    gunDry(true, () => 0.5)
+    expect(loop.stoppedAt).toBe(true)
+    expect(named('gun-tail')).toHaveLength(1)
+    expect(startOf(named('gun-dry-clack')[0])[0]).toBeCloseTo(12 + DRY_CLACK_AT_S, 6)
+    const [dry] = named('gun-dry-spin-a')
+    expect(startOf(dry)[0]).toBeCloseTo(12 + DRY_SPIN_AT_S, 6)
+    // Called again while dry: nothing more.
+    gunDry(true)
+    expect(named('gun-dry-spin-a')).toHaveLength(1)
+    ac.currentTime = 13
+    gunDry(false)
+    expect(dry.stoppedAt).toBe(true)
+    expect(named('gun-fire-loop')).toHaveLength(2)
+    // Dry again a moment later: too short a burst for a tail; and letting go after it, none either.
+    ac.currentTime = 13.05
+    gunDry(true)
+    ac.currentTime = 14
+    gunHold(false, 1)
+    expect(named('gun-tail')).toHaveLength(1)
+  })
+
+  it('a can opened while held: the loop cut (no ducking), the clack, the dry spin low for GUN_RELOAD_S, then the loop back', () => {
+    ac.currentTime = 10
+    gunHold(true, 1)
+    const [loop] = named('gun-fire-loop')
+    ac.currentTime = 11
+    expect(gunReload(() => 0.5)).toBe(true)
+    expect(GUN_RELOAD_S).toBe(1)
+    // Cut: stopped, not held on under the reload.
+    expect(loop.stoppedAt).toBe(true)
+    expect(named('gun-dry-clack')).toHaveLength(1)
+    const [dry] = named('gun-dry-spin-a')
+    expect(startOf(dry)[0]).toBeCloseTo(11 + DRY_SPIN_AT_S, 6)
+    expect(levelOf(dry).target).toBeCloseTo(GUN_LEVEL * RELOAD_DRY_SHARE, 6)
+    expect(dry.stoppedAt).toBe(true)
+    const back = named('gun-fire-loop')[1]
+    expect(startOf(back)[0]).toBeCloseTo(12, 6)
+    expect(levelOf(back).target).toBeCloseTo(GUN_LEVEL, 6)
+    // No second reload over the first; and none at all without a hold.
+    expect(gunReload()).toBe(false)
+    ac.currentTime = 11.5
+    gunHold(false, 1)
+    // Let go in the break: no tail.
+    expect(named('gun-tail')).toHaveLength(0)
+    expect(gunReload()).toBe(false)
   })
 })

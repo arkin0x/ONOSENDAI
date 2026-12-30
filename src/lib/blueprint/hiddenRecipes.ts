@@ -31,9 +31,11 @@ export interface HiddenRecipe {
 }
 
 /** The Skiff (lib/ships/shipDef.ts): the one ship that is found, once it is out (lib/ships/released.ts). */
-let recipes: readonly HiddenRecipe[] = [
+const LISTED: readonly HiddenRecipe[] = [
   { title: 'The Skiff', prizes: { '06b068d717d87fb5185396abe77ea387c12c74641f1af7eb3aad045cd9f23293': { type: 'tool', tool: 'ship', ship: 'skiff' } } },
 ]
+
+let recipes: readonly HiddenRecipe[] = LISTED
 
 /** A ship that is not out yet (lib/ships/released.ts): its recipe is any unknown build. */
 const closed = (p: Prize): boolean => p.type === 'tool' && p.tool === 'ship' && !shipOpen(p.ship)
@@ -48,8 +50,18 @@ export function hiddenRecipeOf(lookup: string): { title: string; prize: Prize } 
   return null
 }
 
+/**
+ * What a listed lookup yields, whatever is on or out (for sorting a found card: BLUEPRINTS' VEHICLES), or null for one
+ * not listed. Never says what the recipe is: only what a holder of its card already knows it makes.
+ */
+export function hiddenPrizeOf(lookup: string | undefined): Prize | null {
+  if (!lookup) return null
+  for (const r of recipes) if (Object.hasOwn(r.prizes, lookup)) return r.prizes[lookup]
+  return null
+}
+
 /** Whether a lookup is listed at all, the materials on or off: a listed recipe's record is never sent (lib/relay.ts, where every send passes). */
 export const isHiddenLookup = (lookup: string): boolean => recipes.some((r) => Object.hasOwn(r.prizes, lookup))
 
-/** For tests: other recipes in the list's place. */
-export function setHiddenRecipesForTest(list: readonly HiddenRecipe[]): void { recipes = list }
+/** For tests: other recipes in the list's place; none given, the list again. */
+export function setHiddenRecipesForTest(list: readonly HiddenRecipe[] = LISTED): void { recipes = list }

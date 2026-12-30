@@ -431,6 +431,33 @@ describe('keys and taps in a seat with ULTRASURVEY', () => {
     }
   })
 
+  it('REPORT (owner, 2026-12-29, round 11): above ULTRASURVEY with the key cap H; a tap folds the menu and opens the report', async () => {
+    seat(BRAWLER)
+    aim.here = 'middle'
+    const m = await mount(createElement(SeatWeaponTools, { holds: BRAWLER.weapon!, utility: BRAWLER.utility!, theme: BRAWLER.seatButtons, keys: BRAWLER.seatKeys }))
+    const ev = { preventDefault() {}, stopPropagation() {}, pointerId: 1, pointerType: 'touch', currentTarget: { releasePointerCapture() {}, setPointerCapture() {} } }
+    try {
+      expect(byClass(m, 'terrain-act--report')).toHaveLength(0)
+      ;(byClass(m, 'terrain-act--utility')[0].props.onPointerDown as (e: unknown) => void)(ev)
+      await wait(5)
+      const [report] = byClass(m, 'terrain-act--report')
+      expect(report).toBeTruthy()
+      // Above ULTRASURVEY: the way one slot higher, in the same (top) slot.
+      expect(String(report.props.className)).toContain('terrain-act--split-up-up')
+      expect(textOf(report)).toContain('REPORT')
+      expect(m.all().some((h) => h.props['data-icon'] === 'report')).toBe(true)
+      expect(textOf(report)).toContain('H')
+      expect(report.props.title).toBe('Report (H)')
+      ;(report.props.onPointerDown as (e: unknown) => void)(ev)
+      expect(useSurveyCard.getState().report).toBe('middle')
+      const { useUtilityMenu } = await import('../../store/useSeatUtility')
+      expect(useUtilityMenu.getState().open).toBe(false)
+    } finally {
+      resetSurveyCards()
+      await m.unmount()
+    }
+  })
+
   it('on a phone: a short tap on the ULTRASURVEY button opens the report and folds the menu; a hold charges it', async () => {
     seat(BRAWLER)
     aim.here = 'middle'

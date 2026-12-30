@@ -122,6 +122,14 @@ export type WellFileSound = keyof typeof WELL_FILES
  * under the code licence (NOTICE.md). lib/ships/sound/gatlingSound.ts plays them itself (the loop and its crossfades),
  * so they are not lib/sfx.ts sounds; fetched when you sit in a seat with FIRE (preloadSfxFiles 'brawler').
  */
+/**
+ * Which of the sound designer's dry spins the gatling plays once its rounds run out (owner, 2026-12-29, round 11: "it
+ * should change to a rapid metallic spinning noise, indicating its out of ammo"; onosendai brawler-dry-spin-sound-
+ * 2026-12-29): A, the owner's pick (2026-12-29). Swapping is this one line, with the set's file in public/audio/brawler
+ * as gun-dry-spin-<set>.mp3 and its sources in CREDITS.md.
+ */
+export const DRY_SPIN_SET = 'a' as const
+
 export const GUN_FILES = {
   spinUp: ['gun-spin-up'],
   /** The 3 s loop twice over: the app loops GUN_LOOP_START to GUN_LOOP_END, inside it. */
@@ -129,6 +137,9 @@ export const GUN_FILES = {
   spinDown: ['gun-spin-down'],
   tail: ['gun-tail'],
   hit: ['gun-hit-1', 'gun-hit-2', 'gun-hit-3'],
+  /** Out of rounds: the barrels spinning dry, the 3 s loop three times over (looped GUN_DRY_LOOP, the middle one), and the bolt closing on nothing. */
+  drySpin: [`gun-dry-spin-${DRY_SPIN_SET}`],
+  dryClack: ['gun-dry-clack'],
 } as const
 export type GunFile = typeof GUN_FILES[keyof typeof GUN_FILES][number]
 

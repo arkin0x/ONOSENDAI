@@ -19,6 +19,7 @@
 import { useEffect, useState, type CSSProperties } from 'react'
 import { useSmashHold } from './smashHold'
 import { useSwarm } from '../store/useSwarm'
+import { usePadHold } from '../store/workPadStore'
 import { DEVELOP_HOLD_MS, SURVEY_HOLD_MS, useSurveyHold } from './surveyHold'
 import { HOLD_ACTIONS, RING_C, RING_R, holdFraction, holdSecondsLeft, ringOffset, type HoldAction } from './holdProgress'
 
@@ -42,6 +43,8 @@ export const HOLDS: ReadonlyArray<{ action: HoldAction; useSince: () => number |
   // SURVEY's hold and DEVELOP's are one hold in two modes (surveyHold.ts): each ring shows while its mode is held, and a switch is a new ring.
   { action: HOLD_ACTIONS.survey, useSince: () => useSurveyHold((s) => (s.mode === 'survey' ? s.since : null)), useMs: () => SURVEY_HOLD_MS },
   { action: HOLD_ACTIONS.develop, useSince: () => useSurveyHold((s) => (s.mode === 'develop' ? s.since : null)), useMs: () => DEVELOP_HOLD_MS },
+  // A ship's WORK PAD warming up (store/workPadStore.ts usePadHold): on a phone the thumb is on its button.
+  { action: HOLD_ACTIONS.workpad, useSince: () => usePadHold((s) => s.since), useMs: () => usePadHold((s) => s.ms) },
 ]
 
 /** The hold under way, or null. */

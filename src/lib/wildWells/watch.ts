@@ -18,7 +18,7 @@ import type { Position } from '../space'
 import { formatDistance } from 'sno-core/scale'
 import { radiusOf } from '../gravityWell/wellRules'
 import { PLAIN_COUNT_MAX, roundedLog2 } from '../terrain/starredChunk'
-import { T0_MS, TIERS, stateAt, wellOf, wildKey, type WildWell } from './wildWells'
+import { T0_MS, TIERS, stateAt, wellOf, wildKey, type Orbit, type WildWell } from './wildWells'
 
 /** The record's prefix; the pubkey follows (lib/kvStore.ts MOVED_PREFIXES). */
 export const WILD_WATCH_PREFIX = 'onosendai:wildwatch:'
@@ -233,6 +233,45 @@ export function orbitWords(w: Pick<WildWell, 'a' | 'b' | 'pair'>): string {
   const ua = ma.slice(ma.lastIndexOf(' ') + 1), ub = mb.slice(mb.lastIndexOf(' ') + 1)
   const metres = ua === ub ? `${ma.slice(0, ma.lastIndexOf(' '))} × ${mb}` : `${ma} × ${mb}`
   return `${g(a)} × ${g(b)} gibsons · ${metres}`
+}
+
+/** Scratch for wildSpeedAt: the chip's SPEED asks a few times a second, and nothing is allocated for it. */
+const speedP = new Float64Array(6), speedV = new Float64Array(6)
+
+/**
+ * How fast a well goes at Unix time `t` (ms), gibsons a second (owner, 2026-12-29: "I want to see the speed in Gibson's
+ * per second of a wild well in the well stats"): its velocity's length, the exact derivative stateAt gives. It goes
+ * round its ellipse at an even angle, not an even speed, so its speed rises and falls through each lap; a pair's two
+ * wells go the same speed, opposite ways.
+ */
+export function wildSpeedAt(w: Orbit, t: number): number {
+  stateAt(w, t, speedP, speedV)
+  return Math.hypot(speedV[0], speedV[1], speedV[2])
+}
+
+/**
+ * The slowest and fastest a well goes, gibsons a second, worked out exactly. Its velocity in the ellipse's own (turning)
+ * axes U and V is -sin(th) (A th' + B ps') U + cos(th) (A ps' + B th') V, with th' its angle's rate and ps' the
+ * ellipse's turning: the speed depends on th alone, and is at its ends where sin(th) or cos(th) is 0.
+ */
+export function wildSpeedRange(w: Pick<WildWell, 'a' | 'b' | 'P' | 'Pp' | 'pair' | 'sense'>): [number, number] {
+  const [A, B] = orbitRadii(w)
+  const thd = (w.sense * 2 * Math.PI) / w.P
+  const psd = (2 * Math.PI) / w.Pp
+  const s1 = Math.abs(A * thd + B * psd), s2 = Math.abs(A * psd + B * thd)
+  return [Math.min(s1, s2), Math.max(s1, s2)]
+}
+
+/** A well's speed as its details say it: always a tenth, so the number never changes width as it moves ("3.4 g/s"). */
+export function speedWords(gps: number): string {
+  const s = Number.isFinite(gps) ? Math.max(0, gps) : 0
+  return `${s.toFixed(1)} g/s`
+}
+
+/** The range of a well's speed, as the CODEX says it: "2.1 to 3.4 g/s", or one speed when both ends read the same. */
+export function speedRangeWords(w: Pick<WildWell, 'a' | 'b' | 'P' | 'Pp' | 'pair' | 'sense'>): string {
+  const [lo, hi] = wildSpeedRange(w).map((s) => s.toFixed(1))
+  return lo === hi ? `${lo} g/s` : `${lo} to ${hi} g/s`
 }
 
 /** A count of gibsons as the details say one: "2,048 gibsons". */

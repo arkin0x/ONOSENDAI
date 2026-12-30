@@ -8,7 +8,7 @@ import { useViewDraft } from '../store/viewDraft'
 import { formatBig, formatStep } from '../lib/space'
 import { formatCellSizeLong } from 'sno-core/scale'
 import { geocode } from '../lib/geocode'
-import { canonicalViewAt, forgetView, parseViewAt, readRecentViews, rememberView, RECENT_VIEWS_EVENT, RECENT_VIEWS_SHOWN, saveRecentViews, type RecentView, type ViewTarget } from '../lib/viewAt'
+import { canonicalViewAt, forgetView, namesCity, parseBlock, parseViewAt, readRecentViews, rememberView, whyNoBlock, whyNoPlace, RECENT_VIEWS_EVENT, RECENT_VIEWS_SHOWN, saveRecentViews, type RecentView, type ViewTarget } from '../lib/viewAt'
 import { coordLink, placeHex, typedCoordRoute } from '../lib/coordRoute'
 import { openCoordLink } from '../store/useCoordRoute'
 import { parseGlyphHex } from '../lib/cairn'
@@ -42,8 +42,10 @@ import { DiscoveredPanel, HiddenPanel } from './DiscoveredPanel'
 import { InventoryPanel } from './InventoryPanel'
 import { ChainPanel } from './ChainPanel'
 import { DerezzPanel } from './DerezzPanel'
-import { HyperspacePanel } from './HyperspacePanel'
-import { useHyperspace } from '../store/useHyperspace'
+import { HyperspacePanel, stopPlane, stopPosition, viewStop } from './HyperspacePanel'
+import { getStopByHeight, useHyperspace } from '../store/useHyperspace'
+import { CITY_COORD, CITY_HEIGHT, CITY_LABEL, cityPort, isCityPort } from '../lib/hyperspace/city'
+import { viewCity } from '../store/cityView'
 import { RelaysPanel } from './RelaysPanel'
 import { TutorialPanel } from './TutorialPanel'
 import { GamesPanel } from './GamesPanel'
@@ -319,16 +321,46 @@ export function ViewAtPanel(): JSX.Element {
   const [finding, setFinding] = useState(false)
   const [viewNote, setViewNote] = useState<string | null>(null)
   const look = (typed: string, target: ViewTarget): void => {
+    // The Cyber City's port, typed, linked or from RECENT: the city, whole (store/cityView.ts).
+    const city = isCityPort(target.position, target.plane)
     // Named when the label is more than the words its coordinate reads as:
     // a place found by name, a star's name, a recent place's name. VIEWING
     // then says it (FocusBar viewingLabel).
     const named = target.label !== parseViewAt(typed, target.plane)?.label
     // VIEW there. No pin: the cross marker is off (arkinox, 2026-11-11);
     // the star marks a place.
-    useCyberspace.getState().viewAt(target.position, target.plane, target.label, target.scaleExp, { named })
+    if (city) viewCity()
+    else useCyberspace.getState().viewAt(target.position, target.plane, target.label, target.scaleExp, { named })
     const next = rememberView(recent, { input: canonicalViewAt(typed), label: target.label, plane: target.plane })
     setRecent(next)
     saveRecent(next)
+  }
+  const refuse = (why: string): void => { setViewBad(true); setViewNote(why) }
+  /** A block by its number, viewed as the line scrubber views it, and kept in RECENT by its coordinate under its name. */
+  const viewBlock = (height: number): void => {
+    const { tipHeight } = useHyperspace.getState()
+    // The Cyber City's place is known, so it never waits for the block list.
+    if (height === CITY_HEIGHT) { setViewBad(false); setViewNote(null); look(CITY_COORD, { ...cityPort(), label: CITY_LABEL }); return }
+    const stop = getStopByHeight(height)
+    const why = whyNoBlock(height, tipHeight, !!stop)
+    if (why !== null || !stop) { refuse(why ?? ''); return }
+    setViewBad(false)
+    setViewNote(null)
+    viewStop(stop)
+    const next = rememberView(recent, { input: placeHex(stopPosition(stop), stopPlane(stop)), label: useCyberspace.getState().focus?.label ?? `BLOCK ${height}`, plane: stopPlane(stop) })
+    setRecent(next)
+    saveRecent(next)
+  }
+  /** A place in RECENT looked at again: a block as a block, at a block's zoom; anything else at the zoom you have. */
+  const again = (r: RecentView): void => {
+    const target = parseViewAt(r.input, r.plane)
+    if (!target) return
+    setViewText(r.input)
+    setViewBad(false)
+    setViewNote(null)
+    const block = /^BLOCK (\d+) · (?:PORT|LANDFALL)$/.exec(r.label)
+    if (block && getStopByHeight(Number(block[1]))) viewBlock(Number(block[1]))
+    else look(r.input, { ...target, label: r.label })
   }
   // What is typed is read as it stands: axes, a coordinate, or a latitude and
   // longitude. Anything else is taken as a place by name and looked up once
@@ -337,8 +369,9 @@ export function ViewAtPanel(): JSX.Element {
   // lookup again. The dice hands its roll straight in, as if it were typed.
   const view = async (text: string = viewText): Promise<void> => {
     const typed = text.trim()
+    if (!typed) return
     const target = parseViewAt(typed, lookedPlane)
-    if (target) { setViewBad(false); look(typed, target); return }
+    if (target) { setViewBad(false); setViewNote(null); look(typed, target); return }
     // A cairn's /G/ link, or G/ and its hex: GLYPHS below looks it up
     // (hud/GlyphLookup.tsx). Bare hex stays a /C/ region, as before.
     if (/^([a-z][a-z0-9+.-]*:\/\/[^/\s]+)?\/?g\//i.test(typed)) {
@@ -354,7 +387,10 @@ export function ViewAtPanel(): JSX.Element {
     const point = link?.kind === 'full' ? parseViewAt(link.hex, lookedPlane) : null
     if (link?.kind === 'full' && point) { setViewBad(false); setViewNote(null); look(link.hex, point); return }
     if (link) { setViewBad(true); setViewNote(`No place found for "${typed}".`); return }
-    if (!/[a-z]/i.test(typed)) { setViewBad(true); return }
+    // A block by its number, or the Cyber City by its name: only what nothing above has taken (lib/viewAt.ts parseBlock).
+    const block = namesCity(typed) ? CITY_HEIGHT : parseBlock(typed)
+    if (block !== null) { viewBlock(block); return }
+    if (!/[a-z]/i.test(typed)) { refuse(whyNoPlace(typed)); return }
     setFinding(true)
     setViewNote(null)
     try {
@@ -362,7 +398,7 @@ export function ViewAtPanel(): JSX.Element {
       if (!place) { setViewBad(true); setViewNote(`No place found for "${typed}".`); return }
       const input = `${place.lat}, ${place.lon}`
       const found = parseViewAt(input, 0)
-      if (!found) { setViewBad(true); return }
+      if (!found) { refuse(`No place found for "${typed}".`); return }
       setViewBad(false)
       setViewText(input)
       look(input, { ...found, label: place.name.toUpperCase() })
@@ -441,7 +477,7 @@ export function ViewAtPanel(): JSX.Element {
               <ul className="viewat__list">
                 {recent.map((r) => (
                   <li key={`${r.plane}:${r.input}`}>
-                    <button className="viewat__item" onClick={() => { const target = parseViewAt(r.input, r.plane); if (target) { setViewText(r.input); look(r.input, { ...target, label: r.label }) } }} title={r.input}><span className={`plane plane--${r.plane} viewat__plane`}>{r.plane === 0 ? 'D' : 'I'}</span>{r.label}{r.pinned && <span className="viewat__kept" title="Kept in RECENT until you remove it with the × beside it, however many places you look at after it">KEPT</span>}</button>
+                    <button className="viewat__item" onClick={() => again(r)} title={r.input}><span className={`plane plane--${r.plane} viewat__plane`}>{r.plane === 0 ? 'D' : 'I'}</span>{r.label}{r.pinned && <span className="viewat__kept" title="Kept in RECENT until you remove it with the × beside it, however many places you look at after it">KEPT</span>}</button>
                     {/* The shard list's delete, in the same place and the same
                         shape: the mark on the right of the row it removes. No
                         confirmation, unlike a shard, because a place is one

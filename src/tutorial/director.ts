@@ -29,7 +29,7 @@
  */
 
 import { create } from 'zustand'
-import { coordToXyz, hexToCoord, type Plane } from 'cyberspace-core'
+import type { Plane } from 'cyberspace-core'
 import { onTutorialLifecycle, registerTutorialEffect, registerTutorialWatcher, useTutorial } from '../store/useTutorial'
 import { MAX_COMPUTE_HEIGHT, samePosition, useCyberspace, shownProof } from '../store/useCyberspace'
 import { spawnPlace, useDemo } from '../store/useDemo'
@@ -37,14 +37,17 @@ import { useTv } from '../store/useTv'
 import { useShards } from '../store/useShards'
 import { useBuilder } from '../store/useBuilder'
 import { useOpenedChests, openedKey } from '../store/useOpenedChests'
+import { holdsEntry } from '../lib/inventory'
 import { useInventory } from '../store/useInventory'
 import { useWalk } from '../store/useWalk'
 import { useWorkshop } from '../store/useWorkshop'
 import { TUTORIAL_DNA_EVENT } from './dna'
 import type { NostrEvent } from '../lib/events'
-import { exitHyperspaceView, useHyperspace, viewHyperspace } from '../store/useHyperspace'
+import { exitHyperspaceView, viewHyperspace } from '../store/useHyperspace'
+import { CITY_LABEL } from '../lib/hyperspace/city'
+import { cityViewUp, viewCity } from '../store/cityView'
 import { EARTH_SCALE_EXP, earthFrameDistance } from '../lib/hyperspace/interest'
-import { sceneFov, useSceneSize } from '../store/portraitFov'
+import { sceneAspect, sceneFov, useSceneSize } from '../store/portraitFov'
 import { currentPadMode } from '../store/padMode'
 import { openFreeView } from '../store/viewToggle'
 import { useFollowView } from '../store/followView'
@@ -230,6 +233,21 @@ registerTutorialWatcher('take', (onDone) => watchUntil(
   [(l) => useInventory.subscribe((s, prev) => { if (s.items !== prev.items) l() })],
 ))
 
+/**
+ * A tutorial chest's card goes once everything in it is taken (TAKE ALL, or the last item by itself), so it never lies
+ * over the next lesson (first five minutes report, 2026-12-30). An emptied chest opened again stays up.
+ */
+useInventory.subscribe((s, prev) => {
+  if (s.items === prev.items || !useTutorial.getState().active) return
+  const ids = useTutorialStage.getState().stage?.ids
+  const card = useShards.getState().selectedSecret
+  const me = useTutorial.getState().pubkey
+  if (!ids || !card || !me || (card !== ids.chest && card !== ids.finishChest)) return
+  const inside = useOpenedChests.getState().opened[openedKey(me, card)]
+  if (!inside?.length || !inside.every((e) => holdsEntry(s.items, e)) || inside.every((e) => holdsEntry(prev.items, e))) return
+  useShards.getState().selectSecret(null)
+})
+
 onTutorialLifecycle({
   start: (player, restart) => { void stageFor(player, restart) },
   // FINISH keeps what was staged on screen, local only (feedback item 9): the
@@ -298,7 +316,7 @@ registerTutorialEffect('aim-box', () => {
     const layout = useTutorialStage.getState().layout
     if (!layout) return false
     const cs = useCyberspace.getState()
-    const d = boxFrameDistance(sceneFov(), screenAspect(), COACH_COVER, boxReach(layout, cs.cursor, cs.position))
+    const d = boxFrameDistance(sceneFov(), sceneAspect(), COACH_COVER, boxReach(layout, cs.cursor, cs.position))
     if (asked === null || Math.abs(d - asked) >= 0.5) { asked = d; setTutorialZoom(d) }
     return samePosition(cs.cursor, arrival(layout))
   }
@@ -905,73 +923,12 @@ registerTutorialEffect('view-earth', () => {
   // Out far enough for the whole planet, on a phone held upright too: the
   // orbit was left where the course or the workshop had it (owner, 2026-11-13).
   // The camera's angle now: a portrait field of view chosen in Settings changes it (store/portraitFov.ts).
-  setTutorialZoom(earthFrameDistance(sceneFov(), screenAspect(), COACH_COVER))
+  setTutorialZoom(earthFrameDistance(sceneFov(), sceneAspect(), COACH_COVER))
 })
 
-/**
- * The Cyber City (owner, 2026-12-10: "the cyber city is an incredible sight
- * to behold. make sure its in the tutorial"): 497 shards XOR placed at the
- * port of block 500,000, the middle of hyperspace. A port is its block's
- * merkle root read as a coordinate, so the city's place is fixed and needs no
- * stops synced. Looked at through the free view, as Earth is: nothing moves
- * and nothing is spent, and the choices card after it brings the player home
- * (its MAIN home leaves the view).
- */
-export const CITY_HEIGHT = 500_000
-/** Block 500,000's merkle root: its port, in ideaspace (the root's plane bit, its last, is 1). */
-export const CITY_COORD = '31951c69428a95a46b517ffb0de12fec1bd0b2392aec07b64573e03ded31621f'
-/** The view's zoom: one cell is 8 gibsons, so the city's 176 gibsons are 22 cells across. */
-export const CITY_SCALE_EXP = 3
-/** Where the camera stands from the city (cyberspace axes): out along the avenue that runs into the plaza, raised as the rig raises a side (about 29 degrees). */
-export const CITY_FROM = { x: 0, y: 0, z: -1 } as const
-/**
- * How much room the framing gives the city, in cells each way from the
- * screen's middle: across (its 176 gibsons seen corner to corner from 29
- * degrees up) and up (the towers, under the tutorial's card). Tuned on
- * screenshots at 390 by 844 and 1440 by 900.
- */
-const CITY_HALF_ACROSS = 18
-const CITY_HALF_UP = 20
-
-/**
- * How far out the camera stands, in cells, so the whole city is in view: on
- * a wide screen its height decides, on a phone held upright (a wide angle
- * across, CITY_HALF_ACROSS) its width does.
- */
-export function cityFrameDistance(fovDeg: number, aspect: number): number {
-  const up = Math.tan((fovDeg * Math.PI) / 360)
-  const across = up * (aspect > 0 ? aspect : 1)
-  return Math.max(CITY_HALF_ACROSS / across, CITY_HALF_UP / up)
-}
-
-/**
- * How far above the port the view looks, in gibsons: about the middle of the
- * towers (they stand up to 96 above the street), so the skyline sits in the
- * middle of the screen rather than above it. Inside the city's height-11
- * region, so the scan there opens the city's bag as one at the port does.
- */
-export const CITY_LOOK_UP = 32n
-
-/** The port of block 500,000, where a ride there lands (the arrival dais). */
-export function cityPort(): { position: Position; plane: Plane } {
-  const { x, y, z, plane } = coordToXyz(hexToCoord(CITY_COORD))
-  return { position: { x, y, z }, plane }
-}
-
-/** Where the city's view looks: CITY_LOOK_UP above the port. */
-export function cityPlace(): { position: Position; plane: Plane } {
-  const { position, plane } = cityPort()
-  return { position: { ...position, y: position.y + CITY_LOOK_UP }, plane }
-}
-
-/** The city's view is up: the hyperspace view this card opened, on block 500,000. */
-export function cityViewUp(): boolean {
-  const hs = useHyperspace.getState()
-  return hs.viewOwned && hs.viewedStop === CITY_HEIGHT
-}
-
-/** The label the city's view carries, which a BUILD started from it keeps. */
-export const CITY_LABEL = `BLOCK ${CITY_HEIGHT} · PORT`
+// The Cyber City's place and framing, and its view, are shared with every other way to open block 500,000.
+export { CITY_COORD, CITY_HEIGHT, CITY_LABEL, CITY_LOOK_UP, CITY_SCALE_EXP, cityFrameDistance, cityPlace, cityPort } from '../lib/hyperspace/city'
+export { cityViewUp } from '../store/cityView'
 
 /**
  * The card's look, and its undo. A free view carries the cursor, and BUILD
@@ -999,12 +956,9 @@ registerTutorialEffect('view-city', () => {
   const show = (): void => {
     if (busy()) { held = true; return }
     held = false
-    const { position, plane } = cityPlace()
     // From MAIN (the course and the workshop leave the player there): out of it first, or MAIN closing under the look puts its own 2^0 back.
     outOfMain()
-    viewHyperspace(position, plane, CITY_LABEL, CITY_SCALE_EXP, CITY_HEIGHT)
-    // The camera's angle now: a portrait field of view chosen in Settings changes it (store/portraitFov.ts).
-    setTutorialZoom(cityFrameDistance(sceneFov(), screenAspect()), { ...CITY_FROM })
+    viewCity()
     shown = true
   }
   /** The city's look ended, BUILD's with it: BUILD stays on (a placement may be lined up), its cursor at the player. */
@@ -1046,12 +1000,6 @@ registerTutorialEffect('view-city', () => {
 
 /** About how much of the screen's height the coach's card covers at its top (a fifth on a desktop, a quarter on a phone). */
 const COACH_COVER = 0.2
-
-/** The window's width over its height; 1 where there is no window. */
-function screenAspect(): number {
-  if (typeof window === 'undefined' || !(window.innerHeight > 0)) return 1
-  return window.innerWidth / window.innerHeight
-}
 
 /** At the dirt plot by the course: standing on it, as the chain's head says. */
 registerTutorialWatcher('at-plot', (onDone) => watchArrival((at, layout) => onPlot(layout.frame, at), onDone))

@@ -65,6 +65,10 @@ import { useStarred } from '../../store/useStarred'
 import { placeHex } from '../../lib/coordRoute'
 import { readRecentViews, saveRecentViews, showRecentViews } from '../../lib/viewAt'
 import { placeInput } from '../../lib/starred'
+import { CITY_COORD, CITY_SCALE_EXP, cityPlace } from '../../lib/hyperspace/city'
+import { insertStop } from '../../lib/hyperspace/station'
+import type { Stop } from '../../lib/hyperspace/stops'
+import { getStopIndex, useHyperspace } from '../../store/useHyperspace'
 import { formatLatLonDeg } from '../../lib/earthSurface'
 
 function nameOf(k: ReactElement): string {
@@ -397,6 +401,51 @@ describe("View's box takes a /C/ region (arkinox, 2026-11-12)", () => {
     await submit('55401')
     expect(history.pushState).not.toHaveBeenCalled()
     expect(useCoordRoute.getState().region).toBeNull()
+  })
+
+  describe('blocks and the Cyber City (launch, 2026-12-30)', () => {
+    const root = placeHex({ x: 77n, y: 88n, z: 99n }, 1)
+    const c = BigInt('0x' + root)
+    beforeEach(() => {
+      insertStop(getStopIndex(), { height: 812_345, kind: 'port', merkleRoot: root, blockHash: null, coordExact: c, coordApprox: c } as Stop)
+      useHyperspace.setState({ tipHeight: 930_000 })
+      saveRecentViews([])
+    })
+    afterEach(() => { useHyperspace.setState({ tipHeight: null }); saveRecentViews([]) })
+
+    it('takes the city by number and by name, with no lookup, before the block list is in', async () => {
+      useHyperspace.setState({ tipHeight: null })
+      for (const typed of ['500000', '500,000', 'block 500000', 'Block 500,000', 'block #500000', 'Cyber City', 'the cyber city', 'cybercity', CITY_COORD, `/C/${CITY_COORD}`]) {
+        cs().clearFocus()
+        await submit(typed)
+        expect(cs().scaleExp, typed).toBe(CITY_SCALE_EXP)
+        expect(cs().focus?.position, typed).toEqual(cityPlace().position)
+      }
+      expect(geocode).not.toHaveBeenCalled()
+      expect(readRecentViews()[0]).toMatchObject({ input: CITY_COORD, plane: 1 })
+    })
+
+    it('takes any other block, at its own zoom, and RECENT brings it back the same way', async () => {
+      await submit('812,345')
+      expect(cs().focus).toMatchObject({ label: 'BLOCK 812345 · PORT', position: { x: 77n, y: 88n, z: 99n } })
+      expect(cs().scaleExp).toBe(34)
+      expect(readRecentViews()[0]).toEqual({ input: root, label: 'BLOCK 812345 · PORT', plane: 1 })
+    })
+
+    it('steals nothing: a latitude and longitude, axes and a longer place name are what they were', async () => {
+      await submit('50,000')
+      expect(cs().focus?.label).toBe('50, 000')
+      await submit('1,000,000')
+      expect(cs().focus?.position).toEqual({ x: 1n, y: 0n, z: 0n })
+      await submit('Cyber City Gurugram')
+      expect(geocode).toHaveBeenCalledWith('Cyber City Gurugram')
+    })
+
+    it('goes nowhere for a block past the newest', async () => {
+      await submit('930001')
+      expect(cs().focus).toBeNull()
+      expect(geocode).not.toHaveBeenCalled()
+    })
   })
 })
 

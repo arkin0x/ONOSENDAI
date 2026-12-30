@@ -8,7 +8,7 @@
  * The model must have come (data.ts loadHornet): until then it is empty.
  */
 
-import { BufferGeometry, Float32BufferAttribute, Group, Matrix4, Mesh, MeshBasicMaterial, type Camera, type MeshStandardMaterial, type WebGLRenderer } from 'three'
+import { BufferGeometry, Float32BufferAttribute, Group, Matrix4, Mesh, MeshBasicMaterial, Quaternion, Vector3, type Camera, type MeshStandardMaterial, type WebGLRenderer } from 'three'
 import { COCKPIT_ORDER, type Cockpit } from '../look/cockpit'
 import type { ShipFlightState } from '../look/shipFlightState'
 import { shipFlight } from '../flight'
@@ -80,6 +80,7 @@ export function buildHornetCockpit(): Cockpit {
   const ign = body.ignition
   const capZ = ign ? ign.cap.position.z : 0
   const tag = { side: 0, sideV: 0, fore: 0, foreV: 0, leanSlow: 0, speedWas: 0 }
+  const qa = new Quaternion(), XA = new Vector3(1, 0, 0), ZA = new Vector3(0, 0, 1)
   const ignite = (dt: number): void => {
     if (!ign) return
     const d = HORNET.ignition
@@ -101,7 +102,8 @@ export function buildHornetCockpit(): Cockpit {
       tag.sideV += (w2 * (sideTo - tag.side) - c * tag.sideV) * dt; tag.side += tag.sideV * dt
       tag.foreV += (w2 * (foreTo - tag.fore) - c * tag.foreV) * dt; tag.fore += tag.foreV * dt
     }
-    ign.swing.rotation.set(tag.fore, 0, -ign.key.rotation.z + tag.side)
+    // Hanging along the bike's down whatever the key's turn and the dash's tip: undone in that order, then swung.
+    ign.swing.quaternion.setFromAxisAngle(ZA, -ign.key.rotation.z).multiply(qa.setFromAxisAngle(XA, (ign.swing.userData.tip ?? 0) + tag.fore)).multiply(qa.setFromAxisAngle(ZA, tag.side))
   }
   const ride = HORNET.ground!
   // The front as seen from the saddle's own eye (ride.seat): farther ahead and less under it.

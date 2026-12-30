@@ -16,7 +16,7 @@
  *
  * The Hammer falls out of the third block mined (owner, 2026-12-26): shot as it tumbles out, lands, and once it is yours.
  *
- *   node scripts/tutorial-walk-shots.mjs [url] [out dir] [prefix]     SIZE=phone|tall|side|desktop (tall: 412x915)  JUMP=1  FROM=<step id>  AWAY=1 (TV and the tour from the items step, and back)  TOUR=1 (only the tour's cards on a phone on its side)  MENU=1 (only the open menu under every step's card, on upright phones, or on their side with SIZE=side, and a phone turned with it open; ONLY=<step,step> just those steps, and the turns; AT=915x320,... just those sizes)
+ *   node scripts/tutorial-walk-shots.mjs [url] [out dir] [prefix]     SIZE=phone|tall|side|desktop (tall: 412x915)  JUMP=1  FROM=<step id>  UNTIL=<step id> (shot, and no further)  AWAY=1 (TV and the tour from the items step, and back)  TOUR=1 (only the tour's cards on a phone on its side)  MENU=1 (only the open menu under every step's card, on upright phones, or on their side with SIZE=side, and a phone turned with it open; ONLY=<step,step> just those steps, and the turns; AT=915x320,... just those sizes)
  */
 import { chromium } from 'playwright'
 import { mkdirSync } from 'node:fs'
@@ -363,7 +363,6 @@ async function walk(name) {
     await pace(`the ${which} chest's card`)
     await press(want)
   }
-  /** The chest's window stays up after TAKE ALL, over the tutorial's box: its ✕. */
   const held = () => page.evaluate(() => !!document.pointerLockElement)
   /** Esc, as the browser frees the mouse (a scripted Esc does not reach the browser's own). */
   const freeMouse = async () => { await page.keyboard.press('Escape'); await sleep(800); if (await held()) await page.evaluate(() => document.exitPointerLock()); await sleep(500) }
@@ -372,6 +371,7 @@ async function walk(name) {
   /** Close the chest's window: its ✕, or a tap beside it where TAKE ALL left it scrolled down and the ✕ is off the top (a sideways phone). */
   const closeChest = async () => {
     await sleep(1200)
+    if (process.env.UNTIL) { await sleep(2000); await shot('after-take-all') }
     if (!(await page.locator('.modal--top').first().isVisible().catch(() => false))) return
     const x = await seen('.modal--top .modal-close')
     if (x?.clear && await held()) await press(page.locator('.modal--top .modal-close').first()); else if (x?.clear) await tapAt(x); else await tapAt({ x: 24, y: size.viewport.height / 2 })
@@ -457,7 +457,12 @@ async function walk(name) {
   }
 
   const from = Math.max(0, ORDER.indexOf(process.env.FROM ?? 'welcome'))
-  const part = async (id, play) => { if (ORDER.indexOf(id) >= from) await play() }
+  const until_ = process.env.UNTIL ? ORDER.indexOf(process.env.UNTIL) : ORDER.length
+  const part = async (id, play) => {
+    const at = ORDER.indexOf(id)
+    if (at === until_) { await arrive(id); await sleep(3000); await shot(`until-${id}`); throw Object.assign(new Error('UNTIL'), { until: true }) }
+    else if (at >= from && at < until_) await play()
+  }
   try {
     if (from) await run(page, `(await m('/src/store/useTutorial.ts')).useTutorial.getState().goTo(arg)`, ORDER[from])
     await part('welcome', async () => {
@@ -774,6 +779,7 @@ async function walk(name) {
     check(JSON.stringify(before) === JSON.stringify(after), `MAIN's buttons read and stand the same as the tutorial ends (${after.length} of them)${JSON.stringify(before) === JSON.stringify(after) ? '' : `\n  before ${before.filter((b) => !after.includes(b)).join(' | ')}\n  after ${after.filter((b) => !before.includes(b)).join(' | ')}`}`)
     await shot('40-after-the-tutorial')
   } catch (e) {
+    if (e.until) { check(h.sent() === 0, 'nothing was sent to a relay'); await h.ctx.close(); return }
     failed++
     console.log(`${name}: FAIL ${e.message}; ${JSON.stringify(await tut(page).catch(() => null))}`)
     console.log(`${name}: ${JSON.stringify(await run(page, `

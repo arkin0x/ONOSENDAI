@@ -7,7 +7,7 @@ import { CLOSE_G, MERIDIAN, layCourse, meridianCourse, type Placed } from '../co
 import { PIECES } from '../pieces'
 
 const course = meridianCourse()
-const at = (pl: Placed, i: number, a: Float64Array): number[] => [a[i * 3], a[i * 3 + 1], a[i * 3 + 2]]
+const at = (_pl: Placed, i: number, a: Float64Array): number[] => [a[i * 3], a[i * 3 + 1], a[i * 3 + 2]]
 const dist = (a: number[], b: number[]): number => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2])
 const STRAIGHT = new Set(['ST-64', 'ST-128', 'ST-256', 'ST-512', 'GATE', 'BOOST', 'PACE', 'CHECK'])
 

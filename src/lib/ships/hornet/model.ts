@@ -209,11 +209,12 @@ export function crucible(mats, col, opt = {}) {
   b.add('dark', box(0.34, 0.07, 0.1, { y: 1.3, z: -2.33 })); b.add('white', box(0.28, 0.024, 0.02, { y: 1.3, z: -2.385 }))
   // canopy: the rider's tuck, under dark glass, with a lit sill
   const can = loft([[-2.08, 1.66, 1.56, 0.08, 2.2], [-1.65, 1.95, 1.56, 0.25, 2.3], [-0.9, 2.06, 1.56, 0.31, 2.4], [0.1, 1.97, 1.5, 0.31, 2.4], [0.95, 1.77, 1.46, 0.23, 2.3], [1.5, 1.62, 1.5, 0.08, 2.2]], { t0: -1.5, t1: 1.5, N: 44, cap: false })
-  b.add('glass', can.g)
-  for (const t of [-1.5, 1.5]) b.add('glow', tube(can.rail(t, 0.004, 2, 42), 0.007, 5, 2))
+  // From the saddle (opt.seat) the visor (visor.ts) takes the canopy's place: no outside glass, rails, bars or dash.
+  if (!opt.seat) b.add('glass', can.g)
+  if (!opt.seat) for (const t of [-1.5, 1.5]) b.add('glow', tube(can.rail(t, 0.004, 2, 42), 0.007, 5, 2))
   // inside the cockpit: bars and a dash
-  for (const s of [-1, 1]) { b.add('dark', rod([s * 0.08, 1.7, -1.42], [s * 0.3, 1.64, -1.28], 0.018, 8)); b.add('black', rod([s * 0.2, 1.667, -1.345], [s * 0.3, 1.64, -1.28], 0.026, 10)) }
-  b.add('black', box(0.34, 0.02, 0.2, { y: 1.74, z: -1.6, rx: -0.5 })); b.add('glowDim', box(0.26, 0.004, 0.02, { y: 1.762, z: -1.56, rx: -0.5 }))
+  if (!opt.seat) for (const s of [-1, 1]) { b.add('dark', rod([s * 0.08, 1.7, -1.42], [s * 0.3, 1.64, -1.28], 0.018, 8)); b.add('black', rod([s * 0.2, 1.667, -1.345], [s * 0.3, 1.64, -1.28], 0.026, 10)) }
+  if (!opt.seat) { b.add('black', box(0.34, 0.02, 0.2, { y: 1.74, z: -1.6, rx: -0.5 })); b.add('glowDim', box(0.26, 0.004, 0.02, { y: 1.762, z: -1.56, rx: -0.5 })) }
 
   // ---- the heat sink: Broadside's twin broad honeycomb fans, on outriggers at the tail's shoulders. The middle stays clear.
   const fp = FAN_PIVOT

@@ -27,7 +27,8 @@ export function buildHornetCockpit(): Cockpit {
   const group = new Group()
   const mod = hornetModule()
   if (!mod) return { group, layout() { /* empty */ }, update() { /* empty */ }, stats: () => ({ draws: 0, triangles: 0 }), dispose() { /* empty */ } }
-  const body = mod.buildHornetBody(hornetColourNow(), { logo: hornetLogo() })
+  // From the saddle: the visor in the canopy's place (visor.ts), no outside glass, rails or dash.
+  const body = mod.buildHornetBody(hornetColourNow(), { logo: hornetLogo(), seat: true })
   for (const g of body.glass) g.visible = false
   // Seen from the saddle its tank fills the lower screen under the studio's overhead light: its reflections taken down
   // further than outside, so it reads black with a sheen, as the study's view from the seat did.
@@ -96,7 +97,9 @@ export function buildHornetCockpit(): Cockpit {
       const tan = view?.tanHalfFov ?? 0
       if (!(tan > 0) || Math.abs(tan - tanWas) < 1e-4 || !ride.view) return
       tanWas = tan
-      drop = saddleDrop(tan, ride.view, seatFront)
+      // With the saddle's own eye (ride.seat, the visor's: over the tank) the cowl's crown sits under the horizon as it is:
+      // never lowered (the study: the old drop of about 0.7 left the view empty).
+      drop = ride.seat ? 0 : saddleDrop(tan, ride.view, seatFront)
       set()
     },
     update(_state: ShipFlightState, dt: number, still: boolean) {

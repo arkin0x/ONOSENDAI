@@ -10,6 +10,7 @@ import { shipFlight, shipLook } from '../lib/ships/flight'
 import { useCyberspace } from '../store/useCyberspace'
 import { useFollowView } from '../store/followView'
 import { useShip } from '../store/useShip'
+import { seatHudRoll } from '../lib/ships/rideLook'
 
 /** How often it is drawn, ms. */
 const EVERY_MS = 50
@@ -42,10 +43,21 @@ export function ShipScreenHud(): JSX.Element | null {
       was = key
       el.setAttribute('viewBox', `0 0 ${w} ${h}`)
       el.innerHTML = draw({ w, h, speed, top: shipFlight.top, clearBottom: bottomShare() })
+      // It turns about its own middle (what it draws), as if mounted there.
+      try { const b = el.getBBox(); if (b.width > 0) el.style.transformOrigin = `${Math.round(b.x + b.width / 2)}px ${Math.round(b.y + b.height / 2)}px` } catch { /* upright */ }
     }
     write()
     const id = setInterval(write, EVERY_MS)
-    return () => clearInterval(id)
+    // Leaned with the bike each frame (lib/ships/rideLook.ts seatHudRoll), never only a few times a second.
+    let frame = 0, rolled = 0
+    const lean = (): void => {
+      const el = svg.current
+      const deg = Math.round(((seatHudRoll(useShip.getState().seated?.ground?.seat) * 180) / Math.PI) * 20) / 20
+      if (el && deg !== rolled) { rolled = deg; el.style.transform = deg ? `rotate(${deg}deg)` : '' }
+      frame = requestAnimationFrame(lean)
+    }
+    frame = requestAnimationFrame(lean)
+    return () => { clearInterval(id); cancelAnimationFrame(frame) }
   }, [on, draw])
   if (!on) return null
   return <svg ref={svg} className="ship-screen-hud" aria-hidden="true" />

@@ -32,9 +32,12 @@ export const LANE_CAPTURE = 12
 export const LANE_HALF_S = 0.35
 const smooth = (t: number): number => { const x = Math.min(1, Math.max(0, t)); return x * x * (3 - 2 * x) }
 
-/** How much of the pull a speed has, 0 to 1 (ruled 2026-12-29: none under 32, faded in to a quarter at 64, then (v/128)^2). */
-export function laneSpeedShare(speed: number): number {
-  const v = Math.abs(Number.isFinite(speed) ? speed : 0)
+/**
+ * How much of the pull a speed has, 0 to 1, for a vehicle whose top is `top` (ruled 2026-12-29 at the Hornet's 128:
+ * none under 32, faded in to a quarter at 64, then (v/128)^2; the same shares of a faster top, the preview's 256).
+ */
+export function laneSpeedShare(speed: number, top = 128): number {
+  const v = (Math.abs(Number.isFinite(speed) ? speed : 0) * 128) / (top > 0 ? top : 128)
   if (v <= 32) return 0
   if (v < 64) return 0.25 * smooth((v - 32) / 32)
   return Math.min(1, (v / 128) ** 2)
@@ -54,9 +57,9 @@ export const laneStrength = (vehicle: number, lane?: number): number => Math.max
  * The heading the pull asks, radians off the lane's way (positive toward your right), and how firmly (0 to 1), for a
  * rider `d` gibsons right of the line at `speed`, steering at `push` (-1 to 1). The rider eases its heading toward it.
  */
-export function lanePull(d: number, speed: number, push: number, strength: number, capture: number = LANE_CAPTURE): { heading: number; share: number } {
+export function lanePull(d: number, speed: number, push: number, strength: number, capture: number = LANE_CAPTURE, top = 128): { heading: number; share: number } {
   const v = Math.abs(speed)
-  const share = Math.min(1, laneSpeedShare(v) * laneAcrossShare(d, capture) * strength) * (1 - Math.min(1, Math.abs(push)))
+  const share = Math.min(1, laneSpeedShare(v, top) * laneAcrossShare(d, capture) * strength) * (1 - Math.min(1, Math.abs(push)))
   if (!(share > 0) || v < 1e-6) return { heading: 0, share: 0 }
   const k = Math.LN2 / LANE_HALF_S
   // Moving across at -k d closes the distance by half every LANE_HALF_S.

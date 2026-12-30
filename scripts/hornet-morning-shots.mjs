@@ -44,7 +44,7 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name ==
   page.on('console', (m) => { if (m.type() === 'error' && /shader|WebGL|GLSL|program|track/i.test(m.text())) { bad++; console.log(`[${name}] console: ${m.text().slice(0, 900)}`) } })
   const sk = generateSecretKey(); const pk = getPublicKey(sk); const ns = nip19.nsecEncode(sk)
   await page.addInitScript(([pk, ns]) => { try { localStorage.setItem('onosendai:live', '0'); localStorage.setItem('onosendai:nsec', ns); localStorage.setItem('onosendai:signer', JSON.stringify({ kind: 'local', pubkey: pk, nsec: ns })) } catch {} }, [pk, ns])
-  await page.goto(`${URL}?ship=1&track=1`)
+  await page.goto(`${URL}?ship=1&track=1${process.env.EXTRA ?? ''}`)
   await page.waitForTimeout(3000)
   // Past the newcomer's first screens and into GO, as a returning player is (setup, not play).
   await page.evaluate(async () => { (await import('/src/store/useTutorial.ts')).useTutorial.getState().end?.('skipped') }).catch(() => undefined)
@@ -69,7 +69,36 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name ==
   await page.waitForTimeout(5000)
   const dismiss = () => page.evaluate(() => { for (const b of document.querySelectorAll('button')) if (/^\s*(LATER|GOT IT|OK)\s*$/.test(b.textContent ?? '')) b.click() })
   await dismiss()
-  const shot = async (what) => { await page.screenshot({ path: `${OUT}/${what}-${name}.png`, timeout: 120000 }) }
+  // Where the horizon and the bike's top are on the screen, in pixels from the top (the camera and the bike read from
+  // the scene; nothing is drawn): the horizon is the camera's way laid flat on the bike's up, far off.
+  const measure = () => page.evaluate(() => {
+    const cam = window.__camera, sc = window.__scene
+    if (!cam || !sc) return null
+    let tyre = null
+    sc.traverse((o) => { if (!tyre && o.isMesh && o.name === 'tyre' && o.visible) tyre = o })
+    if (!tyre) return null
+    const body = tyre.parent?.parent ?? tyre.parent
+    const V = cam.position.constructor, H = innerHeight
+    const up = new V().setFromMatrixColumn(body.matrixWorld, 1).normalize()
+    const fwd = new V(0, 0, -1).applyQuaternion(cam.quaternion)
+    const flat = fwd.clone().addScaledVector(up, -fwd.dot(up)).normalize()
+    const hz = cam.position.clone().addScaledVector(flat, 1e4).project(cam)
+    let top = Infinity
+    body.traverse((o) => {
+      if (!o.isMesh || !o.visible || !o.geometry) return
+      // Every vertex of the bike as drawn (not boxes round its parts).
+      const pos = o.geometry.attributes.position
+      if (!pos || o.material?.transparent && o.name !== 'tyre') return
+      const p = new V()
+      for (let i = 0; i < pos.count; i++) {
+        p.fromBufferAttribute(pos, i).applyMatrix4(o.matrixWorld).project(cam)
+        if (p.z < 1 && Math.abs(p.x) <= 1.2) top = Math.min(top, (0.5 - p.y / 2) * H)
+      }
+    })
+    const horizon = (0.5 - hz.y / 2) * H
+    return { horizon: Math.round(horizon), center: Math.round(H / 2), bikeTop: Math.round(top), gap: Math.round(top - horizon) }
+  })
+  const shot = async (what) => { await page.screenshot({ path: `${OUT}/${what}-${name}.png`, timeout: 120000 }); const m = await measure().catch(() => null); console.log(`[${name}] ${what}: horizon ${m?.horizon} px of ${m ? m.center * 2 : '?'} (middle ${m?.center}), bike top ${m?.bikeTop} px, gap ${m?.gap} px`) }
 
   /** What the page says now: read only. */
   const state = () => page.evaluate(async () => {
@@ -79,7 +108,18 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name ==
     const sh = (await import('/src/store/useShip.ts')).useShip.getState()
     const f = (await import('/src/lib/ships/flight.ts')).shipFlight
     const r = track.rider, c = track.course
+    // How far your published place (the anchor) is from the bike, gibsons; and whether you are in WALK.
+    // placeGap: where you are (the walker; in VIEW, your avatar) from the bike; chainGap: the last published hop's end.
+    let gap = null, chain = null
+    if (track.laid && cs.anchor) {
+      const { toWorld } = await import('/src/lib/track/walls.ts')
+      const o = toWorld(track.laid, r.at[0], r.at[1], r.at[2], [0, 0, 0]), l = track.laid.origin
+      const d = (p) => Math.round(Math.hypot(Number(p.x - l.x) - o[0], Number(p.y - l.y) - o[1], Number(p.z - l.z) - o[2]))
+      gap = d(cs.walking ? cs.cursor ?? cs.anchor : cs.anchor)
+      chain = d(cs.anchor)
+    }
     return {
+      walking: cs.walking, placeGap: gap, chainGap: chain,
       laid: !!track.laid, walls: track.walls.length, gravity: w.gravity, falling: !!w.falling, onDeck: !!walkerOnDeck(),
       anchor: cs.anchor ? [String(cs.anchor.x % 100000n), String(cs.anchor.y % 100000n), String(cs.anchor.z % 100000n)] : null,
       seated: sh.seated?.id ?? null, riding: track.riding, piece: c ? c.placed[r.piece].def.id : null, frac: c ? Math.round((r.s / c.placed[r.piece].L) * 100) / 100 : 0,
@@ -105,7 +145,7 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name ==
     if (touch) await page.locator('.terrain-slot').nth(slotKey).tap()
     else await page.keyboard.press(`Digit${slotKey + 1}`)
   }
-  const gravityOn = async () => { if (touch) await tapText(/GRAVITY/); else await page.keyboard.press('KeyZ') }
+  const gravityOn = async () => { if (touch) { const b = page.locator('button').filter({ hasText: /GRAVITY/ }).first(); if (await b.isVisible().catch(() => false)) { await b.tap(); return } } await page.keyboard.press('KeyZ') }
   const accel = async (on) => { if (touch) await hold(/ACCEL/, on); else if (on) await page.keyboard.down('ShiftLeft'); else await page.keyboard.up('ShiftLeft') }
 
   // Every sound started, with its length (an AudioBufferSourceNode's buffer), read only.
@@ -123,7 +163,7 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name ==
   check(name, 'the Hornet sat in on the deck', s3.seated === 'hornet' && s3.riding, JSON.stringify(s3))
   await dismiss()
   const outside = () => page.evaluate(async () => (await import('/src/store/followView.ts')).useFollowView.getState().outside)
-  const viewKey = async () => { if (touch) await tapText(/VIEW/); else await page.keyboard.press('KeyV') }
+  const viewKey = async () => { if (touch) { const b = page.locator('button').filter({ hasText: /VIEW/ }).first(); if (await b.isVisible().catch(() => false)) { await b.tap(); return } } await page.keyboard.press('KeyV') }
   if (!(await outside())) await viewKey()
   await page.waitForTimeout(2500)
   await shot('chase-rest')
@@ -168,11 +208,16 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name ==
     }
     await page.waitForTimeout(1500)
   }
+  // A drag in 3rd person goes into VIEW (cursor mode), as the owner did: back into WALK for the next shot.
+  const backToWalk = async (why) => {
+    const st = await state()
+    if (st.walking) return
+    console.log(`[${name}] ${why}: the drag went into VIEW (cursor mode), your place ${st.placeGap} g from the bike; back into WALK`)
+    await page.evaluate(() => { import('/src/store/padMode.ts').then((m) => m.enterWalk({ noFall: true })); return 1 })
+    await until((x) => x.walking, 8000)
+    await page.waitForTimeout(1500)
+  }
   const W = opts.viewport.width
-  await turn(W * 0.45)
-  await shot('logo-side')
-  await turn(-W * 0.45)
-  await page.waitForTimeout(1500)
 
   await accel(true)
   const s4 = await until((s) => s.v >= 127, 30000)
@@ -182,14 +227,22 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name ==
   const took = { loop: false, jump: false }
   const t0 = Date.now()
   let s = s4
+  // Your published place against the bike while riding: how far behind it is, and how often it moves.
+  const gaps = [], chains = [], moves = []
+  let lastAnchor = s4.anchor?.join()
   while (Date.now() - t0 < 150000 && !(took.loop && took.jump)) {
     s = await state()
+    if (s.placeGap !== null && s.walking) { gaps.push(s.placeGap); chains.push(s.chainGap); if (s.anchor.join() !== lastAnchor) { moves.push(Date.now()); lastAnchor = s.anchor.join() } }
     if (!s.riding || !s.seated) break
     if (!took.loop && s.piece === 'LOOP-96' && s.frac > 0.3) { await shot('loop'); took.loop = true }
     if (!took.jump && s.mode === 'air') { await page.waitForTimeout(150); await shot('jump'); took.jump = true }
     await page.waitForTimeout(40)
   }
   check(name, 'the loop and the jump ridden', took.loop && took.jump, JSON.stringify({ took, s }))
+  const sets = await page.evaluate(async () => ({ ...(await import('/src/scene/trackRide.ts')).walkerSet }))
+  console.log(`[${name}] the walker set down under the bike ${sets.ok} times, refused ${sets.no}`)
+  const iv = moves.slice(1).map((t, i) => t - moves[i]).sort((a, b) => a - b)
+  console.log(`[${name}] while riding (${gaps.length} reads): you (the walker) from the bike median ${gaps.sort((a, b) => a - b)[gaps.length >> 1]} g, most ${gaps[gaps.length - 1]} g; the published chain behind the bike median ${chains.sort((a, b) => a - b)[chains.length >> 1]} g, most ${chains[chains.length - 1]} g; the published place moved ${moves.length} times, median ${iv[iv.length >> 1]} ms apart (page time on this loaded machine)`)
   // Wherever it is now: ACCEL let go, every sound started in the next 2.5 s.
   const s5 = await state()
   const t1 = await page.evaluate(() => performance.now())
@@ -203,11 +256,32 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name ==
   if (!touch) { await page.keyboard.down('KeyS'); await until((s) => s.v < 1, 20000); await page.keyboard.up('KeyS') } else await until((s) => s.v < 1, 25000)
   await page.waitForTimeout(1500)
   const s6 = await state()
-  await turn(W * 0.9)
+  check(name, 'stopped far along the course, still seated', s6.v < 1 && s6.seated === 'hornet', JSON.stringify(s6))
+  // The owner's bug (2026-12-30): far along the course, in 3rd person, the camera rotated into VIEW (cursor mode): the
+  // bike back at the start. Now your published place is where the bike is, in WALK and after the rotate, and the bike
+  // is drawn on the course there (the shots after the drag are in VIEW, as his were).
+  check(name, 'far along the course, in WALK, your place is where the bike is (within 3 g)', s6.placeGap !== null && s6.placeGap <= 3, JSON.stringify(s6))
+  const bikeAt = () => page.evaluate(async () => {
+    const { track } = await import('/src/scene/trackRide.ts')
+    const cam = window.__camera, sc = window.__scene
+    let tyre = null
+    sc?.traverse((o) => { if (!tyre && o.isMesh && o.name === 'tyre' && o.visible) tyre = o })
+    if (!tyre || !track.valid) return null
+    const V = cam.position.constructor, r = track.rider
+    const want = new V(r.at[0], r.at[1], r.at[2]).applyMatrix4(track.M), got = new V().setFromMatrixPosition(tyre.matrixWorld)
+    const k = Math.pow(2, (await import('/src/store/useCyberspace.ts')).useCyberspace.getState().scaleExp)
+    return Math.round(got.distanceTo(want) * k * 10) / 10
+  })
+  await turn(W * 0.45)
+  const s7 = await state()
+  const b7 = await bikeAt()
+  await shot('logo-side')
+  console.log(`[${name}] after the rotate: in ${s7.walking ? 'WALK' : 'VIEW (cursor mode)'}, your place ${s7.placeGap} g from the bike, the bike drawn ${b7} g from where it rides (a wheel's half length is about 2)`)
+  check(name, 'after the rotate, your place where the bike is and the bike drawn on the course there', s7.placeGap !== null && s7.placeGap <= 3 && b7 !== null && b7 < 4, JSON.stringify({ s7, b7 }))
+  await turn(W * 0.45)
   await shot('trail-stopped')
-  await turn(-W * 0.45)
+  await turn(-W * 0.25)
   await shot('trail-side')
-  check(name, 'stopped, still seated, the trail looked at', s6.v < 1 && s6.seated === 'hornet', JSON.stringify(s6))
   console.log(`[${name}] events answered at the socket here (none reached a relay): ${sent}`)
   await ctx.close()
 }

@@ -4,6 +4,7 @@
  * timed by its gate (lib/track/lap.ts). Plain numbers: nothing here is drawn, stored or sent.
  */
 import { describe, expect, it } from 'vitest'
+import { appendFileSync } from 'node:fs'
 import { meridianCourse, type Placed } from '../course'
 import { freshRider, placeRider, stepRider, type RideInput, type Rider } from '../follow'
 import { steerRate } from '../../ships/ground/ride'
@@ -230,10 +231,11 @@ describe('the guard rail (owner, 2026-12-30: hands off beat his best lap; "give 
    * lip clipped to within 0.3 g, straight again before the jump). Its time, how near the inside lip it came, or null
    * if it came off.
    */
-  function lap(how: 'off' | 'middle' | 'apex'): { t: number; near: number } | null {
+  let lostAt = ''
+  function lap(how: 'off' | 'middle' | 'apex', top = 128): { t: number; near: number } | null {
     const r = freshRider()
     placeRider(course, r, course.gate, course.def.startS)
-    r.v = 128
+    r.v = top
     let t = 0, start: number | null = null, near = Infinity
     for (let i = 0; i < 30 * 200; i++) {
       let push = 0
@@ -251,15 +253,22 @@ describe('the guard rail (owner, 2026-12-30: hands off beat his best lap; "give 
         const want = Math.max(-0.35, Math.min(0.35, -0.05 * (r.w - to)))
         push = Math.max(-1, Math.min(1, -8 * (r.psi - want)))
       }
-      const ev = stepRider(course, index, r, DT, { target: 128, accel: HORNET.accel, decel: HORNET.decel, yawRate: steerRate(push, r.v, g), push, laneOn: true, laneStrength: g.lane!.strength, rail: g.lane!.rail, jump: 0 }, t)
+      const ev = stepRider(course, index, r, DT, { target: top, accel: (HORNET.accel * top) / HORNET.burn, decel: (HORNET.decel * top) / HORNET.burn, yawRate: steerRate(push, r.v, g), push, laneOn: true, laneStrength: g.lane!.strength, top, rail: g.lane!.rail, jump: 0 }, t)
       t += DT
       for (const e of ev) {
-        if (e.kind === 'lost') return null
+        if (e.kind === 'lost') { lostAt = `${course.placed[r.piece].def.id} at ${Math.round(r.s)} of ${Math.round(course.placed[r.piece].L)} g, ${Math.round(r.v)} g/s, ${Math.round(t)} s in`; return null }
         if (e.kind === 'line' && e.line === 'start' && e.forward) { if (start === null) start = e.at; else return { t: e.at - start, near } }
       }
     }
     return null
   }
+
+  it('at the preview 256 (shipDef.ts HORNET_TOP), logs the hands-off and clean-line laps; never retuned for it', () => {
+    const o = lap('off', 256), lostO = lostAt, m = lap('middle', 256), lostM = lostAt
+    console.log(`[256] hands off ${o ? o.t.toFixed(2) + ' s' : 'came off: ' + lostO}; clean line ${m ? m.t.toFixed(2) + ' s' : 'came off: ' + lostM}`)
+    if (process.env.LAP_LOG) appendFileSync(process.env.LAP_LOG, JSON.stringify({ off: o ?? lostO, middle: m ?? lostM }) + '\n')
+    expect(true).toBe(true)
+  })
 
   it('lets a rider who holds a clean line go at full speed', () => {
     const m = lap('middle')

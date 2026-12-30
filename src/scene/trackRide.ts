@@ -9,9 +9,9 @@
  * | solid | WALK's walls, as blocks and shards are (lib/track/walls.ts, given as extra solids): walk, stand and land on it, ships bump it, the Hornet's own grip rides it |
  * | getting on | in a vehicle that rides surfaces (the Cyber Hornet), standing on a piece's deck: sitting down on it, riding onto it, or coming down on it from a jump or a fall. The course takes you from there, where you are, the way you face, at the speed you have |
  * | riding | the course's own surface follow (lib/track/follow.ts), at the throttle's speed, steered by the bike's own steering and held by LANE at speed; JUMP is the walk's own jump |
- * | your published place | held where you sat down (lib/track/hold.ts): the walk asks for nothing while you ride, so not one hop is published for a road that is not in the world |
+ * | your published place | where the bike is: the walk asks for nothing of its own while you ride (lib/track/hold.ts), and the walker is stepped along after the bike a gibson at a time (followWalker), so your hops follow you round the course as a walk's do, and VIEW, a reload or getting off finds you where you were |
  * | what you see | the bike drawn on the course (scene/ships/ShipOutside.tsx asks placeTrackBike), and the camera behind it or in its seat, its up easing round loops and walls in time, never in frames |
- * | getting off | out of the seat, or a fall with nothing to catch you (the standard failsafe: out of the bike); you are where you got on |
+ * | getting off | out of the seat, or a fall with nothing to catch you (the standard failsafe: out of the bike); you are where the walker was last set down |
  * | laps | crossing the start gate's line starts and ends a lap; the checkpoints must be passed in order (terrain/TrackLapHud.tsx shows them) |
  *
  * The camera is put back as the rig left it at the start of the rig's next frame (trackRestore), as followCam's view
@@ -22,7 +22,7 @@ import { Matrix4, Quaternion, Vector3, type Camera, type Object3D } from 'three'
 import { meridianCourse, type Course } from '../lib/track/course'
 import { CourseIndex } from '../lib/track/surface'
 import { freshRider, placeRider, stepRider } from '../lib/track/follow'
-import { courseTris, courseWallItems, toCourse, type LaidAxes } from '../lib/track/walls'
+import { courseTris, courseWallItems, toCourse, toWorld, type LaidAxes } from '../lib/track/walls'
 import { frameAt, freshFrame, type Over } from '../lib/track/surface'
 import { crossCheck, crossStart, dropLap, freshLaps, loadBest, saveBest } from '../lib/track/lap'
 import { trackHold } from '../lib/track/hold'
@@ -36,7 +36,7 @@ import { steerRate, chaseRise } from '../lib/ships/ground/ride'
 import { MARKER_EYE } from '../lib/avatarEye'
 import { alignedOrigin, useCyberspace } from '../store/useCyberspace'
 import { exitShip, useShip } from '../store/useShip'
-import { walkDown } from '../store/useWalk'
+import { placeWalker, walkDown } from '../store/useWalk'
 import { walkInputOpen } from '../store/walkInput'
 import { extraWallsChanged, setExtraWalls, type WallItem } from '../store/walkWalls'
 import { fluidMotion } from '../store/walkFluid'
@@ -165,6 +165,7 @@ function startRide(o: Over): void {
 
 function endRide(): void {
   if (!track.riding) return
+  walkerAt.at = null
   track.riding = false
   trackHold.on = false
   trackHold.speed = 0
@@ -248,6 +249,7 @@ function stepRide(dt: number): void {
     push: shipFlight.strafe,
     laneOn: !!g.lane,
     laneStrength: g.lane?.strength ?? 1,
+    top: k?.burn,
     rail: g.lane?.rail,
     jump: jumped && open ? JUMP_SPEED : 0,
   }, track.clock)
@@ -267,6 +269,45 @@ function stepRide(dt: number): void {
     }
   }
   trackHold.speed = track.rider.v
+  followWalker()
+}
+
+/** The most gibsons the walker is stepped along the bike's way in one frame. */
+export const WALKER_STEPS_MAX = 64
+/** The walker's settings down on the course, for a picture run's log: taken and refused. */
+export const walkerSet = { ok: 0, no: 0 }
+const walkerAt = { at: null as Position | null }
+const wOff = [0, 0, 0]
+
+/**
+ * The walker, and so your published place, kept where the bike is on the course (owner, 2026-12-30: "when I drive a
+ * ways and then go into 3rd person and then rotate to go into cursor mode, the bike is back at the beginning of the
+ * track???"): every frame on the road the walker is stepped a gibson at a time along the bike's way to the gibson over
+ * the deck under it (store/useWalk.ts placeWalker), as a walk's own steps go, so the chain catches up through the walk's
+ * own open segment (movement anchoring), hops like any walk's. A step WALK would not make (past this machine's budget,
+ * across a line the planner refuses) stops the stepping there for the frame; it is asked again the next. Not in the air:
+ * the walk's own jump carries the bike off the lip.
+ */
+function followWalker(): void {
+  const r = track.rider, l = track.laid
+  if (!l || r.mode !== 'road' || walkFall.active) return
+  const h = 0.5
+  toWorld(l, r.at[0] + r.up[0] * h, r.at[1] + r.up[1] * h, r.at[2] + r.up[2] * h, wOff)
+  const to: Position = { x: l.origin.x + BigInt(Math.round(wOff[0])), y: l.origin.y + BigInt(Math.round(wOff[1])), z: l.origin.z + BigInt(Math.round(wOff[2])) }
+  const from = walkerAt.at
+  if (from && from.x === to.x && from.y === to.y && from.z === to.z) return
+  if (!from) { if (placeWalker(to)) { walkerAt.at = to; walkerSet.ok++ } else walkerSet.no++; return }
+  const d = [Number(to.x - from.x), Number(to.y - from.y), Number(to.z - from.z)]
+  const n = Math.max(Math.abs(d[0]), Math.abs(d[1]), Math.abs(d[2]))
+  // Far behind (a long stall): WALKER_STEPS_MAX of the way this frame, the rest the next.
+  const steps = Math.min(n, WALKER_STEPS_MAX)
+  for (let i = 1; i <= steps; i++) {
+    const k = i / n
+    const at: Position = i === n ? to : { x: from.x + BigInt(Math.round(d[0] * k)), y: from.y + BigInt(Math.round(d[1] * k)), z: from.z + BigInt(Math.round(d[2] * k)) }
+    if (!placeWalker(at)) { walkerSet.no++; return }
+    walkerAt.at = at
+    walkerSet.ok++
+  }
 }
 
 // The camera behind you on the course, eased in time.
@@ -384,7 +425,7 @@ let moved = false
  * tire"; it was drawn about the walker's eye over its lifted marker, half a gibson low).
  */
 export function placeTrackBike(pivot: Object3D, bike: Object3D, roll: number): boolean {
-  if (!track.riding || !track.valid || !useCyberspace.getState().walking) {
+  if (!track.riding || !track.valid) {
     if (moved) { pivot.quaternion.identity(); pivot.scale.set(1, 1, 1); moved = false }
     return false
   }

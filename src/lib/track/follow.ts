@@ -80,6 +80,8 @@ export interface RideInput {
   /** LANE: whether the vehicle reads lanes (and the player has it on), and the vehicle's strength. */
   laneOn: boolean
   laneStrength: number
+  /** The vehicle's top speed, gibsons a second: LANE's speed curve is shares of it (lib/track/lane.ts laneSpeedShare); 128 if not given. */
+  top?: number
   /** The vehicle's guard rail on a piece with no lane strength of its own (lib/track/lane.ts railStep); none: no rail. */
   rail?: Rail
   /** JUMP pressed this frame: the launch speed off the surface. */
@@ -252,7 +254,7 @@ function roadStep(course: Course, r: Rider, h: number, input: RideInput, at: num
     const own = pl.lane.strength
     if (own !== undefined || !input.rail) {
       // A lane with its own strength (a rollercoaster piece), or a vehicle with no rail: held to the line.
-      const pull = lanePull(r.w, r.v, input.push, laneStrength(input.laneStrength, own))
+      const pull = lanePull(r.w, r.v, input.push, laneStrength(input.laneStrength, own), undefined, input.top)
       if (pull.share > 0) {
         const k = (1 - Math.exp(-h / LANE_TAU)) * pull.share
         r.psi += (pull.heading - r.psi) * k

@@ -35,8 +35,8 @@ export const GROUND_LIFT = 1n
 
 /** The up the view had before the ride turned it; null while it is upright. */
 let home: AxisDirection | null = null
-/** How many wraps the ride has made (for tests and the pictures). */
-export const groundWraps = { over: 0, up: 0 }
+/** How many wraps the ride has made, over an edge and up a wall, and how many times it let go of a face (lettingGo): for tests and the pictures. */
+export const groundWraps = { over: 0, up: 0, off: 0 }
 
 
 const vec = (d: AxisDirection): [number, number, number] => [d.axis === 'x' ? d.dir : 0, d.axis === 'y' ? d.dir : 0, d.axis === 'z' ? d.dir : 0]
@@ -86,10 +86,12 @@ const moved = (p: Position, d: AxisDirection, n: bigint): Position => ({ ...p, [
  * under down `g`, `floored` when the walk stands at `to`, `main` the way it goes. Over an outer edge: the step that goes
  * round it, and the turn. Else 'go': ground on, or off a ledge as any walk goes off one.
  */
-export function groundCorner(from: Position, _to: Position, g: Readonly<AxisDirection>, floored: boolean, main: Readonly<AxisDirection>): 'go' | { along: AxisDirection; turn: () => void } {
-  if (floored || main.axis === g.axis || fallState()) return 'go'
+export function groundCorner(from: Position, to: Position, g: Readonly<AxisDirection>, floored: boolean, main: Readonly<AxisDirection>): 'go' | { along: AxisDirection; turn: () => void } {
+  if (main.axis === g.axis || fallState()) return 'go'
   const ride = shipDrive.ground
   if (!ride) return 'go'
+  if (lettingGo(from, to, g, main)) return 'go'
+  if (floored) return 'go'
   const cs = useCyberspace.getState()
   const step = stepFor(cs.scaleExp)
   const items = wallItemsAt(cs.plane, from)
@@ -113,6 +115,29 @@ export function groundCorner(from: Position, _to: Position, g: Readonly<AxisDire
     if (!bodySweep(from, [M[0] + G[0] * d, M[1] + G[1] * d, M[2] + G[2] * d], B, items)) return 'go'
   }
   return { along, turn: () => { groundWraps.over++; onto(along) } }
+}
+
+/**
+ * Riding down a wall (turned off upright: `home` kept), the way that was down before the first turn, onto a face that
+ * falls away under it, step by step (the walk's step settles toward its down `g`): the underside of a round shard past its
+ * middle. Followed on, it would carry the bike in under the shard into the crease where shard meets ground, with no room
+ * to stand there (a ball on the floor: owner, 2026-12-30, the coordinator's "stalls the bike and throws the rider").
+ * Instead it lets go there: upright again, its speed turned with it onto the way it faces (away from the shard), and it
+ * leaves the face as a jump down to the ground, as off a ledge. A flat wall's edge never settles a step (groundCorner goes
+ * round it), so a block is still ridden all the way round.
+ */
+function lettingGo(from: Position, to: Position, g: Readonly<AxisDirection>, main: Readonly<AxisDirection>): boolean {
+  if (!home || main.axis !== home.axis || main.dir === home.dir) return false
+  // How far the step settled toward down: none on a flat face.
+  if ((to[g.axis] - from[g.axis]) * BigInt(g.dir) <= 0n) return false
+  const was = upOf(walkDown())
+  const up = home
+  home = null
+  groundWraps.off++
+  turnTo(up)
+  const v = fluidState().v as { x: number; y: number; z: number }
+  if (was.axis !== up.axis) quarter(v, was, up)
+  return true
 }
 
 /**
@@ -150,4 +175,5 @@ export function resetGroundGrip(): void {
   groundFacing.valid = false
   groundWraps.over = 0
   groundWraps.up = 0
+  groundWraps.off = 0
 }

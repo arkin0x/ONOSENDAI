@@ -344,12 +344,18 @@ export function ShipKeysChip(): JSX.Element | null {
   // W or S pressed meanwhile: a short pulse, as on the plate in the throttle's place (hud/ShipThrottle.tsx).
   const pulse = useStowPulse(padOut)
   if (!kind) return null
+  const keys = kind.keys ?? SHIP_KEYS
+  // Four controls or more (the Cyber Hornet's THROTTLE, STEER, ACCEL and JUMP) do not fit a row beside the hotbar in the
+  // room a ship's three take: each name then stands over its keys, so the chip is no wider than a ship's (styles.css).
+  const stacked = keys.length > SHIP_KEYS.length
   const inside = (
     <>
       <span className="terrain-shipkeys__pips" aria-hidden>{kind.steps.slice(1).map((_, i) => <span key={i} className={empty ? (i < step ? 'is-kept' : '') : i < step || burn ? 'is-lit' : ''} />)}</span>
       {/* The key names: all of them where the chip has room beside the hotbar, none where it stands over it (styles.css). */}
       <span className="terrain-shipkeys__keys">
-        {(kind.keys ?? SHIP_KEYS).map((k, i) => (
+        {keys.map((k, i) => stacked ? (
+          <span key={k.label} className="terrain-shipkeys__group"><span className="terrain-shipkeys__name">{k.label}</span><span className="terrain-shipkeys__caps">{k.keys.map((c) => <Key key={c}>{c}</Key>)}</span></span>
+        ) : (
           <Fragment key={k.label}>{i > 0 && <span className="terrain-shipkeys__gap" />}{k.label}{k.keys.map((c) => <Key key={c}>{c}</Key>)}</Fragment>
         ))}
       </span>
@@ -359,7 +365,7 @@ export function ShipKeysChip(): JSX.Element | null {
   // The throttle's own insides held unseen, so the chip keeps its size exactly, with STOW WORKPAD over them.
   if (padOut) return (
     <button
-      key={pulse.key} type="button" className={`terrain-gravity terrain-shipkeys terrain-shipkeys--stow chamfered${pulse.on ? ' is-pulse' : ''}`} aria-keyshortcuts="E" aria-label="Stow work pad (E)" title="Stow work pad (E)"
+      key={pulse.key} type="button" className={`terrain-gravity terrain-shipkeys terrain-shipkeys--stow chamfered${stacked ? ' terrain-shipkeys--stacked' : ''}${pulse.on ? ' is-pulse' : ''}`} aria-keyshortcuts="E" aria-label="Stow work pad (E)" title="Stow work pad (E)"
       onClick={(e) => { e.currentTarget.blur(); stowWorkPad() }}
     >
       <span className="terrain-shipkeys__ghost" aria-hidden>{inside}</span>
@@ -367,7 +373,7 @@ export function ShipKeysChip(): JSX.Element | null {
     </button>
   )
   return (
-    <span className={`terrain-gravity terrain-shipkeys chamfered${burn ? ' is-burn' : ''}${empty ? ' is-empty' : ''}`} role="status" aria-label={`Throttle ${burn ? 'afterburner' : step}`}>
+    <span className={`terrain-gravity terrain-shipkeys chamfered${stacked ? ' terrain-shipkeys--stacked' : ''}${burn ? ' is-burn' : ''}${empty ? ' is-empty' : ''}`} role="status" aria-label={`Throttle ${burn ? 'afterburner' : step}`}>
       {inside}
     </span>
   )

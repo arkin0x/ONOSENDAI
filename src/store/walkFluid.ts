@@ -53,6 +53,7 @@ import { STEP_DOWN_MAX, STEP_UP_MAX, standing, stepUpMax, walkStep } from './wal
 import { walkerBody } from './walkBody'
 import { DOUBLE_JUMP_SPEED, JUMP_SPEED, WALK_GRAVITY } from './walkGravity'
 import { shipDrive } from '../lib/ships/drive'
+import { shipWellsAfter, shipWellsBefore, shipWellsDone, shipWellsFrame, shipWellsPush, shipWellsWall } from './shipWells'
 import { rollOver } from '../lib/materials/mossCorner'
 import { mossUnderfoot } from '../lib/materials/mossSteps'
 import { WILD_GAP_MS } from '../lib/gravityWell/wellField'
@@ -286,6 +287,7 @@ export function tickFluid(now: number = walkNow()): boolean {
     // Out of fluid WALK the wells hold nothing, and an up they turned eases home.
     wellHold.active = false
     wellHold.stand = null
+    wellHold.ship = false
     noPull()
     wellHome(walkDown(), dt)
     decay(dt)
@@ -320,10 +322,10 @@ export function tickFluid(now: number = walkNow()): boolean {
   st.anchor = { ...cs.cursor }
   st.scaleExp = cs.scaleExp
   // Gravity wells (DECK-0010 §8.12.7): where their field reaches the walker, under gravity, their own step moves it.
-  // Never a seated ship: wells do not pull ships yet, so nothing may say one is pulled (the streaks, the red triangle and
-  // the chip's pulse all follow this hold). When wells pull ships (#1430, ?shipwells=1), the display goes on here
-  // together with the pull, never one without the other. With gravity off, walking, the triangle still says which wells
-  // would pull you if it were on (an outline, store/wellPull.ts), and nothing else.
+  // Never a seated ship: its own hold is below (store/shipWells.ts, off without ?shipwells=1), where the pull and all
+  // that tells of it (the streaks, the red triangle, the chip's pulse) go on together, never one without the other.
+  // With gravity off, walking, the triangle still says which wells would pull you if it were on (an outline,
+  // store/wellPull.ts), and nothing else.
   if (wellFrame(gravity && !shipDrive.seated, !gravity && !shipDrive.seated, g, cs.plane, length, real, dt)) {
     wellWalk(dt, now, length, cs.plane)
     decay(dt)
@@ -340,10 +342,13 @@ export function tickFluid(now: number = walkNow()): boolean {
   const wish = wishNow(now, gravity, g)
   fluidWish.x = wish.x; fluidWish.y = wish.y; fluidWish.z = wish.z
   const level = gravity ? LEVEL[g.axis] : AXES
+  // Gravity wells on a ship (store/shipWells.ts): switched off, or with none near and nothing lent, nothing here changes.
+  shipPull = shipDrive.seated && !gravity && shipWellsFrame(st.anchor, st.frac, Number(length), cs.plane, shipAsk.speed)
   // A crossing that pauses fluid (FLUID_PAUSE_AT) ends the frame's walking there: the next frame glides onto the anchor.
   // Over a Mossweave edge (rolledOver) down has turned: the rest of the frame's walking was asked of the old down, and is left.
   for (let left = dt; left > 1e-9 && fluidOn() && !(gravity && !sameDir(walkDown(), g)); left -= SUB_DT) substep(Math.min(SUB_DT, left), now, wish, gravity, g, level, length)
   if (dt === 0) substep(0, now, wish, gravity, g, level, length)
+  if (shipPull) { shipWellsDone(dt); shipPull = false }
   decay(dt)
   st.wasFalling = fallState() !== null
   writeEye(true)
@@ -996,11 +1001,19 @@ function substep(dt: number, now: number, wish: Vec, gravity: boolean, g: AxisDi
   // run is, and as the run, only on the ground, so a jump keeps the speed it left with.
   if (!falling) st.moss = easeRun(st.moss, !ship && mossUnderfoot(), dt)
   const max = ship ? shipAsk.speed / Number(length) : mossCap(capFor(st.run), st.moss) * factor
-  if (ship) accelerate(st.v, wish, max, shipDrive.accel / Number(length), shipDrive.decel / Number(length), dt)
+  // Gravity wells on the ship (store/shipWells.ts): the push aims for the throttle's way and speed plus what the wells
+  // lend, and may pick up as fast as they lend it; then the ship is kept off their cores.
+  const pulled = shipPull && dt > 0 && st.anchor !== null
+  if (pulled) {
+    const most = shipWellsBefore(st.anchor!, st.frac, st.v, wish, shipAsk.speed, Number(length), dt, shipAim)
+    accelerate(st.v, shipAim, most, shipWellsPush.accel, shipDrive.decel / Number(length), dt)
+  } else if (ship) accelerate(st.v, wish, max, shipDrive.accel / Number(length), shipDrive.decel / Number(length), dt)
   else if (falling) accelerate(st.v, wish, max, FLUID_AIR_ACCEL, FLUID_AIR_DECEL, dt)
   else accelerate(st.v, wish, max, FLUID_ACCEL, FLUID_DECEL, dt)
   if (gravity) st.v[g.axis] = 0
   for (const a of AXES) { prevFrac[a] = st.frac[a]; st.frac[a] += st.v[a] * dt }
+  if (pulled) shipWellsAfter(st.anchor!, st.frac, st.v, Number(length))
+  const going = pulled ? len(st.v) : 0
 
   // A drift off the way you push (under 22.5 degrees of it), or a coast with
   // nothing held, never walks off a ledge.
@@ -1088,6 +1101,7 @@ function substep(dt: number, now: number, wish: Vec, gravity: boolean, g: AxisDi
     // Held: by a wall, measured to its face; by the edge safety, near the edge.
     holdAt(main, res.by ? wallLimit(main, length) : FLUID_EDGE_REACH, now, !res.by)
   }
+  if (pulled) shipWellsWall(going, len(st.v))
 }
 
 /** Whether a step went its whole length along `a`. */
@@ -1127,6 +1141,10 @@ const sgn = (n: number): -1 | 0 | 1 => (n > 0 ? 1 : n < 0 ? -1 : 0)
 
 /** What a ship asks of this frame (shipWish): how fast, gibsons a second, along the way wishNow returned. */
 const shipAsk = { speed: 0 }
+
+/** Whether gravity wells act on the ship this frame (store/shipWells.ts), and where its push aims under them. */
+let shipPull = false
+const shipAim: Vec = zero()
 
 /**
  * The way a seated ship goes (lib/ships/drive.ts), as WALK goes with gravity off: forward along the whole look, pitch

@@ -285,9 +285,9 @@ const wOff = [0, 0, 0]
  * ways and then go into 3rd person and then rotate to go into cursor mode, the bike is back at the beginning of the
  * track???"): every WALKER_EVERY_S on the road, the gibson over the deck under the bike is where the walker stands
  * (store/useWalk.ts placeWalker), so the chain catches up through the walk's own open segment (movement anchoring),
- * hops like any walk's. (Stepped a gibson at a time instead, the chain fell much farther behind: more segments.) A step
- * WALK would not make (past this machine's budget, across a line the planner refuses) is skipped: it is asked again a
- * moment later. Not in the air: the walk's own jump carries the bike off the lip.
+ * hops like any walk's. (Stepped a gibson at a time instead, the chain fell much farther behind: more segments.) A hop
+ * WALK would not make (past this machine's budget, across a line the planner refuses) is cut to as far toward the bike
+ * as it will go; the rest is asked again a moment later. Not in the air: the walk's own jump carries the bike off the lip.
  */
 function followWalker(): void {
   const r = track.rider, l = track.laid
@@ -298,7 +298,18 @@ function followWalker(): void {
   const to: Position = { x: l.origin.x + BigInt(Math.round(wOff[0])), y: l.origin.y + BigInt(Math.round(wOff[1])), z: l.origin.z + BigInt(Math.round(wOff[2])) }
   if (walkerAt.at && walkerAt.at.x === to.x && walkerAt.at.y === to.y && walkerAt.at.z === to.z) return
   walkerAt.t = track.clock
-  if (placeWalker(to)) { walkerAt.at = to; walkerSet.ok++ } else walkerSet.no++
+  if (placeWalker(to)) { walkerAt.at = to; walkerSet.ok++; return }
+  walkerSet.no++
+  // Too far a hop for this machine's budget: as far toward the bike as it will go (halving the way, a few times), so
+  // the walker never falls ever farther behind.
+  const from = walkerAt.at
+  if (!from) return
+  const d = [Number(to.x - from.x), Number(to.y - from.y), Number(to.z - from.z)]
+  for (let k = 0.5; k > 0.03; k /= 2) {
+    const at: Position = { x: from.x + BigInt(Math.round(d[0] * k)), y: from.y + BigInt(Math.round(d[1] * k)), z: from.z + BigInt(Math.round(d[2] * k)) }
+    if (at.x === from.x && at.y === from.y && at.z === from.z) return
+    if (placeWalker(at)) { walkerAt.at = at; walkerSet.ok++; return }
+  }
 }
 
 // The camera behind you on the course, eased in time.

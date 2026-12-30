@@ -78,12 +78,17 @@ const listIn = (page) => page.evaluate(async (city) => {
 
 const state = (page) => page.evaluate(() => {
   const s = window.__store.getState(), h = window.__hyper.store.getState()
-  let far = null
+  let far = null, whole = null
   const v = window.__camera?.position
-  if (v) far = Math.round(Math.hypot(v.x, v.y, v.z) * 10) / 10
-  return { zoom: s.scaleExp, looksAt: s.focus?.label ?? null, viewed: h.viewedStop, camera: far, toast: document.querySelector('.hyperbar--toast')?.textContent ?? null }
+  if (v) {
+    far = Math.round(Math.hypot(v.x, v.y, v.z) * 10) / 10
+    // Where the whole city is in view and fills it, for the angle the camera really has (lib/hyperspace/city.ts).
+    const up = Math.tan(window.__camera.fov * Math.PI / 360)
+    whole = Math.round(Math.max(18 / (up * innerWidth / innerHeight), 20 / up) * 10) / 10
+  }
+  return { zoom: s.scaleExp, looksAt: s.focus?.label ?? null, viewed: h.viewedStop, camera: far, whole, toast: document.querySelector('.hyperbar--toast')?.textContent ?? null }
 })
-const isCity = (s) => s.zoom === 3 && s.viewed === 500_000 && s.camera > 38
+const isCity = (s) => s.zoom === 3 && s.viewed === 500_000 && Math.abs(s.camera - s.whole) < 1
 
 for (const size of SIZES) {
   const shot = async (page, name) => { await page.screenshot({ path: `${OUT}/${TAG}-${size.name}-${name}.png`, timeout: 120_000 }) }
@@ -129,7 +134,7 @@ for (const size of SIZES) {
     await page.locator('.linescrub button[aria-label="Forward one block"]').dispatchEvent('pointerup')
     await page.waitForTimeout(5000)
     s = await state(page)
-    check(s.zoom === 34 && s.viewed === 500_001 && s.camera < 38, `${size.name} the next block, as ever: ${JSON.stringify(s)}`)
+    check(s.zoom === 34 && s.viewed === 500_001 && Math.abs(s.camera - 26) < 1, `${size.name} the next block, as ever: ${JSON.stringify(s)}`)
     await shot(page, 'next-block')
     await page.evaluate(async () => { window.__hyper.store.getState().setScrubHeight(null); (await import('/src/store/viewToggle.ts')).returnToAvatar() })
     await page.waitForTimeout(3000)

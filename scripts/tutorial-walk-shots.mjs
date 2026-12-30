@@ -481,7 +481,8 @@ async function walk(name) {
     await part('take', async () => {
       await arrive('take')
       await pace('VIEW, no card')
-      if (!(await button(/^TAKE ALL$/).isVisible().catch(() => false))) {
+      if (process.env.UNTIL) await chest('chest', /^TAKE ALL$/)
+      else if (!(await button(/^TAKE ALL$/).isVisible().catch(() => false))) {
         // As a tap beside the chest leaves it: the cursor, and the view, off at the course. Then back the way the card says.
         await run(page, `const cs = (await m('/src/store/useCyberspace.ts')).useCyberspace; const c = cs.getState().cursor; cs.setState({ cursor: { ...c, x: c.x + 30n } })`)
         await sleep(2500)

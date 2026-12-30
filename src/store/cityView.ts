@@ -10,7 +10,7 @@
  */
 
 import { CITY_FROM, CITY_HEIGHT, CITY_LABEL, CITY_SCALE_EXP, cityFrameDistance, cityPlace } from '../lib/hyperspace/city'
-import { sceneAspect, sceneFov } from './portraitFov'
+import { lensFov, portraitAcross, sceneAspect } from './portraitFov'
 import { useCyberspace } from './useCyberspace'
 import { useHyperspace, viewHyperspace } from './useHyperspace'
 import { setTutorialZoom, useTutorialCam, type CamDir } from './useTutorialCam'
@@ -18,10 +18,18 @@ import { setTutorialZoom, useTutorialCam, type CamDir } from './useTutorialCam'
 /** The camera's side in the ask now standing, which is how it is known from anyone else's; null once the view is the player's or gone. */
 let framed: CamDir | null = null
 
+/**
+ * How far out the camera stands: worked out from the angle the lens will have on this screen, not the one it had last
+ * (portraitFov.ts sceneFov), which on a link's first moments is still the wide screen's and left the city tiny on a phone.
+ */
+export function cityDistance(): number {
+  const aspect = sceneAspect()
+  return cityFrameDistance(lensFov(portraitAcross(), aspect, false), aspect)
+}
+
 function askCamera(): void {
   framed = { ...CITY_FROM }
-  // The camera's angle now: a portrait field of view chosen in Settings changes it (store/portraitFov.ts).
-  setTutorialZoom(cityFrameDistance(sceneFov(), sceneAspect()), framed)
+  setTutorialZoom(cityDistance(), framed)
 }
 
 function letCameraGo(): void {

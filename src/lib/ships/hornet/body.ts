@@ -100,7 +100,7 @@ export function buildHornetBody(colour: HornetColour, opts: { logo?: HornetLogo 
   const visor = opts.seat ? buildVisor(mats, col) : null
   if (visor) body.add(visor.group)
   // Outside: the same key and button on the tank, under the canopy (owner, 2026-12-31: small but legible).
-  else body.add(buildIgnition(mats, col).group)
+  else body.add(buildIgnition(mats).group)
   // The fans, built once and moved (model.ts fanRig): no step of their own, so they open and fold as smoothly as asked.
   const rig = opts.lite ? null : fanRig(mats)
   if (rig) for (const f of rig.fans as Object3D[]) body.add(f)

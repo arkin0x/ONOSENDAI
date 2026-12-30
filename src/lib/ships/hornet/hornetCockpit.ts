@@ -8,7 +8,7 @@
  * The model must have come (data.ts loadHornet): until then it is empty.
  */
 
-import { BufferGeometry, Float32BufferAttribute, Group, Matrix4, Mesh, MeshBasicMaterial, Quaternion, Vector3, type Camera, type MeshStandardMaterial, type WebGLRenderer } from 'three'
+import { BufferGeometry, Float32BufferAttribute, Group, Matrix4, Mesh, MeshBasicMaterial, type Camera, type MeshStandardMaterial, type WebGLRenderer } from 'three'
 import { COCKPIT_ORDER, type Cockpit } from '../look/cockpit'
 import type { ShipFlightState } from '../look/shipFlightState'
 import { shipFlight } from '../flight'
@@ -18,6 +18,7 @@ import { hornetLogo, hornetModule } from './data'
 import { HORNET_EYE, HORNET_FRONT, HORNET_SCALE } from './look'
 import { saddleDrop } from '../ground/ride'
 import { ignitionPose, ignitionS } from '../ignition'
+import { hangTag, tagState, tagStep } from './tagSwing'
 
 /** The saddle's share of the bike's reflections. */
 export const SADDLE_ENV = 0.35
@@ -79,8 +80,9 @@ export function buildHornetCockpit(): Cockpit {
   // The ignition (visor.ts; owner, 2026-12-31): the key, the button, and the tag swinging on its ring.
   const ign = body.ignition
   const capZ = ign ? ign.cap.position.z : 0
-  const tag = { side: 0, sideV: 0, fore: 0, foreV: 0, leanSlow: 0, speedWas: 0 }
-  const qa = new Quaternion(), XA = new Vector3(1, 0, 0), ZA = new Vector3(0, 0, 1)
+  // The tag hangs from its ring and swings (tagSwing.ts: lags a lean, flicks on a landing, trails under ACCEL).
+  const tip = ign ? (ign.swing.userData.tip as number) : 0
+  let tag = tagState(tip)
   const ignite = (dt: number): void => {
     if (!ign) return
     const d = HORNET.ignition
@@ -89,21 +91,8 @@ export function buildHornetCockpit(): Cockpit {
     ign.cap.position.z = capZ - 0.008 * p.press
     ign.capMat.emissiveIntensity = 1.5 * p.lit
     ign.haloMat.opacity = 0.28 * p.lit
-    // The tag: a damped pendulum (about 1.6 a second) under the ring, hanging along the bike's own down in a steady
-    // turn, swung by the lean changing, by the speed changing and by landings.
-    if (dt > 0) {
-      const l = shipFlight.lean ?? 0
-      tag.leanSlow += (l - tag.leanSlow) * (1 - Math.exp(-dt / 0.35))
-      const dv = ((shipFlight.speed ?? 0) - tag.speedWas) / dt
-      tag.speedWas = shipFlight.speed ?? 0
-      const w2 = (2 * Math.PI * 1.6) ** 2, c = 2 * 0.16 * 2 * Math.PI * 1.6
-      const sideTo = Math.max(-0.9, Math.min(0.9, -1.2 * (l - tag.leanSlow)))
-      const foreTo = Math.max(-0.7, Math.min(0.7, -0.012 * dv)) + (shipFlight.air ? -0.25 : 0)
-      tag.sideV += (w2 * (sideTo - tag.side) - c * tag.sideV) * dt; tag.side += tag.sideV * dt
-      tag.foreV += (w2 * (foreTo - tag.fore) - c * tag.foreV) * dt; tag.fore += tag.foreV * dt
-    }
-    // Hanging along the bike's down whatever the key's turn and the dash's tip: undone in that order, then swung.
-    ign.swing.quaternion.setFromAxisAngle(ZA, -ign.key.rotation.z).multiply(qa.setFromAxisAngle(XA, (ign.swing.userData.tip ?? 0) + tag.fore)).multiply(qa.setFromAxisAngle(ZA, tag.side))
+    tag = dt > 0 ? tagStep(tag, dt, { lean: shipFlight.lean ?? 0, speed: shipFlight.speed ?? 0, air: !!shipFlight.air, key: ign.key.rotation.z }, tip) : { ...tagState(tip), fresh: true }
+    hangTag(ign.swing, tag.d)
   }
   const ride = HORNET.ground!
   // The front as seen from the saddle's own eye (ride.seat): farther ahead and less under it.

@@ -30,6 +30,7 @@ import { createElement } from 'react'
 import { mount } from '../../test/elementRoot'
 import { useCyberspace } from '../../store/useCyberspace'
 import { getStopByHeight, stopScale, useHyperspace } from '../../store/useHyperspace'
+import { CITY_SCALE_EXP } from '../../lib/hyperspace/city'
 import { selectStopInScene, stopPosition, viewStop } from '../HyperspacePanel'
 import { setRecallBehind, viewToAvatar } from '../../store/padMode'
 import { LineScrubber } from '../LineScrubber'
@@ -75,10 +76,20 @@ describe('RECALL after a block tapped in the scene (review of #1230)', () => {
     useCyberspace.setState({ scaleExp: 0 })
     cs().focusOn(cs().position, cs().plane, 'VIEW', undefined, true, false, { view: true })
     cs().adjustScale(40)
-    const stop = getStopByHeight(500000)!
+    const stop = getStopByHeight(500001)!
     viewStop(stop)
     expect(cs().scaleExp).toBe(stopScale(stop))
     expect(cs().farLook).toBe(stopScale(stop) !== 40 ? 40 : null)
+    viewToAvatar()
+    expect(cs().scaleExp).toBe(40)
+  })
+
+  it('and so is the Cyber City, block 500,000, at its own zoom (2026-12-30)', () => {
+    useCyberspace.setState({ scaleExp: 0 })
+    cs().focusOn(cs().position, cs().plane, 'VIEW', undefined, true, false, { view: true })
+    cs().adjustScale(40)
+    viewStop(getStopByHeight(500000)!)
+    expect(cs().scaleExp).toBe(CITY_SCALE_EXP)
     viewToAvatar()
     expect(cs().scaleExp).toBe(40)
   })

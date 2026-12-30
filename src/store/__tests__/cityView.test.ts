@@ -25,11 +25,10 @@ vi.mock('../../lib/hyperspace/compactIndex', async (orig) => ({
 }))
 
 import { selectStopInScene, viewStation, viewStop } from '../../hud/HyperspacePanel'
-import { CITY_COORD, CITY_FROM, CITY_HEIGHT, CITY_LABEL, CITY_SCALE_EXP, cityFrameDistance, cityPlace, isCityPort } from '../../lib/hyperspace/city'
+import { CITY_COORD, CITY_FROM, CITY_HEIGHT, CITY_LABEL, CITY_SCALE_EXP, cityPlace, isCityPort } from '../../lib/hyperspace/city'
 import { insertStop } from '../../lib/hyperspace/station'
 import type { Stop } from '../../lib/hyperspace/stops'
-import { cityViewUp, startCityRoute, viewCity } from '../cityView'
-import { sceneAspect, sceneFov } from '../portraitFov'
+import { cityDistance, cityViewUp, startCityRoute, viewCity } from '../cityView'
 import { startCoordRoute } from '../useCoordRoute'
 import { useCyberspace } from '../useCyberspace'
 import { getStopIndex, useHyperspace } from '../useHyperspace'
@@ -54,7 +53,7 @@ const showsCity = (): void => {
   expect(cs().focus?.plane).toBe(1)
   expect(cs().scaleExp).toBe(CITY_SCALE_EXP)
   expect(cityViewUp()).toBe(true)
-  expect(useTutorialCam.getState().zoom).toBe(cityFrameDistance(sceneFov(), sceneAspect()))
+  expect(useTutorialCam.getState().zoom).toBe(cityDistance())
   expect(useTutorialCam.getState().from).toEqual(CITY_FROM)
 }
 
@@ -165,6 +164,16 @@ describe('the camera', () => {
     cs().clearFocus()
     expect(useTutorialCam.getState().zoom).toBe(12)
   })
+})
+
+it('a phone held upright is framed for its own wide angle from the first moment, before the lens has set it', () => {
+  vi.stubGlobal('window', { innerWidth: 412, innerHeight: 915 })
+  try {
+    viewCity()
+    // 76 degrees across: 18 cells each way fill it from 23 out. Taken for the wide screen's 55 upright, it was 76 out.
+    expect(useTutorialCam.getState().zoom).toBeGreaterThan(20)
+    expect(useTutorialCam.getState().zoom).toBeLessThan(26)
+  } finally { vi.unstubAllGlobals() }
 })
 
 it("the city's port is only that gibson in ideaspace", () => {

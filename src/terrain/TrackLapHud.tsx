@@ -7,6 +7,7 @@
 
 import { useEffect, useRef, useState } from 'react'
 import { History, Timer, Trophy } from 'lucide-react'
+import { rideLook } from '../lib/ships/rideLook'
 import { lapText } from '../lib/track/lap'
 import { trackOn } from '../lib/track/switch'
 import { trackLapNow } from '../scene/trackRide'
@@ -96,6 +97,8 @@ export function TrackLapHud(): JSX.Element | null {
       box.current?.classList.toggle('is-best', lit && l.best === l.last)
       place()
       box.current?.classList.toggle('is-idle', l.now === null)
+      // Looking down from the saddle (LOOK), at the dash: it steps back so the key and the button show through.
+      box.current?.classList.toggle('is-under', rideLook.pitch < -0.2)
     }
     write()
     const id = setInterval(write, EVERY_MS)

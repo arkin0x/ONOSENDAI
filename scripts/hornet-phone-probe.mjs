@@ -381,6 +381,25 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name ==
     const stopped = await where()
     await viewKey(); await page.waitForTimeout(2000)
     await shot('trail-b-stopped-behind')
+    // The trail as drawn: every lit stretch between two points laid, its length (render units); a beam joining where it
+    // was left to the bike would be one stretch many times longer than the rest.
+    const lit = await page.evaluate(() => {
+      const out = []
+      window.__scene?.traverse((m) => {
+        if (!m.isMesh || m.renderOrder !== 2 || !m.material?.vertexColors || !m.geometry.getAttribute('color')) return
+        const pos = m.geometry.getAttribute('position'), col = m.geometry.getAttribute('color'), n = m.geometry.drawRange.count / 12 + 1
+        if (!Number.isFinite(n) || n < 2) return
+        const on = (i) => col.getX(i * 3) + col.getY(i * 3) + col.getZ(i * 3) > 0.01
+        const L = []
+        for (let i = 1; i < n; i++) if (on(i) && on(i - 1)) L.push(Math.hypot(pos.getX(i * 3) - pos.getX(i * 3 - 3), pos.getY(i * 3) - pos.getY(i * 3 - 3), pos.getZ(i * 3) - pos.getZ(i * 3 - 3)))
+        L.sort((x, y) => x - y)
+        out.push({ points: n, lit: L.length, median: L[Math.floor(L.length / 2)] ?? 0, longest: L[L.length - 1] ?? 0 })
+      })
+      return out
+    })
+    console.log(`[${name}] trail stretches when back behind, stopped: ${JSON.stringify(lit)}`)
+    const tr = lit.find((t) => t.lit > 3)
+    check(name, 'no lit stretch of the trail is a beam (longest under 6x the median)', !!tr && tr.longest < 6 * Math.max(tr.median, 1e-6), JSON.stringify(lit))
     const b = await page.locator('.walklook').first().boundingBox().catch(() => null)
     if (b) {
       const cdp = await ctx.newCDPSession(page)

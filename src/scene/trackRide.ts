@@ -32,7 +32,7 @@ import { upOf } from '../lib/walkDown'
 import { walkFacing, walkFall } from '../lib/walkEye'
 import { shipDrive } from '../lib/ships/drive'
 import { shipFlight } from '../lib/ships/flight'
-import { steerRate } from '../lib/ships/ground/ride'
+import { steerRate, chaseRise } from '../lib/ships/ground/ride'
 import { MARKER_EYE } from '../lib/avatarEye'
 import { alignedOrigin, useCyberspace } from '../store/useCyberspace'
 import { exitShip, useShip } from '../store/useShip'
@@ -322,7 +322,15 @@ export function trackFrame(camera: Camera, dt: number): void {
   // Square the camera's frame: its way, then its up.
   cRight.crossVectors(cam.fwd, cam.up).normalize()
   cUp.crossVectors(cRight, cam.fwd).normalize()
-  if (behind > 0.5) {
+  const chase = useShip.getState().seated?.ground
+  if (behind > 0.5 && chase?.chase?.level !== undefined) {
+    // The vehicle's own chase framing (lib/ships/ground/ride.ts chase, as scene/followCam.ts frames it off the course):
+    // level along the road's frame, the horizon and the road's vanishing point at the screen's middle, the camera
+    // `rise` over the eye (more as the fans open) and the arm's length behind (owner, 2026-12-30).
+    const rise = (chaseRise(chase, shipFlight.fans ?? 0) ?? 0) * 2 ** cs.scaleExp
+    cPos.copy(cEye).addScaledVector(cam.fwd, -behind).addScaledVector(cUp, rise)
+    cLook.copy(cam.fwd)
+  } else if (behind > 0.5) {
     cPos.copy(cEye).addScaledVector(cam.fwd, -behind * Math.cos(CAM_DOWN)).addScaledVector(cUp, behind * Math.sin(CAM_DOWN) + 0.4)
     cLook.copy(cEye).addScaledVector(cam.fwd, 6).sub(cPos).normalize()
   } else {

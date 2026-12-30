@@ -332,7 +332,9 @@ export const HORNET: ShipKind = {
     // The saddle's eye over the tank, 0.12 over the model's, as the visor's study has it (owner's pick, 2026-12-31): the
     // cowl's crown 5 to 6 degrees under the horizon and the body's decal under the eye; the bike felt under you: the
     // camera takes 70% of the lean, a faint buzz with speed, a nod on landing, tipped back on ACCEL and forward braking.
-    seat: { back: 0, down: -0.12, roll: 0.7, rollTau: 0.08, buzz: { deg: 0.06, hz: 29 }, land: { degPerS: 2.2, most: 1.6, tau: 0.09 }, accelDeg: 0.9, brakeDeg: 0.9, pitchTau: 0.3 },
+    // 0.4 forward under the glass (owner, 2026-12-31: "a bit farther forward in the cockpit, but only a bit"): 12% of the
+    // canopy's 3.35, so less of its rear dome sits over you; the crown kept where it was under the horizon (saddleDrop).
+    seat: { back: -0.4, down: -0.12, roll: 0.7, rollTau: 0.08, buzz: { deg: 0.06, hz: 29 }, land: { degPerS: 2.2, most: 1.6, tau: 0.09 }, accelDeg: 0.9, brakeDeg: 0.9, pitchTau: 0.3 },
     fansFrom: 32,
     fansFull: HORNET_TOP,
     grip: 'solid',

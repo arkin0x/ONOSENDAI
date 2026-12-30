@@ -400,6 +400,7 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || process.e
     const setView = async (behind) => { if ((await outside()) !== behind) { await viewKey(); await page.waitForTimeout(1200) } }
     // Put the bike on a piece at a speed, held there each frame; `side`: a camera beside the wheels.
     const run = async (opts) => page.evaluate(async (o) => {
+      window.__shipFlight = (await import('/src/lib/ships/flight.ts')).shipFlight
       const { track } = await import('/src/scene/trackRide.ts')
       const { placeRider } = await import('/src/lib/track/follow.ts')
       const c = track.course, pl = c.placed.find((q) => q.def.id === o.piece) ?? c.placed.find((q) => q.def.id.startsWith(o.piece))
@@ -410,15 +411,17 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || process.e
       const t0 = performance.now()
       const hold = () => {
         const r = track.rider
-        if (r.mode === 'road' && performance.now() - t0 < (o.holdMs ?? 1e9)) { r.v = o.v; r.psi = 0 }
+        if (r.mode === 'road' && performance.now() - t0 < (o.holdMs ?? 1e9)) { r.v = o.v; r.psi = o.psi ?? 0 }
         if (o.side) {
           const u = r.up, f = r.fwd, rt = [f[1] * u[2] - f[2] * u[1], f[2] * u[0] - f[0] * u[2], f[0] * u[1] - f[1] * u[0]]
-          track.shot = { at: [0, 1, 2].map((k) => r.at[k] + rt[k] * o.side + u[k] * 0.9 - f[k] * 0.2), look: [0, 1, 2].map((k) => r.at[k] + u[k] * 0.6), up: [...u] }
+          const lead = r.v * 0.12; track.shot = { at: [0, 1, 2].map((k) => r.at[k] + rt[k] * o.side + u[k] * 0.9 + f[k] * (lead - 0.2)), look: [0, 1, 2].map((k) => r.at[k] + u[k] * 0.6 + f[k] * lead), up: [...u] }
         }
         const t = performance.now() - t0
         if (t >= (o.wait ?? 600) + window.__f.length * o.every && window.__f.length < o.n) {
           window.__f.push(canvas.toDataURL('image/jpeg', 0.75))
-          window.__log.push(`${r.mode} v${r.v.toFixed(0)} fwd ${[...r.fwd].map((x) => x.toFixed(2)).join(' ')} up ${[...r.up].map((x) => x.toFixed(2)).join(' ')}`)
+          let tyre = null; const tyres = new Set(); window.__scene?.traverse((m) => { if (m.name === 'tyre' && m.material?.map) { tyres.add(m.material); if (!tyre && m.visible && m.parent?.visible !== false) tyre = m.material } })
+          const sf = window.__shipFlight
+          window.__log.push(`${[...tyres].map((t) => `u ${t.map.offset.x.toFixed(2)} ${t.map.image?.width}`).join(',')} sf ${sf ? (sf.forward ?? 0).toFixed(0) + '/' + sf.speed.toFixed(0) : '-'} ${r.mode} v${r.v.toFixed(0)} fwd ${[...r.fwd].map((x) => x.toFixed(2)).join(' ')} up ${[...r.up].map((x) => x.toFixed(2)).join(' ')}`)
         }
         if (window.__f.length < o.n && t < 60000) requestAnimationFrame(hold); else track.shot = null
       }
@@ -445,18 +448,18 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || process.e
     }
     if (scen.includes('wheels')) {
       await setView(true)
-      for (const v of [8, 32, 128]) { await run({ piece: 'ST', at: 20, v, every: 60, n: 8, side: 3.2, wait: 900 }); await collect(`wheels-${v}`, 8) }
+      for (const v of [8, 32, 128]) { await run({ piece: 'ST', at: 20, v, every: 60, n: 8, side: 5, wait: 900 }); await collect(`wheels-${v}`, 8) }
     }
     if (scen.includes('glass')) {
       // The owner's symptom (2026-12-31): from the saddle, round the Barrel, the Barrel Bend, the Bore, the Braid and
       // LOOP-96, each piece end to end at 64 g/s.
       await setView(false)
-      for (const pc of ['BARREL', 'BARREL-BEND', 'BORE', 'BRAID', 'LOOP-96']) { await run({ piece: pc, at: 1, v: 64, span: true, n: 16, wait: 0 }); await collect(`glass-1p-${pc}`, 16) }
+      for (const pc of ['BARREL', 'BARREL-BEND', 'BORE', 'BRAID', 'LOOP-96']) { await run({ piece: pc, at: 1, v: 64, psi: /BARREL|BORE/.test(pc) ? 0.6 : 0, span: true, n: 16, wait: 0 }); await collect(`glass-1p-${pc}`, 16) }
     }
     if (scen.includes('rolls')) {
       for (const behind of [false, true]) {
         await setView(behind)
-        for (const v of [64, 128]) { await run({ piece: 'BORE', at: 1, v, span: true, n: 16, wait: 0 }); await collect(`bore-${behind ? '3p' : '1p'}-${v}`, 16) }
+        for (const v of [64, 128]) { await run({ piece: 'BORE', at: 1, v, psi: 0.6, span: true, n: 24, wait: 0 }); await collect(`bore-${behind ? '3p' : '1p'}-${v}`, 24) }
       }
     }
     if (scen.includes('loop')) {

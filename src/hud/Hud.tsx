@@ -545,7 +545,7 @@ const SHARED_ROWS: Array<[string, string]> = [
   ['M', 'menu open / closed'],
   ['V / Tab', 'VIEW from behind you; again, back to GO; while the camera is away, behind you (elsewhere Tab: previous view)'],
   ['C', 'canonical view (facing the black sun)'],
-  ['0', 'centre the view on the cursor again after a pan'],
+  ['0', 'center the view on the cursor again after a pan'],
   ['P', 'toggle plane'],
   ['L', 'hyperspace line scrubber'],
   ['[ / ]', 'chain explorer: back / forward one action'],
@@ -785,7 +785,7 @@ export function Controls(): JSX.Element {
         the hyperspace line scrubber. [ and ] step through your chain, Home and End jump to its
         spawn and live head. A pan (two fingers, or a right or Shift drag)
         stays while you move; 0, or the crosshair button by the compass (under
-        it, or beside it on a phone held sideways), centres the view again. Esc closes the topmost thing: a dialog, then the
+        it, or beside it on a phone held sideways), centers the view again. Esc closes the topmost thing: a dialog, then the
         menu, then the latest chip.
       </Explanation>
     </section>

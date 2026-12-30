@@ -428,7 +428,7 @@ function RouteView({ plan, proof, cloud, onResume, onCancel }: {
         </button>
       </div>
       <p className="legend__note">
-        Steps already signed stay on the chain. Cancelling leaves you where the last one landed.
+        Steps already signed stay on the chain. Canceling leaves you where the last one landed.
       </p>
     </>
   )

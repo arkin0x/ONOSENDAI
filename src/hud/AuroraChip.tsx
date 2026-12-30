@@ -131,7 +131,7 @@ function AuroraPicker({ from, onDone }: { from: string; onDone: () => void }): J
   }
   return (
     <div className="aurorapick">
-      <div className="aurorapick__sky chamfer-clip" style={{ ['--sky' as string]: sky }} aria-label="The sky in this colour" role="img" />
+      <div className="aurorapick__sky chamfer-clip" style={{ ['--sky' as string]: sky }} aria-label="The sky in this color" role="img" />
       <div className="aurorapick__swatches" role="radiogroup" aria-label="Colors">
         {AURORA_SWATCHES.map((c) => (
           <button
@@ -192,7 +192,7 @@ function AuroraRow({ a, me, lookupId, onColor }: { a: RoomAurora; me: string; lo
       <span className="auroralist__swatch chamfer-clip" aria-hidden />
       {mine ? (
         <span className="auroralist__acts">
-          <button type="button" className="auroralist__act chamfered" onClick={onColor} aria-label="Change the colour" title="Colour"><Palette size={14} strokeWidth={2.25} aria-hidden /></button>
+          <button type="button" className="auroralist__act chamfered" onClick={onColor} aria-label="Change the color" title="Color"><Palette size={14} strokeWidth={2.25} aria-hidden /></button>
           <button type="button" className="auroralist__act chamfered" onClick={() => void pickUpAurora(lookupId)} aria-label="Pick it up" title="Pick up"><ArrowDownToLine size={14} strokeWidth={2.25} aria-hidden /></button>
         </span>
       ) : muted ? (
@@ -688,7 +688,7 @@ export function AuroraChip(): JSX.Element | null {
       {open && (
         <div className="hyperbar presence is-open hudplate hudpanel chamfered auroralist">
           <div className="presence__droptop">
-            <span className="hyperbar__label">{picking ? 'COLOUR' : label}</span>
+            <span className="hyperbar__label">{picking ? 'COLOR' : label}</span>
             <span className="presence__dropacts"><ModalClose onClose={() => (picking ? setPicking(false) : setStatusPanel('auroras', false))} title="Close (Esc)" /></span>
           </div>
           {picking && own ? (

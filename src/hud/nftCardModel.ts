@@ -106,7 +106,7 @@ export function nftCardModel(state: NftView, info: NftLinkInfo, asked = false): 
 const STATUS: Record<NftView, string> = {
   unclaimed: 'UNCLAIMED',
   claimed: 'CLAIMED',
-  cancelled: 'CANCELLED',
+  cancelled: 'CANCELED',
   missing: 'NOT FOUND',
   checking: 'CHECKING',
   unknown: 'CHECK ON SITE',
@@ -115,7 +115,7 @@ const STATUS: Record<NftView, string> = {
 const TIP: Record<NftView, string> = {
   unclaimed: 'nonfungible.cash says nobody has claimed it yet',
   claimed: 'nonfungible.cash says someone already claimed it',
-  cancelled: 'nonfungible.cash says the hider cancelled this link',
+  cancelled: 'nonfungible.cash says the hider canceled this link',
   missing: 'nonfungible.cash does not know this link',
   checking: 'Asking nonfungible.cash whether it has been claimed',
   unknown: 'ONOSENDAI does not ask nonfungible.cash about links. Open it there to see if it is still unclaimed',

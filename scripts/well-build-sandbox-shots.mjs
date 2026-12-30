@@ -696,7 +696,7 @@ for (const S of SIZES.length ? SIZES : ['390x844', '1440x900']) {
         for (const ww of wb.useWellBuilds.getState().wells) { wb.buildsOf(ww.id).blocks.clear(); wb.buildsOf(ww.id).shards.clear(); wb.buildsOf(ww.id).spins.clear() }
         T.getState().toSlot({ kind: 'shard', id: 'wellbuild-sign' }, 5)
         T.setState({ inventory: { ...T.getState().inventory, slot: 5 } })
-        ;(await window.__imp('/src/lib/walkLook.ts')).walkLookBy(0, 40)
+        ;(await window.__imp('/src/lib/walkLook.ts')).walkLookBy(0, Math.round(40 * innerWidth / 390))
       })
       await page.waitForTimeout(1500)
       await press()
@@ -711,7 +711,7 @@ for (const S of SIZES.length ? SIZES : ['390x844', '1440x900']) {
       await page.evaluate(async () => {
         const sh = (await window.__imp('/src/store/useShards.ts')).useShards
         sh.getState().turnDeploy(1)
-        ;(await window.__imp('/src/lib/walkLook.ts')).walkLookBy(30, 0)
+        ;(await window.__imp('/src/lib/walkLook.ts')).walkLookBy(Math.round(30 * innerWidth / 390), 0)
       })
       await page.waitForTimeout(2000)
       console.log(S, 'signplace turned', JSON.stringify(await state()))

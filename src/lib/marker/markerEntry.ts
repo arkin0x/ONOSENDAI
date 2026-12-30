@@ -7,9 +7,10 @@
  * 3344 and the gravity well's 3345 are. It is never published on its own. A room and its twin share one lookup id, one
  * key and one bag per author, so one Marker names both; the entry's `C` names the plane the Marker itself stands in.
  *
- * The entry's tags, and no others: ["version", "1"], ["C", <coord>], ["title", <1 to 32 code points>],
+ * The entry's tags, and no others: ["version", "1"], ["tier", "12"], ["C", <coord>], ["title", <1 to 32 code points>],
  * ["placed", "<seconds>"], ["status", "out"] (picked up only), ["-"]. The description, 0 to 280 code points with line
- * feeds kept, is the entry's content.
+ * feeds kept, is the entry's content. The tier is the height of the region the Marker names: only "12" is defined (the
+ * spec reserves every other height for later), and a reader drops an entry whose tier is missing or any other value.
  *
  * Its life: placed (`placed` = its own created_at), edited (the same C and placed: an edit keeps its place in the
  * order), picked up (the same, with status out: never removed, never a NIP-09 deletion), placed again (the mark
@@ -37,6 +38,8 @@ export const MARKER_KIND = 3346
 export const MARKER_HEIGHT = 12
 /** The rules this reads and writes. */
 export const MARKER_VERSION = '1'
+/** The tier this writes, and the only one it reads (§8.19.4: other heights are reserved for later revisions). */
+export const MARKER_TIER = String(MARKER_HEIGHT)
 /** The most Marker entries a reader checks in one room and its twin, the viewer's own aside (§8.19.8). */
 export const MARKER_CHECKS = 64
 /** The mute list's tag for one owner's Marker in one room (§8.19.8): ["marker", <owner pubkey>, <lookup id>], private only. */
@@ -114,6 +117,7 @@ export function markerTemplate(f: MarkerFields & { createdAt: number; out?: bool
     content: f.description,
     tags: [
       ['version', MARKER_VERSION],
+      ['tier', MARKER_TIER],
       ['C', positionHex(f.at, f.plane)],
       ['title', f.title],
       ['placed', String(f.placed)],
@@ -180,6 +184,8 @@ export function checkMarkerTags(ev: Pick<NostrEvent, 'kind' | 'pubkey' | 'create
   if (!Number.isSafeInteger(ev.created_at) || !Array.isArray(ev.tags)) return null
   const version = oneTag(ev.tags, 'version')
   if (version !== MARKER_VERSION) return null
+  // Exactly one tier, and one this reads: only "12" (§8.19.4, §8.19.7). Missing, twice, malformed or reserved: dropped.
+  if (oneTag(ev.tags, 'tier') !== MARKER_TIER) return null
   const c = oneTag(ev.tags, 'C')
   const title = oneTag(ev.tags, 'title')
   const placedRaw = oneTag(ev.tags, 'placed')

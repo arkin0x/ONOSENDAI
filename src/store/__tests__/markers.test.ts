@@ -114,7 +114,7 @@ describe('which Marker you see', () => {
 
   it('drops an entry whose text breaks the rules, and one signed by someone else', async () => {
     const a = who(), b = who()
-    const bad = finalizeEvent({ ...markerTemplate(placingFields(at(5n), 0, 'x', '', T)), tags: [['version', '1'], ['C', signed(a, 'x', T).tags[1][1]], ['title', 'a'.repeat(33)], ['placed', String(T)], ['-']] }, a.sk) as NostrEvent
+    const bad = finalizeEvent({ ...markerTemplate(placingFields(at(5n), 0, 'x', '', T)), tags: [['version', '1'], ['tier', '12'], ['C', signed(a, 'x', T).tags.find((t) => t[0] === 'C')![1]], ['title', 'a'.repeat(33)], ['placed', String(T)], ['-']] }, a.sk) as NostrEvent
     const forged = signed(b, 'Forged', T - 100)
     takeMarkerRoom(roomOf([bagOf(a, T + 10, [bad, forged])]))
     await wait()
@@ -136,7 +136,7 @@ describe('yours', () => {
     expect(written).toHaveLength(1)
     const e = written[0]
     expect(e.kind).toBe(MARKER_KIND)
-    expect(e.tags.map((t) => t[0])).toEqual(['version', 'C', 'title', 'placed', '-'])
+    expect(e.tags.map((t) => t[0])).toEqual(['version', 'tier', 'C', 'title', 'placed', '-'])
     expect(e.content).toBe('Old servers.\nWalk in slowly.')
     expect(ownMarkerIn(me.pk, LOOKUP)?.published).toBe(true)
     // Off, nothing stands for PLACE to aim at; on, yours is there to pick up.

@@ -23,7 +23,7 @@ import { generateSecretKey, getPublicKey, nip19 } from 'nostr-tools'
 const URL = (process.argv[2] ?? 'http://localhost:5311/').replace(/\/?$/, '/')
 const OUT = process.argv[3] ?? '/tmp/glassworks-shots'
 const SET = process.env.SHOT_SET ?? 'glassworks'
-const COURSE = process.env.SHOT_COURSE ?? (SET === 'gauntlet' ? 'gauntlet' : SET === 'stack' ? 'meridian' : 'glassworks')
+const COURSE = process.env.SHOT_COURSE || (SET === 'gauntlet' ? 'gauntlet' : SET === 'stack' ? 'meridian' : 'glassworks')
 mkdirSync(OUT, { recursive: true })
 const browser = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] })
 let bad = 0, sent = 0
@@ -50,6 +50,10 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name ==
   page.on('console', (m) => { if (m.type() === 'error' && /shader|WebGL|GLSL|program|track/i.test(m.text())) { bad++; console.log(`[${name}] console: ${m.text().slice(0, 900)}`) } })
   const sk = generateSecretKey(); const pk = getPublicKey(sk); const ns = nip19.nsecEncode(sk)
   await page.addInitScript(([pk, ns]) => { try { localStorage.setItem('onosendai:live', '0'); localStorage.setItem('onosendai:nsec', ns); localStorage.setItem('onosendai:signer', JSON.stringify({ kind: 'local', pubkey: pk, nsec: ns })) } catch {} }, [pk, ns])
+  // Once to let the dev server find every module the game asks for (a server that has to re-bundle them part way
+  // through a load gives that page two copies of React), then the load the pictures come from.
+  await page.goto(`${URL}?ship=1&track=1`)
+  await page.waitForTimeout(20000)
   await page.goto(`${URL}?ship=1&track=1&course=${COURSE}${SET === 'braidin' ? '&braid=in' : ''}`)
   await page.waitForTimeout(3000)
   // Past the newcomer's first screens and into GO, as a returning player is (setup, not play).
@@ -72,6 +76,7 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name ==
     return t.useTerrain.getState().active && !!t.terrainSession
   })
   if (!entered) { check(name, 'GO opened', false); await ctx.close(); continue }
+  const ready = await page.evaluate(async () => !!(await import('/src/scene/trackRide.ts')).track.course).catch(() => false)
   await page.waitForTimeout(5000)
   const dismiss = () => page.evaluate(() => { for (const b of document.querySelectorAll('button')) if (/^\s*(LATER|GOT IT|OK)\s*$/.test(b.textContent ?? '')) b.click() })
   await dismiss()
@@ -107,6 +112,7 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name ==
   await pressHornet()
   const s1 = await until((s) => s.riding, 8000)
   check(name, `on ${COURSE}'s start line, the Hornet sat in: on that course's gate`, s1.riding && s1.course === COURSE && s1.piece === 'GATE', JSON.stringify(s1))
+  if (!s1.riding) { console.log(`[${name}] not riding (course laid before: ${ready}): no pictures`); await ctx.close(); continue }
   await dismiss()
   const out = await page.evaluate(async () => (await import('/src/store/followView.ts')).useFollowView.getState().outside)
   if (!out) await page.keyboard.press('KeyV')

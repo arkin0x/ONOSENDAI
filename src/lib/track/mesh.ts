@@ -574,10 +574,12 @@ void main() {
     add += cWhite * ring * 0.9;
     a = max(a, ring * 0.8);
   } else {
-    float fr = pow(1.0 - nv, 4.0);
+    // Clear, a little tinted, brighter only well edge on: the Hornet's chase camera rides low over the deck, so the
+    // glass near it is nearly always seen at a grazing angle, and a strong edge glow there turned the whole deck white.
+    float fr = pow(1.0 - nv, 6.0);
     vec3 tint = vec3(0.34, 0.78, 0.88);
-    a = 0.06 + 0.34 * fr;
-    add = tint * (0.035 + 0.42 * fr);
+    a = 0.05 + 0.16 * fr;
+    add = tint * (0.03 + 0.12 * fr);
     // The ribs: where the road has opened into a barrel (its curls more than 8 across).
     if (-eL - aL > 8.0 || eR - aR > 8.0) {
       float rib = band(mod(s + 16.0, 32.0), 15.66, 16.34);

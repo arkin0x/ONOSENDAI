@@ -159,8 +159,9 @@ const land = (page) => page.evaluate(async (span) => {
 /** Every surveyed chunk sorted by what it is drawn as, and whether it is on the screen (its ball in the camera's view). */
 const heapOf = async (ctx, page) => { try { const c = await ctx.newCDPSession(page); await c.send('HeapProfiler.collectGarbage'); const h = await c.send('Runtime.getHeapUsage'); await c.detach(); return Math.round(h.usedSize / 1e6) } catch { return null } }
 const census = (page) => page.evaluate(async () => {
-  const t = await import('/src/store/useTerrain.ts'), { parseChunkKey } = await import('/src/lib/terrain/coords.ts'), f = await import('/src/terrain/farTerrain.ts')
+  const t = await import('/src/store/useTerrain.ts'), { parseChunkKey } = await import('/src/lib/terrain/coords.ts'), f = await import('/src/terrain/farTerrain.ts'), ah = await import('/src/terrain/ahead.ts')
   const s = t.terrainSession, o = s.world.origin, cam = window.__camera, scene = window.__scene
+  const R = ah.ahead.on ? ah.fullRank() : null
   cam.updateMatrixWorld()
   const inv = cam.matrixWorldInverse, ty = Math.tan((cam.fov * Math.PI) / 360) / (cam.zoom || 1), tx = ty * cam.aspect
   const meshes = new Map()
@@ -180,7 +181,7 @@ const census = (page) => page.evaluate(async () => {
     if (z < -radius) return false
     return Math.abs(v.x) - z * tx <= radius * Math.hypot(1, tx) && Math.abs(v.y) - z * ty <= radius * Math.hypot(1, ty)
   }
-  const c = { surveyed: 0, onScreen: 0, fullAll: 0, fullOn: 0, notFullOn: 0, notFullOnNear: [0, 0, 0, 0], nearOn: [0, 0, 0, 0] }
+  const c = { surveyed: 0, onScreen: 0, fullAll: 0, fullOn: 0, notFullOn: 0, notFullOnNear: [0, 0, 0, 0], nearOn: [0, 0, 0, 0], R, inR: 0, notFullInR: 0 }
   const bands = [4, 6, 8, 10]
   for (const key of s.surveyedKeys) {
     const off = offOf(key), d = Math.hypot(off[0] + 0.5 - youOff[0], off[1] + 0.5 - youOff[1], off[2] + 0.5 - youOff[2])
@@ -191,13 +192,15 @@ const census = (page) => page.evaluate(async () => {
     if (full) c.fullAll++
     if (on && full) c.fullOn++
     if (on && !full) c.notFullOn++
+    // Inside the radius drawn in full (by ahead.ts's own measure, from where you will be).
+    if (on && R !== null && ah.chunkDist(off) <= R) { c.inR++; if (!full) c.notFullInR++ }
     bands.forEach((b, i) => { if (on && d <= b) { c.nearOn[i]++; if (!full) c.notFullOnNear[i]++ } })
   }
   const held = [...s.world.chunks.values()].filter((x) => x.blocks).length
   return { ...c, bands, made, held, meshMB: Math.round(bytes / 1e5) / 10, fine: f.farStats.fine, copies: f.farStats.chunks, copyQuads: f.farStats.quads, geometries: window.__gl?.info?.memory?.geometries ?? null, n: { frames: window.__n.frames, tris: window.__n.tris, draws: window.__n.draws, frameMs: window.__n.frameMs.length, workMs: window.__n.workMs, work: { ...window.__n.work } } }
 })
 const face = (page, d) => page.evaluate(async (d) => (await import('/src/lib/walkLook.ts')).faceWalkToward(d), d)
-const say = (c) => c ? `full ${c.fullAll} of ${c.surveyed} surveyed (${c.made} made, ${c.held} held); on screen ${c.onScreen}: full ${c.fullOn}, coarser ${c.notFullOn} | on screen and coarser within ${c.bands.map((b, i) => `${b}: ${c.notFullOnNear[i]}/${c.nearOn[i]}`).join(', ')} chunks | finer copies ${c.fine}, copies ${c.copies} | meshes ${c.meshMB} MB, geometries ${c.geometries}` : 'no census'
+const say = (c) => c ? `radius ${c.R === null ? '-' : c.R.toFixed(2)}: on screen inside it ${c.inR}, coarser ${c.notFullInR} | full ${c.fullAll} of ${c.surveyed} surveyed (${c.made} made, ${c.held} held); on screen ${c.onScreen}: full ${c.fullOn}, coarser ${c.notFullOn} | on screen and coarser within ${c.bands.map((b, i) => `${b}: ${c.notFullOnNear[i]}/${c.nearOn[i]}`).join(', ')} chunks | finer copies ${c.fine}, copies ${c.copies} | meshes ${c.meshMB} MB, geometries ${c.geometries}` : 'no census'
 
 const browser = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--enable-precise-memory-info'] })
 const name = `${TAG}-${W}x${H}-far${FAR}`

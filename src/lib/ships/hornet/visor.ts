@@ -278,7 +278,7 @@ function tagTex() {
 }
 
 /**
- * On the wall under the cowl, low and either side of its middle: a round red button in a chrome bezel (left), and the
+ * On the wall under the cowl, low and either side of its middle: a round red button in a black bezel (a chrome one mirrored the whole sky) (left), and the
  * key slot opposite (right) with a pointed key in it and a REMOVE BEFORE FLIGHT tag on its ring. The key and the tag
  * are their own meshes so the saddle can turn the key and swing the tag (hornetCockpit.ts); the button's cap has a
  * material of its own, lit when pressed.
@@ -290,20 +290,20 @@ function ignition(b, mats) {
   const at = (x) => [x, onBody(x, z) + 0.01, z]
   const fix = (key, g, x) => b.add(key, stand(g, at(x), tip))
   const holder = (x) => { const g = new THREE.Group(); const p = at(x); g.position.set(p[0], p[1], p[2]); g.rotation.set(-tip * D, 0, 0, 'YXZ'); return g }
-  for (const x of [-0.235, 0.235]) fix('black', put(plate([[-0.06, -0.034], [0.06, -0.034], [0.072, 0], [0.06, 0.034], [-0.06, 0.034], [-0.072, 0]], 0.008), { z: -0.008 }), x)
+  for (const x of [-0.21, 0.21]) fix('black', put(plate([[-0.06, -0.034], [0.06, -0.034], [0.072, 0], [0.06, 0.034], [-0.06, 0.034], [-0.072, 0]], 0.008), { z: -0.008 }), x)
   // the button, left: a chrome bezel, a black ring, the red cap (its own material, lit when pressed) and its glow
-  const bx = -0.235
-  fix('chrome', rod([0, 0, 0], [0, 0, 0.012], 0.03, 20), bx)
-  fix('black', rod([0, 0, 0.012], [0, 0, 0.014], 0.024, 20), bx)
+  const bx = -0.21
+  fix('black', rod([0, 0, 0], [0, 0, 0.012], 0.034, 20), bx)
+  fix('gun', rod([0, 0, 0.012], [0, 0, 0.014], 0.028, 20), bx)
   const left = holder(bx)
   const capMat = mats.mk({ color: '#a8121a', metalness: 0.2, roughness: 0.32, emissive: new THREE.Color('#ff1a1a'), emissiveIntensity: 0, envMapIntensity: 0.5 })
-  const cap = new THREE.Mesh(rod([0, 0, 0], [0, 0, 0.012], 0.019, 20), capMat); cap.position.z = 0.012; cap.name = 'ignButton'; left.add(cap)
+  const cap = new THREE.Mesh(rod([0, 0, 0], [0, 0, 0.012], 0.022, 20), capMat); cap.position.z = 0.012; cap.name = 'ignButton'; left.add(cap)
   const haloMat = new THREE.MeshBasicMaterial({ color: '#ff2a2a', transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false })
   const halo = new THREE.Mesh(new THREE.CircleGeometry(0.034, 24), haloMat); halo.position.z = 0.0145; halo.name = 'ignGlow'; left.add(halo)
   // the key slot, right, and the key in it, turning about its own blade
-  const kx = 0.235
-  fix('chrome', rod([0, 0, 0], [0, 0, 0.01], 0.026, 20), kx)
-  fix('black', rod([0, 0, 0.01], [0, 0, 0.0115], 0.02, 20), kx)
+  const kx = 0.21
+  fix('black', rod([0, 0, 0], [0, 0, 0.01], 0.026, 20), kx)
+  fix('gun', rod([0, 0, 0.01], [0, 0, 0.0115], 0.02, 20), kx)
   fix('dark', box(0.004, 0.022, 0.002, { z: 0.012 }), kx)
   const right = holder(kx)
   const key = new THREE.Group(); key.position.z = 0.0115; key.name = 'ignKey'; right.add(key)
@@ -315,8 +315,8 @@ function ignition(b, mats) {
   // the ring at the head's tip, and the tag hanging from it (the saddle swings it: hornetCockpit.ts)
   const ring = new THREE.Mesh(new THREE.TorusGeometry(0.009, 0.0016, 6, 20), steel); ring.position.set(0, 0, 0.049); ring.rotation.y = Math.PI / 2; key.add(ring)
   const swing = new THREE.Group(); swing.position.set(0, 0, 0.055); swing.name = 'ignTag'; swing.userData.tip = tip * D; key.add(swing)
-  const tagMat = new THREE.MeshStandardMaterial({ map: tagTex(), color: '#8a8a8a', roughness: 1, metalness: 0, side: THREE.DoubleSide, envMapIntensity: 0 })
-  const tag = new THREE.Mesh(new THREE.PlaneGeometry(0.12, 0.03), tagMat); tag.position.set(0, -0.022, 0); swing.add(tag)
+  const tagMat = new THREE.MeshStandardMaterial({ map: tagTex(), color: '#a8a8a8', roughness: 1, metalness: 0, side: THREE.DoubleSide, envMapIntensity: 0 })
+  const tag = new THREE.Mesh(new THREE.PlaneGeometry(0.13, 0.0325), tagMat); tag.position.set(0, -0.022, 0); swing.add(tag)
   const strap = new THREE.Mesh(new THREE.BoxGeometry(0.008, 0.009, 0.0015), new THREE.MeshStandardMaterial({ color: '#8f0f15', roughness: 0.9 })); strap.position.set(0, -0.004, 0); swing.add(strap)
   return { parts: [left, right], handles: { key, swing, cap, capMat, halo, haloMat } }
 }

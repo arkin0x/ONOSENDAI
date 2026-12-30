@@ -197,12 +197,12 @@ function cruise(speed: number): void {
 const downOf = (): string => { const d = walkDown(); return `${d.axis}${d.dir > 0 ? '+' : '-'}` }
 
 /** Ride for `ms`, once the speed has come; what each frame saw. */
-async function ride(speed: number, ms: number): Promise<{ slowest: number; downs: string[]; out: boolean; gravityOff: boolean; frames: number }> {
+async function ride(speed: number, ms: number, step = 16): Promise<{ slowest: number; downs: string[]; out: boolean; gravityOff: boolean; frames: number }> {
   cruise(speed)
   let slowest = Infinity, frames = 0, came = false
   const downs: string[] = [downOf()]
-  for (let t = 0; t < ms; t += 16) {
-    frame(16)
+  for (let t = 0; t < ms; t += step) {
+    frame(step)
     await Promise.resolve()
     const v = gps()
     if (!came && v >= speed * 0.9) came = true
@@ -311,7 +311,7 @@ describe('shards of other shapes', () => {
 
 describe('ground still on its way ahead (slice 2, item 1: "never drop the rider")', () => {
   afterEach(() => setGroundPending(groundPending))
-  it('128 g/s: held to a stop short of ground not yet come, never ridden off it; once it comes, on to full speed', async () => {
+  it('128 g/s: held to a stop short of ground not yet come, for as long as it takes, never ridden off it; once it comes, on to full speed', async () => {
     await ridingOn(prism([[0, 20], [0, -2000], [-1, -2000], [-1, 20]], -20, 20, 'Road'))
     // Past 400 ahead the ground is still loading, until it comes.
     const edge = -400
@@ -337,6 +337,14 @@ describe('ground still on its way ahead (slice 2, item 1: "never drop the rider"
     expect(groundAheadState.clear).not.toBeNull()
     expect(useShip.getState().seated).not.toBeNull()
     expect(useWalk.getState().gravity).toBe(true)
+    // Still held, however long it takes: never let go onto ground not there (it once was, after 5 s at a crawl).
+    for (let t = 0; t < 8000; t += 64) {
+      frame(64)
+      await Promise.resolve()
+      furthest = Math.max(furthest, -rel(start)[2])
+    }
+    expect(furthest).toBeLessThan(400)
+    expect(useShip.getState().seated).not.toBeNull()
     // It comes: on at once, up to full speed.
     come = true
     let after = 0
@@ -356,17 +364,19 @@ describe('ground still on its way ahead (slice 2, item 1: "never drop the rider"
 // the bike in under the ball into the crease, with no room to stand (it stalled there and threw the rider:
 // store/groundGrip.ts lettingGo). It lets go there and lands on the ground beyond, upright, riding on.
 describe('a round shard sunk in the floor, looking down the road', () => {
-  const cases: Array<[string, bigint]> = [['a ball resting on the ground', 3n], ['a dome, sunk to its middle', -1n]]
-  for (const [what, rise] of cases) for (const speed of SPEEDS) {
+    // [what, how high its middle is, how far to the side, frame ms]: met square on, met off its middle, and at a few frames a
+  // second (this machine's software renderer runs at 1 to 3; the game's frame is held to 0.25 s at most).
+  const cases: Array<[string, bigint, bigint, number]> = [['a ball resting on the ground', 3n, 0n, 16], ['a dome, sunk to its middle', -1n, 0n, 16], ['a ball met off its middle', 2n, 2n, 16], ['a ball at four frames a second', 2n, 1n, 250]]
+  for (const [what, rise, side, step] of cases) for (const speed of SPEEDS) {
     it(`${speed} g/s, ${what}: up it, over it, off its back onto the ground, never stuck`, async () => {
       await ridingOn(prism([[0, 20], [0, -400], [-1, -400], [-1, 20]], -20, 20, 'Floor'))
       const plane = useCyberspace.getState().plane as WorldItem['plane']
       const floorItem = useShards.getState().worldItems()
-      useShards.setState({ worldItems: () => [...floorItem, { key: 'ball', type: 'shard', at: { x: start.x, y: start.y + rise, z: start.z - 12n }, plane, height: 84, mine: false, shard: roundBall(5, 3) }] })
+      useShards.setState({ worldItems: () => [...floorItem, { key: 'ball', type: 'shard', at: { x: start.x + side, y: start.y + rise, z: start.z - 12n }, plane, height: 84, mine: false, shard: roundBall(5, 3) }] })
       frame(16)
       await wallsBuilt()
       face(0, -21)
-      const r = await ride(speed, Math.max(3000, (60 / speed) * 1000))
+      const r = await ride(speed, Math.max(3000, (60 / speed) * 1000), step)
       const c = useCyberspace.getState().cursor
       expect(r.out).toBe(false)
       expect(r.gravityOff).toBe(false)

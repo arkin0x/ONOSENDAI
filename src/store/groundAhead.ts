@@ -7,7 +7,7 @@
  * |---|---|
  * | asked ahead | groundPath: the way it rides, its speed's `seconds` ahead, which the field asks for with the rest it holds (store/useTerrain.ts syncOnce, terrain/ahead.ts pathOffsets) |
  * | held short | groundAheadFrame, each frame: the nearest ground still on its way along that way (useTerrain groundPending: surveyed or someone's, not built yet or its walls not made), and shipDrive.ahead the speed it can brake to a stop from `margin` short of it (aheadCap). Nothing on its way, no limit |
- * | given up | ground still on its way after AHEAD_GIVE_UP_MS with the bike at a crawl is let be: ridden as what the field holds, which is no worse than before this file |
+ * | never given up | held short for as long as the ground takes to come, the field asked again meanwhile: let go after a while (as it once was, at 5 s), the bike rode on into ground not yet there, fell, and the void took its gravity and the rider out of the seat (a 1440x900 browser ride, 2026-12-30). Turned another way, it goes on at once |
  *
  * It never moves the bike itself: it only lowers the most it asks for, and the walk brakes as it always does.
  */
@@ -31,11 +31,8 @@ export function setGroundPending(f: Pending | null, ask: (() => void) | null = n
 export const AHEAD_ASK_MS = 250
 let askedAt = -Infinity
 
-/** Ground still on its way this long, ms, with the bike held to a crawl: given up on. */
-export const AHEAD_GIVE_UP_MS = 5000
-
 /** What the last frame found: the nearest ground on its way (gibsons ahead; null: none), since when, and the speed it allowed. */
-export const groundAheadState = { clear: null as number | null, since: null as number | null, most: Infinity, givenUp: false }
+export const groundAheadState = { clear: null as number | null, since: null as number | null, most: Infinity }
 
 const AXIS = { x: 0, y: 1, z: 2 } as const
 
@@ -76,16 +73,14 @@ export function groundAheadFrame(now: number): void {
   const w = ride?.ahead && pendingOf ? way() : null
   if (!ride?.ahead || !pendingOf || !w) {
     shipDrive.ahead = Infinity
-    groundAheadState.clear = null; groundAheadState.since = null; groundAheadState.most = Infinity; groundAheadState.givenUp = false
+    groundAheadState.clear = null; groundAheadState.since = null; groundAheadState.most = Infinity
     return
   }
   const clear = pendingOf(w.dir, w.down, aheadReach(w.speed, shipDrive.decel, ride.ahead.margin, ride.ahead.seconds))
-  if (clear === null) { groundAheadState.since = null; groundAheadState.givenUp = false }
+  if (clear === null) groundAheadState.since = null
   else if (groundAheadState.since === null) groundAheadState.since = now
   if (clear !== null && askField && now - askedAt >= AHEAD_ASK_MS) { askedAt = now; askField() }
-  // Held a long while at a crawl for ground that does not come: let be.
-  if (clear !== null && groundAheadState.since !== null && now - groundAheadState.since >= AHEAD_GIVE_UP_MS && w.speed < 4) groundAheadState.givenUp = true
-  const most = groundAheadState.givenUp ? Infinity : aheadCap(clear, shipDrive.decel, ride.ahead.margin)
+  const most = aheadCap(clear, shipDrive.decel, ride.ahead.margin)
   groundAheadState.clear = clear
   groundAheadState.most = most
   shipDrive.ahead = most

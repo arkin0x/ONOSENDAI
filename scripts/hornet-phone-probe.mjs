@@ -358,6 +358,72 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name ==
     continue
   }
 
+  // SCEN=jump,wheels,loop: the round's checks, each a frame strip (owner, 2026-12-31). jump: at 0, 8, 64 and 128 g/s
+  // from behind, the bike upright through the air; wheels: from the side at 8, 32 and 128 g/s; loop: LOOP-96 at 64 and
+  // 128 g/s, from the saddle and from behind.
+  if (process.env.SCEN) {
+    const { writeFileSync, mkdirSync } = await import('node:fs')
+    const { execFileSync } = await import('node:child_process')
+    const scen = process.env.SCEN.split(',')
+    const setView = async (behind) => { if ((await outside()) !== behind) { await viewKey(); await page.waitForTimeout(1200) } }
+    // Put the bike on a piece at a speed, held there each frame; `side`: a camera beside the wheels.
+    const run = async (opts) => page.evaluate(async (o) => {
+      const { track } = await import('/src/scene/trackRide.ts')
+      const { placeRider } = await import('/src/lib/track/follow.ts')
+      const c = track.course, pl = c.placed.find((q) => q.def.id === o.piece) ?? c.placed.find((q) => q.def.id.startsWith(o.piece))
+      placeRider(c, track.rider, pl.index, o.at ?? 20)
+      track.rider.v = o.v
+      const canvas = document.querySelector('canvas'); window.__f = []; window.__log = []
+      const t0 = performance.now()
+      const hold = () => {
+        const r = track.rider
+        if (r.mode === 'road' && performance.now() - t0 < (o.holdMs ?? 1e9)) { r.v = o.v; r.psi = 0 }
+        if (o.side) {
+          const u = r.up, f = r.fwd, rt = [f[1] * u[2] - f[2] * u[1], f[2] * u[0] - f[0] * u[2], f[0] * u[1] - f[1] * u[0]]
+          track.shot = { at: [0, 1, 2].map((k) => r.at[k] + rt[k] * o.side + u[k] * 0.9 - f[k] * 0.2), look: [0, 1, 2].map((k) => r.at[k] + u[k] * 0.6), up: [...u] }
+        }
+        const t = performance.now() - t0
+        if (t >= (o.wait ?? 600) + window.__f.length * o.every && window.__f.length < o.n) {
+          window.__f.push(canvas.toDataURL('image/jpeg', 0.75))
+          window.__log.push(`${r.mode} v${r.v.toFixed(0)} fwd ${[...r.fwd].map((x) => x.toFixed(2)).join(' ')} up ${[...r.up].map((x) => x.toFixed(2)).join(' ')}`)
+        }
+        if (window.__f.length < o.n && t < 60000) requestAnimationFrame(hold); else track.shot = null
+      }
+      requestAnimationFrame(hold)
+      return pl.def.id
+    }, opts)
+    const collect = async (tag, n) => {
+      const t1 = Date.now()
+      while (Date.now() - t1 < 90000 && (await page.evaluate(() => window.__f.length)) < n) await page.waitForTimeout(200)
+      const urls = await page.evaluate(() => window.__f), log = await page.evaluate(() => window.__log)
+      const dir = `${OUT}/${tag}-${name}`; mkdirSync(dir, { recursive: true })
+      urls.forEach((u, i) => writeFileSync(`${dir}/${String(i).padStart(2, '0')}.jpg`, Buffer.from(u.split(',')[1], 'base64')))
+      try { execFileSync('/data/bin/ffmpeg', ['-loglevel', 'error', '-y', '-i', `${dir}/%02d.jpg`, '-vf', `scale=240:-1,tile=${Math.min(n, 8)}x${Math.ceil(n / 8)}`, '-frames:v', '1', `${OUT}/${tag}-strip-${name}.png`]) } catch (e) { console.log(`[${name}] strip failed: ${e.message}`) }
+      console.log(`[${name}] ${tag}: ${log.join(' | ')}`)
+    }
+    const jumpKey = async () => { if (touch) { const b = page.locator('button').filter({ hasText: /JUMP/ }).first(); await b.tap().catch(() => {}) } else { await page.keyboard.down('Space'); await page.waitForTimeout(220); await page.keyboard.up('Space') } }
+    if (scen.includes('jump')) {
+      await setView(true)
+      for (const v of [0, 8, 64, 128]) {
+        await run({ piece: 'ST', at: 30, v, every: 110, n: 12, wait: 700 })
+        await page.waitForTimeout(650); await jumpKey()
+        await collect(`jump-${v}`, 12)
+      }
+    }
+    if (scen.includes('wheels')) {
+      await setView(true)
+      for (const v of [8, 32, 128]) { await run({ piece: 'ST', at: 20, v, every: 60, n: 8, side: 3.2, wait: 900 }); await collect(`wheels-${v}`, 8) }
+    }
+    if (scen.includes('loop')) {
+      for (const behind of [false, true]) {
+        await setView(behind)
+        for (const v of [64, 128]) { await run({ piece: 'LOOP', at: 0.5, v, every: v === 64 ? 160 : 90, n: 16, wait: 0 }); await collect(`loop-${behind ? '3p' : '1p'}-${v}`, 16) }
+      }
+    }
+    await ctx.close()
+    continue
+  }
+
   // TRAILSW=1: the trail through view switches (owner, 2026-12-31: "when i stop and go into 3rd person, my light trail
   // veers off in this odd direction"): ridden from behind, then from the saddle with a turn, stopped, back behind, LOOK
   // dragged, the view switched twice more; the trail must stay where it was ridden and the bike where it stopped.

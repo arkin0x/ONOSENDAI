@@ -18,7 +18,7 @@ const W = Number(process.env.W ?? 1440), H = Number(process.env.H ?? 900), TOUCH
 const FAR = process.env.FAR ?? 'default', TAG = process.env.TAG ?? 'run'
 const SLOW = Number(process.env.SLOW ?? 1)
 const RATIO = Number(process.env.RATIO ?? 1)
-const SPAN = Number(process.env.SPAN ?? 5)
+const SPAN = Number(process.env.SPAN ?? 3)
 mkdirSync(OUT, { recursive: true })
 let bad = 0
 const STEP = 50
@@ -157,6 +157,7 @@ const land = (page) => page.evaluate(async (span) => {
 }, SPAN)
 
 /** Every surveyed chunk sorted by what it is drawn as, and whether it is on the screen (its ball in the camera's view). */
+const heapOf = async (ctx, page) => { try { const c = await ctx.newCDPSession(page); await c.send('HeapProfiler.collectGarbage'); const h = await c.send('Runtime.getHeapUsage'); await c.detach(); return Math.round(h.usedSize / 1e6) } catch { return null } }
 const census = (page) => page.evaluate(async () => {
   const t = await import('/src/store/useTerrain.ts'), { parseChunkKey } = await import('/src/lib/terrain/coords.ts'), f = await import('/src/terrain/farTerrain.ts')
   const s = t.terrainSession, o = s.world.origin, cam = window.__camera, scene = window.__scene
@@ -193,11 +194,10 @@ const census = (page) => page.evaluate(async () => {
     bands.forEach((b, i) => { if (on && d <= b) { c.nearOn[i]++; if (!full) c.notFullOnNear[i]++ } })
   }
   const held = [...s.world.chunks.values()].filter((x) => x.blocks).length
-  const mem = performance.memory ? Math.round(performance.memory.usedJSHeapSize / 1e6) : null
-  return { ...c, bands, made, held, meshMB: Math.round(bytes / 1e5) / 10, fine: f.farStats.fine, copies: f.farStats.chunks, copyQuads: f.farStats.quads, heapMB: mem, geometries: window.__gl?.info?.memory?.geometries ?? null, n: { frames: window.__n.frames, tris: window.__n.tris, draws: window.__n.draws, frameMs: window.__n.frameMs.length, workMs: window.__n.workMs, work: { ...window.__n.work } } }
+  return { ...c, bands, made, held, meshMB: Math.round(bytes / 1e5) / 10, fine: f.farStats.fine, copies: f.farStats.chunks, copyQuads: f.farStats.quads, geometries: window.__gl?.info?.memory?.geometries ?? null, n: { frames: window.__n.frames, tris: window.__n.tris, draws: window.__n.draws, frameMs: window.__n.frameMs.length, workMs: window.__n.workMs, work: { ...window.__n.work } } }
 })
 const face = (page, d) => page.evaluate(async (d) => (await import('/src/lib/walkLook.ts')).faceWalkToward(d), d)
-const say = (c) => c ? `full ${c.fullAll} of ${c.surveyed} surveyed (${c.made} made, ${c.held} held); on screen ${c.onScreen}: full ${c.fullOn}, coarser ${c.notFullOn} | on screen and coarser within ${c.bands.map((b, i) => `${b}: ${c.notFullOnNear[i]}/${c.nearOn[i]}`).join(', ')} chunks | finer copies ${c.fine}, copies ${c.copies} | meshes ${c.meshMB} MB, heap ${c.heapMB} MB, geometries ${c.geometries}` : 'no census'
+const say = (c) => c ? `full ${c.fullAll} of ${c.surveyed} surveyed (${c.made} made, ${c.held} held); on screen ${c.onScreen}: full ${c.fullOn}, coarser ${c.notFullOn} | on screen and coarser within ${c.bands.map((b, i) => `${b}: ${c.notFullOnNear[i]}/${c.nearOn[i]}`).join(', ')} chunks | finer copies ${c.fine}, copies ${c.copies} | meshes ${c.meshMB} MB, geometries ${c.geometries}` : 'no census'
 
 const browser = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--enable-precise-memory-info'] })
 const name = `${TAG}-${W}x${H}-far${FAR}`
@@ -221,12 +221,12 @@ try {
   await small(true)
   const tl = Date.now()
   let same = 0
-  for (let i = 0; i < 400 && Date.now() - tl < Number(process.env.SETTLE_S ?? 120) * 1000; i++) {
+  for (let i = 0; i < 400 && Date.now() - tl < Number(process.env.SETTLE_S ?? 140) * 1000; i++) {
     await run(page, 500)
-    const n = await page.evaluate(async () => { const t = (await import('/src/store/useTerrain.ts')).terrainSession; let m = 0; window.__scene?.traverse((o) => { if (o.isMesh && /^terrain-chunk-/.test(o.name)) m++ }); return JSON.stringify([window.__n.work, m, [...t.world.chunks.values()].filter((x) => x.blocks).length]) })
+    const n = await page.evaluate(async () => { const t = (await import('/src/store/useTerrain.ts')).terrainSession; let m = 0; window.__scene?.traverse((o) => { if (o.isMesh && /^terrain-chunk-/.test(o.name)) m++ }); return JSON.stringify([m, [...t.world.chunks.values()].filter((x) => x.blocks).length, window.__n.work.mesh ?? 0]) })
     if (i % 10 === 0) console.log(`  settling ${i}: ${n} (${Math.round((Date.now() - tl) / 1000)} s)`)
     same = n === was ? same + 1 : 0
-    if (i > 6 && same >= 6) break
+    if (i > 6 && same >= 3) break
     was = n
   }
   console.log(`  settled in ${Math.round((Date.now() - tl) / 1000)} s: ${was}`)
@@ -245,21 +245,19 @@ try {
   const c2 = await census(page)
   writeFileSync(`${OUT}/${name}-2-turned-0.5s.png`, await page.screenshot())
   console.log(`${name}: 0.5 s after: ${say(c2)}`)
-  await quiet(400)
-  writeFileSync(`${OUT}/${name}-3-turned-1s.png`, await page.screenshot())
-  await quiet(1900)
-  const c3 = await census(page)
-  writeFileSync(`${OUT}/${name}-4-turned-3s.png`, await page.screenshot())
-  console.log(`${name}: 3 s after: ${say(c3)}`)
-  // Turning on the spot: a full turn round in 1 s of the page's time, the frames timed.
+  // Turning on the spot: a full turn round in 0.6 s of the page's time, the frames timed.
   const b0 = await page.evaluate(() => ({ f: window.__n.frameMs.length, tris: window.__n.tris, frames: window.__n.frames, draws: window.__n.draws }))
-  for (let i = 0; i < 20; i++) { const r = (i / 20) * 2 * Math.PI; await face(page, { x: Math.sin(r), y: -0.15, z: Math.cos(r) }); await run(page, STEP) }
+  for (let i = 0; i < 12; i++) { const r = (i / 12) * 2 * Math.PI; await face(page, { x: Math.sin(r), y: -0.15, z: Math.cos(r) }); await run(page, STEP) }
   const turn = await page.evaluate((f) => ({ ms: window.__n.frameMs.slice(f), gl: window.__n.glFrame.slice(f), tris: window.__n.tris, frames: window.__n.frames, draws: window.__n.draws }), b0.f)
   const fr = Math.max(1, turn.frames - b0.frames)
   console.log(`${name}: turning on the spot, the page's own work a frame: ${spread(turn.ms)} | inside graphics calls (software drawing): ${spread(turn.gl)} | ${Math.round((turn.tris - b0.tris) / fr)} triangles and ${((turn.draws - b0.draws) / fr).toFixed(1)} draws a frame`)
   const c4 = await census(page)
   console.log(`${name}: after turning round: ${say(c4)} | made while turning ${JSON.stringify(Object.fromEntries(Object.entries(c4.n.work).map(([k, v]) => [k, v - (a.n.work[k] ?? 0)])))}`)
-  console.log(`${name}: memory: ${await workerHeaps(ctx, page)}`)
+  console.log(`${name}: memory: page heap ${await heapOf(ctx, page)} MB, ${c4.meshMB} MB of meshes; ${await workerHeaps(ctx, page)}`)
+  await quiet(2400)
+  const c3 = await census(page)
+  writeFileSync(`${OUT}/${name}-4-after-turning-round.png`, await page.screenshot())
+  console.log(`${name}: at rest 2.4 s after turning round: ${say(c3)}`)
   writeFileSync(`${OUT}/${name}.json`, JSON.stringify({ c0, c1, c2, c3, c4, turnMs: turn.ms, turnGl: turn.gl }))
   console.log(`(${Math.round((Date.now() - t00) / 1000)} s of this machine)`)
   await ctx.close()

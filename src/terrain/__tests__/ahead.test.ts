@@ -136,13 +136,15 @@ describe('the setting scales the radius', () => {
     expect(fullMax(24, false)).toBe(220)
     expect(fullMax(32, false)).toBeLessThanOrEqual(300)
   })
-  it('the budget lets go of the farthest off the screen first, never a near one on it', () => {
+  it('the budget lets go of the farthest first, those off the screen a little sooner, never a near one', () => {
     setFarReach(24)
     stand(N, true); screen(412, 915)
     const order = fullOffsets()
     const at = (o: V3): number => order.findIndex((p) => p[0] === o[0] && p[1] === o[1] && p[2] === o[2])
-    // On the screen, 6 chunks on, comes before one behind you 4 chunks off.
-    expect(at([0, 0, 6])).toBeLessThan(at([0, 0, -4]))
+    // At the same distance, on the screen first.
+    expect(at([0, 0, 5])).toBeLessThan(at([0, 0, -4]))
+    // A near one behind you before a far one in front.
+    expect(at([0, 0, -2])).toBeLessThan(at([0, 0, 6]))
     // Off the screen the nearer comes first.
     expect(at([0, 0, -3])).toBeLessThan(at([0, 0, -6]))
   })

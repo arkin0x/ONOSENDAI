@@ -17,8 +17,9 @@
  * A BUDGET, THE FARTHEST LET GO FIRST. At most fullMax() chunks are made at once (blocks, light and mesh; drawn or
  * hidden behind you): a phone keeps today's 60, a mouse 140 rising to 220 at the largest setting. Where more chunks
  * than that lie within the radius, the field takes them in rank order (chunkRank): those on the screen (onScreen, the
- * real frustum to every corner, with a margin) or seen there in the last SEEN_HOLD_MS by distance, the rest after
- * them, by twice their distance. So the ones let go are the farthest off the screen, never the near ones you see.
+ * real frustum to every corner, with a margin) or seen there in the last SEEN_HOLD_MS by distance, the rest as if
+ * OFF_SCREEN_EXTRA chunks further. So the ones let go are the farthest, those off the screen a little sooner, and never
+ * a near one: one beside you behind your back still comes before one far off in front of you.
  *
  * KEPT, NOT REBUILT. A chunk once made stays made and drawn while it is within keepRank() (a chunk past the radius)
  * and the budget allows: a turn changes nothing that is drawn, and the graphics card skips what is off the screen
@@ -71,6 +72,8 @@ export const KEEP_MARGIN = 1
 export const SEEN_HOLD_MS = 30_000
 /** How much wider the screen is taken to be on every side than it is, radians (about 6 degrees). */
 export const VIEW_MARGIN = 0.1
+/** How much further a chunk off the screen counts, in chunks, when there is not room for all (chunkRank). */
+export const OFF_SCREEN_EXTRA = 1.5
 /** A chunk's own radius, in chunks: half its diagonal. */
 const CHUNK_BALL = Math.sqrt(3) / 2
 
@@ -223,12 +226,12 @@ export function chunkDist(off: V3): number {
 
 /**
  * A chunk's rank: the order everything for it is made in, and who keeps a place when the budget is full. Smaller comes
- * first. On the screen, or seen there lately: its distance. Off it: twice that and one more, so the farthest off the
- * screen are let go first. Only an order: what is drawn in full is distance alone (drawnFull).
+ * first. On the screen, or seen there lately: its distance. Off it: OFF_SCREEN_EXTRA chunks more. Only an order: what
+ * is drawn in full is distance alone (drawnFull).
  */
 export function chunkRank(off: V3): number {
   const d = chunkDist(off)
-  return seenLately(off) ? d : 2 * d + 1
+  return seenLately(off) ? d : d + OFF_SCREEN_EXTRA
 }
 
 /** The radius within which chunks are drawn in full now, in chunks (see DISTANCE ALONE DECIDES). */

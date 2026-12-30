@@ -17,6 +17,9 @@
  */
 
 import { hornetColour, type HornetColour } from './palette'
+import { speedDigits } from '../speedDigits'
+
+export { speedDigits }
 
 export interface ChevronInput {
   /** The picture's size, CSS pixels. */
@@ -39,12 +42,6 @@ export const chevronFill = (c: HornetColour): string => (c === hornetColour(null
 const f1 = (v: number): string => v.toFixed(1)
 const P = (pts: ReadonlyArray<readonly [number, number]>): string => pts.map((p) => `${f1(p[0])},${f1(p[1])}`).join(' ')
 
-/** The three digits, leading zeros dimmed (at most two). */
-export function speedDigits(speed: number): { dim: string; lit: string } {
-  const n = String(Math.max(0, Math.min(999, Math.round(Number.isFinite(speed) ? speed : 0)))).padStart(3, '0')
-  const lead = Math.min(2, (n.match(/^0*/) ?? [''])[0].length)
-  return { dim: n.slice(0, lead), lit: n.slice(lead) }
-}
 
 /** The whole HUD, an SVG document's inside (no <svg> element), for a picture `w` by `h`. */
 export function chevronSvg(o: ChevronInput): string {
@@ -59,7 +56,15 @@ export function chevronSvg(o: ChevronInput): string {
   const edge = hot ? rare : '#fff'
   // The study's layout at 390 by 844 and 1440 by 900, kept in proportion to the screen.
   const sx = phone ? w / 390 : w / 1440, sy = phone ? h / 844 : h / 900, s = Math.min(sx, sy)
-  const cx = w / 2, ay = (phone ? 428 : 640) * sy, hw = (phone ? 96 : 190) * s, hh = (phone ? 58 : 96) * s, tmax = (phone ? 34 : 54) * s
+  // On a phone one unit, low over the bike's cowl, between the throttle and JUMP (owner, 2026-12-31: "the bike HUD is
+  // oddly high. It should be closer to the bike at the bottom of the screen" and "I didn't even notice the speed. Can
+  // we put that near the HUD?"): the chevron with its arms' foot a little under the screen's middle, the digits under
+  // it and the pips under them, all over the controls along the bottom.
+  const floor = h * (1 - Math.min(0.6, Math.max(0, o.clearBottom ?? 0))) - 40 * s
+  const size = 46 * s
+  const lowFoot = Math.min(h * 0.615, h * (1 - Math.min(0.6, Math.max(0, o.clearBottom ?? 0))) - 8 * s - (6 * s + size * 0.78 + size * 0.4))
+  const cx = w / 2, hw = (phone ? 68 : 190) * s, hh = (phone ? 44 : 96) * s, tmax = (phone ? 26 : 54) * s
+  const ay = phone ? lowFoot - hh : 640 * sy
   const t = chevronThick(k, 1.6 * s, tmax)
   const vee = (tt: number): string => P([[cx, ay], [cx + hw, ay + hh], [cx + hw - tt * 1.5, ay + hh], [cx, ay + tt * 1.05], [cx - hw + tt * 1.5, ay + hh], [cx - hw, ay + hh]])
   let out = `<defs><filter id="hc-glow" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="${f1((phone ? 5 : 7) * s)}" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>`
@@ -76,28 +81,26 @@ export function chevronSvg(o: ChevronInput): string {
     const r = 1 - i * 0.22
     out += `<polyline points="${P([[cx - hw * r, ay + hh * r - i * gap], [cx, ay - i * gap], [cx + hw * r, ay + hh * r - i * gap]])}" fill="none" stroke="#fff" stroke-opacity="${((0.5 - i * 0.14) * (0.3 + 0.7 * k)).toFixed(3)}" stroke-width="1"/>`
   }
-  // The digits and pips: on a phone at the right under the chevron, kept over the controls along the bottom; wide, under it in the middle.
-  const floor = h * (1 - Math.min(0.6, Math.max(0, o.clearBottom ?? 0))) - 40 * s
+  // The digits and pips: on a phone under the chevron, one unit with it; wide, under it in the middle.
   const d = speedDigits(speed)
-  const pip = (x: number, y: number, pw: number): string => {
+  // The throttle's four stages, a centred row of small chevrons pointing forward (up) right under the digits, sized to
+  // them, so the speed and the stage read as one (coordinator, 2026-12-31: the pips had stood off to the side, across
+  // the chevron's arm). Lit as far as the speed has reached; the last in the bike's rare colour.
+  const pips = (yTop: number): string => {
+    const pw = size * 0.34, ph = size * 0.15, th = size * 0.075, gapX = size * 0.1
+    const x0 = cx - (4 * pw + 3 * gapX) / 2
     let p = ''
     for (let i = 0; i < 4; i++) {
-      const on = speed >= ((i + 1) * top) / 4, px = x + i * (pw + 4 * s)
-      p += `<polygon points="${P([[px, y], [px + pw * 0.3, y - 4 * s], [px + pw, y - 4 * s], [px + pw * 0.7, y], [px + pw, y + 4 * s], [px + pw * 0.3, y + 4 * s]])}" fill="${on ? (i === 3 ? rare : fill) : 'none'}" stroke="${on ? '#fff' : 'rgba(255,255,255,0.45)'}" stroke-width="1"/>`
+      const on = speed >= ((i + 1) * top) / 4, px = x0 + i * (pw + gapX)
+      p += `<polygon points="${P([[px, yTop + ph], [px + pw / 2, yTop], [px + pw, yTop + ph], [px + pw, yTop + ph + th], [px + pw / 2, yTop + th], [px, yTop + ph + th]])}" fill="${on ? (i === 3 ? rare : fill) : 'rgba(0,0,0,0.25)'}" stroke="${on ? '#fff' : 'rgba(255,255,255,0.5)'}" stroke-width="1" stroke-linejoin="miter"/>`
     }
     return p
   }
   const font = `font-family="'Monaspace Argon', 'Monaspace Krypton', ui-monospace, monospace" font-weight="700" fill="#fff"`
-  if (phone) {
-    const size = 54 * s, x = w - 14 * s, y = Math.min(548 * sy, floor - 30 * s)
-    out += `<g filter="url(#hc-sh)"><text x="${f1(x)}" y="${f1(y)}" text-anchor="end" font-size="${f1(size)}" ${font}><tspan fill="rgba(255,255,255,0.28)">${d.dim}</tspan><tspan>${d.lit}</tspan></text>`
-    out += `<text x="${f1(x + 4 * s)}" y="${f1(y + size * 0.3)}" text-anchor="end" font-size="${f1(Math.max(9, size * 0.22))}" letter-spacing="1.5" ${font}>G/S</text></g>`
-    out += pip(x - 4 * 22 * s, y + 26 * s, 18 * s)
-  } else {
-    const size = 46 * s, y = Math.min(764 * sy, floor)
-    out += `<g filter="url(#hc-sh)"><text x="${f1(cx)}" y="${f1(y)}" text-anchor="middle" font-size="${f1(size)}" ${font}><tspan fill="rgba(255,255,255,0.28)">${d.dim}</tspan><tspan>${d.lit}</tspan></text>`
-    out += `<text x="${f1(cx + size * 0.98)}" y="${f1(y)}" font-size="${f1(Math.max(9, size * 0.22))}" letter-spacing="1.5" ${font}>G/S</text></g>`
-    out += pip(cx - 240 * s, y - 14 * s, 22 * s)
-  }
+  // Under the chevron's feet, between its arms' ends: nothing of the cluster crosses a line of it.
+  const y = phone ? ay + hh + 6 * s + size * 0.78 : Math.min(764 * sy, floor)
+  out += `<g filter="url(#hc-sh)"><text x="${f1(cx)}" y="${f1(y)}" text-anchor="middle" font-size="${f1(size)}" ${font}><tspan fill="rgba(255,255,255,0.28)">${d.dim}</tspan><tspan>${d.lit}</tspan></text>`
+  out += `<text x="${f1(cx + size * 0.95)}" y="${f1(y)}" font-size="${f1(Math.max(9, size * 0.23))}" letter-spacing="1.5" ${font}>G/S</text>`
+  out += pips(y + size * 0.16) + '</g>'
   return out
 }

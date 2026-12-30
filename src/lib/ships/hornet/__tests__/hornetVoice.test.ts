@@ -4,7 +4,8 @@
  */
 import { existsSync, readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
-import { AIR_MIN_S, HORNET_TURBINE, shotsFor, type HornetShot } from '../hornetVoice'
+import { AIR_MIN_S, HORNET_TURBINE, shotsFor, spoolStep, type HornetShot } from '../hornetVoice'
+import { groundAir } from '../../flight'
 
 const idle = { accel: 0, fans: 0, air: false, airS: 0 }
 const now = (o: Partial<{ accel: number; fans: number; air: boolean; leapt: boolean }>) => ({ accel: 0, fans: 0, air: false, leapt: false, ...o })
@@ -49,5 +50,48 @@ describe('the files', () => {
     expect(notice).toContain('`public/audio/hornet/`')
     expect(notice).toContain('public/audio/hornet/CREDITS.md')
     for (const n of ['2608', '1811', '2857', '2858', '2853', '2604', '201']) expect(credits).toContain(`| ${n} |`)
+  })
+})
+
+describe('one takeoff, one jump sound (owner, 2026-12-31: holding JUMP up a ramp played it again mid-air)', () => {
+  it('the bike leaps off the course while the walker under it hops, lands and hops again on a held JUMP: one jump, one landing', () => {
+    // The walker's own falls, frame by frame: up 0.4 s, down 0.1 s on the deck, up again (the held JUMP), and so on.
+    const walker = (t: number) => (t % 0.5 < 0.4 ? { rose: true, v0: 5 } : null)
+    const carrier = { on: true, air: false, leapt: false }
+    const heard: HornetShot[] = []
+    let was = { ...idle }
+    for (let t = 0; t < 3; t += 0.016) {
+      // The bike: on the ramp till 0.2 s, JUMP at its top, in the air to 2.2 s, then down.
+      carrier.air = t >= 0.2 && t < 2.2
+      carrier.leapt = carrier.air
+      const a = groundAir(walker(t), carrier)
+      const r = shotsFor(was, now({ air: a.air, leapt: a.leapt }), 0.016)
+      heard.push(...r.shots); was = r.next
+    }
+    expect(heard).toEqual(['jump', 'land'])
+  })
+
+  it('with no carrier the walk fall is the air, as before', () => {
+    const off = { on: false, air: false, leapt: false }
+    expect(groundAir(null, off)).toEqual({ air: false, leapt: false })
+    expect(groundAir({ rose: true, v0: 5 }, off)).toEqual({ air: true, leapt: true })
+    expect(groundAir({ v0: -1 }, off)).toEqual({ air: true, leapt: false })
+    // A carrier off the ground by a lip, not a jump: no jump sound.
+    expect(groundAir({ rose: true, v0: 5 }, { on: true, air: true, leapt: false })).toEqual({ air: true, leapt: false })
+  })
+})
+
+describe('ACCEL (owner, 2026-12-31: "maybe remove that sound for now")', () => {
+  it('its press one-shot is off, its file kept', () => {
+    expect(HORNET_TURBINE.shots.accelPress?.off).toBe(true)
+    expect(existsSync(`public${HORNET_TURBINE.shots.accelPress!.file}`)).toBe(true)
+  })
+  it('the loop spools up while it is held and back down when let go', () => {
+    let a = 0
+    for (let i = 0; i < 30; i++) a = spoolStep(a, true, 0.016, HORNET_TURBINE)
+    expect(a).toBeGreaterThan(0.95)
+    for (let i = 0; i < 60; i++) a = spoolStep(a, false, 0.016, HORNET_TURBINE)
+    expect(a).toBeLessThan(0.1)
+    expect(HORNET_TURBINE.spool!.cutoff).toBeGreaterThan(0.5)
   })
 })

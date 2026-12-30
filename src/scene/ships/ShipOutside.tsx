@@ -68,6 +68,8 @@ export function ShipOutside({ id, eye, fromSeat = false }: { id: string; eye: nu
   const group = useRef<Group>(null)
   const pivot = useRef<Group>(null)
   const bank = useRef(0)
+  // Its first frame drawn (back from the saddle, owner 2026-12-31): banked as it is now, never easing in from level.
+  const banked = useRef(false)
   const power = useRef(0)
   useFrame((state, dt) => {
     const g = group.current
@@ -82,7 +84,8 @@ export function ShipOutside({ id, eye, fromSeat = false }: { id: string; eye: nu
       g.quaternion.copy(laidFlat(nose, followCam.up, flatQ)).multiply(lean.setFromAxisAngle(Z, bank.current))
     } else {
       const want = still || !followCam.applied ? 0 : Math.max(-BANK_MAX, Math.min(BANK_MAX, -shipFlight.yawRate * BANK - shipFlight.strafe * BANK_SLIDE))
-      bank.current += (want - bank.current) * (1 - Math.exp(-dt / BANK_TAU))
+      bank.current = banked.current ? bank.current + (want - bank.current) * (1 - Math.exp(-dt / BANK_TAU)) : want
+      banked.current = true
       g.quaternion.copy(nose).multiply(lean.setFromAxisAngle(Z, bank.current))
     }
     const asked = shipFlight.top > 0 ? Math.min(1, Math.max(shipFlight.speed, shipFlight.asked) / shipFlight.top) : 0

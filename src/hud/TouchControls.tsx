@@ -139,6 +139,7 @@ import { WalkStickHome, WalkStickZone } from './WalkStick'
 import { ShipThrottle } from './ShipThrottle'
 import { ShipRefuel } from './ShipRefuel'
 import { holdAccel, useShip, useShipAccel } from '../store/useShip'
+import { padKeyStyle } from '../lib/ships/padKeys'
 import { useFingerInput } from '../hooks/useFingerInput'
 import { regionAtOriginalSize, toggleRegion, useRegion } from '../store/useRegion'
 import { holdEnd, holdEndAll, holdStart } from '../store/walkHold'
@@ -475,6 +476,9 @@ export function TouchControls(): JSX.Element {
   // A ground vehicle's seat: DOWN is ACCEL (walkPad), lit while held.
   const groundSeat = useShip((st) => !!st.seated?.ground)
   const accelOn = useShipAccel((st) => st.on)
+  // The seat's own colours on JUMP and ACCEL (lib/ships/padKeys.ts), asked as the seat changes; on foot, the controls' own.
+  const shipKeys = useShip((st) => st.seated?.padKeys)
+  const keyStyle = padKeyStyle(shipKeys?.())
   const building = useBuilder((s) => s.active)
   // A placing session past the tour (store/placeSession.ts): the Builder works under the cards, but the pad is VIEW's.
   const placing = useBuilder((s) => s.active && s.quiet)
@@ -996,7 +1000,7 @@ export function TouchControls(): JSX.Element {
           DOWN's other face now (owner, 2026-12-03: store/downGravity.ts), so the chip that stood under them is gone and
           they keep their places. */}
       {walking && (
-        <div ref={sideGuard} className="walkside" role="group" aria-label="Jump and down">
+        <div ref={sideGuard} className="walkside" data-ship-keys={keyStyle ? '' : undefined} style={keyStyle as CSSProperties | undefined} role="group" aria-label="Jump and down">
           {sideKeys.map(padKey)}
         </div>
       )}

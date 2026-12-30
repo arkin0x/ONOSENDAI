@@ -71,6 +71,12 @@ export interface FollowFrame {
   level?: number
   /** The nearest the camera may come, cells from your eye, in place of the body's reach plus FOLLOW_NEAREST: a ground vehicle's chase camera comes in closer (lib/ships/ground/ride.ts chase nearest). */
   nearest?: number
+  /**
+   * Between the seat and behind at once, never a glide through the body (a ground vehicle's chase.cut; owner,
+   * 2026-12-31: "switching between first person and third person, the bike does another odd jump"): the camera passing
+   * back through the bike drew its cowl filling the screen.
+   */
+  cut?: boolean
 }
 
 /** The share of a lag left after `dt`, and how much a steady move of `d` in that time adds to it: exact for any dt. */
@@ -275,7 +281,8 @@ export class FollowCam {
       if (this.outward !== (to === 1)) { this.outward = to === 1; this.glide = 0; this.fromPos.copy(this.shownPos); this.fromQuat.copy(this.shownQuat) }
       this.glide = Math.min(1, this.glide + step)
       if (this.glide >= 1) { this.from = false; this.open = to }
-    } else this.open = to === 1 ? Math.min(1, this.open + step) : Math.max(0, this.open - step)
+    } else if (f.cut) this.open = to
+    else this.open = to === 1 ? Math.min(1, this.open + step) : Math.max(0, this.open - step)
     const s = smooth01(this.from ? this.glide : this.open)
     this.distance = this.arm * s
     if (s === 0 && !this.from) { this.distance = 0; if (!f.on) this.reset(); return }

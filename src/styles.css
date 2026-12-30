@@ -24813,9 +24813,20 @@ body:has(.terrainview.is-behind) :is(.terrain-held, .terrain-compiler, .terrain-
    has been placed, so it never shows centred first and then jumps. */
 .ship-speed--edge { left: auto; right: var(--speed-right, 0px); translate: none; visibility: hidden; }
 .ship-speed--edge.is-placed { visibility: visible; }
-/* On a touch layout the right edge sits under ACCEL (coordinator, 2026-12-30, chase-128-390x844): centred just over the
-   hotbar instead, between the throttle panel and JUMP, clear of every touch control. */
-.app:has(.terraindock--touch) .ship-speed--edge { left: 50%; right: auto; translate: calc(-50% + var(--hud-skew, 0px)) 0; visibility: visible; }
+/* At every size, touch included (owner, 2026-12-31: "I want it to be aligned to the right edge of the hotbar"): on a
+   touch layout JUMP and ACCEL step up just clear of it instead (ShipSpeed liftPad, --speed-lift). */
+.app:has(.ship-speed--edge) .walkside { translate: 0 calc(-1 * var(--speed-lift, 0px)); }
+/* A ground vehicle's speed from behind (ShipSpeed): the seat's own digits in their family look (lib/ships/hornet/hud.ts
+   chevronSvg), no plate: three digits, leading zeros dimmed, G/S, the four pips for the quarters of the top under them. */
+.ship-speed--digits { height: auto; min-width: 0; padding: 0; gap: 4px; flex-wrap: wrap; justify-content: center; width: 124px; filter: drop-shadow(0 1px 2.5px rgba(0, 0, 0, 0.85)); }
+.ship-speed--digits .ship-speed__n { font-family: 'Monaspace Argon', 'Monaspace Krypton', ui-monospace, monospace; font-size: 30px; letter-spacing: 0; }
+.ship-speed--digits .ship-speed__dim { color: rgba(255, 255, 255, 0.28); }
+.ship-speed--digits .ship-speed__u { font-family: 'Monaspace Argon', 'Monaspace Krypton', ui-monospace, monospace; font-weight: 700; font-size: 8px; letter-spacing: 1.5px; opacity: 1; }
+.ship-speed--digits .ship-speed__pips { flex-basis: 100%; display: flex; justify-content: center; }
+.ship-speed--digits .ship-speed__pips { gap: 3px; margin-top: 2px; }
+.ship-speed--digits .ship-speed__pips i { width: 10px; height: 7px; clip-path: polygon(0 66%, 50% 0, 100% 66%, 100% 100%, 50% 34%, 0 100%); background: rgba(255, 255, 255, 0.42); }
+.ship-speed--digits .ship-speed__pips i.is-on { background: var(--speed-tone, #fff); }
+.ship-speed--digits.is-burn .ship-speed__n { color: inherit; }
 /* A kind's throttle panel with a mouse (TerrainView DeskThrottle): the pad's lever, bottom left; never with a touch dock,
    whose pad has it. */
 .ship-throttle-desk { display: none; }
@@ -25051,3 +25062,21 @@ body:has(.terrainview.is-behind) :is(.terrain-held, .terrain-compiler, .terrain-
    the bike's yellow while held. */
 .walkside .touchpad__key--down.is-accel .touchpad__sub { font-size: 7px; letter-spacing: 0.1em; padding-left: 0.1em; }
 .walkside .touchpad__key--down.is-accel.is-held { background: rgba(255, 196, 0, 0.42); border-color: rgb(255, 196, 0); color: #fff; }
+
+/* A ship's own colours on JUMP and ACCEL while you sit in it (lib/ships/padKeys.ts, owner 2026-12-31): the ring, the
+   glow and the press in its colour, the dark plate and white words kept for contrast; ACCEL held stays filled. */
+.app .walkside[data-ship-keys][data-ship-keys] :is(.touchpad__key--jump, .touchpad__key--down) {
+  --face-rgb: var(--ship-key-rgb);
+  background-color: var(--terrain-key-plate, rgba(5, 6, 8, 0.88));
+  background-image: linear-gradient(rgba(var(--ship-key-rgb), 0.14), rgba(var(--ship-key-rgb), 0.14));
+  box-shadow: 0 0 10px var(--ship-key-glow), inset 0 0 0 3px rgba(6, 14, 22, 0.55), inset 0 0 0 4px rgba(var(--ship-key-rgb), 0.35);
+}
+.app .walkside[data-ship-keys][data-ship-keys] :is(.touchpad__key--jump, .touchpad__key--down):not(:active) { border-color: var(--ship-key-ring); color: var(--ship-key-label); }
+.app .walkside[data-ship-keys][data-ship-keys] :is(.touchpad__key--jump, .touchpad__key--down):active,
+.app .walkside[data-ship-keys][data-ship-keys] .touchpad__key--down.is-held {
+  background-color: rgba(var(--ship-key-rgb), 0.42);
+  background-image: none;
+  border-color: var(--ship-key-ring);
+  color: var(--ship-key-label);
+  box-shadow: 0 0 18px var(--ship-key-glow), inset 0 0 0 3px rgba(6, 14, 22, 0.3), inset 0 0 0 4px rgba(var(--ship-key-rgb), 0.7);
+}

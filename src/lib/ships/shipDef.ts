@@ -18,6 +18,9 @@
  */
 
 import type { SeatButtonTheme } from './splitMenu'
+import { padKeysFrom, type PadKeyTheme } from './padKeys'
+import { hornetColourNow } from './hornet/colour'
+import { chevronFill } from './hornet/hud'
 import type { Arrangement } from '../blueprint/format'
 import type { SwarmProfileId } from '../swarm/swarmProfiles'
 import { SAILFIN_BUILD } from './sailfinRecipe'
@@ -67,6 +70,11 @@ export interface ShipKind {
   weapon?: readonly WeaponHold[]
   /** Its seat buttons in its own colours (lib/ships/splitMenu.ts SeatButtonTheme). Left out, the controls' own look. */
   seatButtons?: SeatButtonTheme
+  /**
+   * The shared round touch keys (JUMP, ACCEL or DOWN) in its own colours while you sit in it (lib/ships/padKeys.ts),
+   * asked each time they are drawn, so it may follow the ship's own colourway. Left out, the controls' own look.
+   */
+  padKeys?: () => PadKeyTheme
   /**
    * The key (a KeyboardEvent code) for each hold under its HARDPOINT and UTILITY (owner, 2026-12-29, round 10: "if I
    * hold F for missiles, the Hardpoint button will act like I clicked it and the LAUNCH button will be highlighted while
@@ -301,13 +309,25 @@ export const HORNET: ShipKind = {
   burnEase: 0.6,
   analog: { lockMs: 1500, tap: 0.3, springMs: 350, tone: 'yellow' },
   seatButtons: { main: '#ffc400', sub: '#ffb400', bg: 'rgba(5, 6, 8, 0.88)' },
+  // JUMP and ACCEL in the bike's own colour (owner, 2026-12-31: "hornet yellow while in the hornet, not green"): the
+  // colourway's, as its Chevron is (coordinator's call, 2026-12-31: a Voidpearl Hornet's keys are violet).
+  padKeys: () => padKeysFrom(chevronFill(hornetColourNow())),
   ground: {
     // About 3 s from the first stage to the top held: slow to start, faster and faster.
     accel: { from: 10 * HK, to: 64 * HK, rampS: 2.2 },
     ease: 18,
-    steer: { degS: 110, halfAt: 64, floor: 0.35 },
+    // A thumb on the throttle (owner, 2026-12-31: "once I've already touched and held, the steering should be very
+    // responsive evenly across my finger's sweep"): the drag takes hold at 6 px and steers from there, 1.5 px against
+    // jitter, full lock at 45 px, a mild 30% expo (a touch finer near the middle; `&steer=linear` for none, to feel
+    // both), the push itself linear (power 1). At speed it keeps most of its turn (floor 0.65: 93% at 32, 83% at 64,
+    // 72% at 128; it was 87, 68 and 48%, the cut at 128 too strong).
+    steer: { degS: 110, halfAt: 64, floor: 0.65, power: 1, thumb: { take: 6, dead: 1.5, full: 45, power: 1, expo: 0.3 } },
     lean: { maxDeg: 45, g: 66.7, tau: 0.16 },
     camRoll: 1 / 3,
+    // The saddle's eye back over the tank and a little down, seeing the cowl and its lettering (owner, 2026-12-31, the
+    // view he liked); the bike felt under you: the camera takes 70% of the lean, a faint buzz with speed, a nod on
+    // landing, tipped back on ACCEL and forward braking.
+    seat: { back: 0.9, down: 0.15, roll: 0.7, rollTau: 0.08, buzz: { deg: 0.06, hz: 29 }, land: { degPerS: 2.2, most: 1.6, tau: 0.09 }, accelDeg: 0.9, brakeDeg: 0.9, pitchTau: 0.3 },
     fansFrom: 32,
     fansFull: HORNET_TOP,
     grip: 'solid',
@@ -319,7 +339,8 @@ export const HORNET: ShipKind = {
     // wheel and a little over the seat, the bike wholly under the horizon with 5% of the screen clear over it; higher as
     // the fans open over it (riseOpen); a fifth farther and 13 degrees wider at 128, a little farther while ACCEL gains,
     // all eased (lib/ships/ground/ride.ts chaseStep, scene/__tests__/hornetChase.test.ts).
-    chase: { rise: 0.22, riseOpen: 0.78, level: 0, near: 0.54, nearest: 2.6, far: 0.2, fov: 13, surge: 0.12, ease: 0.45 },
+    // Between the seat and behind at once (owner, 2026-12-31): a glide passed the camera back through the bike.
+    chase: { rise: 0.22, riseOpen: 0.78, level: 0, near: 0.54, nearest: 2.6, far: 0.2, fov: 13, surge: 0.12, ease: 0.45, cut: true },
     // The fans deploy and fold in about half a second, a little past the end and back (lib/ships/ground/ride.ts fansStep).
     fansEase: { hz: 1.4, zeta: 0.7 },
     // Its way asked for 2.5 s ahead (320 gibsons at the top); held to stop 8 short of ground still coming.

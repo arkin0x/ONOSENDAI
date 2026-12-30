@@ -10,7 +10,8 @@
  * | Part | What |
  * |---|---|
  * | the loop | `loop.file`, looped between `loopStart` and `loopEnd` seconds; its rate, a two-stage low-pass's cutoff and its gain each a curve of x = speed / top (HORNET_TURBINE) |
- * | the one-shots | `shots[name]`: a file each, played once when that happens: ACCEL pressed and let go, the fans opening and folding, a jump, and a landing after AIR_MIN_S or more off the ground (public/audio/hornet, CREDITS.md: recordings with a little Mixkit and one quiet synthesised thump) |
+ * | ACCEL | the loop spooled up while it is held (`spool`): higher, brighter, a touch louder; its press one-shot is off |
+ * | the one-shots | `shots[name]`: a file each, played once when that happens: ACCEL pressed (off), the fans opening and folding, a jump, and a landing after AIR_MIN_S or more off the ground (public/audio/hornet, CREDITS.md: recordings with a little Mixkit and one quiet synthesised thump) |
  *
  * A failure is silent: a sound never stops the bike.
  */
@@ -33,8 +34,13 @@ export interface LoopVoiceDef {
   gain: (x: number) => number
   /** How loud it is at a gain of 1. */
   level: number
-  /** The one-shots, a file each; one left out is not heard. */
-  shots: Partial<Record<HornetShot, { file: string; level: number }>>
+  /** The one-shots, a file each; one left out, or `off`, is not heard (`off` keeps its file and wiring to bring back). */
+  shots: Partial<Record<HornetShot, { file: string; level: number; off?: boolean }>>
+  /**
+   * ACCEL held spools the loop up on top of the speed's own curve: its rate times (1 + `rate`), its cutoff times
+   * (1 + `cutoff`), its gain times (1 + `gain`), eased in over `riseS` seconds and out over `fallS`.
+   */
+  spool?: { rate: number; cutoff: number; gain: number; riseS: number; fallS: number }
 }
 
 /** Engine B "Turbine", as the sound designer's notes give its curves (sound/NOTES.md, "B"). */
@@ -46,12 +52,16 @@ export const HORNET_TURBINE: LoopVoiceDef = {
   level: 0.42,
   // Each at the level its notes give it, over the loop (sound/NOTES.md: the lock in fans-open is the loudest moment).
   shots: {
-    accelPress: { file: '/audio/hornet/accel-press.mp3', level: 0.5 },
+    // Off (owner, 2026-12-31: "the sound I get when I press shift is annoying too when I do it a lot... maybe remove
+    // that sound for now"): ACCEL is carried by the loop's spool-up alone (spool). The file stays, to bring back.
+    accelPress: { file: '/audio/hornet/accel-press.mp3', level: 0.5, off: true },
     fansOpen: { file: '/audio/hornet/fans-open.mp3', level: 0.6 },
     fansFold: { file: '/audio/hornet/fans-fold.mp3', level: 0.55 },
     jump: { file: '/audio/hornet/jump-launch.mp3', level: 0.55 },
     land: { file: '/audio/hornet/landing-thump.mp3', level: 0.7 },
   },
+  // ACCEL heard as the turbine winding up: a little higher, a good deal brighter, a touch louder.
+  spool: { rate: 0.14, cutoff: 1.2, gain: 0.15, riseS: 0.12, fallS: 0.3 },
 }
 
 /**
@@ -67,7 +77,7 @@ export const AIR_MIN_S = 0.18
 /** Which one-shots a frame calls for, from what the flight was last frame (`was`) and is now, `dt` seconds on. Plain, for tests. */
 export function shotsFor(was: { accel: number; fans: number; air: boolean; airS: number }, now: { accel: number; fans: number; air: boolean; leapt: boolean }, dt: number): { shots: HornetShot[]; next: { accel: number; fans: number; air: boolean; airS: number } } {
   const shots: HornetShot[] = []
-  if (now.accel > 0.5 && was.accel <= 0.5) shots.push('accelPress')
+  if (now.accel > 0.5 && was.accel <= 0.5) shots.push('accelPress') // off in HORNET_TURBINE
   // Letting go has no one-shot (owner, 2026-12-30: "I don't like the SFX when you let go of the accel"): the loop's
   // own fall in pitch and filter carries it (RISE_S, FALL_S).
   if (now.fans > 0 && was.fans === 0) shots.push('fansOpen')
@@ -75,6 +85,14 @@ export function shotsFor(was: { accel: number; fans: number; air: boolean; airS:
   if (now.air && !was.air && now.leapt) shots.push('jump')
   if (!now.air && was.air && was.airS >= AIR_MIN_S) shots.push('land')
   return { shots, next: { accel: now.accel, fans: now.fans, air: now.air, airS: now.air ? (was.air ? was.airS + Math.max(0, dt) : 0) : 0 } }
+}
+
+/** ACCEL's spool a frame on: toward 1 while held, 0 when let go, over the def's riseS and fallS. Plain, for tests. */
+export function spoolStep(was: number, held: boolean, dt: number, def: LoopVoiceDef): number {
+  const sp = def.spool
+  if (!sp || !(dt > 0)) return sp ? was : 0
+  const tau = held ? sp.riseS : sp.fallS
+  return was + ((held ? 1 : 0) - was) * (1 - Math.exp(-dt / Math.max(1e-3, tau)))
 }
 
 const clamp01 = (n: number): number => (Number.isFinite(n) ? Math.min(1, Math.max(0, n)) : 0)
@@ -99,6 +117,8 @@ export function makeLoopSound(def: LoopVoiceDef): ShipSound & { shot(name: Horne
   let live: Live | null = null
   let was = { accel: 0, fans: 0, air: false, airS: 0 }
   let lastX = 0
+  /** ACCEL's spool, 0 to 1, eased (def.spool). */
+  let spool = 0
 
   const gate = (l: Live): void => {
     const open = shipSoundAllowed()
@@ -118,16 +138,16 @@ export function makeLoopSound(def: LoopVoiceDef): ShipSound & { shot(name: Horne
     try { l.gate.disconnect() } catch { /* gone */ }
   }
   const set = (l: Live, x: number, at: number): void => {
-    const t = l.ac.currentTime
-    if (l.src) l.src.playbackRate.setTargetAtTime(def.rate(x), t, at)
-    const c = Math.min(def.cutoff(x), l.ac.sampleRate / 2 - 100)
+    const t = l.ac.currentTime, sp = def.spool, a = sp ? spool : 0
+    if (l.src) l.src.playbackRate.setTargetAtTime(def.rate(x) * (1 + a * (sp?.rate ?? 0)), t, at)
+    const c = Math.min(def.cutoff(x) * (1 + a * (sp?.cutoff ?? 0)), l.ac.sampleRate / 2 - 100)
     l.f1.frequency.setTargetAtTime(c, t, at)
     l.f2.frequency.setTargetAtTime(c, t, at)
-    l.out.gain.setTargetAtTime(def.gain(x) * def.level, t, at)
+    l.out.gain.setTargetAtTime(def.gain(x) * def.level * (1 + a * (sp?.gain ?? 0)), t, at)
   }
   const shot = (name: HornetShot): boolean => {
     const l = live, s = def.shots[name]
-    if (!l || !s || !l.open || l.ac.state !== 'running') return false
+    if (!l || !s || s.off || !l.open || l.ac.state !== 'running') return false
     void bufferOf(l.ac, s.file).then((buf) => {
       if (!buf || live !== l || l.gone) return
       const src = l.ac.createBufferSource(), g = l.ac.createGain()
@@ -180,6 +200,7 @@ export function makeLoopSound(def: LoopVoiceDef): ShipSound & { shot(name: Horne
       try {
         gate(l)
         const x = clamp01(state.topSpeed > 0 ? Math.abs(state.speed) / state.topSpeed : 0)
+        spool = spoolStep(spool, (shipFlight.accel ?? 0) > 0.5, dt, def)
         set(l, x, x < lastX ? FALL_S : RISE_S)
         lastX = x
         // What happened since the last frame, from the flight (lib/ships/flight.ts): a one-shot each.

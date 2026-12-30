@@ -40,6 +40,8 @@ interface OrbitSphereProps {
   onTurn: (dx: number, dy: number, size: number) => void
   /** A tap with no drag. Nothing when absent. */
   onTap?: () => void
+  /** The finger lifted (or the drag otherwise ended). */
+  onEnd?: () => void
   /** The small word on the ball. */
   label: string
   title: string
@@ -64,12 +66,14 @@ const TAP_SLOP = 6
 /** The document events a drag is followed through, in the capture phase. */
 const FOLLOWED = ['pointermove', 'pointerup', 'pointercancel'] as const
 
-export function OrbitSphere({ onTurn, onTap, label, title, ariaLabel, className, square = false, children, aria }: OrbitSphereProps): JSX.Element {
+export function OrbitSphere({ onTurn, onTap, onEnd, label, title, ariaLabel, className, square = false, children, aria }: OrbitSphereProps): JSX.Element {
   // The newest callbacks, read when an event arrives rather than when the drag began.
   const turn = useRef(onTurn)
   turn.current = onTurn
   const tap = useRef(onTap)
   tap.current = onTap
+  const ended = useRef(onEnd)
+  ended.current = onEnd
   const drag = useRef<{ id: number; x: number; y: number; size: number; travel: number; off: () => void } | null>(null)
 
   const end = (): void => {
@@ -77,6 +81,7 @@ export function OrbitSphere({ onTurn, onTap, label, title, ariaLabel, className,
     if (!d) return
     drag.current = null
     d.off()
+    ended.current?.()
   }
   // Taken off the page mid-drag: the drag ends with it.
   useEffect(() => end, [])

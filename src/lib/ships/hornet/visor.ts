@@ -316,7 +316,8 @@ function ignition(mats, seat) {
   const z = -0.84
   const holder = (x) => {
     const e = 0.03, y = onBody(x, z)
-    const n = new THREE.Vector3(-(onBody(x + e, z) - onBody(x - e, z)) / (2 * e), 1, -(onBody(x, z + e) - onBody(x, z - e)) / (2 * e)).normalize()
+    // the tank's slope fore and aft only: level across, so the tag lies toward the rider rather than sliding off the side
+    const n = new THREE.Vector3(0, 1, -(onBody(x, z + e) - onBody(x, z - e)) / (2 * e)).normalize()
     const up = new THREE.Vector3(0, 0, -1).addScaledVector(n, n.z).normalize()
     const right = new THREE.Vector3().crossVectors(up, n).normalize()
     const g = new THREE.Group(); g.position.set(x, y + 0.012, z)
@@ -328,9 +329,10 @@ function ignition(mats, seat) {
   }
   const black = crisp(mats.black, seat), gun = crisp(mats.gun, seat), dark = crisp(mats.dark, seat), steel = crisp(mats.steel, seat)
   const mesh = (g, m, parent, name) => { const o = new THREE.Mesh(g, m); if (seat) o.renderOrder = IGN_ORDER; if (name) o.name = name; parent.add(o); return o }
-  const left = holder(-0.2), right = holder(0.2)
+  const left = holder(-0.15), right = holder(0.15)
   // a long chamfered panel, its far end under the cowl, tapering toward the rider
-  for (const h of [left, right]) mesh(plate([[-0.05, -0.17], [0.05, -0.17], [0.062, -0.15], [0.062, 0.022], [0.05, 0.036], [-0.05, 0.036], [-0.062, 0.022], [-0.062, -0.15]], 0.008).translate(0, 0, -0.008), black, h)
+  const panel = crisp(mats.dark, seat)
+  for (const h of [left, right]) mesh(plate([[-0.05, -0.17], [0.05, -0.17], [0.062, -0.15], [0.062, 0.022], [0.05, 0.036], [-0.05, 0.036], [-0.062, 0.022], [-0.062, -0.15]], 0.008).translate(0, 0, -0.008), panel, h)
   // the button: bezel, ring, the red cap (lit when pressed) and its glow
   mesh(rod([0, 0, 0], [0, 0, 0.012], 0.034, 20), black, left)
   mesh(rod([0, 0, 0.012], [0, 0, 0.014], 0.028, 20), gun, left)
@@ -344,7 +346,7 @@ function ignition(mats, seat) {
   mesh(box(0.004, 0.022, 0.002, { z: 0.012 }), dark, right)
   const key = new THREE.Group(); key.position.z = 0.0115; key.name = 'ignKey'; right.add(key)
   mesh(rod([0, 0, 0], [0, 0, 0.02], 0.0035, 6), steel, key)
-  const head = mesh(flat(new THREE.ExtrudeGeometry(new THREE.Shape([[0, -0.006], [0.013, 0.004], [0, 0.034], [-0.013, 0.004]].map(([u, v]) => new THREE.Vector2(u, v))), { depth: 0.004, bevelEnabled: true, bevelThickness: 0.0012, bevelSize: 0.0012, bevelSegments: 1 })), steel, key)
+  const head = mesh(flat(new THREE.ExtrudeGeometry(new THREE.Shape([[0, -0.006], [0.013, 0.004], [0, 0.034], [-0.013, 0.004]].map(([u, v]) => new THREE.Vector2(u, v))), { depth: 0.004, bevelEnabled: true, bevelThickness: 0.0012, bevelSize: 0.0012, bevelSegments: 1 })), gun, key)
   head.rotation.x = Math.PI / 2; head.position.set(0, 0.002, 0.012)
   // the bow: a hole near the tip the split ring runs through
   mesh(new THREE.TorusGeometry(0.003, 0.0012, 6, 12), dark, key).position.set(0, 0, 0.043)

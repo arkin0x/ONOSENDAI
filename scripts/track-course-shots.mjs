@@ -5,13 +5,16 @@
  *   three      the whole course in three-quarter view
  *   straight   from behind on the main straight at 128 g/s, ACCEL held
  *   loop       the bike in the LOOP 96, from the side
- *   hairpin    the bike in the banked BOWL 64 hairpin, from above it
+ *   hairpin    the bike in the banked BOWL 64 hairpin, from inside the turn
+ *   gate       from behind coming up the home straight to the lit gate
  *   lap        from behind just past the gate, a lap running, the last and the best under it
  * It checks what it sees (seated, on the course, the speed, a lap timed). In LOCAL with a throwaway key; every socket is
  * answered here, so nothing reaches a relay, and it counts what the walk tried to publish while riding.
  *
  * Usage: start the dev server, then node scripts/track-course-shots.mjs [http://localhost:5311/] [out dir]
  *   SHOT_SCREEN=390x844 (or 1440x900): one screen only.
+ *   SHOT_PART=course (plan, three) or ride (loop, hairpin): the others with it skipped, for a slow screen. The straight,
+ *   the gate and the lap are taken either way.
  */
 import { chromium } from 'playwright'
 import { mkdirSync } from 'node:fs'
@@ -19,6 +22,7 @@ import { generateSecretKey, getPublicKey, nip19 } from 'nostr-tools'
 
 const URL = (process.argv[2] ?? 'http://localhost:5311/').replace(/\/?$/, '/')
 const OUT = process.argv[3] ?? '/tmp/track-shots'
+const PART = process.env.SHOT_PART ?? ''
 mkdirSync(OUT, { recursive: true })
 const browser = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] })
 let bad = 0, sent = 0
@@ -63,7 +67,12 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name ==
   })
   if (!entered) { check(name, 'GO opened', false); await ctx.close(); continue }
   await page.waitForTimeout(5000)
-  const dismiss = () => page.evaluate(() => { for (const b of document.querySelectorAll('button')) if (/^\s*(LATER|GOT IT|OK)\s*$/.test(b.textContent ?? '')) b.click() })
+  const dismiss = () => page.evaluate(async () => {
+    for (const b of document.querySelectorAll('button')) if (/^\s*(LATER|GOT IT|OK)\s*$/.test(b.textContent ?? '')) b.click()
+    // A NEW BLUEPRINT card the throwaway player earned on arrival: put away, as its close does.
+    const bu = await import('/src/store/blueprintUnlock.ts')
+    for (const u of [...(bu.useBlueprintUnlock.getState().queue ?? [])]) bu.dismissBlueprintUnlock(u.rowKey)
+  })
   await dismiss()
   const shot = async (what) => { await page.screenshot({ path: `${OUT}/${what}-${name}.png`, timeout: 90000 }) }
   await page.evaluate(async () => { await (await import('/src/lib/ships/hornet/data.ts')).loadHornet() })
@@ -131,6 +140,7 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name ==
   const accel = (on) => page.evaluate(async (on) => { (await import('/src/store/useShip.ts')).holdAccel(on) }, on)
 
   await view(true)
+  if (PART !== 'ride') {
   // The whole course: from above, then three-quarter.
   await put('GATE', 0.3, 0, true)
   const box = await page.evaluate(async () => {
@@ -151,15 +161,23 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name ==
   await page.waitForTimeout(2500)
   await shot('three')
   await shotCam(null)
+  }
 
   // From behind on the main straight at 128.
   await put('ST-512', 0.2, 128, false, 1)
+  // The top stage at once (a slow software-drawn phone climbs ACCEL's stages slowly in wall time).
+  await page.evaluate(async () => { const sh = await import('/src/store/useShip.ts'); sh.setThrottle(99) })
   await accel(true)
-  await page.waitForTimeout(2500)
+  await page.evaluate(async () => {
+    const f = (await import('/src/lib/ships/flight.ts')).shipFlight, t0 = performance.now()
+    while (performance.now() - t0 < 20000 && f.speed < 127.5) await new Promise((r) => setTimeout(r, 50))
+  })
+  await page.waitForTimeout(400)
   const fast = await page.evaluate(async () => { const f = (await import('/src/lib/ships/flight.ts')).shipFlight, { track } = await import('/src/scene/trackRide.ts'); return { speed: Math.round(f.speed), v: Math.round(track.rider.v), piece: track.course.placed[track.rider.piece].def.id, mode: track.rider.mode, fans: Math.round((f.fans ?? 0) * 100) / 100 } })
   await shot('straight')
   check(name, 'riding the straight at 128 g/s, the speed the HUD reads', fast.speed >= 126 && fast.v >= 126 && fast.mode === 'road', JSON.stringify(fast))
 
+  if (PART !== 'course') {
   // In the loop, from the side.
   const loopAt = await put('LOOP-96', 0.36, 128, true)
   const loopBox = await page.evaluate(async (i) => { const pl = (await import('/src/scene/trackRide.ts')).track.course.placed[i]; return [pl.p[0], pl.p[2]] }, loopAt)
@@ -169,13 +187,18 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name ==
   const up = await page.evaluate(async () => { const r = (await import('/src/scene/trackRide.ts')).track.rider; return r.up.map((v) => Math.round(v * 100) / 100) })
   check(name, 'the bike is on the loop, its up tipped over', up[1] < 0.2, JSON.stringify(up))
 
-  // In the banked hairpin, from above it.
-  const bowlAt = await put('BK-64-180', 0.42, 64, true)
-  const bowl = await page.evaluate(async (i) => { const pl = (await import('/src/scene/trackRide.ts')).track.course.placed[i], m = Math.floor(pl.n / 2); return [pl.p[0], pl.p[2], pl.p[m * 3], pl.p[m * 3 + 2]] }, bowlAt)
-  await shotCam({ at: [bowl[0] + 170, 120, bowl[1] + 150], look: [(bowl[0] + bowl[2]) / 2, 0, (bowl[1] + bowl[3]) / 2 + 64], level: 'near' })
+  // In the banked hairpin, from inside the turn: the deck tipped up toward you, the bike on its outer side.
+  const bowlAt = await put('BK-64-180', 0.5, 64, true)
+  const bowl = await page.evaluate(async (i) => {
+    const pl = (await import('/src/scene/trackRide.ts')).track.course.placed[i], m = Math.floor(pl.n / 2), e = pl.n - 1
+    return { cx: (pl.p[0] + pl.p[e * 3]) / 2, cy: pl.p[1], cz: (pl.p[2] + pl.p[e * 3 + 2]) / 2, ax: pl.p[m * 3], az: pl.p[m * 3 + 2] }
+  }, bowlAt)
+  const away = [bowl.cx - bowl.ax, bowl.cz - bowl.az], al = Math.hypot(...away)
+  await shotCam({ at: [bowl.cx + (away[0] / al) * 40, bowl.cy + 34, bowl.cz + (away[1] / al) * 40], look: [bowl.ax, bowl.cy + 4, bowl.az], level: 'near' })
   await page.waitForTimeout(2500)
   await shot('hairpin')
   await shotCam(null)
+  }
 
   // Two laps run at 128 on the device's own numbers (the same steps as the ride, faster than the clock), then the bike
   // put before the gate to ride over its line for real: the lap running, the last and the best under it.
@@ -197,8 +220,12 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name ==
     lap.dropLap(track.laps)
     return { last: track.laps.last, best: track.laps.best }
   })
-  await put('GATE', 0.3, 128, false)
-  await page.waitForTimeout(2600)
+  // Coming up the home straight to the lit gate, the last and the best lap under the clock.
+  await dismiss()
+  await put('ST-256', 0.62, 128, false, 1)
+  await page.waitForTimeout(500)
+  await shot('gate')
+  await page.waitForTimeout(2200)
   await shot('lap')
   const hud = await page.evaluate(() => (document.querySelector('.track-lap')?.textContent ?? '').replace(/\s+/g, ' ').trim())
   check(name, 'two laps timed at about the course length at 128 g/s; the HUD shows the lap', laps.last > 70 && laps.last < 73 && /\d:\d\d\.\d\d/.test(hud), `${JSON.stringify(laps)} hud:"${hud}"`)

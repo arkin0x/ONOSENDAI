@@ -20,7 +20,8 @@ import { committedAnchor } from '../../renderFrame'
 import { shipFlight } from '../flight'
 import { hornetColourNow } from './colour'
 import { hornetLogo, hornetModule } from './data'
-import { HORNET_EYE, HORNET_SCALE, HORNET_TRAIL_G, HORNET_WHEEL_R, HORNET_WHEEL_SMEAR } from './look'
+import { HORNET_EYE, HORNET_SCALE, HORNET_TRAIL_G } from './look'
+import { wheelStepper } from './wheels'
 import type { HornetColour } from './palette'
 
 /** How many points the trail keeps, and how far apart they are at least, gibsons. */
@@ -209,17 +210,10 @@ export function buildHornetOutside(opts: { lite?: boolean } = {}): { object: Obj
     const first = body.group.children[0]?.children[0] as Mesh | undefined
     if (first) {
       const was = first.onBeforeRender
-      // The tyres turn with the ground speed (owner, 2026-12-31: "make them relative to the speed"): distance over the
-      // tyre's round, in gibsons; in the air they coast down slowly; past HORNET_WHEEL_SMEAR they smear round.
-      let turns = 0, spin = 0, last = performance.now()
-      const round = 2 * Math.PI * HORNET_WHEEL_R * HORNET_SCALE
+      const wheels = wheelStepper(body.wheels)
       first.onBeforeRender = (...a) => {
         body.fans(shipFlight.fans ?? 0)
-        const now = performance.now(), dt = Math.min(0.1, Math.max(0, (now - last) / 1000)); last = now
-        const ground = Math.abs(shipFlight.speed ?? 0) / round
-        spin = shipFlight.air ? spin * Math.exp(-dt / 2.5) : ground
-        turns += spin * dt * Math.sign(shipFlight.speed || 1)
-        body.wheels(turns, (spin - HORNET_WHEEL_SMEAR[0]) / (HORNET_WHEEL_SMEAR[1] - HORNET_WHEEL_SMEAR[0]))
+        wheels()
         was.apply(first, a)
       }
     }

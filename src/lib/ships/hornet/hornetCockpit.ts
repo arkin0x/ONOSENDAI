@@ -17,6 +17,7 @@ import { HORNET } from '../shipDef'
 import { hornetColourNow } from './colour'
 import { hornetLogo, hornetModule } from './data'
 import { HORNET_EYE, HORNET_FRONT, HORNET_SCALE } from './look'
+import { wheelStepper } from './wheels'
 import { saddleDrop } from '../ground/ride'
 import { ignitionPose, ignitionS } from '../ignition'
 import { hangTag, tagState, tagStep, type Tip } from './tagSwing'
@@ -92,6 +93,7 @@ export function buildHornetCockpit(): Cockpit {
   // Kept out of the scene's own update: the parts' places are worked out here, from the eye.
   group.matrixAutoUpdate = false
   group.updateMatrixWorld = () => undefined
+  const wheels = wheelStepper(body.wheels)
   let lean = 0, pitch = 0, drop = 0, tanWas = -1, seenAt = Number.NEGATIVE_INFINITY
   // The ignition (visor.ts; owner, 2026-12-31): the key, the button, and the tag swinging on its ring.
   const ign = body.ignition
@@ -140,6 +142,7 @@ export function buildHornetCockpit(): Cockpit {
     update(_state: ShipFlightState, dt: number, still: boolean) {
       const step = Math.min(0.1, Math.max(0, dt))
       body.fans(shipFlight.fans ?? 0)
+      wheels()
       // Back in the saddle after a while unseen (VIEW from behind, owner 2026-12-31: "the bike moving up or down when I
       // go from 3rd to first person"): it starts where the bike is now, never easing in from where it was left.
       const now = typeof performance !== 'undefined' ? performance.now() : 0

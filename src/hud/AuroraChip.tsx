@@ -69,7 +69,7 @@ import { useWellPull } from '../store/wellPull'
 import { followWildHere, loadWildWatch, setWildWatch, useWildHere, useWildWatch } from '../store/wildWatch'
 import { WELLS_TICK_MS, WellDetails } from '../terrain/BagCodexWells'
 import { wildClock } from '../store/wildClock'
-import { effectWords, isWildId, wildKeysOf, wildSizeWords } from '../lib/wildWells/watch'
+import { currentMark, effectWords, isWildId, wildKeysOf, wildSizeWords } from '../lib/wildWells/watch'
 import { placedCode, wildCode } from '../lib/wildWells/wellCode'
 import type { WildWell } from '../lib/wildWells/wildWells'
 import { setWellTarget, useStarredChunks, wellTargeted, type WellTarget } from '../store/starredChunks'
@@ -411,7 +411,8 @@ function WildWellRow({ w, details, onDetails, inline }: { w: WildWell; details: 
   const pulling = useWellPull((s) => keys.map((k) => (s.warned.has(k) ? '1' : '0')).join(''))
   const pulls = [...pulling].map((c) => c === '1')
   const me = useCyberspace((s) => s.identity.pubkey)
-  const watched = useWildWatch((s) => s.owner === me && s.record.watched[w.id] !== undefined)
+  // A draft-era watch of this id was of a well that has moved: this one is not watched (lib/wildWells/watch.ts WELL_NAME).
+  const watched = useWildWatch((s) => s.owner === me && currentMark(s.record, w.id) !== null)
   const can = isWildId(w.id)
   const cores = w.core === 1 ? '1 CORE' : `${w.core} CORES`
   return (
@@ -458,7 +459,7 @@ function WildWellRow({ w, details, onDetails, inline }: { w: WildWell; details: 
 /** DETAILS: the well as the CODEX's WELLS row shows it (terrain/BagCodexWells.tsx WellDetails), watched or not, worked out again each second while open. */
 function WildDetails({ id, card = false }: { id: string; card?: boolean }): JSX.Element {
   const me = useCyberspace((s) => s.identity.pubkey)
-  const mark = useWildWatch((s) => (s.owner === me ? s.record.watched[id] ?? null : null))
+  const mark = useWildWatch((s) => (s.owner === me ? currentMark(s.record, id) : null))
   const [now, setNow] = useState(() => wildClock.now())
   useEffect(() => { const t = setInterval(() => setNow(wildClock.now()), WELLS_TICK_MS); return () => clearInterval(t) }, [])
   // Opened at the foot of the list: the list scrolls to show them, never past DETAILS and WATCH; nothing else moves.

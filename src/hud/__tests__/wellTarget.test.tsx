@@ -512,7 +512,7 @@ describe('TARGET on the chip and in the details', () => {
 
   it('the CODEX\'s details: VIEW WELL, VIEW HOME, ORBIT, TARGET and UNWATCH; five in two rows of three', async () => {
     useCyberspace.setState({ cursor: wildCentreAt(well, NOW), plane: well.plane })
-    useWildWatch.setState({ owner: me(), record: { v: 1, watched: { [well.id]: { at: NOW - 60_000, block: 930_000 } } } })
+    useWildWatch.setState({ owner: me(), record: { v: 1, watched: { [well.id]: { at: NOW - 60_000, block: 930_000, name: 'v1' as const } } } })
     localStorage.setItem(WILD_WATCH_PREFIX + me(), JSON.stringify(useWildWatch.getState().record))
     const m = await mount(createElement(CodexWells))
     const row = classed(m, 'codexwatch__row--well')[0]

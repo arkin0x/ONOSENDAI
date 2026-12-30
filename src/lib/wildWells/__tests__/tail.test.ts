@@ -66,7 +66,8 @@ describe('a wild well\'s tail', () => {
     // A core as big as most of the tail: the first points are all on its surface, in one spot.
     const raw = new Float64Array(TAIL_POINTS * 3)
     tailInto(w, 0, NOW, 0, raw, scratch())
-    const big = Math.hypot(raw[60], raw[61], raw[62])
+    // A hair under the 21st point's distance, so which point is the first outside never rests on a rounding tie.
+    const big = Math.hypot(raw[60], raw[61], raw[62]) * (1 - 1e-9)
     tailInto(w, 0, NOW, big, out, scratch())
     expect(Math.hypot(out[0], out[1], out[2])).toBeCloseTo(big, 6)
     // On the surface toward the first point outside it, where the line goes on from.

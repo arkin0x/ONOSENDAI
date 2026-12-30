@@ -33,6 +33,7 @@
  * | TERRAIN left, WALK ended, a spectation, history, a ride: anything else that takes your head or the hotbar away | out |
  * | BOARD or RIDE pressed | the throttle goes to zero, so nothing flies on from where you ride; out once the ride is under way, still seated if it is refused |
  * | a derez or another identity | out |
+ * | nobody touches anything for 10 minutes, with gravity wells on ships (store/shipWells.ts) | the throttle goes to zero; still seated |
  * | the device goes offline | out |
  * | the page hidden, the window loses focus, WALK's input closes (a modal, the menu) | the throttle goes to zero; still seated |
  * | the walk stops (a step that did not land, STOP) or meets a grid line this machine cannot cross | the throttle goes to zero; still seated |
@@ -61,6 +62,7 @@ import { crossingNow, onCrossed } from './followView'
 import { walkInputOpen } from './walkInput'
 import { fuelEnter, fuelExit, fuelFrame, fuelNews, fuelStop, shipFuel } from './shipFuel'
 import { BRIEF_TOAST_MS, useToast } from './useToast'
+import { endShipWells, lentNow, shipForgotten, shipTouched, shipWellsSeat } from './shipWells'
 import { wellHold } from './wellHold'
 import { useFluidWalk } from './fluidSwitch'
 import { saveGravity } from './walkGravity'
@@ -220,6 +222,8 @@ export function enterShip(kind: ShipKind): boolean {
   shipDrive.seated = true
   clearBand()
   useShip.setState({ seated: kind, step: 0, burn: false, reverse: false, ease: 0 })
+  shipWellsSeat(kind)
+  shipTouched()
   fuelEnter(kind, useCyberspace.getState().identity.pubkey)
   apply()
   last.at = null
@@ -253,6 +257,7 @@ export function exitShip(): void {
   const fluid = useFluidWalk.getState()
   const forWell = !gravityWas && !gravitySwitched && !shipGravityHolds.held?.() && fluid.on && !!wellHold.reachesHere?.()
   fuelExit()
+  shipWellsSeat(null)
   pushSide(0)
   resetShipDrive()
   clearBand()
@@ -542,6 +547,9 @@ export function tickShip(now: number = performance.now()): void {
   last.at = now
   // A modal or the menu up: nothing flies under it, and nothing flies on when it closes.
   if (!walkInputOpen()) allStop()
+  // A finger resting on the afterburner or back thrust sends nothing, and is still somebody (store/shipWells.ts).
+  if (s.burn || s.reverse) shipTouched(now)
+  else if ((s.step !== 0 || s.ease !== 0) && shipForgotten(now)) allStop()
   bandFrame(now)
   fuelFrame(dt)
   writeFlight(dt)
@@ -564,7 +572,8 @@ function writeFlight(dt: number): void {
   f.kind = k.id
   f.step = s.step
   f.speed = Math.hypot(m.velocity.x, m.velocity.y, m.velocity.z) * m.stepGibsons
-  f.asked = Math.min(shipDrive.cap, s.reverse ? 0 : s.burn ? k.burn : askedSpeed(k.steps, s.step, s.ease, !!k.analog))
+  // What a gravity well lends counts as asked for (0 with none, or switched off): falling past one must not look or sound like braking.
+  f.asked = Math.min(shipDrive.cap, s.reverse ? 0 : s.burn ? k.burn : askedSpeed(k.steps, s.step, s.ease, !!k.analog)) + lentNow()
   f.ease = k.analog && s.step === 0 ? s.ease : 0
   f.top = k.burn
   const toward = s.burn ? 1 : 0
@@ -643,7 +652,7 @@ function settleSeat(): void {
   if (!useShip.getState().seated || crossingNow()) return
   if (canSit()) { parked = false; return }
   if (!mayPark()) { exitShip(); return }
-  if (!parked) { parked = true; allStop() }
+  if (!parked) { parked = true; allStop(); endShipWells() }
 }
 onCrossed(settleSeat)
 

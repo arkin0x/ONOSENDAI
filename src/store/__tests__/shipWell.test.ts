@@ -1,7 +1,7 @@
 /**
  * shipWell.test.ts - a seated ship beside a gravity well (store/walkFluid.ts wellFrame, store/wellPull.ts).
  *
- * Wells do not pull ships yet. So:
+ * Wells pull ships only behind `?shipwells=1` (store/shipWells.ts; switched on: shipWellsPull.test.ts). Switched off, as here:
  * - past a 32-core core a ship flies the very path it flies with no well in the room, frame for frame;
  * - seated, nothing says you are pulled (no hold, so no streaks; no well told to the chip, none warned of), even with
  *   the GRAVITY switch left on; the moment you are out and on foot, the well takes hold and the chip is told.

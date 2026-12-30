@@ -25,7 +25,7 @@ import type { Vec } from '../lib/fluidWalk'
 import { shipDrive } from '../lib/ships/drive'
 import type { ShipKind } from '../lib/ships/shipDef'
 import { setShipWellsSwitchForTest, shipWellsOn } from '../lib/ships/wellsSwitch'
-import { UNTOUCHED_STOP_S, capPull, endRide, keepLevel, keepOff, lend, newRide, shipPull, swing } from '../lib/ships/wells'
+import { HULL, UNTOUCHED_STOP_S, capPull, endRide, keepLevel, keepOff, lend, newRide, shipPull, skim, swing, turnBy } from '../lib/ships/wells'
 import type { Position } from '../lib/space'
 import { upOf } from '../lib/walkDown'
 import { walkFacing } from '../lib/walkEye'
@@ -61,6 +61,10 @@ const v = new Float64Array(3)
 const G = new Float64Array(3)
 const one = new Float64Array(3)
 const turn = new Float64Array(3)
+/** This substep's turn, the nose and the wish as the frame's turn so far has left them. */
+const dturn = new Float64Array(3)
+const nz = new Float64Array(3)
+const wz = new Float64Array(3)
 const axis = [0, 0, 0]
 
 /** The ship sat in, or none: nothing carried from one to another. */
@@ -156,15 +160,34 @@ export function shipWellsBefore(anchor: Position, frac: Vec, vel: Vec, wish: Vec
     }
     capPull(G)
   }
+  // The nose and the wish as the turn so far this frame has left them (the view takes the whole turn after the frame).
+  nz.set(nose)
+  turnBy(turn, nz)
+  set(wz, wish.x, wish.y, wish.z)
+  turnBy(turn, wz)
   const s = Math.hypot(v[0], v[1], v[2])
-  const fwd = v[0] * nose[0] + v[1] * nose[1] + v[2] * nose[2]
+  const fwd = v[0] * nz[0] + v[1] * nz[1] + v[2] * nz[2]
   // Along the way it goes; from rest, the nose.
-  const along = s > 1e-6 ? (G[0] * v[0] + G[1] * v[1] + G[2] * v[2]) / s : G[0] * nose[0] + G[1] * nose[1] + G[2] * nose[2]
+  const along = s > 1e-6 ? (G[0] * v[0] + G[1] * v[1] + G[2] * v[2]) / s : G[0] * nz[0] + G[1] * nz[1] + G[2] * nz[2]
   const low = k.steps[1] ?? 1
   const rise = lend(ride, acting ? along : 0, fwd / low, asked, k.burn, shipDrive.decel, dt)
-  if (acting) swing(G, nose, fwd, low, dt, turn)
+  if (acting) {
+    // Near a core the swing lets go, and the nose turns along its surface: a dive at the middle goes round it.
+    dturn.fill(0)
+    let left = 1
+    for (let i = 0; i < count; i++) if (wellField.coreFrom(slots[i], anchor, plane, coreAt)) left = Math.min(left, skim(p, nz, coreAt, coreAt[3], s, dt, dturn))
+    if (left > 0) {
+      one.fill(0)
+      swing(G, nz, fwd, low, dt, one)
+      dturn[0] += one[0] * left; dturn[1] += one[1] * left; dturn[2] += one[2] * left
+    }
+    // The well bends the way the ship goes with its nose: its engine never has to win the speed back from a turn.
+    turn[0] += dturn[0]; turn[1] += dturn[1]; turn[2] += dturn[2]
+    turnBy(dturn, nz); turnBy(dturn, wz); turnBy(dturn, v)
+    vel.x = v[0] / step; vel.y = v[1] / step; vel.z = v[2] / step
+  }
   const lent = ride.lent
-  const x = wish.x * speed + nose[0] * lent, y = wish.y * speed + nose[1] * lent, z = wish.z * speed + nose[2] * lent
+  const x = wz[0] * speed + nz[0] * lent, y = wz[1] * speed + nz[1] * lent, z = wz[2] * speed + nz[2] * lent
   const n = Math.hypot(x, y, z)
   aim.x = n > 1e-9 ? x / n : 0; aim.y = n > 1e-9 ? y / n : 0; aim.z = n > 1e-9 ? z / n : 0
   shipWellsPush.accel = (shipDrive.accel + rise) / step
@@ -181,7 +204,8 @@ export function shipWellsAfter(anchor: Position, frac: Vec, vel: Vec, step: numb
   let touched = false
   for (let i = 0; i < count; i++) {
     if (!wellField.coreFrom(slots[i], anchor, plane, coreAt)) continue
-    if (keepOff(p, v, coreAt, coreAt[3], shipDrive.decel)) touched = true
+    // Its brakes, or harder where the skim (shipWellsBefore) has not turned it aside yet: only its last HULL is braked then.
+    if (keepOff(p, v, coreAt, coreAt[3], Math.max(shipDrive.decel, (was * was) / (2 * HULL)))) touched = true
   }
   const now = Math.hypot(v[0], v[1], v[2])
   if (touched) { frac.x += (p[0] - x) / step; frac.y += (p[1] - y) / step; frac.z += (p[2] - z) / step }

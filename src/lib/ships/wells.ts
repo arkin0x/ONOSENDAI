@@ -11,7 +11,7 @@
  * | slingshot (`lent`) | the pull along the way you fly adds speed on top of the throttle's while you fall in | taken back climbing out; more than SLING_SHARE of the afterburner's speed |
  * | ease back | once nothing feeds it, it is held SLING_HOLD_S, then eased to nothing over SLING_EASE_S (half a cosine) | lingering: SLING_HOLD_S + SLING_EASE_S after the last feed the ship is back at its own speed exactly |
  * | throttle at zero, back thrust | nothing turns or feeds it, and what was lent goes on the ship's own brakes | drift: a parked ship never moves |
- * | a core | the ship is braked as it nears one and kept HULL above its surface | through it |
+ * | a core | close to one the swing lets go and the nose turns along its surface (skim), so a dive at the middle goes round it; what still comes at it is braked and kept HULL above its surface | through it; a dead stop |
  *
  * Lent speed is the well's, never thrust's: it is no part of what the ship ASKS for, and asking is all fuel is charged
  * for (lib/ships/fuel.ts burned). Nothing here is protocol: a flight is WALK's moves whatever bent it.
@@ -42,6 +42,8 @@ export const WELL_G = (8 * 3) / (0.6 * 0.6)
  * | SLING_HOLD_S | 1.5 | what was lent is held this long after the last feed (the closest pass) |
  * | SLING_EASE_S | 3 | then eased back to the ship's own speed over this long, half a cosine: gentle at both ends |
  * | HULL | 2 gibsons | how far above a core's surface a ship is kept |
+ * | SKIM_S | 0.4 | near a core the swing lets go and the nose turns along the surface instead, starting this many seconds of flight out from it |
+ * | SKIM_RATE | 180 degrees a second | the fastest a core turns the nose along its surface |
  * | UNTOUCHED_STOP_S | 600 | a flying ship nobody touches stops by itself (owner, RULED 12-22): a forgotten circle would sign moves all night |
  */
 export const PULL_SHARE = 0.5
@@ -55,6 +57,8 @@ export const SLING_SHARE = 0.5
 export const SLING_HOLD_S = 1.5
 export const SLING_EASE_S = 3
 export const HULL = 2
+export const SKIM_S = 0.4
+export const SKIM_RATE = Math.PI
 export const UNTOUCHED_STOP_S = 600
 
 /** What a flight past wells carries from step to step. */
@@ -182,4 +186,35 @@ export function keepOff(p: V3, v: V3, c: V3, core: number, brake: number): boole
   if (d >= min) return false
   p[0] = c[0] + rx * min; p[1] = c[1] + ry * min; p[2] = c[2] + rz * min
   return true
+}
+
+/**
+ * Near a core of radius `core` centred at `c`, flying `speed` gibsons a second from `p` with the nose `nose`: the nose
+ * turned along its surface, no faster than SKIM_RATE, added onto `turn` for `dt` seconds. Returns how much of the
+ * wells' own swing is left there: 1 out of SKIM_S of flight from the surface (HULL above it), 0 at it.
+ */
+export function skim(p: V3, nose: V3, c: V3, core: number, speed: number, dt: number, turn: V3): number {
+  const min = core + HULL
+  let rx = p[0] - c[0], ry = p[1] - c[1], rz = p[2] - c[2]
+  const d = Math.sqrt(rx * rx + ry * ry + rz * rz)
+  const band = Math.max(2, speed * SKIM_S)
+  if (d >= min + band) return 1
+  const left = Math.max(0, Math.min(1, (d - min) / band))
+  if (!(d > 1e-9) || !(dt > 0)) return left
+  rx /= d; ry /= d; rz /= d
+  const inward = -(nose[0] * rx + nose[1] * ry + nose[2] * rz)
+  // Only what it takes for a straight course to clear the core: the nose turned out until it looks past the sphere HULL
+  // above its surface. A course that misses it already is left alone.
+  const need = d > min ? Math.asin(Math.min(1, min / d)) - Math.acos(Math.max(-1, Math.min(1, inward))) : Math.asin(Math.max(0, Math.min(1, inward)))
+  if (inward > 1e-6 && need > 0) {
+    // nose x r: a turn about it by a positive angle takes the nose out, toward r, by the angle it dips into the core.
+    let x = nose[1] * rz - nose[2] * ry, y = nose[2] * rx - nose[0] * rz, z = nose[0] * ry - nose[1] * rx
+    let n = Math.sqrt(x * x + y * y + z * z)
+    // Dead at the middle: over the top, any way square to the nose.
+    if (n < 1e-6) { x = 1; y = 0; z = 0; if (Math.abs(nose[0]) > 0.9) { x = 0; y = 1 } n = 1 }
+    const want = need * (1 - left)
+    const k = Math.min(want, SKIM_RATE * dt) / n
+    turn[0] += x * k; turn[1] += y * k; turn[2] += z * k
+  }
+  return left
 }

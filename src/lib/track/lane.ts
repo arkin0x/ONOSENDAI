@@ -80,20 +80,21 @@ export const RAIL_LET_GO = 0.05
 /**
  * The rail at `toLip` gibsons from the nearest lip (that lip on your right: `right`), heading `psi` (radians off the
  * road's way, positive right), steering at `push` (-1 to 1, positive right), at `speed` gibsons a second, over `h`
- * seconds. It never turns you round and never reverses you (owner, 2026-12-30: "I literally get pushed into doing a
+ * seconds, the lip closing in on you at `closing` gibsons a second (a road that narrows). It never turns you round and never reverses you (owner, 2026-12-30: "I literally get pushed into doing a
  * 180"): it slides you sideways toward the middle (`dw`, gibsons across, positive right), turns your heading by at most
  * `turnDeg` a second toward the road's own line (whichever way along it you face), and takes `scrub` (a share of your
  * speed). It acts only while you slide toward the lip faster than `outMin` and are not steering toward it (owner,
  * 2026-12-30: "When I try to cut my corners, I get slowed down because I get too close to the edge"): running along
  * the lip, or turning away from it as on the inside of a corner, is free, however near. Outside the band: nothing.
  */
-export function railStep(toLip: number, right: boolean, psi: number, h: number, rail: Rail, strength = 1, push = 0, speed = 0): { psi: number; dw: number; scrub: number } {
+export function railStep(toLip: number, right: boolean, psi: number, h: number, rail: Rail, strength = 1, push = 0, speed = 0, closing = 0): { psi: number; dw: number; scrub: number } {
   const none = { psi, dw: 0, scrub: 0 }
   const toward = right ? push : -push
   if (toward > RAIL_LET_GO) return none
   if (!(rail.band > 0) || !(strength > 0) || toLip >= rail.band) return none
   // Sliding toward the lip, gibsons a second across?
-  const out = Math.sin(psi) * (right ? 1 : -1) * Math.abs(speed)
+  // A lip closing in (a road that narrows: `closing`, gibsons a second toward you) is the same as sliding toward it.
+  const out = Math.sin(psi) * (right ? 1 : -1) * Math.abs(speed) + (Number.isFinite(closing) ? closing : 0)
   if (!(out > rail.outMin)) return none
   // Where the next step leaves you: at speed a step crosses the whole band, so the rail meets you a step early.
   const ahead = Math.max(0, toLip - out * h)

@@ -19,7 +19,7 @@
 import { newShard, type ShardModel, type ShardVertex } from 'sno-core/shards'
 import type { WallItem } from '../../store/walkWalls'
 import type { AxisName, Position } from '../space'
-import type { Course, Placed } from './course'
+import type { Placed } from './course'
 import { frameAt, freshFrame, freshSurf, surfAt, type Face } from './surface'
 import { edgeL, edgeR } from './pieces'
 
@@ -147,7 +147,7 @@ export function pieceTris(pl: Placed, t: Tris = { p: [], n: [] }): Tris {
 }
 
 /** The whole course's slabs as triangles, in course space. */
-export function courseTris(course: Course): Tris {
+export function courseTris(course: { placed: readonly Placed[] }): Tris {
   const t: Tris = { p: [], n: [] }
   for (const pl of course.placed) pieceTris(pl, t)
   return t

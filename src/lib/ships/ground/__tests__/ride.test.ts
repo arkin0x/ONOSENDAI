@@ -151,6 +151,16 @@ describe('never through a thin surface', () => {
     // Where it would no longer be: past three a substep.
     expect(noTunnel(240, FLUID_SUB_DT, 4)).toBe(false)
   })
+
+  it("the walk's substep shortens past 180 g/s, so the preview's 256 (shipDef.ts HORNET_TOP) is as safe", async () => {
+    const { fluidSubDt, FLUID_CROSSINGS } = await import('../../../../store/walkFluid')
+    expect(fluidSubDt(4)).toBe(FLUID_SUB_DT)
+    expect(fluidSubDt(128)).toBe(FLUID_SUB_DT)
+    for (const v of [181, 200, 256, 300]) {
+      expect(fluidSubDt(v)).toBeLessThan(FLUID_SUB_DT)
+      expect(noTunnel(v, fluidSubDt(v), FLUID_CROSSINGS)).toBe(true)
+    }
+  })
 })
 
 describe('the Cyber Hornet in the ship table', () => {

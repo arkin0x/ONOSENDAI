@@ -72,6 +72,17 @@ const MAX_DT = 0.25
 const SUB_DT = 1 / 60
 /** The longest substep fluid WALK takes, seconds (each checks at most four gibson crossings): for a ground vehicle's no-tunnel check (lib/ships/ground/ride.ts noTunnel). */
 export const FLUID_SUB_DT = SUB_DT
+/** Gibson crossings a substep may check (store/useWalk.ts fluidCross, a few at most), one kept for a diagonal's second step. */
+export const FLUID_CROSSINGS = 4
+/**
+ * The substep for a walk going `speed` gibsons a second: SUB_DT, or shorter, so a substep crosses at most three gibsons
+ * (lib/ships/ground/ride.ts noTunnel). Only a ground vehicle past 180 g/s (the Cyber Hornet's preview 256: shipDef.ts
+ * HORNET_TOP) is ever shorter.
+ */
+export function fluidSubDt(speed: number): number {
+  const v = Math.abs(Number.isFinite(speed) ? speed : 0)
+  return v > 0 ? Math.min(SUB_DT, (FLUID_CROSSINGS - 1.01) / v) : SUB_DT
+}
 
 /** In the air a held face is asked again this often, in ms: the arc's height changes under it (a held key pressed every 110 ms). */
 const AIR_RECHECK_MS = 100
@@ -346,7 +357,9 @@ export function tickFluid(now: number = walkNow()): boolean {
   const level = gravity ? LEVEL[g.axis] : AXES
   // A crossing that pauses fluid (FLUID_PAUSE_AT) ends the frame's walking there: the next frame glides onto the anchor.
   // Over a Mossweave edge (rolledOver) down has turned: the rest of the frame's walking was asked of the old down, and is left.
-  for (let left = dt; left > 1e-9 && fluidOn() && !(gravity && !sameDir(walkDown(), g)); left -= SUB_DT) substep(Math.min(SUB_DT, left), now, wish, gravity, g, level, length)
+  // Shorter substeps while a ground vehicle goes past what one checks safely (fluidSubDt): never through a thin surface.
+  const sub = shipDrive.ground ? fluidSubDt(Math.max(shipDrive.cruise, shipAsk.speed)) : SUB_DT
+  for (let left = dt; left > 1e-9 && fluidOn() && !(gravity && !sameDir(walkDown(), g)); left -= sub) substep(Math.min(sub, left), now, wish, gravity, g, level, length)
   if (dt === 0) substep(0, now, wish, gravity, g, level, length)
   decay(dt)
   st.wasFalling = fallState() !== null

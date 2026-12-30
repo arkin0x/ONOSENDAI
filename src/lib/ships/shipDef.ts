@@ -24,6 +24,7 @@ import { SAILFIN_BUILD } from './sailfinRecipe'
 import { BRAWLER_BUILD } from './brawlerRecipe'
 import type { ShipPower } from './fuel'
 import type { GroundRide } from './ground/ride'
+import { previewHost } from '../blueprint/devGrant'
 
 export interface ShipKind {
   /** Its id: in the prize (`{ type: 'tool', tool: 'ship', ship: id }`), the inventory, the synced record (`ship_<id>`), the cockpit. Lowercase letters only. */
@@ -271,6 +272,18 @@ export const BRAWLER: ShipKind = {
  * How it is made is not ruled (owner to rule): no recipe here, and it is not out (released.ts), so only a preview's
  * `?ship=1` holds one.
  */
+/**
+ * The Cyber Hornet's top speed, gibsons a second: 128, or 256 on a preview build (or localhost) with `&hornetspeed=256`
+ * (owner, 2026-12-30: "let's just give 256 gibsons/sec a try on the hornet as an experiment. don't change the decals
+ * yet"). Its throttle's steps, ACCEL's rates, braking and the fans scale with it; the trail stays 128 long and the "128"
+ * on the bike stays. Read once a page.
+ */
+export const HORNET_TOP: number = (() => {
+  try { if (typeof location !== 'undefined' && previewHost() && new URLSearchParams(location.search).get('hornetspeed') === '256') return 256 } catch { /* 128 */ }
+  return 128
+})()
+const HK = HORNET_TOP / 128
+
 export const HORNET: ShipKind = {
   id: 'hornet',
   name: 'The Cyber Hornet',
@@ -278,11 +291,11 @@ export const HORNET: ShipKind = {
   cardId: 'game:ship-hornet',
   about: 'A cyberbike on a Singularity core. It rides any surface at up to 128 gibsons a second, over edges and up walls.',
   unlock: [],
-  steps: [0, 32, 64, 96, 128],
-  burn: 128,
+  steps: [0, 32 * HK, 64 * HK, 96 * HK, 128 * HK],
+  burn: HORNET_TOP,
   // The throttle's steps are taken briskly; braking from the top to a stop takes about two seconds.
-  accel: 40,
-  decel: 64,
+  accel: 40 * HK,
+  decel: 64 * HK,
   // No thrusters: its sides steer and JUMP is the walk's own jump.
   thrust: 0,
   burnEase: 0.6,
@@ -290,13 +303,13 @@ export const HORNET: ShipKind = {
   seatButtons: { main: '#ffc400', sub: '#ffb400', bg: 'rgba(5, 6, 8, 0.88)' },
   ground: {
     // About 3 s from the first stage to the top held: slow to start, faster and faster.
-    accel: { from: 10, to: 64, rampS: 2.2 },
+    accel: { from: 10 * HK, to: 64 * HK, rampS: 2.2 },
     ease: 18,
     steer: { degS: 110, halfAt: 64, floor: 0.35 },
     lean: { maxDeg: 45, g: 66.7, tau: 0.16 },
     camRoll: 1 / 3,
     fansFrom: 32,
-    fansFull: 128,
+    fansFull: HORNET_TOP,
     grip: 'solid',
     wrapDepth: 2,
     // It reads lanes, at the kit's strength (TRACK-KIT section 6; only the test course has any yet: lib/track/). Where a
@@ -307,11 +320,12 @@ export const HORNET: ShipKind = {
     lane: { strength: 1, rail: { band: 0.5, push: 28, turnDeg: 5, scrub: 1.2, outMin: 1 } },
     // The horizon a third of the way down the screen; the cowl's crown no higher than 60% down, the road open between.
     view: { horizon: 1 / 3, crown: 0.6 },
-    // In the chase camera the bike's fan tips sit about 60% down the screen (portrait and wide alike), the horizon a
-    // fifth to a quarter down: the road ahead open over the bike (lib/ships/ground/ride.ts chase).
-    // Close at rest to see the bike, a fifth farther at 128 and the view 13 degrees wider (the speed is felt in the
-    // widening; the bike stays big), a little farther while ACCEL gains, all eased (owner, 2026-12-30).
-    chase: { rise: 0.35, near: 0.66, far: 0.22, fov: 13, surge: 0.12, ease: 0.45 },
+    // The owner's framing (2026-12-30, owner-2026-12-30-chase-target.webp, then "the horizon and oncoming track are dead
+    // center and have clearance above the bike"): the camera level, the horizon at the middle, close behind the rear
+    // wheel and a little over the seat, the bike wholly under the horizon with 5% of the screen clear over it; higher as
+    // the fans open over it (riseOpen); a fifth farther and 13 degrees wider at 128, a little farther while ACCEL gains,
+    // all eased (lib/ships/ground/ride.ts chaseStep, scene/__tests__/hornetChase.test.ts).
+    chase: { rise: 0.22, riseOpen: 0.78, level: 0, near: 0.54, nearest: 2.6, far: 0.2, fov: 13, surge: 0.12, ease: 0.45 },
     // The fans deploy and fold in about half a second, a little past the end and back (lib/ships/ground/ride.ts fansStep).
     fansEase: { hz: 1.4, zeta: 0.7 },
     // Its way asked for 2.5 s ahead (320 gibsons at the top); held to stop 8 short of ground still coming.

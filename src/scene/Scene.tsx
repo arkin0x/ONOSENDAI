@@ -31,6 +31,7 @@ import { WorldBloom, resolveColourOnly } from './worldBloom'
 import { memo, useEffect, useLayoutEffect, useMemo, useRef } from 'react'
 import { flushSync, useFrame } from '@react-three/fiber'
 import { sceneFov } from '../store/portraitFov'
+import { chaseRise } from '../lib/ships/ground/ride'
 import { BackSide, Quaternion, Spherical, Vector3, type Fog, type Mesh, type PerspectiveCamera } from 'three'
 import { lockShift } from './lockFrame'
 import { applyLensShift, lensShift, stepShift, uncoveredBand, type Cover } from '../lib/coverBand'
@@ -1903,7 +1904,9 @@ export function Rig(): JSX.Element {
         // A ground vehicle's lean, the camera's share of it (lib/ships/ground/ride.ts camRoll).
         roll: ship ? shipFlight.camRoll ?? 0 : 0,
         // A ground vehicle's chase camera stands higher, the road open over it (lib/ships/ground/ride.ts chase).
-        rise: ship?.ground?.chase?.rise,
+        rise: ship?.ground ? chaseRise(ship.ground, shipFlight.fans ?? 0) : undefined,
+        nearest: ship?.ground?.chase?.nearest,
+        level: ship?.ground?.chase?.level,
         // Only a ship may slide into first person where it is tight (owner, 2026-12-21).
         slidesIn: ship !== null,
         free: room.free,

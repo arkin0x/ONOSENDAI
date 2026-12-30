@@ -67,8 +67,8 @@ export function chevronSvg(o: ChevronInput): string {
   out += `<filter id="hc-sh" x="-20%" y="-20%" width="140%" height="140%"><feDropShadow dx="0" dy="1" stdDeviation="2.5" flood-color="#000" flood-opacity="0.85"/></filter></defs>`
   out += `<polygon points="${vee(tmax + 3 * s)}" fill="rgba(0,0,0,0.22)" stroke="rgba(255,255,255,0.32)" stroke-width="1"/>`
   out += `<polygon points="${vee(t)}" fill="${fill}" stroke="${edge}" stroke-width="${hot ? 2.5 : 1.2}" stroke-linejoin="miter" filter="url(#${k > 0.4 ? 'hc-glow' : 'hc-soft'})"/>`
-  for (const mk of [32, 64, 96]) {
-    const tt = chevronThick(mk / 128, 1.6 * s, tmax)
+  for (const mk of [top / 4, top / 2, (top * 3) / 4]) {
+    const tt = chevronThick(mk / top, 1.6 * s, tmax)
     out += `<line x1="${f1(cx - 5 * s)}" y1="${f1(ay + tt * 1.05)}" x2="${f1(cx + 5 * s)}" y2="${f1(ay + tt * 1.05)}" stroke="${speed >= mk ? '#111' : 'rgba(255,255,255,0.6)'}" stroke-width="1.2"/>`
   }
   const gap = (phone ? 26 : 40) * s
@@ -82,7 +82,7 @@ export function chevronSvg(o: ChevronInput): string {
   const pip = (x: number, y: number, pw: number): string => {
     let p = ''
     for (let i = 0; i < 4; i++) {
-      const on = speed >= (i + 1) * 32, px = x + i * (pw + 4 * s)
+      const on = speed >= ((i + 1) * top) / 4, px = x + i * (pw + 4 * s)
       p += `<polygon points="${P([[px, y], [px + pw * 0.3, y - 4 * s], [px + pw, y - 4 * s], [px + pw * 0.7, y], [px + pw, y + 4 * s], [px + pw * 0.3, y + 4 * s]])}" fill="${on ? (i === 3 ? rare : fill) : 'none'}" stroke="${on ? '#fff' : 'rgba(255,255,255,0.45)'}" stroke-width="1"/>`
     }
     return p

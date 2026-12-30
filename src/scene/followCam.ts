@@ -63,6 +63,14 @@ export interface FollowFrame {
    * camera (lib/ships/ground/ride.ts chase) stands higher so the road shows over it. Left out, FOLLOW_RISE.
    */
   rise?: number
+  /**
+   * How far over level the camera looks, radians, from your up, in place of the look's pitch tipped FOLLOW_TILT_DEG
+   * further down: a ground vehicle's chase camera looks level, the horizon and the road's vanishing point at the middle
+   * of the screen whatever the seat's look is pitched to (owner, 2026-12-30). Left out, VIEW's own.
+   */
+  level?: number
+  /** The nearest the camera may come, cells from your eye, in place of the body's reach plus FOLLOW_NEAREST: a ground vehicle's chase camera comes in closer (lib/ships/ground/ride.ts chase nearest). */
+  nearest?: number
 }
 
 /** The share of a lag left after `dt`, and how much a steady move of `d` in that time adds to it: exact for any dt. */
@@ -169,7 +177,7 @@ export class FollowCam {
     // so its tilt down never takes it past straight down.
     const swing = Math.PI * clamp(f.swing ?? 0, 0, 1)
     const seen = swing > 0 ? Math.asin(clamp(Math.sin(clamp(lookPitch, -Math.PI / 2, Math.PI / 2)) * Math.cos(swing), -1, 1)) : lookPitch
-    const tilt = Math.min(FOLLOW_TILT_DEG * RAD * (1 - duck) * Math.cos(clamp(seen, -Math.PI / 2, Math.PI / 2)), Math.max(0, seen + Math.PI / 2 - 0.05))
+    const tilt = f.level !== undefined && swing === 0 ? seen - f.level : Math.min(FOLLOW_TILT_DEG * RAD * (1 - duck) * Math.cos(clamp(seen, -Math.PI / 2, Math.PI / 2)), Math.max(0, seen + Math.PI / 2 - 0.05))
     // The turn's lag about your own up (the look's), so it swings the camera out to the side at any pitch and never
     // rolls the picture about your nose; a drag looking round you turns it about up, as a free camera turns. The rear
     // view's turn comes after the lags, so they still lag behind the ship as it turns, and before the tilt, so the
@@ -234,7 +242,7 @@ export class FollowCam {
 
     // Where it looks: where you look, less the lag, and a little further down (never past straight down) from a point a
     // little over your eye, both less while a roof is close (`duck`).
-    const nearest = f.body + FOLLOW_NEAREST
+    const nearest = f.nearest ?? f.body + FOLLOW_NEAREST
     const want = Math.max(nearest, (FOLLOW_DISTANCE + FOLLOW_DISTANCE_PER_CELL * Math.max(0, f.body - 0.5)) * f.zoom)
     const lookPitch = pitch - this.lagPitch
     this.lookRound(f, lookPitch)

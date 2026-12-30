@@ -83,6 +83,7 @@ const TOUCHED = [
   'terrain/PrizePanel.tsx',
   'terrain/SalvageCard.tsx',
   'terrain/SurveyCard.tsx',
+  'terrain/UltraReport.tsx',
   'terrain/SavedChunks.tsx',
   'terrain/TerrainView.tsx',
   'terrain/CrewPanel.tsx',

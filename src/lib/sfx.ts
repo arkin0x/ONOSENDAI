@@ -29,6 +29,10 @@
  * both. Until its files have come it falls back to a mine clink, so a block
  * mined is never silent.
  *
+ * Since 2026-12-28 a gravity well has two (owner, 2026-12-27: "one when you enter their pull, one when you land on
+ * their surface"), synthesised (lib/sfxWell.ts), a wild well's a little richer: store/wellSounds.ts plays each once
+ * an entry and once a landing.
+ *
  * The bounce is synthesised on the spot through the one audio context (lib/audioContext,
  * the ruling of 2026-10-23: one audio plumbing, never a second context), as
  * the chime and the OPEN ceremony are: no file to download, nothing to
@@ -63,9 +67,13 @@ import { useSoundMutes } from '../store/useSoundMutes'
 import { sfxOn } from '../store/sfxSwitch'
 import { RARE_FILES, playSfxFile, preloadSfxFiles, type RareSound, type SfxFileSound } from './sfxFiles'
 import { MOSS_JUMP, MOSS_CATCH, MOSS_LAND, MOSS_LET_GO } from './sfxMoss'
+import { WELL_ENTER, WELL_ENTER_WILD, WELL_LAND, WELL_LAND_WILD } from './sfxWell'
 
 /** The sounds there are. */
-export type SfxName = 'bounce' | 'blueprint' | 'madeMine' | 'madePlace' | 'mossCatch' | 'mossLetGo' | 'mossJump' | 'mossLand' | SfxFileSound
+export type SfxName = 'bounce' | 'blueprint' | 'madeMine' | 'madePlace' | 'mossCatch' | 'mossLetGo' | 'mossJump' | 'mossLand' | WellSound | SfxFileSound
+
+/** A gravity well's sounds (lib/sfxWell.ts): entering its pull, and landing on its core; a wild well's own of each. */
+export type WellSound = 'wellEnter' | 'wellEnterWild' | 'wellLand' | 'wellLandWild'
 
 /**
  * A sound: scheduled at `t0` on the context's clock, with `strength`, 0 to
@@ -78,6 +86,8 @@ export const SFX_GAP_MS: Record<SfxName, number> = {
   bounce: 150, blueprint: 1500, mine: 60, place: 60, step: 180, madeMine: 60, madePlace: 60, mossCatch: 250, mossLetGo: 250, mossJump: 120, mossLand: 120,
   glowcore: 60, voidpearl: 60, auroric: 60, chronite: 60, gibsonite: 60, singularity: 60, relic: 60, genesis: 60,
   hammerClang: 70, compilerClang: 70,
+  // A well's: never over itself (store/wellSounds.ts says when, once an entry and once a landing).
+  wellEnter: 1500, wellEnterWild: 1500, wellLand: 400, wellLandWild: 400,
 }
 
 /** The loudest a bounce gets: about the message chime's (lib/chime.ts, 0.08). */
@@ -212,12 +222,19 @@ const rareVoice = (sound: RareSound): SfxVoice => (ac, t0, strength) => {
   if (!playSfxFile(ac, t0, sound, strength)) playSfxFile(ac, t0, 'mine', strength)
 }
 
+/** A well's voice: its recording (lib/sfxFiles.ts WELL_FILES), or while that has not come, the plainer synthesised one. */
+const wellVoice = (sound: WellSound, plain: SfxVoice): SfxVoice => (ac, t0, strength) => {
+  if (!playSfxFile(ac, t0, sound, strength)) plain(ac, t0, strength)
+}
+
 /** Each sound's voice. Bounce: the shim above, until DECK-0003 gives shards sounds. */
 const VOICES = {
   bounce: DEFAULT_BOUNCE, blueprint: NEW_BLUEPRINT, mine: fileVoice('mine'), place: fileVoice('place'), step: fileVoice('step'),
   madeMine: struck(620, 0.3), madePlace: struck(410, 0.22),
   hammerClang: fileVoice('hammerClang'), compilerClang: fileVoice('compilerClang'),
   mossCatch: MOSS_CATCH, mossLetGo: MOSS_LET_GO, mossJump: MOSS_JUMP, mossLand: MOSS_LAND,
+  wellEnter: wellVoice('wellEnter', WELL_ENTER), wellEnterWild: wellVoice('wellEnterWild', WELL_ENTER_WILD),
+  wellLand: wellVoice('wellLand', WELL_LAND), wellLandWild: wellVoice('wellLandWild', WELL_LAND_WILD),
   ...Object.fromEntries(Object.keys(RARE_FILES).map((r) => [r, rareVoice(r as RareSound)])),
 } as Record<SfxName, SfxVoice>
 
@@ -256,12 +273,14 @@ function play(name: SfxName, strength: number = name === 'bounce' ? 0 : 1, now: 
  * be heard: under MUTE ALL, Sound effects off, TV or a hidden page nothing is
  * fetched and no audio context is made. Callers ask again later
  * (store/footsteps.ts asks every frame in WALK until they are asked for).
+ * The wells' come with them (WALK, where wells pull you).
  * `rare` asks for the rare tiers' too (TERRAIN, where blocks are mined);
  * WALK never fetches them. True when the files were asked for (or already are).
  */
 export function preloadSfx(rare = false): boolean {
   if (!sfxAllowed()) return false
   preloadSfxFiles()
+  preloadSfxFiles(Date.now(), 'wells')
   if (rare) preloadSfxFiles(Date.now(), 'rare')
   return true
 }

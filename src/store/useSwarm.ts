@@ -41,6 +41,7 @@
  * the scene reads it into one small data texture. Nothing here runs per frame.
  */
 
+import { swarmDrawn } from '../lib/swarm/swarmDrawn'
 import { create } from 'zustand'
 import { useTerrain, terrainSession, missilesInHand, salvageTierNow, strikeGate, strikeResists, podInHand, type TerrainSession } from './useTerrain'
 import { useCyberspace } from './useCyberspace'
@@ -48,22 +49,26 @@ import { dropRows, takeBackTaken, useQuarry } from './useQuarry'
 import { noteMining } from './miningStats'
 import { tourBuildsNothing } from './tourBuilds'
 import { cancelSmashHold as cancelHold, startSmashHold, useSmashHold } from '../terrain/smashHold'
-import { terrainCursor } from '../lib/terrain/terrainCursor'
+import { eyeMotion, terrainCursor } from '../lib/terrain/terrainCursor'
+import { shipDrive } from '../lib/ships/drive'
 import { raycast, aimTest } from '../lib/terrain/raycast'
 import { solid as isSolid } from '../lib/terrain/blocks'
 import { makeDrop, type Drop } from '../lib/terrain/quarry'
 import { LAUNCH_EVERY_MS, LAUNCH_RANGE, LAUNCH_SPINUP_MS, STRIKE_COALESCE_MS, STRIKE_SALT, missileSeed, planStrike, scatterOffset, seeded, type StrikePlan } from '../lib/swarm/swarmRules'
 import { noteFired, noteLanded, startVolley } from '../lib/swarm/swarmStats'
-import { PATH_FLOATS, arrival, dashTime, frameOf, impactOf, launcherAt, planFlight, setDash, type Vec3 } from '../lib/swarm/swarmFlight'
+import { PATH_FLOATS, arrival, dashTime, frameOf, impactOf, launcherAt, planFlight, setDash, settle, type Vec3 } from '../lib/swarm/swarmFlight'
 import { SALVAGE_SHARES } from '../lib/salvage/salvage'
 import { salvageGranted } from '../lib/salvage/salvageGrant'
 import { fireEveryNow, flyOnNow, panelTimingNow, salvageNow, scatterNow, tuningNow } from '../lib/swarm/swarmTuning'
-import { profileNow, useSwarmProfile } from '../lib/swarm/swarmProfiles'
+import { profileNow, useSwarmProfile, type SwarmProfileId } from '../lib/swarm/swarmProfiles'
 import { swarmGranted } from '../lib/swarm/swarmGrant'
 import { prefersReducedMotion } from '../hooks/useReducedMotion'
 import * as sound from '../lib/swarm/swarmSound'
 import { COVER_CLOSE_MS } from '../lib/swarm/panelMotion'
 import { KickLog } from '../lib/swarm/launchKick'
+import { shipLook, shipLooks } from '../lib/ships/flight'
+import { seatPodReady, setLaunchingProbe } from './useSeatWeapon'
+import { useShip } from './useShip'
 
 /** Every launch's moment and side, for the view's kick (scene/LaunchKick.tsx; owner, 2026-12-17). */
 export const launchKicks = new KickLog()
@@ -166,11 +171,28 @@ let gridEvery = LAUNCH_EVERY_MS
 let beatAt = 0
 let side: 1 | -1 = 1
 
+/**
+ * The profile a volley fires with: a seat whose WEAPON launches fires with its ship's own (shipDef.ts ShipKind
+ * swarmProfile; the Brawler's always SCATTER), the pod in hand with the item's (lib/swarm/swarmProfiles.ts profileNow).
+ */
+export function volleyProfile(): SwarmProfileId {
+  if (podInHand()) return profileNow()
+  return (seatPodReady() ? useShip.getState().seated?.swarmProfile : undefined) ?? profileNow()
+}
+
+/** Every kind's launchers told LAUNCH is held or let go (whoever is seated: a hold let go after you stand up still ends). */
+function heldLaunchers(on: boolean, now: number): void {
+  for (const l of shipLooks()) l.launchFrom?.held?.(on, now)
+}
+
 /** Hold LAUNCH: the spin-up, then the barrage while still held. A hold already under way goes on. */
 export function holdLaunch(now: number = performance.now()): void {
-  if (!podInHand()) return
+  // The pod in hand, or a seat whose WEAPON launches, with a pod of yours: the ship's launchers fire it (store/useSeatWeapon.ts).
+  if (!podInHand() && !seatPodReady()) return
   if (useSwarm.getState().phase !== 'idle' || useSmashHold.getState().since !== null) return
   useSwarm.setState({ phase: 'spinning', since: now, firingAt: null, launched: 0 })
+  // A ship's launchers do what they do while it is held, and undo it when let go (flight.ts ShipLook launchFrom.held).
+  heldLaunchers(true, now)
   // Held again while the lid was still coming down: it opens again from there, and never lands, so no click.
   if (closeTimer !== null) { clearTimeout(closeTimer); closeTimer = null }
   // The held panel's timeline (owner, 2026-12-17): the lid flips open now; at switchAtMs the toggle clicks on and the
@@ -213,6 +235,7 @@ function stopFiring(): void {
   sound.warmUpStop()
   const was = useSwarm.getState().phase
   useSwarm.setState({ phase: 'idle', since: null, firingAt: null })
+  heldLaunchers(false, performance.now())
   // The click when the lid lands shut, at the end of its close (lib/swarm/panelMotion.ts COVER_CLOSE_MS), not as it starts.
   if (was !== 'idle') {
     if (closeTimer !== null) clearTimeout(closeTimer)
@@ -226,7 +249,7 @@ function beginFiring(now: number = performance.now()): void {
   startVolley()
   useSwarm.setState({ phase: 'firing', since: null, firingAt: now, launched: 0 })
   gridAt = now
-  gridEvery = fireEveryNow()
+  gridEvery = fireEveryNow(volleyProfile())
   tick(0)
 }
 
@@ -237,7 +260,7 @@ function beginFiring(now: number = performance.now()): void {
 function rebeat(): void {
   const st = useSwarm.getState()
   if (st.phase !== 'firing' || fireTimer === null) return
-  const every = fireEveryNow()
+  const every = fireEveryNow(volleyProfile())
   if (every === gridEvery) return
   gridAt = beatAt; gridEvery = every
   const now = performance.now()
@@ -271,7 +294,7 @@ function tick(n: number): void {
   if (missilesInHand() <= 0 && !tourBuildsNothing()) { stopFiring(); return }
   const now = performance.now()
   // The profile's beat changed in a way rebeat did not see (its numbers tuned on a preview): laid again from this beat.
-  const every = fireEveryNow()
+  const every = fireEveryNow(volleyProfile())
   if (every !== gridEvery) { gridAt = beatAt; gridEvery = every; n = 0 }
   const beat = nextBeat(gridAt, n, now, gridEvery)
   fireTimer = setTimeout(() => tick(beat.n), Math.max(0, beat.at - now))
@@ -281,6 +304,8 @@ function tick(n: number): void {
 
 const eyeD: Vec3 = [0, 0, 0]
 const p0: Vec3 = [0, 0, 0]
+/** The way a ship's launch leaves (flight.ts ShipLook launchFrom): its tube's. */
+const leadDir: Vec3 = [0, 0, -1]
 const p3: Vec3 = [0, 0, 0]
 const off = [0, 0, 0]
 
@@ -288,6 +313,16 @@ const off = [0, 0, 0]
 function faceCentre(cell: readonly number[], normal: readonly number[], rand: () => number, out: Vec3): Vec3 {
   for (let a = 0; a < 3; a++) out[a] = cell[a] + 0.5 + normal[a] * 0.5 + (normal[a] === 0 ? (rand() * 2 - 1) * 0.3 : 0)
   return out
+}
+
+/**
+ * What a launch aims at: the reticle's block along the look, as far as the drawn ring; null with none there, and then
+ * nothing launches and nothing is spent, a held LAUNCH spun up and firing nothing. The pod in hand's and a seat's LAUNCH
+ * alike (owner, 2026-12-28: "swarm pod stops firing when you aim at nothing, but keeps firing and wasting missiles in
+ * the brawler. id like it to behave the same"; in place of the same day's launch into open space from a seat).
+ */
+export function launchTarget(eye: readonly number[], look: readonly number[], read: (x: number, y: number, z: number) => number): ReturnType<typeof raycast> {
+  return raycast([eye[0], eye[1], eye[2]], [look[0], look[1], look[2]], LAUNCH_RANGE, aimTest(read))
 }
 
 /**
@@ -299,9 +334,12 @@ export function launchOne(now: number = performance.now()): boolean {
   const eye = terrainCursor.eye, look = terrainCursor.look
   if (!s || !eye || !look) return false
   const read = (i: number, j: number, k: number): number => s.world.blockCs(i, j, k)
-  // The reticle's block along the look, as far as the drawn ring: with none, nothing launches and nothing is spent.
-  const hit = raycast([eye[0], eye[1], eye[2]], [look[0], look[1], look[2]], LAUNCH_RANGE, aimTest(read))
+  // The one rule for the pod in hand and a seat's LAUNCH alike (launchTarget): nothing to aim at, nothing leaves.
+  const hit = launchTarget(eye, look, read)
   if (!hit) return false
+  // From a seat whose WEAPON launches: out of the ship's own launchers, along the flight line (flight.ts ShipLook launchFrom).
+  const seated = seatPodReady() ? useShip.getState().seated : null
+  const ship = seated ? shipLook(seated.id).launchFrom ?? null : null
   const touring = tourBuildsNothing()
   if (!touring && !useTerrain.getState().spendMissile()) return false
   const st = useSwarm.getState()
@@ -311,8 +349,8 @@ export function launchOne(now: number = performance.now()): boolean {
   const frame = frameOf(look)
   for (let a = 0; a < 3; a++) eyeD[a] = eye[a] + 0.5
   // The aim: the reticle's face, then scattered round it in the plane square to the look.
-  const centre = faceCentre(hit.cell, hit.normal, rand, [0, 0, 0])
-  scatterOffset(rand, scatterNow(), frame.R, frame.V, off)
+  const centre: Vec3 = faceCentre(hit.cell, hit.normal, rand, [0, 0, 0])
+  scatterOffset(rand, scatterNow(volleyProfile()) * (ship?.scatter ?? 1), frame.R, frame.V, off)
   const aim: Vec3 = [centre[0] + off[0], centre[1] + off[1], centre[2] + off[2]]
   const dir = [aim[0] - eyeD[0], aim[1] - eyeD[1], aim[2] - eyeD[2]]
   const along = Math.hypot(dir[0], dir[1], dir[2])
@@ -324,7 +362,11 @@ export function launchOne(now: number = performance.now()): boolean {
   } else { p3[0] = aim[0]; p3[1] = aim[1]; p3[2] = aim[2] }
   const from = side
   side = side === 1 ? -1 : 1
-  launcherAt(eyeD, frame, from, p0)
+  if (ship) ship.at(eyeD, frame, from, index, p0, leadDir)
+  else launcherAt(eyeD, frame, from, p0)
+  // From the seat (not from behind the ship): the missile keeps the ship's own motion as it leaves, and the cockpit's
+  // launcher it left is where it is drawn first (scene/SwarmFx.tsx, the seat's pass).
+  const fromSeat = !!ship && !shipDrive.outsideAim
   // A slot for it: never one whose missile is still flying (freeSlot).
   const slot = freeSlot(now)
   swarmPool.next = (slot + 1) % swarmPool.size
@@ -334,7 +376,8 @@ export function launchOne(now: number = performance.now()): boolean {
   const f = swarmPool.flights[slot]
   // A missile still flying whose slot is taken (never, sized as the pool is) never lands: counted as clearing nothing.
   if (f.timer !== null) { clearTimeout(f.timer); noteLanded(0, 'other') }
-  const tf = planFlight(swarmPool.paths, slot * PATH_FLOATS, { p0, p3, frame, side: from, launchS: swarmClock(now), seed, reduced: prefersReducedMotion(), tuning: tuningNow() })
+  const tf = planFlight(swarmPool.paths, slot * PATH_FLOATS, { p0, p3, frame, side: from, launchS: swarmClock(now), seed, reduced: prefersReducedMotion(), tuning: tuningNow(volleyProfile()), lead: ship ? ship.lead : undefined, leadDir: ship ? leadDir : undefined, carry: fromSeat ? eyeMotion.vel : undefined })
+  ship?.fired?.(from, index)
   f.live = true
   f.at = now
   f.hitAt = now + tf * 1000
@@ -350,10 +393,14 @@ export function launchOne(now: number = performance.now()): boolean {
   launchKicks.note(now, from)
   // A preview's missiles count for nothing in MINING (review of #1301).
   if (!touring && !swarmGranted()) noteMining({ type: 'missile' }, s.owner)
-  noteFired(profileNow())
-  sound.launch(from)
+  noteFired(volleyProfile())
+  // Panned to the side of the screen it leaves from (round 9, owner: "swarm sound pan may be mirrored"): a ship's
+  // launcher `from` is the one drawn on that side; the pod's stands along the frame's R, which points to the screen's
+  // left where the field is drawn mirrored (lib/swarm/swarmDrawn.ts hand).
+  const heard: 1 | -1 = ship ? from : from * swarmDrawn.hand > 0 ? 1 : -1
+  sound.launch(heard)
   // One hiss for every RUSH_EVERY missiles (five a second): twenty would only be noise.
-  if (index % sound.RUSH_EVERY === 0) sound.flight(from, panOf(p3, eyeD, frame), tf)
+  if (index % sound.RUSH_EVERY === 0) sound.flight(heard, panOf(p3, eyeD, frame), tf)
   return true
 }
 
@@ -376,11 +423,14 @@ export function freeSlot(now: number = performance.now()): number {
   return soonest
 }
 
-/** Where a point sits left to right of the look, -1 to 1, for the sounds. */
-function panOf(p: readonly number[], eye: readonly number[], f: ReturnType<typeof frameOf>): number {
+/**
+ * Where a point sits left to right of the screen, -1 to 1, for the sounds: along the frame's R, turned round where the
+ * field is drawn mirrored (R then points to the screen's left: lib/swarm/swarmDrawn.ts hand).
+ */
+export function panOf(p: readonly number[], eye: readonly number[], f: ReturnType<typeof frameOf>, hand: 1 | -1 = swarmDrawn.hand): number {
   const d = [p[0] - eye[0], p[1] - eye[1], p[2] - eye[2]]
   const l = Math.hypot(d[0], d[1], d[2]) || 1
-  return Math.max(-1, Math.min(1, (d[0] * f.R[0] + d[1] * f.R[1] + d[2] * f.R[2]) / l))
+  return Math.max(-1, Math.min(1, (hand * (d[0] * f.R[0] + d[1] * f.R[1] + d[2] * f.R[2])) / l))
 }
 
 const arrivalDir = [0, 0, 0]
@@ -415,15 +465,21 @@ function arrive(slot: number): void {
     if (on && on.distance > 0) {
       // Drawn on to where it strikes, at the speed it arrives with, no longer than DASH_MAX_S; the strike at its end.
       const to = [point[0] + arrivalDir[0] * on.distance, point[1] + arrivalDir[1] * on.distance, point[2] + arrivalDir[2] * on.distance]
-      const ext = dashTime(swarmPool.paths, at, on.distance)
+      // Said late (a timer, often a frame or more after the curve's end): the missile flew on meanwhile (swarmFlight.ts
+      // posAt), and its dash picks up from where it is drawn now.
+      const late = Math.max(0, (performance.now() - f.hitAt) / 1000)
+      const ext = dashTime(swarmPool.paths, at, on.distance, undefined, late)
       setDash(swarmPool.paths, at, to, ext)
       swarmPool.version++
       f.hitAt += ext * 1000
       f.cell = cell
-      f.timer = setTimeout(() => { f.timer = null; land(slot, flyOnNow() - on.distance) }, ext * 1000)
+      f.timer = setTimeout(() => { f.timer = null; land(slot, flyOnNow() - on.distance) }, Math.max(0, ext - late) * 1000)
       return
     }
   }
+  // It strikes at its curve's end: drawn no further (it flew on along its way while this was not known: swarmFlight.ts posAt).
+  settle(swarmPool.paths, at)
+  swarmPool.version++
   f.cell = cell
   land(slot, 0)
 }
@@ -562,6 +618,7 @@ export function strikeCells(s: TerrainSession, cells: StrikePlan['cells']): Retu
 
 /** For tests: everything back to rest, the pool emptied. */
 export function resetSwarmForTest(): void {
+  for (const l of shipLooks()) l.launchFrom?.reset?.()
   if (fireTimer !== null) clearTimeout(fireTimer)
   fireTimer = null
   if (switchTimer !== null) clearTimeout(switchTimer)
@@ -582,12 +639,20 @@ export function resetSwarmForTest(): void {
 }
 
 // The pod put down (another slot chosen) or TERRAIN left: the hold and the barrage end.
+// WEAPON never folds back while LAUNCH is held from it (store/useSeatWeapon.ts foldWeaponOnTap).
+setLaunchingProbe(() => useSwarm.getState().phase !== 'idle')
+
 // A profile chosen while firing takes its beat at once (rebeat).
 useSwarmProfile.subscribe((p, prev) => { if (p.active !== prev.active) rebeat() })
 
 useTerrain.subscribe((t, prev) => {
   if (t.inventory === prev.inventory && t.active === prev.active) return
-  if (useSwarm.getState().phase !== 'idle' && (!t.active || !podInHand(t.inventory))) releaseLaunch()
+  if (useSwarm.getState().phase !== 'idle' && (!t.active || (!podInHand(t.inventory) && !seatPodReady(t.inventory)))) releaseLaunch()
+})
+// Out of a seat while its launchers fire: the barrage ends, unless the pod is in hand.
+useShip.subscribe((s, prev) => {
+  if (s.seated === prev.seated || useSwarm.getState().phase === 'idle') return
+  if (!podInHand() && !seatPodReady()) releaseLaunch()
 })
 
 // Development only: the swarm, for browser probes (never in a production build).

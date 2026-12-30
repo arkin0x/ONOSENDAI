@@ -19,8 +19,12 @@ export interface ShipFlight {
   step: number
   /** How fast it goes now: the length of its velocity. */
   speed: number
+  /** How fast it goes along its nose now, negative backing (lib/ships/rearView.ts reads it). */
+  forward?: number
   /** How fast it is asked to go forward: the step's speed, or the top speed while the afterburner is held. */
   asked: number
+  /** A kind with an analog band (shipDef.ts ShipKind analog): the lever's share of the band at step 0, 0 to 1; else 0. */
+  ease?: number
   /** The afterburner's top speed. */
   top: number
   /** The afterburner, 0 off to 1 fully on, eased. */
@@ -73,6 +77,33 @@ export interface ShipLook {
   geometry?: () => { positions: Float32Array; colors: Float32Array; index: number[] }
   /** The hotbar's picture (an image URL). */
   icon?: string
+  /**
+   * A model that comes in a chunk of its own (brawler/data.ts): `load` fetches it (once), `loaded` says whether it has
+   * come. Until then nothing of the ship is drawn (ready.ts) and its geometry is empty. Left out, the model is in the page.
+   */
+  model?: { load: () => Promise<unknown>; loaded: () => boolean }
+  /**
+   * Where a missile fired from the seat (its WEAPON's LAUNCH, store/useSwarm.ts) leaves from, in the world: from the eye
+   * `eye` along the frame's F, its right R and up V; `side` 1 right, -1 left; `shot` the barrage's count. Written into
+   * `out`, and the way it leaves (unit) into `dir`. `lead`: how far it first flies that way, cells, or 'sweep', the
+   * swarm pod's own sweep out of the pack (lib/swarm/swarmFlight.ts planFlight). `scatter`: its volley's spread round
+   * the aim against the pod's (1 the same; lib/swarm/swarmRules.ts scatterOffset). `side` 1 is the launcher drawn on
+   * the screen's right. Left out, the pod's own launchers.
+   *
+   * `near`: the seat's near pass (scene/SwarmFx.tsx bodyNear), a missile drawn through the cockpit over its first few
+   * ship units: `scale` the ship's drawn size (its cockpit's units to the field's cells), `order` the render order to draw
+   * it at (null: just over the cockpit), `hand` told every frame whether the field is drawn mirrored. Left out, no near pass.
+   * `held`: LAUNCH held (true) or let go (false) at `now`, ms (whatever the ship's launchers do while held); `reset`, for tests.
+   */
+  launchFrom?: {
+    at: (eye: readonly number[], f: { F: readonly number[]; R: readonly number[]; V: readonly number[] }, side: 1 | -1, shot: number, out: number[], dir: number[]) => number[]
+    lead: number | 'sweep'
+    scatter?: number
+    fired?: (side: 1 | -1, shot: number) => void
+    near?: { scale: number; order: () => number | null; hand: (h: 1 | -1) => void }
+    held?: (on: boolean, now: number) => void
+    reset?: () => void
+  }
 }
 
 const looks = new Map<string, ShipLook>()
@@ -84,4 +115,9 @@ export function registerShipLook(id: string, look: ShipLook): void {
 
 export function shipLook(id: string): ShipLook {
   return looks.get(id) ?? {}
+}
+
+/** Every kind's LOOK, for what is told to all of them at once (a launch held or let go, store/useSwarm.ts). */
+export function shipLooks(): Iterable<ShipLook> {
+  return looks.values()
 }

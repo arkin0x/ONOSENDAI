@@ -46,6 +46,12 @@ export interface FollowFrame {
   slidesIn: boolean
   /** How far from `from` along the unit `dir` is open, up to `length`. */
   free: (from: Vector3, dir: Vector3, length: number, right: Vector3, up: Vector3) => number
+  /**
+   * The rear view (lib/ships/rearView.ts), eased, 0 to 1: the arm turned about the pilot's up by half a turn times it, so
+   * at 1 the camera stands in front of the ship looking back past it. Left out, 0. The turn is the arm's own, so its
+   * cast (`free`) keeps it out of walls all the way round, and the look and the keys never see it (`head`).
+   */
+  swing?: number
 }
 
 /** The share of a lag left after `dt`, and how much a steady move of `d` in that time adds to it: exact for any dt. */
@@ -146,10 +152,17 @@ export class FollowCam {
   /** The camera's turn (`q`), the point it looks at (`pivot`) and its arm's way (`back`), ducked by `duck`; returns how
    * long the arm may be. `rise` and `room` from an earlier cast at the same `duck` this frame: stood there again, nothing cast. */
   private place(f: FollowFrame, lookPitch: number, duck: number, want: number, rise = NaN, room = NaN): number {
-    const tilt = Math.min(FOLLOW_TILT_DEG * RAD * (1 - duck) * Math.cos(clamp(lookPitch, -Math.PI / 2, Math.PI / 2)), Math.max(0, lookPitch + Math.PI / 2 - 0.05))
+    // The rear view's half turn about the pilot's up (FollowFrame swing): the look's pitch as the swung camera sees it,
+    // so its tilt down never takes it past straight down.
+    const swing = Math.PI * clamp(f.swing ?? 0, 0, 1)
+    const seen = swing > 0 ? Math.asin(clamp(Math.sin(clamp(lookPitch, -Math.PI / 2, Math.PI / 2)) * Math.cos(swing), -1, 1)) : lookPitch
+    const tilt = Math.min(FOLLOW_TILT_DEG * RAD * (1 - duck) * Math.cos(clamp(seen, -Math.PI / 2, Math.PI / 2)), Math.max(0, seen + Math.PI / 2 - 0.05))
     // The turn's lag about your own up (the look's), so it swings the camera out to the side at any pitch and never
-    // rolls the picture about your nose; a drag looking round you turns it about up, as a free camera turns.
-    this.q.copy(this.keptQuat).multiply(this.turn.setFromAxisAngle(Y, -this.lagYaw)).multiply(this.turn.setFromAxisAngle(X, -this.lagPitch - tilt - this.lookPitch))
+    // rolls the picture about your nose; a drag looking round you turns it about up, as a free camera turns. The rear
+    // view's turn comes after the lags, so they still lag behind the ship as it turns, and before the tilt, so the
+    // camera in front still looks a little down onto it.
+    if (swing > 0) this.q.copy(this.keptQuat).multiply(this.turn.setFromAxisAngle(Y, -this.lagYaw)).multiply(this.turn.setFromAxisAngle(X, -this.lagPitch)).multiply(this.turn.setFromAxisAngle(Y, -swing)).multiply(this.turn.setFromAxisAngle(X, -tilt - this.lookPitch))
+    else this.q.copy(this.keptQuat).multiply(this.turn.setFromAxisAngle(Y, -this.lagYaw)).multiply(this.turn.setFromAxisAngle(X, -this.lagPitch - tilt - this.lookPitch))
     this.q.premultiply(this.turn.setFromAxisAngle(f.up, -this.lookYaw)).normalize()
     this.back.set(0, 0, 1).applyQuaternion(this.q)
     this.right.set(1, 0, 0).applyQuaternion(this.q)

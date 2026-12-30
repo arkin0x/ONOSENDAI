@@ -8,6 +8,7 @@ import { startCodexFinds } from './store/codexFinds'
 import { startSpriteWatch } from './store/spriteWatch'
 import { startSeekTraveller } from './scene/sprites/seekTraveller'
 import { NextChip } from './hud/NextChip'
+import { TargetChip } from './hud/TargetChip'
 import { useRevealClass, useRevealState, watchNewcomer } from './newcomer/useNewcomer'
 import { rootVeil } from './newcomer/reveal'
 import { BitReadout } from './hud/BitReadout'
@@ -755,6 +756,9 @@ export default function App(): JSX.Element {
             <div className="foldrow">
               {chipPhase !== 'hidden' && <NextChip />}
               <ChipFold phase={chipPhase} folded={chipsFolded} />
+              {/* The HUD target's chip, right of the arrow, while a target is set: a tap takes it off (hud/TargetChip.tsx;
+                  owner, 2026-12-28). Nothing after it, so its coming and going moves nothing; it fades with the chips. */}
+              {chipPhase !== 'hidden' && <TargetChip />}
             </div>
           )}
           {/* A ride of yours: how far it is, or RIDE PAID, with its ways out (hud/HyperspaceBar.tsx). Folded or not. */}

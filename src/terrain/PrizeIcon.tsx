@@ -28,6 +28,8 @@ import type { NostrEvent } from '../lib/events'
 import type { HeldItem } from '../lib/inventory'
 import type { BlueprintCard, ToyRow } from '../lib/blueprint/blueprintDb'
 import { PRIZE_VIEWS_SHOWN, type PrizeReveal, type RecordView } from '../lib/blueprint/format'
+import ammoCanIcon from '../assets/ammo-can.png'
+import { AMMO_CAN_CARD_ID } from '../lib/ships/ammoCan'
 import { AURORA_CARD_ID, MARKER_CARD_ID, BATTERY_CARD_ID, COMPILER_CARD_ID, MISSILE_CARD_ID, POD_CARD_ID, QUARRY_CARD_ID, QUARRY_PLUS_CARD_ID, SALVAGE_CARD_IDS, VOIDSIREN_CARD_ID, isGameCard } from '../lib/blueprint/gameCard'
 import { materialByCard } from '../lib/materials/materialRecipes'
 import { shipByCard } from '../lib/ships/shipDef'
@@ -106,7 +108,7 @@ function gameEntry(id: string | undefined): number | null {
 /** The picture of a game prize that has no slot of its own, by its card, or null: a Salvage's from the bag, the missiles' as their card shows them. */
 function slotlessFace(id: string, views: RecordView['views']): PrizeFace | null {
   const tier = SALVAGE_TIERS.find((t) => SALVAGE_CARD_IDS[t] === id)
-  const src = tier ? salvageArt(tier) : id === MISSILE_CARD_ID || id === BATTERY_CARD_ID ? views.iso : undefined
+  const src = tier ? salvageArt(tier) : id === MISSILE_CARD_ID || id === BATTERY_CARD_ID ? views.iso : id === AMMO_CAN_CARD_ID ? ammoCanIcon : undefined
   return src ? { kind: 'slotless', src } : null
 }
 

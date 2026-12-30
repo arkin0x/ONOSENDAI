@@ -171,6 +171,20 @@ export function phaseAt(now: number, c: HammerClock, swingMs: number, out: Phase
   return put('idle', 0, null)
 }
 
+/** The whole strike, from the swing's start until the tool is back in its corner. */
+export function strikeMs(swingMs: number): number {
+  return Math.max(1, swingMs) + HITSTOP_MS + RECOVER_MS
+}
+
+/**
+ * Whether the strike begun at `swingAt` (a completed hold's swing) is still moving at `now`. A new hold then would take
+ * the tool out of it: back to the corner and forward again, the swing never seen and the shatter landing under a tool
+ * held ready (owner's tablet, 2026-12-28: a second press about 30 ms after the hold completed).
+ */
+export function striking(now: number, swingAt: number | null, swingMs: number): boolean {
+  return swingAt !== null && now >= swingAt && now - swingAt < strikeMs(swingMs)
+}
+
 /** The one PhaseNow the frame loops below write into. */
 const NOW: PhaseNow = { phase: 'idle', t: 0, sinceImpact: null }
 

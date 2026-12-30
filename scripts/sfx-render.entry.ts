@@ -1,8 +1,10 @@
 /**
- * sfx-render.entry.ts - the page scripts/sfx-render.mjs opens: each synthesised Mossweave sound (src/lib/sfxMoss.ts)
+ * sfx-render.entry.ts - the page scripts/sfx-render.mjs opens: each synthesised Mossweave sound (src/lib/sfxMoss.ts) and
+ * gravity well sound (src/lib/sfxWell.ts)
  * played into an offline audio context and handed back as 16-bit mono WAV bytes, base64.
  */
 import { MOSS_JUMP, MOSS_CATCH, MOSS_LAND, MOSS_LET_GO } from '../src/lib/sfxMoss'
+import { WELL_ENTER, WELL_ENTER_WILD, WELL_LAND, WELL_LAND_WILD, WELL_SOUND_S } from '../src/lib/sfxWell'
 import type { SfxVoice } from '../src/lib/sfx'
 
 const RATE = 48000
@@ -11,6 +13,11 @@ const SOUNDS: Record<string, { voice: SfxVoice; seconds: number; strength: numbe
   'mossweave-catch': { voice: MOSS_CATCH, seconds: 1.0, strength: 1 },
   'mossweave-let-go': { voice: MOSS_LET_GO, seconds: 0.6, strength: 1 },
   'mossweave-land': { voice: MOSS_LAND, seconds: 0.6, strength: 0.6 },
+  'well-enter': { voice: WELL_ENTER, seconds: WELL_SOUND_S.enter + 0.2, strength: 1 },
+  'well-enter-wild': { voice: WELL_ENTER_WILD, seconds: WELL_SOUND_S.enterWild + 0.2, strength: 1 },
+  'well-land': { voice: WELL_LAND, seconds: WELL_SOUND_S.land + 0.2, strength: 0.6 },
+  'well-land-hard': { voice: WELL_LAND, seconds: WELL_SOUND_S.land + 0.2, strength: 1 },
+  'well-land-wild': { voice: WELL_LAND_WILD, seconds: WELL_SOUND_S.landWild + 0.2, strength: 0.6 },
 }
 
 /** `gain`: the files are made louder than the game plays them (it is quiet on purpose), all by the same amount. */

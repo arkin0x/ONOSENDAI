@@ -38,6 +38,7 @@ import { MATERIAL_RECIPES } from '../materials/materialRecipes'
 import { materialsOn } from '../materials/released'
 import { isMade } from '../terrain/blocks'
 import { hiddenRecipeOf } from './hiddenRecipes'
+import { AMMO_CAN_CARD_ID, AMMO_CAN_COUNT, AMMO_CAN_LOOKUP, AMMO_CAN_NAME, AMMO_CAN_RECIPE } from '../ships/ammoCan'
 
 /** One known build: its arrangement and the name the preview gives it. */
 export interface KnownBuild {
@@ -102,7 +103,8 @@ export const gameBuilds = (): ReadonlyArray<GameBuild> => {
 /**
  * The game's recipes that are told only once their own card is held: Salvage's three, which come one at a time
  * (gameBlueprint.ts SALVAGE_GIFTS), the Voidsiren's, which comes with a Voidpearl (VOIDSIREN_GIFT), and the Quarry
- * Charge+'s, which comes with the hundredth charge placed (QUARRY_PLUS_GIFT). The smash
+ * Charge+'s, which comes with the hundredth charge placed (QUARRY_PLUS_GIFT), and the Ammo Can's, which comes with a ship
+ * with a gatling (AMMO_CAN_GIFT). The smash
  * compiles them for anyone (smash.ts), but nothing names one or warns about one until its card is held
  * (cardBuildsOf): a build of one not found yet looks like any build at all. `prize` is what it makes, under `lookup`.
  */
@@ -115,6 +117,8 @@ export const CARD_BUILDS: ReadonlyArray<GameBuild & { cardId: string; lookup: st
   // The Region Marker's, whose card comes only while the Marker is on (lib/marker/markerFlag.ts); smash.ts compiles it only then.
   { name: MARKER_PRIZE_NAME, one: 'Region Marker', cardId: MARKER_CARD_ID, arrangement: MARKER_RECIPE, lookup: MARKER_LOOKUP, prize: { type: 'tool', tool: 'region-marker' } },
   { name: QUARRY_PLUS_NAME, makes: QUARRY_PLUS_NAME, one: QUARRY_PLUS_NAME, cardId: QUARRY_PLUS_CARD_ID, arrangement: QUARRY_PLUS_RECIPE, lookup: QUARRY_PLUS_LOOKUP, prize: { type: 'tool', tool: 'quarry-charge-plus', count: QUARRY_PLUS_COUNT } },
+  // The Ammo Can's, which comes once you own a ship with a gatling (gameBlueprint.ts AMMO_CAN_GIFT).
+  { name: AMMO_CAN_NAME, makes: 'an Ammo Can', one: AMMO_CAN_NAME, cardId: AMMO_CAN_CARD_ID, arrangement: AMMO_CAN_RECIPE, lookup: AMMO_CAN_LOOKUP, prize: { type: 'tool', tool: 'ammo-can', count: AMMO_CAN_COUNT } },
 ]
 
 /** The ones of CARD_BUILDS whose card the player holds, as builds they know. */

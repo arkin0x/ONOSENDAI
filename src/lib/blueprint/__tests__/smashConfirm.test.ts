@@ -38,6 +38,7 @@ import type { NostrEvent } from '../../events'
 import { cancelSmashHold, useSmashHold } from '../../../terrain/smashHold'
 import { terrainCursor } from '../../../scene/TerrainLayer'
 import { BARE_HOLD_MS, RESOLVE_AFTER_MS, SWING_MS } from '../smash'
+import { strikeMs } from '../hammerAnim'
 import { SMASH_ASK_OFF_PREFIX, answerSmash, forgetSmashAsk, smashAskingFor, useSmashConfirm } from '../smashConfirm'
 import { FERROVEIN, GLOWCORE, GRIDSTONE, RUSTBAND } from '../recipes'
 import { chunkKey, chunkOf } from '../../terrain/coords'
@@ -196,10 +197,13 @@ describe('the confirm before a wasted smash, on the real smash path', () => {
     expect(present(t)).toBe(0)
     // Rebuilt: no question this time.
     const again = place('natural')
-    holdSmash()
+    // Pressed once the first strike is over (hammerAnim.ts striking): the fake timers moved on, performance.now did not.
+    // A millisecond past its end, so no rounding in the sum puts the press back inside it.
+    const first = useSmashHold.getState().swingAt as number
+    holdSmash(first + strikeMs(SWING_MS) + 1)
     vi.advanceTimersByTime(BARE_HOLD_MS)
     expect(useSmashConfirm.getState().ask).toBeNull()
-    expect(useSmashHold.getState().swingAt).not.toBeNull()
+    expect(useSmashHold.getState().swingAt).not.toBe(first)
     await vi.advanceTimersByTimeAsync(SWING_MS + RESOLVE_AFTER_MS + 500)
     expect(present(again)).toBe(0)
   })

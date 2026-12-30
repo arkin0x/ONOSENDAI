@@ -299,7 +299,7 @@ function ignition(b, mats) {
   const capMat = mats.mk({ color: '#a8121a', metalness: 0.2, roughness: 0.32, emissive: new THREE.Color('#ff1a1a'), emissiveIntensity: 0, envMapIntensity: 0.5 })
   const cap = new THREE.Mesh(rod([0, 0, 0], [0, 0, 0.012], 0.019, 20), capMat); cap.position.z = 0.012; cap.name = 'ignButton'; left.add(cap)
   const haloMat = new THREE.MeshBasicMaterial({ color: '#ff2a2a', transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false })
-  const halo = new THREE.Mesh(new THREE.CircleGeometry(0.05, 24), haloMat); halo.position.z = 0.0145; halo.name = 'ignGlow'; left.add(halo)
+  const halo = new THREE.Mesh(new THREE.CircleGeometry(0.034, 24), haloMat); halo.position.z = 0.0145; halo.name = 'ignGlow'; left.add(halo)
   // the key slot, right, and the key in it, turning about its own blade
   const kx = 0.235
   fix('chrome', rod([0, 0, 0], [0, 0, 0.01], 0.026, 20), kx)
@@ -310,18 +310,33 @@ function ignition(b, mats) {
   const steel = mats.steel, black = mats.black
   key.add(new THREE.Mesh(rod([0, 0, 0], [0, 0, 0.02], 0.0035, 6), steel))
   // a pointed head, a flat diamond lying along the blade
-  const head = new THREE.Mesh(flat(new THREE.ExtrudeGeometry(new THREE.Shape([[0, -0.006], [0.013, 0.004], [0, 0.034], [-0.013, 0.004]].map(([u, v]) => new THREE.Vector2(u, v))), { depth: 0.004, bevelEnabled: false })), black)
+  const head = new THREE.Mesh(flat(new THREE.ExtrudeGeometry(new THREE.Shape([[0, -0.006], [0.013, 0.004], [0, 0.034], [-0.013, 0.004]].map(([u, v]) => new THREE.Vector2(u, v))), { depth: 0.004, bevelEnabled: true, bevelThickness: 0.0012, bevelSize: 0.0012, bevelSegments: 1 })), steel)
   head.rotation.x = Math.PI / 2; head.position.set(0, 0.002, 0.012); key.add(head)
   // the ring at the head's tip, and the tag hanging from it (the saddle swings it: hornetCockpit.ts)
   const ring = new THREE.Mesh(new THREE.TorusGeometry(0.009, 0.0016, 6, 20), steel); ring.position.set(0, 0, 0.049); ring.rotation.y = Math.PI / 2; key.add(ring)
   const swing = new THREE.Group(); swing.position.set(0, 0, 0.055); swing.name = 'ignTag'; swing.userData.tip = tip * D; key.add(swing)
-  const tagMat = new THREE.MeshStandardMaterial({ map: tagTex(), roughness: 0.85, metalness: 0, side: THREE.DoubleSide, envMapIntensity: 0.2 })
-  const tag = new THREE.Mesh(new THREE.PlaneGeometry(0.15, 0.0375), tagMat); tag.position.set(0, -0.026, 0); swing.add(tag)
+  const tagMat = new THREE.MeshStandardMaterial({ map: tagTex(), color: '#8a8a8a', roughness: 1, metalness: 0, side: THREE.DoubleSide, envMapIntensity: 0 })
+  const tag = new THREE.Mesh(new THREE.PlaneGeometry(0.12, 0.03), tagMat); tag.position.set(0, -0.022, 0); swing.add(tag)
   const strap = new THREE.Mesh(new THREE.BoxGeometry(0.008, 0.009, 0.0015), new THREE.MeshStandardMaterial({ color: '#8f0f15', roughness: 0.9 })); strap.position.set(0, -0.004, 0); swing.add(strap)
   return { parts: [left, right], handles: { key, swing, cap, capMat, halo, haloMat } }
 }
 
 /** The visor in body space: a group of its parts and its glass (named 'seatGlass'), and how many triangles it adds. */
+/**
+ * The ignition alone, for the outside model (body.ts): the key turned and in, the tag hanging, the button dark; small
+ * but there, as on the saddle.
+ */
+export function buildIgnition(mats, col) {
+  const b = builder(mats, col)
+  const ign = ignition(b, mats)
+  const group = b.done()
+  for (const o of ign.parts) group.add(o)
+  const h = ign.handles
+  h.key.rotation.z = -Math.PI / 2
+  h.swing.quaternion.setFromAxisAngle(new THREE.Vector3(0, 0, 1), Math.PI / 2).multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), h.swing.userData.tip))
+  return { group, ignition: h }
+}
+
 export function buildVisor(mats, col) {
   const b = builder(mats, col), out = {}
   visor(b, col, out)

@@ -260,3 +260,32 @@ describe('the guard rail (owner, 2026-12-30: hands off beat his best lap)', () =
     expect(railStep(0.5, false, -0.3, DT, rail).psi).toBeGreaterThan(-0.3)
   })
 })
+
+describe('riding off an edge on purpose, the rail on (owner, 2026-12-30: "I can\'t ride off of edges now?")', () => {
+  const g = HORNET.ground!
+  for (const v of [40, 128]) {
+    it(`steered at the side lip at ${v} g/s: over it, round the edge and onto the underside`, () => {
+      const a = piece('ST-512', 1), r = freshRider()
+      placeRider(course, r, a.index, 20)
+      r.v = v
+      const faces = new Set<string>()
+      for (let i = 0; i < 30 * 4 && r.face !== 'under'; i++) {
+        const push = r.face === 'top' ? 1 : 0
+        stepRider(course, index, r, DT, { target: v, accel: HORNET.accel, decel: HORNET.decel, yawRate: steerRate(push, r.v, g), push, laneOn: true, laneStrength: 1, rail: g.lane!.rail, jump: 0 })
+        faces.add(r.face)
+      }
+      expect(faces.has('capR')).toBe(true)
+      expect(r.face).toBe('under')
+      expect(r.mode).toBe('road')
+    })
+  }
+
+  it('lets go wholly from a third of a full push toward the lip, and still holds one drifting with no steering', async () => {
+    const { railStep } = await import('../lane')
+    const rail = g.lane!.rail!
+    expect(railStep(0.5, true, 0.3, DT, rail, 1, 0.34).scrub).toBe(0)
+    expect(railStep(0.5, true, 0.3, DT, rail, 1, 0).scrub).toBeGreaterThan(0)
+    // Steering away from the lip: it still guards.
+    expect(railStep(0.5, true, 0.3, DT, rail, 1, -1).scrub).toBeGreaterThan(0)
+  })
+})

@@ -105,12 +105,13 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name ==
     const { HORNET } = await import('/src/lib/ships/shipDef.ts')
     return t.getState().inventory.hotbar.indexOf(HORNET.itemId)
   })
-  const pressHornet = async () => { if (touch) await page.locator('.terrain-slot').nth(slotKey).tap(); else await page.keyboard.press(`Digit${slotKey + 1}`) }
+  const pressHornet = async () => { if (touch) await page.locator('.terrain-slot').nth(slotKey).tap({ timeout: 4000 }).catch(() => page.keyboard.press(`Digit${slotKey + 1}`)); else await page.keyboard.press(`Digit${slotKey + 1}`) }
   const accel = async (on) => { if (touch) await hold(/ACCEL/, on); else if (on) await page.keyboard.down('ShiftLeft'); else await page.keyboard.up('ShiftLeft') }
 
   // On foot on the asked level's start line, GRAVITY on, then the Hornet.
   const s0 = await state()
-  if (!s0.gravity) { if (touch) await tapText(/GRAVITY/); else await page.keyboard.press('KeyZ') }
+  // A tap where the button shows; on a screen that tucks it away, its key (the pictures, not a test of the HUD).
+  if (!s0.gravity) { if (touch) await page.locator('button').filter({ hasText: /GRAVITY/ }).first().tap({ timeout: 4000 }).catch(() => page.keyboard.press('KeyZ')); else await page.keyboard.press('KeyZ') }
   await page.waitForTimeout(2500)
   await pressHornet()
   const s1 = await until((s) => s.riding, 8000)

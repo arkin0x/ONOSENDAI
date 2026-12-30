@@ -260,10 +260,10 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name ==
     if (process.env.RITUAL) {
       await page.evaluate(async () => { (await import('/src/store/useShip.ts')).exitShip() })
       await page.waitForTimeout(2500)
-      await page.evaluate(async () => { const m = await import('/src/lib/ships/rideLook.ts'); window.__pitch = -0.42; if (!window.__pitchLoop) { window.__pitchLoop = true; const keep = () => { if (window.__pitch != null) { m.rideLook.held = true; m.rideLook.pitch = window.__pitch } requestAnimationFrame(keep) }; requestAnimationFrame(keep) } })
+      await page.evaluate(async () => { const m = await import('/src/lib/ships/rideLook.ts'); window.__pitch = innerHeight > innerWidth ? -0.8 : -0.42; if (!window.__pitchLoop) { window.__pitchLoop = true; const keep = () => { if (window.__pitch != null) { m.rideLook.held = true; m.rideLook.pitch = window.__pitch } requestAnimationFrame(keep) }; requestAnimationFrame(keep) } })
       await pressHornet()
       await page.waitForTimeout(3000)
-      await page.evaluate(async () => { const m = await import('/src/lib/ships/rideLook.ts'); window.__pitch = -0.42; if (!window.__pitchLoop) { window.__pitchLoop = true; const keep = () => { if (window.__pitch != null) { m.rideLook.held = true; m.rideLook.pitch = window.__pitch } requestAnimationFrame(keep) }; requestAnimationFrame(keep) } })
+      await page.evaluate(async () => { const m = await import('/src/lib/ships/rideLook.ts'); window.__pitch = innerHeight > innerWidth ? -0.8 : -0.42; if (!window.__pitchLoop) { window.__pitchLoop = true; const keep = () => { if (window.__pitch != null) { m.rideLook.held = true; m.rideLook.pitch = window.__pitch } requestAnimationFrame(keep) }; requestAnimationFrame(keep) } })
       // Six moments of the start held still in turn (lib/ships/ignition.ts hold): before, the key turning, turned, the
       // button in and lighting, lit, running.
       const moments = [0, 0.15, 0.3, 0.37, 0.6, 1.2]
@@ -285,7 +285,7 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name ==
       // every 0.25 s.
       if (process.env.TAGSWING) {
         const { writeFileSync, mkdirSync: mk } = await import('node:fs')
-        await page.evaluate(async () => { const m = await import('/src/lib/ships/rideLook.ts'); window.__pitch = -0.42; if (!window.__pitchLoop) { window.__pitchLoop = true; const keep = () => { if (window.__pitch != null) { m.rideLook.held = true; m.rideLook.pitch = window.__pitch } requestAnimationFrame(keep) }; requestAnimationFrame(keep) } })
+        await page.evaluate(async () => { const m = await import('/src/lib/ships/rideLook.ts'); window.__pitch = innerHeight > innerWidth ? -0.8 : -0.42; if (!window.__pitchLoop) { window.__pitchLoop = true; const keep = () => { if (window.__pitch != null) { m.rideLook.held = true; m.rideLook.pitch = window.__pitch } requestAnimationFrame(keep) }; requestAnimationFrame(keep) } })
         await page.evaluate(() => {
           const c = document.querySelector('canvas'); window.__tag = []; const t0 = performance.now()
           const tick = () => { if (performance.now() - t0 >= window.__tag.length * 250) window.__tag.push(c.toDataURL('image/jpeg', 0.8)); if (window.__tag.length < 16) requestAnimationFrame(tick) }

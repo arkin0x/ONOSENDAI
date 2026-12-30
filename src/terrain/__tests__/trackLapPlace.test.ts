@@ -3,8 +3,8 @@ import { describe, expect, it } from 'vitest'
 import { placeLap } from '../TrackLapHud'
 
 const W = 128, H = 50
-const over = (at: { left: number; top: number }, b: { l: number; t: number; r: number; b: number }): boolean =>
-  at.left < b.r && at.left + W > b.l && at.top < b.b && at.top + H > b.t
+const over = (at: { left: number; top: number; scale?: number }, b: { l: number; t: number; r: number; b: number }, w = W, h = H): boolean =>
+  at.left < b.r && at.left + w * (at.scale ?? 1) > b.l && at.top < b.b && at.top + h * (at.scale ?? 1) > b.t
 
 describe('placeLap', () => {
   it('on his tall phone (411 x 525 css): clear of LOOK, the map, the chips and the throttle', () => {
@@ -21,6 +21,14 @@ describe('placeLap', () => {
     const map = { l: 250, t: 12, r: 378, b: 140 }
     const at = placeLap(W, H, 390, 844, [{ l: 8, t: 12, r: 174, b: 142 }, map, { l: 264, t: 462, r: 376, b: 574 }])
     expect(at.left + W).toBe(map.r)
-    expect(at.top).toBe(map.b + 10)
+    expect(at.top).toBe(map.b + 16)
+  })
+  it('as wide as it is drawn there (165 css), on his phone in either view: a little smaller between the throttle and LOOK, never in a notch', () => {
+    const clear = [{ l: 8, t: 12, r: 174, b: 142 }, { l: 271, t: 12, r: 399, b: 140 }, { l: 12, t: 145, r: 134, b: 393 }, { l: 285, t: 143, r: 397, b: 255 }, { l: 275, t: 285, r: 397, b: 413 }, { l: 10, t: 427, r: 399, b: 469 }]
+    const at = placeLap(165, 52, 411, 525, clear)
+    for (const b of clear) expect(over(at, b, 165, 52)).toBe(false)
+    expect(at.top).toBe(158)
+    expect(at.scale).toBeLessThan(1)
+    expect(at.scale).toBeGreaterThanOrEqual(0.72)
   })
 })

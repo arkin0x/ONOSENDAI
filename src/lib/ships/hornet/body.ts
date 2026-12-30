@@ -116,7 +116,7 @@ export function buildHornetBody(colour: HornetColour, opts: { logo?: HornetLogo 
   }
   const glass = meshesOf(group).filter((m) => m.name === 'tyre' || m.name === 'glass')
   // The tyres turn by their pictures going round them (model.ts glassTyreTex, wrapped along u): no mesh moves.
-  const tyreTex = mats.tyreTex as { sharp: Record<string, CanvasTexture>; smear: Record<string, CanvasTexture> } | undefined
+  const tyreTex = (mats as { tyreTex?: unknown }).tyreTex as { sharp: Record<string, CanvasTexture>; smear: Record<string, CanvasTexture> } | undefined
   const tyreMat = mats.tyre as MeshStandardMaterial & { metalnessMap?: CanvasTexture | null }
   const bumpAt = tyreMat?.bumpScale ?? 0
   let smeared = false

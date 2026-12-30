@@ -141,8 +141,9 @@ for (const size of SIZES) {
 
     // The View box.
     const menu = (on) => page.evaluate(async (on) => (await import('/src/hooks/useMenuOpen.ts')).setMenuOpen(on), on)
-    const box = page.locator('.viewat__find input')
-    const typed = async (words) => { await menu(true); await page.waitForTimeout(1200); await box.scrollIntoViewIfNeeded(); await box.fill(words); await page.locator('.viewat__find button[type=submit]').click(); await page.waitForTimeout(1500) }
+    // Pressed by a made-up click: MAIN may hold a mouse, and a real one would go to the scene (hooks/virtualCursor.ts).
+    const box = page.locator('.viewat__find input'), go = page.locator('.viewat__find button[type=submit]')
+    const typed = async (words) => { await menu(true); await page.waitForTimeout(1200); await box.scrollIntoViewIfNeeded(); await box.fill(words); await page.waitForTimeout(200); await go.evaluate((e) => e.click()); await page.waitForTimeout(1500) }
     for (const [words, says] of [['95, 20', /Latitude/], ['999999999', /newest block/], ['400000', /still loading/], ['???', /Not a place/]]) {
       await typed(words)
       const note = await page.locator('.viewat .notice').first().textContent({ timeout: 1500 }).catch(() => null)

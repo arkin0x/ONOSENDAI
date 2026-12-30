@@ -5,7 +5,7 @@
  * lags a lean and settles, flicks on a landing, trails back under ACCEL, and the key's turn sets it swinging.
  *
  * All in the key plate's frame (visor.ts ignition): +Z out of the dash face, +Y up the face, +X across. The plate is
- * tipped back `tip` radians from upright. The direction is the ring to the tag's far end, a unit vector.
+ * laid flush on the tank (visor.ts gives its turn). The direction is the ring to the tag's far end, a unit vector.
  */
 
 import { Matrix4, Vector3, type Object3D } from 'three'
@@ -17,7 +17,7 @@ export const TAG = {
   length: 0.125,
   ringUp: 0.058,
   /** How far off square it rests (radians about the face normal): never perfectly square. */
-  restYaw: 0.17,
+  restYaw: 0.3,
   /** The pendulum: about 1.4 swings a second, lightly damped. */
   hz: 1.4,
   zeta: 0.16,
@@ -36,8 +36,12 @@ const scale = (a: V3, k: number): V3 => [a[0] * k, a[1] * k, a[2] * k]
 const add = (a: V3, b: V3): V3 => [a[0] + b[0], a[1] + b[1], a[2] + b[2]]
 const unit = (a: V3): V3 => { const l = len(a) || 1; return scale(a, 1 / l) }
 
-/** A bike-space vector (+Y up, +Z back) in the plate's frame, the plate tipped back `tip` radians. */
-export function toPlate(v: V3, tip: number): V3 {
+/** The plate's lie: tipped back `tip` radians from upright, or any turn as the nine numbers taking bike space to it. */
+export type Tip = number | readonly number[]
+
+/** A bike-space vector (+Y up, +Z back) in the plate's frame. */
+export function toPlate(v: V3, tip: Tip): V3 {
+  if (typeof tip !== 'number') return [tip[0] * v[0] + tip[1] * v[1] + tip[2] * v[2], tip[3] * v[0] + tip[4] * v[1] + tip[5] * v[2], tip[6] * v[0] + tip[7] * v[1] + tip[8] * v[2]]
   const c = Math.cos(tip), s = Math.sin(tip)
   return [v[0], v[1] * c - v[2] * s, v[1] * s + v[2] * c]
 }
@@ -64,14 +68,14 @@ export function restDir(g: V3): V3 {
 
 export interface TagState { d: V3; v: V3; leanSlow: number; speedWas: number; airWas: boolean; keyWas: number; fresh: boolean }
 
-export function tagState(tip: number): TagState {
+export function tagState(tip: Tip): TagState {
   return { d: restDir(toPlate([0, -1, 0], tip)), v: [0, 0, 0], leanSlow: 0, speedWas: 0, airWas: false, keyWas: 0, fresh: true }
 }
 
 export interface TagFeel { lean: number; speed: number; air: boolean; key: number }
 
 /** One step: the pull (gravity, the lean's lag, ACCEL's trail) as a spring toward its rest, kicks on landing and key. */
-export function tagStep(s: TagState, dt: number, f: TagFeel, tip: number): TagState {
+export function tagStep(s: TagState, dt: number, f: TagFeel, tip: Tip): TagState {
   if (s.fresh || !(dt > 0)) return { ...s, leanSlow: f.lean, speedWas: f.speed, airWas: f.air, keyWas: f.key, fresh: false }
   const h = Math.min(dt, 0.05)
   const leanSlow = s.leanSlow + (f.lean - s.leanSlow) * (1 - Math.exp(-h / 0.35))

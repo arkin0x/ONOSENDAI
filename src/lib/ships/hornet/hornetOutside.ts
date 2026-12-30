@@ -7,7 +7,7 @@
  * |---|---|
  * | the bike | body.ts, its glass hoops on the ground under you |
  * | the fans | folded under 32 g/s, open in full at 128 (lib/ships/ground/ride.ts fanOpen) |
- * | the trail | HORNET_TRAIL_G gibsons of light from the rear hoop's contact, in the world (kept in cyberspace's axes, so over an edge it bends round it), so it follows the line you rode: in the bike's colour, fading to nothing at its end, laid TRAIL_LIFT_G over the surface; it stays after you stop; a dark trail for the Singularity core |
+ * | the trail | HORNET_TRAIL_G gibsons of light standing up off the surface from the rear hoop's contact, as tall as the wheel, in the world (kept in cyberspace's axes, so over an edge it bends round it), so it follows the line you rode: in the bike's colour, fading to nothing at its end, laid TRAIL_LIFT_G over the surface; it stays after you stop; a dark trail for the Singularity core |
  *
  * The model must have come (data.ts loadHornet): until then it is empty.
  */
@@ -55,7 +55,9 @@ export function axesToRender(v: Vector3, axes: ViewAxes, out: Vector3): Vector3 
 /**
  * The light trail: points where the rear hoop touched, each with the up it was laid on, kept in cyberspace's axes (the
  * view's `axes()`, renderToAxes) so a turn of the view onto another face leaves them on the faces they were laid on;
- * drawn in render space as a flat ribbon with bright edges, `width` gibsons each side. `tail` says where the hoop touches now, the bike's up and its
+ * drawn in render space as an upright wall of light `tall` gibsons high up the surface's up from just over it, brightest
+ * at its foot and its top edge, seen from both sides (owner, 2026-12-30: "I think the light trail shouldn't be flat on the
+ * ground but be a vertical column left from the back tire"). `tail` says where the hoop touches now, the bike's up and its
  * nose (render space), and returns how many render units a gibson is (0: nothing to lay). The scene is drawn in a frame
  * placed on a render origin (`frameNow`, the scene's own: lib/renderFrame.ts) that moves as you go: when it moves, every
  * point laid moves the other way by exactly as much, so each stays where it was laid in the world whatever carries the
@@ -63,7 +65,7 @@ export function axesToRender(v: Vector3, axes: ViewAxes, out: Vector3): Vector3 
  * the nose, and where the bike was carried some other way the trail was dragged with it: one beam from the bike to a
  * point left far behind (owner, 2026-12-30: "the light line changes its position when I change the position of my bike").
  */
-export function buildHornetTrail(colour: HornetColour, width: number, tail: (out: Vector3, up: Vector3, nose: Vector3) => number, axesNow: () => ViewAxes = () => useCyberspace.getState().axes(), frameNow: () => { origin: Position; scaleExp: number } = sceneFrame): HornetTrail {
+export function buildHornetTrail(colour: HornetColour, tall: number, tail: (out: Vector3, up: Vector3, nose: Vector3) => number, axesNow: () => ViewAxes = () => useCyberspace.getState().axes(), frameNow: () => { origin: Position; scaleExp: number } = sceneFrame): HornetTrail {
   const dark = colour.chrome === true
   const pts: Vector3[] = [], ups: Vector3[] = []
   const pos = new Float32Array(TRAIL_POINTS * 3 * 3), col = new Float32Array(TRAIL_POINTS * 3 * 4)
@@ -81,7 +83,7 @@ export function buildHornetTrail(colour: HornetColour, width: number, tail: (out
   mesh.matrixAutoUpdate = false
   mesh.renderOrder = 2
   const c = (() => { const n = parseInt(colour.main.replace('#', ''), 16); return [((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255] })()
-  const now = new Vector3(), up = new Vector3(), nose = new Vector3(), d = new Vector3(), side = new Vector3(), r = new Vector3(), ru = new Vector3()
+  const now = new Vector3(), up = new Vector3(), nose = new Vector3(), d = new Vector3(), r = new Vector3(), ru = new Vector3()
   let unit = 1
   let frame = -1
   let at: { origin: Position; scaleExp: number } | null = null
@@ -111,23 +113,20 @@ export function buildHornetTrail(colour: HornetColour, width: number, tail: (out
       pts.unshift(now.clone()); ups.unshift(up.clone())
       if (pts.length > TRAIL_POINTS) { pts.pop(); ups.pop() }
     } else { head.copy(now); ups[0].copy(up) }
-    // Laid out: the length so far, faded along it, a ribbon across the way it goes.
+    // Laid out: the length so far, faded along it, a wall standing up off the surface along the way it went.
     let run = 0
     const n = pts.length
     for (let i = 0; i < n; i++) {
       if (i > 0) run += pts[i].distanceTo(pts[i - 1])
-      const a = pts[Math.max(0, i - 1)], b = pts[Math.min(n - 1, i + 1)]
-      d.subVectors(a, b)
-      if (d.lengthSq() < 1e-10) d.set(0, 0, -1)
-      side.crossVectors(d, ups[i]).normalize().multiplyScalar(width * unit)
       const k = Math.pow(Math.max(0, 1 - run / unit / HORNET_TRAIL_G), 1.3)
       // Back into render space, as the view's axes are now.
-      axesToRender(pts[i], axes, r); axesToRender(side, axes, side); axesToRender(ups[i], axes, ru)
+      axesToRender(pts[i], axes, r); axesToRender(ups[i], axes, ru)
+      // Upright: its foot just over the surface, its top `tall` up the surface's up, a middle line between.
       for (let j = 0; j < 3; j++) {
-        const s = j - 1, o = (i * 3 + j) * 3
-        pos[o] = r.x + side.x * s + ru.x * TRAIL_LIFT_G * unit
-        pos[o + 1] = r.y + side.y * s + ru.y * TRAIL_LIFT_G * unit
-        pos[o + 2] = r.z + side.z * s + ru.z * TRAIL_LIFT_G * unit
+        const h = (TRAIL_LIFT_G + (tall * j) / 2) * unit, o = (i * 3 + j) * 3
+        pos[o] = r.x + ru.x * h
+        pos[o + 1] = r.y + ru.y * h
+        pos[o + 2] = r.z + ru.z * h
         const e = j === 1 ? 0.35 : 1, q = (i * 3 + j) * 4
         if (dark) { col[q] = col[q + 1] = col[q + 2] = 0.02; col[q + 3] = 0.75 * k * e }
         else { col[q] = c[0] * k * e * 1.6; col[q + 1] = c[1] * k * e * 1.6; col[q + 2] = c[2] * k * e * 1.6; col[q + 3] = k }
@@ -167,7 +166,8 @@ export function buildHornetOutside(opts: { lite?: boolean } = {}): { object: Obj
   if (!opts.lite) {
     // Where the rear hoop touches the ground, from the bike's own matrix as it is drawn.
     const at = new Vector3(0, 0, body.tailZ - 0.35)
-    trail = buildHornetTrail(colour, body.trackHalf * HORNET_SCALE, (out, up, nose) => {
+    // As tall as the rear wheel: its top 1.53 over the ground (model.ts: R 0.9 round a centre LIFT under R).
+    trail = buildHornetTrail(colour, 1.53 * HORNET_SCALE, (out, up, nose) => {
       if (!body.group.parent || !shipFlight.seated) return 0
       const m = body.group.matrixWorld
       out.copy(at).applyMatrix4(m)

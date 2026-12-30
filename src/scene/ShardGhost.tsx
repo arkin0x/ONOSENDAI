@@ -70,6 +70,7 @@ import { softModel } from './softPick'
 import { HoloSchematic } from './HoloSchematic'
 import { finderView, readRecord } from '../lib/blueprint/format'
 import { noteBoxSide } from './WorldMessages'
+import { wellTakes } from '../store/wellTakes'
 
 interface Props {
   axes: ViewAxes
@@ -167,6 +168,8 @@ export function ShardGhost({ axes }: Props): JSX.Element | null {
     if (!g && pending?.type !== 'seed') return
     const b = landingAt()
     g?.position.set(b[0], b[1], b[2])
+    // On a gravity well's surface (`?wellbuild=1`) the well draws the shard standing in its cell (store/wellShardTurn.ts).
+    if (g) g.visible = !wellTakes.now
 
     // FINE ROTATION: the camera owns the spin. The direction from the camera
     // to the ghost is the way you are looking; read into cyberspace axes and

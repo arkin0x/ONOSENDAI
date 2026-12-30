@@ -123,6 +123,8 @@ import { lockSwallowedPress } from '../hooks/useMouseLock'
 import { ChunkOutlines } from './ChunkOutlines'
 import { shipDrive } from '../lib/ships/drive'
 import { keepOutOfMirror } from './wellMirror'
+import { lineUpOnWell, linedUpBesideWell, wellQuarters, wellTakesPlacing } from '../store/wellShardTurn'
+import { wellTakes } from '../store/wellTakes'
 
 /** Chunks meshing at once. */
 const meshInFlight = (): number => Math.max(2, workersNow())
@@ -1198,7 +1200,7 @@ export function Marks({ axes }: { axes: ViewAxes }): JSX.Element {
     const on = !!s && st.active && s.plane === cs.plane && !lookingBackNow && !flying
     f.visible = on
     // The eye and the look go too: nothing (crossToy, SMASH over a toy) is aimed by the last frame's ray.
-    if (!s || !on) { terrainCursor.hit = null; terrainCursor.air = null; terrainCursor.eye = null; terrainCursor.look = null; useAirPlace.getState().setGhost('off'); return }
+    if (!s || !on) { terrainCursor.hit = null; terrainCursor.air = null; terrainCursor.eye = null; terrainCursor.look = null; useAirPlace.getState().setGhost('off'); wellAim.now = null; wellTakes.now = linedUpBesideWell(); return }
     fieldMatrix(s, axes, drawnScale(), f.matrix)
     f.matrixWorldNeedsUpdate = true
     // The cross, the mouse or a tap, cast into the blocks: in the field's frame, where a cell d is centred on d + 0.5.
@@ -1224,6 +1226,7 @@ export function Marks({ axes }: { axes: ViewAxes }): JSX.Element {
     // well's cell there when that is in its shell (wellAirAt), else world air place's as anywhere.
     wellAim.now = wellTarget(s, terrainCursor.hit, airDistance)
     if (wellAim.now) { terrainCursor.hit = null; terrainCursor.air = null }
+    wellTakes.now = wellTakesPlacing() || linedUpBesideWell()
     // Where a placement from MAIN lands with no block met and no ghost (a shard in hand): as far along as the ghost would stand.
     terrainCursor.ahead = airCellInto(aheadCell, from.x - 0.5, from.y - 0.5, from.z - 0.5, toward.x, toward.y, toward.z, airDistance) ? aheadCell : null
     eyeNow[0] = from.x - 0.5; eyeNow[1] = from.y - 0.5; eyeNow[2] = from.z - 0.5
@@ -1241,7 +1244,9 @@ export function Marks({ axes }: { axes: ViewAxes }): JSX.Element {
       const pressWell = act.at ? wellTarget(s, hit, airDistance) : wellAim.now
       if (pressWell) {
         if (act.kind === 'mine') mineOnWell(pressWell)
-        else placeOnWell(pressWell)
+        // A shard is lined up first, as anywhere (its cards, TURN among them), then put in the well's cell (store/wellShardTurn.ts).
+        else if (lineUpOnWell()) { /* lined up */ }
+        else placeOnWell(pressWell, wellQuarters())
         hidden.current = false
         return
       }

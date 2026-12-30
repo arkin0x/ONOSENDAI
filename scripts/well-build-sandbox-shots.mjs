@@ -79,7 +79,20 @@ for (const S of SIZES.length ? SIZES : ['390x844', '1440x900']) {
       const W = (await window.__imp('/src/store/useWorkshop.ts')).useWorkshop
       const c = [0.3, 0.95, 1], d = [0.1, 0.35, 0.6]
       const v = [[0, 0, 0], [0.5, 1.2, 0], [0, 1.2, 0.5], [-0.5, 1.2, 0], [0, 1.2, -0.5], [0, 4, 0]].map((p, i) => ({ p: p.map((x) => Math.round(x * 4)), c: i === 5 || i === 0 ? c : d }))
-      W.setState({ shards: [{ id: 'wellbuild-crystal', name: 'Crystal', unit: 0, extent: 16, mode: 'solid', vertices: v, faces: [[0, 2, 1], [0, 3, 2], [0, 4, 3], [0, 1, 4], [5, 1, 2], [5, 2, 3], [5, 3, 4], [5, 4, 1]], up: false, spin: 0 }] })
+      // A signpost, to read a shard's turn by: a blue post up its +Y, an orange flag out along its +Z (its facing), a red
+      // knob out along its +X (to the right of its facing). Seen from behind its facing, the knob is on your right.
+      const B = [0.15, 0.45, 1], O = [1, 0.55, 0.1], R = [1, 0.15, 0.2]
+      const sv = [
+        [[-0.3, 0, -0.3], B], [[0.3, 0, -0.3], B], [[0.3, 0, 0.3], B], [[-0.3, 0, 0.3], B], [[0, 3, 0], B],
+        [[0, 2.9, 0], O], [[0, 1.9, 0], O], [[0, 2.4, 1.8], O], [[0.25, 2.4, 0.1], O],
+        [[0.2, 1.0, 0], R], [[0.2, 0.6, 0], R], [[1.0, 0.8, 0], R], [[0.2, 0.8, 0.25], R],
+      ].map(([q, col]) => ({ p: q.map((x) => Math.round(x * 4)), c: col }))
+      const tet = (a) => [[a, a + 1, a + 2], [a, a + 2, a + 3], [a, a + 3, a + 1], [a + 1, a + 3, a + 2]]
+      const sign = { id: 'wellbuild-sign', name: 'Signpost', unit: 0, extent: 16, mode: 'solid', vertices: sv, faces: [[0, 1, 4], [1, 2, 4], [2, 3, 4], [3, 0, 4], [0, 2, 1], [0, 3, 2], ...tet(5), ...tet(9)], up: false, spin: 0 }
+      const crystal = { id: 'wellbuild-crystal', name: 'Crystal', unit: 0, extent: 16, mode: 'solid', vertices: v, faces: [[0, 2, 1], [0, 3, 2], [0, 4, 3], [0, 1, 4], [5, 1, 2], [5, 2, 3], [5, 3, 4], [5, 4, 1]], up: false, spin: 0 }
+      // Saved in the workshop as your own shards are, so a reload of the workshop keeps them.
+      for (const m of [crystal, sign]) if (!W.getState().shards.some((x) => x.id === m.id)) W.getState().addShard(m, m.name, m.id)
+      if (!W.getState().shards.some((x) => x.id === 'wellbuild-sign')) W.setState({ shards: [...W.getState().shards.filter((x) => x.id !== crystal.id && x.id !== sign.id), crystal, sign] })
     })
     await hand()
 
@@ -557,6 +570,160 @@ for (const S of SIZES.length ? SIZES : ['390x844', '1440x900']) {
       await shot('air-3p')
       await page.evaluate(async () => (await window.__imp('/src/store/viewToggle.ts')).pressView())
       await page.waitForTimeout(1500)
+    }
+    if (ONLY.includes('shards')) {
+      // Shards round the well, a plus of five at each spot: the top, a side, the underside, a cube corner and a face seam,
+      // each seen from 3 gibsons over the surface nearby, looking at them. Each must stand on the well's local up at its
+      // cell. TAG names the run (before, after).
+      const tag = process.env.TAG ? `${process.env.TAG}-` : ''
+      for (const [name, spot] of [['top', [0, 1, 0]], ['side', [1, 0, 0]], ['under', [0, -1, 0]], ['corner', [1, 1, 1]], ['seam', [1, 1, 0.3]]]) {
+        // Stand a little off the spot, over the surface: the shards ahead and below.
+        const l = Math.hypot(...spot)
+        const u = spot.map((v) => v / l)
+        const side = Math.abs(u[1]) < 0.9 ? [0, 1, 0] : [1, 0, 0]
+        const t = [u[1] * side[2] - u[2] * side[1], u[2] * side[0] - u[0] * side[2], u[0] * side[1] - u[1] * side[0]]
+        const tl = Math.hypot(...t)
+        const stand = u.map((v, j) => v - (t[j] / tl) * 0.12)
+        await setUp(stand, 2.2)
+        await page.evaluate(async () => {
+          const T = (await window.__imp('/src/store/useTerrain.ts')).useTerrain
+          T.setState({ inventory: { ...T.getState().inventory, slot: 8 } })
+        })
+        const toward = await page.evaluate(async (spot) => {
+          const wb = await window.__imp('/src/store/wellBuilds.ts')
+          const g = await window.__imp('/src/lib/wellGrid/wellGrid.ts')
+          const { wellWalker, wellField } = await window.__imp('/src/store/wellHold.ts')
+          const w = wb.useWellBuilds.getState().wells.find((x) => !x.wild)
+          const b = wb.buildsOf(w.id)
+          b.blocks.clear(); b.shards.clear()
+          const l = Math.hypot(...spot)
+          const q = spot.map((v) => (v / l) * (w.grid.r + 0.1) + 0.013)
+          const c = g.cellOf(w.grid, q[0], q[1], q[2])
+          b.spins.clear()
+          const put = (o, spin) => { const k = `${o.f}:${o.i}:${o.j}:0`; b.shards.set(k, 'wellbuild-sign'); b.spins.set(k, spin) }
+          put(c, 0)
+          // Round it, each a quarter on: the flags read 0, 90, 180, 270 from the face's north.
+          ;[[2, 0], [-2, 0], [0, 2], [0, -2]].forEach(([di, dj], n) => put(g.neighbour(w.grid, g.neighbour(w.grid, c, di / 2, dj / 2), di / 2, dj / 2), 90 * n))
+          wb.useWellBuilds.setState((s) => ({ version: s.version + 1 }))
+          const C = new Float64Array(3)
+          wellField.centreOf(wellField.slotOf(w.key), C)
+          const foot = g.pointAt(w.grid, c.f, c.i + 0.5, c.j + 0.5, 0.4)
+          return [foot[0] + C[0] - wellWalker.p[0], foot[1] + C[1] - wellWalker.p[1], foot[2] + C[2] - wellWalker.p[2]]
+        }, spot)
+        await look(toward)
+        await page.waitForTimeout(4000)
+        await shot(`${tag}shards-${name}`)
+      }
+    }
+    if (ONLY.includes('sideplace')) {
+      // The owner's own steps on the side of the well: standing on the +x face with gravity, the crystal in hand, PLACE
+      // on the ground ahead and into the air ahead, through the real press. Logs what took each press.
+      const tag = process.env.TAG ? `${process.env.TAG}-` : ''
+      await setUp([1, 0.05, 0.05], 2)
+      await fall()
+      await page.waitForTimeout(4000)
+      const press = (dx, dy) => page.evaluate(async ([dx, dy]) => {
+        const wb = await window.__imp('/src/store/wellBuilds.ts')
+        const T = (await window.__imp('/src/store/useTerrain.ts')).useTerrain
+        const { terrainInput } = await window.__imp('/src/terrain/terrainInput.ts')
+        const mp = await window.__imp('/src/store/mainPlace.ts')
+        const sh = (await window.__imp('/src/store/useShards.ts')).useShards
+        T.getState().toSlot({ kind: 'shard', id: 'wellbuild-crystal' }, 5)
+        T.setState({ inventory: { ...T.getState().inventory, slot: 5 } })
+        const w = wb.useWellBuilds.getState().wells.find((x) => !x.wild)
+        for (const ww of wb.useWellBuilds.getState().wells) { wb.buildsOf(ww.id).blocks.clear() }
+        const before = wb.buildsOf(w.id).shards.size
+        ;(await window.__imp('/src/lib/walkLook.ts')).walkLookBy(dx, dy)
+        await new Promise((r) => setTimeout(r, 1500))
+        const aim = wb.wellAim.now
+        terrainInput.action = { kind: 'place', at: null }
+        await new Promise((r) => setTimeout(r, 1500))
+        return { before, after: wb.buildsOf(w.id).shards.size, aim: aim && { air: !!aim.air, target: aim.target }, mainPlacing: mp.mainPlacing(), pending: sh.getState().pending !== null }
+      }, [dx, dy])
+      console.log(S, 'sideplace ground', JSON.stringify(await press(0, Math.round(40 * 1))))
+      await shot(`${tag}sideplace-ground`)
+      console.log(S, 'sideplace air', JSON.stringify(await press(Math.round(25), -Math.round(40))))
+      await shot(`${tag}sideplace-air`)
+      console.log(S, 'sideplace shards', JSON.stringify(await page.evaluate(async () => {
+        const W = (await window.__imp('/src/store/useWorkshop.ts')).useWorkshop
+        const wb = await window.__imp('/src/store/wellBuilds.ts')
+        const out = []
+        window.__scene?.traverse?.((o) => {
+          if (o.name !== 'well-builds') return
+          o.traverse((m) => {
+            if (m.name !== 'shard-faces') return
+            const e = m.matrixWorld.elements, f = o.matrixWorld.elements
+            // Its up (model Y) and its way from the well's centre, in the scene.
+            const up = [e[4], e[5], e[6]], l = Math.hypot(...up)
+            const out2 = [e[12] - f[12], e[13] - f[13], e[14] - f[14]], l2 = Math.hypot(...out2)
+            out.push({ dot: +((up[0] * out2[0] + up[1] * out2[1] + up[2] * out2[2]) / l / l2).toFixed(3), visible: m.visible })
+          })
+        })
+        return { workshop: W.getState().shards.map((x) => x.id), stored: wb.useWellBuilds.getState().wells.map((w) => [...wb.buildsOf(w.id).shards.entries()]), drawn: out }
+      })))
+      await page.evaluate(async () => (await window.__imp('/src/store/viewToggle.ts')).pressView())
+      await page.waitForTimeout(3500)
+      await shot(`${tag}sideplace-3p`)
+      await page.evaluate(async () => (await window.__imp('/src/store/viewToggle.ts')).pressView())
+    }
+    if (ONLY.includes('signplace')) {
+      // The signpost through the real presses on the side of the well: PLACE lines it up (its cards), the ghost stands in
+      // the well's cell facing you (red knob on your right), PLACE puts it there; then from round the other side.
+      const tag = process.env.TAG ? `${process.env.TAG}-` : ''
+      await setUp([1, 0.05, 0.05], 2)
+      await fall()
+      await page.waitForTimeout(4000)
+      const state = () => page.evaluate(async () => {
+        const wb = await window.__imp('/src/store/wellBuilds.ts')
+        const mp = await window.__imp('/src/store/mainPlace.ts')
+        const sh = (await window.__imp('/src/store/useShards.ts')).useShards
+        const t = await window.__imp('/src/store/wellShardTurn.ts')
+        const w = wb.useWellBuilds.getState().wells.find((x) => !x.wild)
+        const a = wb.wellAim.now
+        const T = (await window.__imp('/src/store/useTerrain.ts')).useTerrain
+        const Wk = (await window.__imp('/src/store/useWorkshop.ts')).useWorkshop
+        return { workshop: Wk.getState().shards.length, message: T.getState().message, lined: mp.mainPlacing(), pending: sh.getState().pending?.type ?? null, takes: t.wellTakesPlacing(), target: a?.target ?? null, spin: a ? wb.aimSpin(a, t.wellQuarters()) : null, stored: [...wb.buildsOf(w.id).spins.entries()], shards: wb.buildsOf(w.id).shards.size }
+      })
+      const press = () => page.evaluate(async () => {
+        const { terrainInput } = await window.__imp('/src/terrain/terrainInput.ts')
+        terrainInput.action = { kind: 'place', at: null }
+        await new Promise((r) => setTimeout(r, 1500))
+      })
+      await hand()
+      await page.evaluate(async () => {
+        const T = (await window.__imp('/src/store/useTerrain.ts')).useTerrain
+        const wb = await window.__imp('/src/store/wellBuilds.ts')
+        for (const ww of wb.useWellBuilds.getState().wells) { wb.buildsOf(ww.id).blocks.clear(); wb.buildsOf(ww.id).shards.clear(); wb.buildsOf(ww.id).spins.clear() }
+        T.getState().toSlot({ kind: 'shard', id: 'wellbuild-sign' }, 5)
+        T.setState({ inventory: { ...T.getState().inventory, slot: 5 } })
+        ;(await window.__imp('/src/lib/walkLook.ts')).walkLookBy(0, 40)
+      })
+      await page.waitForTimeout(1500)
+      await press()
+      console.log(S, 'signplace lined up', JSON.stringify(await state()))
+      await page.waitForTimeout(1500)
+      await shot(`${tag}signplace-ghost`)
+      await press()
+      console.log(S, 'signplace placed', JSON.stringify(await state()))
+      await page.waitForTimeout(1500)
+      await shot(`${tag}signplace-placed`)
+      // A quarter turn from the TURN card's Y, and the ghost beside it.
+      await page.evaluate(async () => {
+        const sh = (await window.__imp('/src/store/useShards.ts')).useShards
+        sh.getState().turnDeploy(1)
+        ;(await window.__imp('/src/lib/walkLook.ts')).walkLookBy(30, 0)
+      })
+      await page.waitForTimeout(2000)
+      console.log(S, 'signplace turned', JSON.stringify(await state()))
+      await shot(`${tag}signplace-turned`)
+      await page.evaluate(async () => (await window.__imp('/src/store/viewToggle.ts')).pressView())
+      await page.waitForTimeout(3500)
+      await shot(`${tag}signplace-3p`)
+      // The cards' own PLACE in VIEW, the cross off the well: no world-aligned shard beside a well.
+      await page.evaluate(() => document.querySelector('.deploybar__deploy')?.click())
+      await page.waitForTimeout(800)
+      console.log(S, 'signplace view press', JSON.stringify(await state()))
+      await page.evaluate(async () => (await window.__imp('/src/store/viewToggle.ts')).pressView())
     }
     if (ONLY.includes('corner')) {
       await setUp([1, 1, 1], 3)

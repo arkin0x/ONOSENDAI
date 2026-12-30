@@ -23,6 +23,7 @@ import type { Position } from '../lib/space'
 import { positionHex } from '../lib/events'
 import { cellOf, gridOf, inLayers, rayWalk, sameCell, type Cell, type RayHit, type WellGrid } from '../lib/wellGrid/wellGrid'
 import { snapToBuild, sweepBuilds } from '../lib/wellGrid/collide'
+import { facingSpin, shardSpin } from '../lib/wellGrid/shardPose'
 import { placedWellId, wildWellId } from '../lib/wellGrid/wellKey'
 import { wellBuildOn } from '../lib/wellGrid/switch'
 import type { AppliedWell, V3, WellField } from '../lib/gravityWell/wellField'
@@ -69,6 +70,8 @@ export interface SandboxWell {
 export interface Builds {
   blocks: Map<string, number>
   shards: Map<string, string>
+  /** Each standing shard's spin (lib/wellGrid/shardPose.ts), whole degrees; a shard missing here stands at 0. */
+  spins: Map<string, number>
 }
 
 export interface WellBuildsState {
@@ -94,11 +97,12 @@ const built = new Map<string, Builds>()
 export function buildsOf(W: string): Builds {
   let b = built.get(W)
   if (b) return b
-  b = { blocks: new Map(), shards: new Map() }
+  b = { blocks: new Map(), shards: new Map(), spins: new Map() }
   try {
-    const raw = JSON.parse(storage()?.getItem(CELLS_KEY(W)) ?? 'null') as { blocks?: Record<string, number>; shards?: Record<string, string> } | null
+    const raw = JSON.parse(storage()?.getItem(CELLS_KEY(W)) ?? 'null') as { blocks?: Record<string, number>; shards?: Record<string, string>; spins?: Record<string, number> } | null
     for (const [k, v] of Object.entries(raw?.blocks ?? {})) if (/^\d:\d+:\d+:\d+$/.test(k) && Number.isInteger(v) && v > 0 && v < 255) b.blocks.set(k, v)
     for (const [k, v] of Object.entries(raw?.shards ?? {})) if (/^\d:\d+:\d+:\d+$/.test(k) && typeof v === 'string' && v.length < 256) b.shards.set(k, v)
+    for (const [k, v] of Object.entries(raw?.spins ?? {})) if (b.shards.has(k) && Number.isInteger(v) && v >= 0 && v < 360) b.spins.set(k, v)
   } catch { /* none kept */ }
   built.set(W, b)
   return b
@@ -106,7 +110,7 @@ export function buildsOf(W: string): Builds {
 
 function keep(W: string): void {
   const b = buildsOf(W)
-  try { storage()?.setItem(CELLS_KEY(W), JSON.stringify({ v: 1, blocks: Object.fromEntries(b.blocks), shards: Object.fromEntries(b.shards) })) } catch { /* private mode: this visit's own */ }
+  try { storage()?.setItem(CELLS_KEY(W), JSON.stringify({ v: 1, blocks: Object.fromEntries(b.blocks), shards: Object.fromEntries(b.shards), spins: Object.fromEntries([...b.spins].filter(([k, v]) => v !== 0 && b.shards.has(k))) })) } catch { /* private mode: this visit's own */ }
   useWellBuilds.setState((s) => ({ version: s.version + 1 }))
 }
 
@@ -331,6 +335,8 @@ export interface WellAim {
    * names that same open cell (through 'start', no face): nothing is outlined and MINE takes nothing there.
    */
   air?: boolean
+  /** The way the cross looks, a unit vector in the well's axes (the field's): a shard's default facing (shardPose.ts facingSpin). */
+  look?: readonly [number, number, number]
 }
 export const wellAim: { now: WellAim | null } = { now: null }
 
@@ -466,9 +472,14 @@ export function wellAirAt(origin: Position, plane: number, from: { x: number; y:
  */
 export function wellPlaceAim(origin: Position, plane: number, from: { x: number; y: number; z: number }, toward: { x: number; y: number; z: number }, blockAt: number | null, airDistance: number, airOn: boolean): WellAim | null {
   const met = wellAimAt(origin, plane, from, toward)
-  if (met) return blockAt === null || met.hit.t <= blockAt ? met : null
-  if (blockAt !== null || !airOn || !placeableOnWell()) return null
-  return wellAirAt(origin, plane, from, toward, airDistance)
+  const aim = met ? (blockAt === null || met.hit.t <= blockAt ? met : null) : blockAt !== null || !airOn || !placeableOnWell() ? null : wellAirAt(origin, plane, from, toward, airDistance)
+  if (aim) { const l = Math.hypot(toward.x, toward.y, toward.z) || 1; aim.look = [toward.x / l, toward.y / l, toward.z / l] }
+  return aim
+}
+
+/** The spin a shard put in the aim's target now would keep: facing the player, and `quarters` quarter turns on top. */
+export function aimSpin(aim: WellAim, quarters = 0): number {
+  return aim.target ? shardSpin(facingSpin(aim.well.grid, aim.target, aim.look ?? [0, 0, 1]), quarters) : 0
 }
 
 /** Why open-air PLACE on a well will not take the block, in world air place's own words (lib/terrain/airPlace.ts airProblem), or null. */
@@ -507,7 +518,7 @@ function bodyCells(w: SandboxWell): Cell[] {
 export const inBody = (w: SandboxWell, c: Cell): boolean => bodyCells(w).some((b) => sameCell(b, c))
 
 /** A shard in hand: the workshop shard's id, or null. */
-function shardInHand(): string | null {
+export function shardInHand(): string | null {
   const e = heldInHand(useTerrain.getState().inventory)
   return e && e.kind === 'shard' ? e.id : null
 }
@@ -526,8 +537,11 @@ export function blockForWell(): number | null {
 /** Whether PLACE has anything to set on a well now (the ghost shows only then). */
 export const placeableOnWell = (): boolean => blockForWell() !== null || shardInHand() !== null
 
-/** PLACE on a well: the block in hand, or the shard in hand, into the target cell. True when it took the press. */
-export function placeOnWell(aim: WellAim): boolean {
+/**
+ * PLACE on a well: the block in hand, or the shard in hand, into the target cell, a shard facing the player with
+ * `quarters` quarter turns on top (the lined-up TURN card's Y: store/wellShardTurn.ts). True when it took the press.
+ */
+export function placeOnWell(aim: WellAim, quarters = 0): boolean {
   const st = useTerrain.getState()
   const t = aim.target
   if (!t) return true
@@ -543,6 +557,7 @@ export function placeOnWell(aim: WellAim): boolean {
   const shard = shardInHand()
   if (shard) {
     b.shards.set(key, shard)
+    b.spins.set(key, aimSpin(aim, quarters))
     keep(aim.well.id)
     sfx.play('place')
     return true
@@ -561,7 +576,7 @@ export function mineOnWell(aim: WellAim): boolean {
   if (aim.hit.core || aim.air) return true
   const b = buildsOf(aim.well.id)
   const key = cellKey(aim.hit.cell)
-  if (b.shards.delete(key)) { keep(aim.well.id); sfx.play('mine'); return true }
+  if (b.shards.delete(key)) { b.spins.delete(key); keep(aim.well.id); sfx.play('mine'); return true }
   const id = b.blocks.get(key)
   if (id === undefined) return true
   b.blocks.delete(key)

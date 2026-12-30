@@ -8,7 +8,7 @@
  * The model must have come (data.ts loadHornet): until then it is empty.
  */
 
-import { BufferGeometry, Float32BufferAttribute, Group, Matrix4, Mesh, MeshBasicMaterial, type Camera, type WebGLRenderer } from 'three'
+import { BufferGeometry, Float32BufferAttribute, Group, Matrix4, Mesh, MeshBasicMaterial, type Camera, type MeshStandardMaterial, type WebGLRenderer } from 'three'
 import { COCKPIT_ORDER, type Cockpit } from '../look/cockpit'
 import type { ShipFlightState } from '../look/shipFlightState'
 import { shipFlight } from '../flight'
@@ -16,6 +16,9 @@ import { HORNET } from '../shipDef'
 import { hornetColourNow } from './colour'
 import { hornetLogo, hornetModule } from './data'
 import { HORNET_EYE, HORNET_SCALE } from './look'
+
+/** The saddle's share of the bike's reflections. */
+export const SADDLE_ENV = 0.35
 
 const ease = (now: number, to: number, dt: number, tau: number): number => now + (to - now) * (1 - Math.exp(-dt / tau))
 
@@ -25,6 +28,9 @@ export function buildHornetCockpit(): Cockpit {
   if (!mod) return { group, layout() { /* empty */ }, update() { /* empty */ }, stats: () => ({ draws: 0, triangles: 0 }), dispose() { /* empty */ } }
   const body = mod.buildHornetBody(hornetColourNow(), { logo: hornetLogo() })
   for (const g of body.glass) g.visible = false
+  // Seen from the saddle its tank fills the lower screen under the studio's overhead light: its reflections taken down
+  // further than outside, so it reads black with a sheen, as the study's view from the seat did.
+  for (const m of body.materials) { const lit = m as MeshStandardMaterial; if (lit.isMeshStandardMaterial) lit.envMapIntensity *= SADDLE_ENV }
   // The bike's pose from the eye: level, leaned, the eye at the origin; each part's own place in the bike after it.
   const root = body.group
   root.matrixAutoUpdate = false

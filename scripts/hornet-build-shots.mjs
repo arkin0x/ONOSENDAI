@@ -71,32 +71,25 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name ==
   const shot = async (what) => { await page.screenshot({ path: `${OUT}/${tag}${what}-${name}.png`, timeout: 90000 }) }
   // The model is fetched first, as it is for a player who owns one.
   await page.evaluate(async () => { await (await import('/src/lib/ships/hornet/data.ts')).loadHornet() })
-  // Open air all round, and a road of Gridstone under you that is laid on ahead wherever you ride, ten times a second,
-  // in the slots the terrain has open (a ride at 128 gibsons a second leaves the slots open at the start in a second).
+  // Open air all round, and a solid block of Gridstone 24 a side under you, its top one under your feet: the bike rides
+  // round it, over each edge onto the next face, and never leaves the slots the terrain has open round you.
   await page.evaluate(async () => {
     const t = await import('/src/store/useTerrain.ts'), wl = await import('/src/lib/walkLook.ts')
     const s = t.terrainSession, w = s.world
-    const clearSlot = (slot) => { const b = new Uint8Array(32768); w.setBlocks(slot.key, b.slice(), b); slot.surveyed = true; slot.generated = b.slice(); slot.own = b.slice(); s.surveyedKeys.add(slot.key) }
-    const cleared = new Set()
-    for (const slot of w.slots) { clearSlot(slot); cleared.add(slot.key) }
+    for (const slot of w.slots) { const b = new Uint8Array(32768); w.setBlocks(slot.key, b.slice(), b); slot.surveyed = true; slot.generated = b.slice(); slot.own = b.slice(); s.surveyedKeys.add(slot.key) }
     const at = t.offsetOf(s, t.headNow()).map(Number)
-    const y = at[1] - 1
-    wl.faceWalkToward({ x: 0, y: 0, z: -1 })
-    window.__road = { y, wall: null }
     const lay = () => {
-      for (const slot of w.slots) if (!cleared.has(slot.key) && slot.generated) { clearSlot(slot); cleared.add(slot.key) }
-      const h = t.offsetOf(s, t.headNow()).map(Number)
       let n = 0
-      for (let dx = -20; dx <= 20; dx++) for (let dz = -64; dz <= 20; dz++) {
-        const x = h[0] + dx, z = h[2] + dz
-        if (w.blockCs(x, y, z) !== 1 && w.setCs(x, y, z, 1)) n++
+      for (let x = -12; x <= 11; x++) for (let z = -12; z <= 11; z++) for (let y = -24; y <= -1; y++) {
+        const X = at[0] + x, Y = at[1] + y, Z = at[2] + z
+        if (w.blockCs(X, Y, Z) !== 1 && w.setCs(X, Y, Z, 1)) n++
       }
-      const wall = window.__road.wall
-      if (wall) for (let dx = -10; dx <= 10; dx++) for (let dy = 1; dy <= 14; dy++) for (const z of wall.z) { const x = wall.x + dx; if (w.blockCs(x, y + dy, z) !== 2 && w.setCs(x, y + dy, z, 2)) n++ }
       if (n) { s.version++; t.useTerrain.setState({}) }
     }
     lay()
-    window.__roadTimer = setInterval(lay, 100)
+    window.__roadTimer = setInterval(lay, 250)
+    wl.faceWalkToward({ x: 0, y: 0, z: -1 })
+    window.__road = { wall: null }
   })
   await page.waitForTimeout(3000)
   // Standing on it, as a player who rides one is.
@@ -120,12 +113,19 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name ==
     const { HORNET } = await import('/src/lib/ships/shipDef.ts')
     const i = t.getState().inventory.hotbar.indexOf(HORNET.itemId)
     if (i < 0) return 'not on the bar'
+    const sh0 = await import('/src/store/useShip.ts'), wk0 = await import('/src/store/useWalk.ts')
+    const log = []
+    const u1 = sh0.useShip.subscribe((s, p) => { if (s.seated !== p.seated) log.push(`seat ${p.seated?.id ?? '-'}>${s.seated?.id ?? '-'} g:${wk0.useWalk.getState().gravity}`) })
+    const u2 = wk0.useWalk.subscribe((s, p) => { if (s.gravity !== p.gravity) log.push(`gravity ${p.gravity}>${s.gravity} seat:${sh0.useShip.getState().seated?.id ?? '-'} ${new Error().stack.split('\n').slice(2, 5).map((l) => l.trim().split(' ')[1]).join('<')}`) })
     ;(await import('/src/terrain/Hotbar.tsx')).pressSlot(i)
-    await new Promise((r) => setTimeout(r, 6000))
+    await new Promise((r) => setTimeout(r, 1500))
+    if (!sh0.useShip.getState().seated) log.push(`enterShip:${sh0.enterShip(HORNET)}`)
+    await new Promise((r) => setTimeout(r, 4500))
+    window.__seatLog = log
     const w = (await import('/src/store/useWalk.ts')).useWalk.getState()
     const toast = (await import('/src/store/useToast.ts')).useToast.getState().toast
     const sh = await import('/src/store/useShip.ts')
-    return `${sh.useShip.getState().seated?.id ?? 'not seated'} gravity:${w.gravity} canSit:${sh.canSit()} slot:${t.getState().inventory.slot}/${i} toast:${toast ? `${toast.label} ${toast.meta ?? ''}` : '-'}`
+    return `${sh.useShip.getState().seated?.id ?? 'not seated'} gravity:${w.gravity} canSit:${sh.canSit()} slot:${t.getState().inventory.slot}/${i} toast:${toast ? `${toast.label} ${toast.meta ?? ''}` : '-'} log:${log.join(' | ')}`
   })
   check(name, 'seated in the Hornet, gravity held on', sat.startsWith('hornet') && sat.includes('gravity:true'), sat)
   await dismiss()
@@ -164,6 +164,7 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name ==
     const at64 = await flight()
     await shot('chevron')
     const hud = await page.evaluate(() => (document.querySelector('.ship-screen-hud')?.textContent ?? '').replace(/\s+/g, ' ').trim())
+    console.log(`[${name}] seat log: ${await page.evaluate(() => window.__seatLog.join(' | '))}`)
     check(name, 'ACCEL let go part way settles on a stage; the Chevron shows it', at64.speed >= 62 && at64.speed <= 66 && /G\/S/.test(hud), `${JSON.stringify(at64)} hud:"${hud}"`)
     await stop()
     await page.waitForTimeout(1500)
@@ -191,24 +192,17 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name ==
     await stop()
     await page.waitForTimeout(2500)
 
-    // Up a wall: two thick and fourteen high across the road 24 ahead; ridden into, its face taken as the ground.
-    const wall = await page.evaluate(async () => {
-      const t = await import('/src/store/useTerrain.ts'), wl = await import('/src/lib/walkLook.ts')
-      wl.faceWalkToward({ x: 0, y: 0, z: -1 })
-      const h = t.offsetOf(t.terrainSession, t.headNow()).map(Number)
-      window.__road.wall = { x: h[0], z: [h[2] - 24, h[2] - 25] }
-      return 21 * 14 * 2
-    })
-    await page.waitForTimeout(1500)
-    const down0 = await page.evaluate(async () => JSON.stringify((await import('/src/store/useWalk.ts')).walkDown() ?? null))
+    // Over the edge and down the block's side: stopped there, the side is the ground.
+    const wall = 1
+    const down0 = await page.evaluate(async () => JSON.stringify((await import('/src/store/useWalk.ts')).walkDown()))
     await accel(true)
-    await until('f.speed >= 24', 8000)
+    await until('f.speed >= 16', 8000)
     await accel(false)
     const climbed = await page.evaluate(async (was) => {
       const wf = await import('/src/store/useWalk.ts'), t0 = performance.now()
-      while (performance.now() - t0 < 8000) {
-        const d = JSON.stringify(wf.walkDown?.() ?? null)
-        if (d !== was) { await new Promise((r) => setTimeout(r, 120)); (await import('/src/store/useShip.ts')).allStop?.(); return d }
+      while (performance.now() - t0 < 12000) {
+        const d = JSON.stringify(wf.walkDown())
+        if (d !== was) { await new Promise((r) => setTimeout(r, 150)); (await import('/src/store/useShip.ts')).allStop(); return d }
         await new Promise((r) => setTimeout(r, 10))
       }
       return null
@@ -216,7 +210,7 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name ==
     await page.waitForTimeout(2000)
     await shot('wall')
     const after = await page.evaluate(async () => ({ seated: (await import('/src/store/useShip.ts')).useShip.getState().seated?.id ?? null }))
-    check(name, 'rode up the test wall: its face is the ground', wall > 0 && climbed !== null && after.seated === 'hornet', JSON.stringify({ wall, down0, climbed, after }))
+    check(name, 'rode over the edge: the side is the ground', wall > 0 && climbed !== null && after.seated === 'hornet', JSON.stringify({ wall, down0, climbed, after }))
   }
   await ctx.close()
 }

@@ -9,7 +9,7 @@
  * | `group` | the bike in its own space: nose -Z, up +Y, ground y = 0, a unit a gibson at scale 1 |
  * | `eye` | where the rider's eye is in it |
  * | `fans(open)` | open the heat sink fans, 0 folded to 1 full; shown at the nearest of FAN_STEPS |
- * | `glass` | its see-through parts (the tyres), hidden from the seat |
+ * | `glass` | its see-through parts (the tyres and the screen), hidden from the seat |
  */
 
 import { CanvasTexture, CubeTexture, Group, Material, Mesh, SRGBColorSpace, type MeshBasicMaterial, type MeshStandardMaterial, type Object3D } from 'three'
@@ -109,7 +109,7 @@ export function buildHornetBody(colour: HornetColour, opts: { logo?: HornetLogo 
     for (const f of set) f.visible = true
     shown = i
   }
-  const glass = meshesOf(group).filter((m) => m.name === 'tyre')
+  const glass = meshesOf(group).filter((m) => m.name === 'tyre' || m.name === 'glass')
   const materials = new Set<Material>()
   const toned = new WeakSet<Material>()
   const tone = (root: Object3D): void => {

@@ -106,7 +106,9 @@ const accel = freshAccel()
 let steer = 0
 /** How quickly the steering follows what is held, seconds: a turn begins at once and never snaps. */
 const STEER_TAU_S = 0.07
-const clearGround = (): void => { accel.asked = null; accel.heldS = null; steer = 0; if (useShipAccel.getState().on) useShipAccel.setState({ on: false }) }
+/** The turn the steering asks now, radians a second, positive to the right: what a ground vehicle leans by. */
+let steerYaw = 0
+const clearGround = (): void => { accel.asked = null; accel.heldS = null; steer = 0; steerYaw = 0; if (useShipAccel.getState().on) useShipAccel.setState({ on: false }) }
 
 /** W held up the band (its press time, ms), and the lever let go (when, and from where), for an analog band. */
 const band = { heldAt: null as number | null, springAt: null as number | null, springFrom: 0, letAt: null as number | null, letHeldAt: null as number | null }
@@ -502,7 +504,8 @@ function groundFrame(dt: number): void {
   const k2 = dt > 0 ? 1 - Math.exp(-dt / STEER_TAU_S) : 0
   steer += (input - steer) * k2
   if (Math.abs(steer) < 1e-4 && input === 0) steer = 0
-  const turn = steerRate(steer, speed, g) * dt
+  steerYaw = steerRate(steer, speed, g)
+  const turn = steerYaw * dt
   if (turn !== 0) walkSteerBy(turn)
 }
 
@@ -709,7 +712,8 @@ function writeFlight(dt: number): void {
   const held = useShipAccel.getState().on ? 1 : 0
   const ak = dt > 0 ? Math.min(1, dt / 0.15) : 1
   f.accel = (f.accel ?? 0) + (held - (f.accel ?? 0)) * ak
-  f.lean = dt > 0 ? leanStep(f.lean ?? 0, leanTarget(f.forward ?? f.speed, f.yawRate, g), dt, g) : 0
+  // Leaned by the turn the steering asks (the look takes it a frame later, wherever the camera is).
+  f.lean = dt > 0 ? leanStep(f.lean ?? 0, leanTarget(f.forward ?? f.speed, steerYaw, g), dt, g) : 0
   f.fans = fanOpen(f.speed, g)
   f.camRoll = f.lean * g.camRoll
 }

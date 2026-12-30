@@ -259,9 +259,13 @@ describe('ACCEL and steering', () => {
     frames(3000)
     clearWalkLook()
     down('KeyA')
-    frames(500)
+    frames(300)
+    // Leaned into the turn: to the left, as the look turns left.
+    const leaned = shipFlight.lean ?? 0
+    frames(200)
     const [fast] = takeWalkLookRad(100)
     up('KeyA')
+    expect(leaned).toBeLessThan(-0.05)
     expect(fast).toBeLessThan(0)
     expect(Math.abs(fast)).toBeLessThan(still * 0.6)
   })

@@ -114,7 +114,20 @@ export interface ShipKind {
    * Left out, a ship that flies.
    */
   ground?: GroundRide
+  /**
+   * The key strip beside the hotbar with a mouse (terrain/TerrainView.tsx ShipKeysChip): each control's name and its
+   * keys, in order (EVERY SHIP UNIQUE: the Cyber Hornet's are its own). Left out, a ship's: THROTTLE W S, BURN SHIFT,
+   * STOP X.
+   */
+  keys?: ReadonlyArray<{ label: string; keys: readonly string[] }>
 }
+
+/** A ship's key strip, where its kind names none. */
+export const SHIP_KEYS: ReadonlyArray<{ label: string; keys: readonly string[] }> = [
+  { label: 'THROTTLE', keys: ['W', 'S'] },
+  { label: 'BURN', keys: ['SHIFT'] },
+  { label: 'STOP', keys: ['X'] },
+]
 
 /**
  * A hold under a seat's UTILITY (store/useSeatUtility.ts); `workpad` sets the kind's `pad` down (store/workPadStore.ts);
@@ -283,9 +296,18 @@ export const HORNET: ShipKind = {
     wrapDepth: 2,
     // It reads lanes, at the kit's strength (TRACK-KIT section 6; only the test course has any yet: lib/track/).
     lane: { strength: 1 },
-    // The horizon a third of the way down the screen; the cowl at least 5 degrees under the look's line.
-    view: { horizon: 1 / 3, clearDeg: 5 },
+    // The horizon a third of the way down the screen; the cowl's crown no higher than 60% down, the road open between.
+    view: { horizon: 1 / 3, crown: 0.6 },
+    // Its way asked for 2.5 s ahead (320 gibsons at the top); held to stop 8 short of ground still coming.
+    ahead: { seconds: 2.5, margin: 8 },
   },
+  // Its own controls: the throttle's up and down for speed and to brake, its sides to steer, ACCEL in DOWN's place, JUMP.
+  keys: [
+    { label: 'THROTTLE', keys: ['W', 'S'] },
+    { label: 'STEER', keys: ['A', 'D'] },
+    { label: 'ACCEL', keys: ['SHIFT'] },
+    { label: 'JUMP', keys: ['SPACE'] },
+  ],
 }
 
 /** Every kind of ship, in the order their blueprints are listed: the starter first. */

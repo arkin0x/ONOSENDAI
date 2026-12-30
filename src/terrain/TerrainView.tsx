@@ -32,7 +32,7 @@
  */
 
 import { WellPlaceCard } from '../hud/WellPlaceCard'
-import { useEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from 'react'
+import { Fragment, useEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from 'react'
 import { HARDPOINT_MENU, UTILITY_MENU, seatButtonStyle, splitWay, type SeatButtonTheme, type SplitWay } from '../lib/ships/splitMenu'
 import { Asterisk, Award, Backpack, BookOpen, Box, Cloud, CloudOff, Crosshair, FileChartColumn, Grid3x3, Hammer, LandPlot, Magnet, Music, Rocket, Radar, RotateCcwSquare, SatelliteDish, ScrollText, SlidersHorizontal, Star, Users, Wrench } from 'lucide-react'
 import { HeldCharge } from './HeldCharge'
@@ -99,10 +99,10 @@ import { TerrainCrew, crewChipAsking } from './TerrainCrew'
 import { CrewLayer, CrewPanel, closeCrewLayer } from './CrewPanel'
 import { QUARRY_PLUS_NAME } from '../lib/blueprint/gameCard'
 import { AURORA_ID, COMPILER_ID, HAMMER_ID, POD_ID, QUARRY_ID, QUARRY_PLUS_ID, aurorasHeld, isAurora, isCompiler, isHammer, ownsHammer, isPod, isQuarry, isShip, missilesHeld, ownsPod as ownsPodOf, ownsShip, shipsHeld, voidsirensHeld } from '../lib/terrain/terrainDb'
-import { VEHICLE_KINDS, type WeaponHold } from '../lib/ships/shipDef'
+import { SHIP_KEYS, VEHICLE_KINDS, type WeaponHold } from '../lib/ships/shipDef'
 import { ShipFace } from './ShipFace'
 import { ShipCockpit } from './ShipCockpit'
-import { useShip } from '../store/useShip'
+import { useShip, useShipAccel } from '../store/useShip'
 import { ShipSpeed } from './ShipSpeed'
 import { ShipScreenHud } from './ShipScreenHud'
 import { TrackLapHud } from './TrackLapHud'
@@ -334,7 +334,9 @@ export function SlotCount({ id, n }: { id: number; n: number | null }): JSX.Elem
 export function ShipKeysChip(): JSX.Element | null {
   const kind = useShip((s) => s.seated)
   const step = useShip((s) => s.step)
-  const burn = useShip((s) => s.burn)
+  // ACCEL held (a ground vehicle's, store/useShip.ts holdAccel) lights the pips as the afterburner does.
+  const accel = useShipAccel((s) => s.on)
+  const burn = useShip((s) => s.burn) || accel
   // An empty tank: the steps go dark in the gauge's red, those up to the step asked for a little less dark.
   const empty = useShip((s) => s.empty)
   // Its WORK PAD set down (store/workPadStore.ts): the chip, its shape and size as ever, is STOW WORKPAD (E), and a click stows it.
@@ -347,9 +349,9 @@ export function ShipKeysChip(): JSX.Element | null {
       <span className="terrain-shipkeys__pips" aria-hidden>{kind.steps.slice(1).map((_, i) => <span key={i} className={empty ? (i < step ? 'is-kept' : '') : i < step || burn ? 'is-lit' : ''} />)}</span>
       {/* The key names: all of them where the chip has room beside the hotbar, none where it stands over it (styles.css). */}
       <span className="terrain-shipkeys__keys">
-        THROTTLE<Key>W</Key><Key>S</Key>
-        <span className="terrain-shipkeys__gap" />BURN<Key>SHIFT</Key>
-        <span className="terrain-shipkeys__gap" />STOP<Key>X</Key>
+        {(kind.keys ?? SHIP_KEYS).map((k, i) => (
+          <Fragment key={k.label}>{i > 0 && <span className="terrain-shipkeys__gap" />}{k.label}{k.keys.map((c) => <Key key={c}>{c}</Key>)}</Fragment>
+        ))}
       </span>
       <ShipRefuel chip />
     </>

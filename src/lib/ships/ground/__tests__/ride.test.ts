@@ -4,7 +4,7 @@
  * safe from going through a thin surface. The Cyber Hornet's own entry in the ship table too.
  */
 import { describe, expect, it } from 'vitest'
-import { accelFrame, camRollFor, fanOpen, freshAccel, leanStep, leanTarget, noTunnel, ridePitch, saddleDrop, stageUnder, steerRate, steerShare, tanHalfFor, type GroundRide } from '../ride'
+import { accelFrame, aheadCap, camRollFor, fanOpen, freshAccel, leanStep, leanTarget, noTunnel, ridePitch, saddleDrop, stageUnder, steerRate, steerShare, tanHalfFor, type GroundRide } from '../ride'
 import { HORNET_EYE, HORNET_FRONT } from '../../hornet/look'
 import { BRAWLER, HORNET, SHIP_CRUISE_MAX, SHIP_KINDS, shipByItem, shipKind, SHIP_ID_BASE, SHIP_ID_END } from '../../shipDef'
 import { FLUID_SUB_DT } from '../../../../store/walkFluid'
@@ -207,17 +207,37 @@ describe("the rider's view (owner, 2026-12-30: \"the horizon is obscured by the 
       const t = tanHalfFor(55, aspect)
       const drop = saddleDrop(t, view, HORNET_FRONT)
       expect(drop).toBeGreaterThan(0)
-      // The crown's angle under level, from the eye, once lowered: under the tipped look by clearDeg.
+      // The crown, from the eye, once lowered: `crown` of the way down the screen, under the horizon's third.
       const under = Math.atan2(HORNET_FRONT.under + drop, HORNET_FRONT.ahead)
-      expect(deg(under - ridePitch(t, view.horizon))).toBeCloseTo(view.clearDeg, 3)
+      const crown = 0.5 + Math.tan(under - ridePitch(t, view.horizon)) / t / 2
+      // Where asked, or, held to `most` on a tall phone screen, a little higher, and still well under the horizon.
+      if (drop < HORNET_FRONT.most - 1e-9) expect(crown).toBeCloseTo(view.crown, 6)
+      else expect(crown).toBeGreaterThan(view.horizon + 0.2)
+      expect(crown).toBeLessThanOrEqual(view.crown + 1e-6)
+      expect(view.crown - view.horizon).toBeGreaterThan(0.25)
       // The ground is seen from this far ahead, in eye heights: a few, never the bike's own length.
       const ahead = 1 / Math.tan(under)
       expect(ahead).toBeLessThan(6)
-      expect(drop).toBeLessThan(HORNET_EYE[1] * 0.5)
+      expect(drop).toBeLessThanOrEqual(HORNET_FRONT.most)
+      expect(HORNET_FRONT.most).toBeLessThanOrEqual(HORNET_EYE[1] * 0.6)
     })
   }
   it('an upright look and no view asked: nothing tipped', () => {
     expect(ridePitch(0.5, 0.5)).toBe(0)
     expect(ridePitch(0, 1 / 3)).toBe(0)
+  })
+})
+
+describe('held short of ground still on its way (aheadCap)', () => {
+  it('nothing on its way: no limit; on its way: the speed it stops from in the room left, nothing inside the margin', () => {
+    expect(aheadCap(null, 64, 8)).toBe(Infinity)
+    expect(aheadCap(8, 64, 8)).toBe(0)
+    expect(aheadCap(4, 64, 8)).toBe(0)
+    // From 128 at 64 g/s/s it stops in 128 gibsons: 136 ahead with a margin of 8 lets it go 128.
+    expect(aheadCap(136, 64, 8)).toBeCloseTo(128, 6)
+    expect(aheadCap(40, 64, 8)).toBeCloseTo(64, 6)
+  })
+  it("the Hornet asks for its way 2.5 s ahead and stops 8 short", () => {
+    expect(RIDE.ahead).toEqual({ seconds: 2.5, margin: 8 })
   })
 })

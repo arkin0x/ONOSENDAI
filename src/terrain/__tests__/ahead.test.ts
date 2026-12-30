@@ -1,6 +1,6 @@
 /** Which chunks come first and which are drawn in full while you walk or fly (terrain/ahead.ts). */
 import { afterEach, describe, expect, it } from 'vitest'
-import { FINE_FURTHER, TURN_REST_MS, ahead, beside, chunkRank, drawnFull, fineWanted, fullOffsets, fullRank, keepRank, keptMax, noteAhead, resetAhead, type V3 } from '../ahead'
+import { FINE_FURTHER, TURN_REST_MS, ahead, beside, chunkRank, drawnFull, fineWanted, fullOffsets, fullRank, keepRank, keptMax, noteAhead, pathOffsets, resetAhead, type V3 } from '../ahead'
 
 const N: V3 = [0, 0, 1], E: V3 = [1, 0, 0]
 const HERE: V3 = [0.5, 0.5, 0.5]
@@ -96,5 +96,28 @@ describe('calm', () => {
   })
   it('keeps no more made than the even ring could hold', () => {
     expect(keptMax(2)).toBeLessThanOrEqual(125); expect(keptMax(3)).toBeLessThanOrEqual(343)
+  })
+})
+
+describe("a ground vehicle's way ahead (pathOffsets)", () => {
+  it('along the way, the chunks under it and either side, nearest first, out to its reach and never past', () => {
+    // At the middle of chunk (0, 0, 0), riding -z, down -y, 4 chunks ahead.
+    const offs = pathOffsets([0.5, 0.5, 0.5], [0, 0, -1], [0, -1, 0], 4)
+    const keys = offs.map((o) => o.join(','))
+    expect(keys[0]).toBe('0,0,0')
+    for (let z = 0; z >= -4; z--) expect(keys).toContain(`0,0,${z}`)
+    // The ground under it, a quarter chunk down, from the middle of a chunk stays in it; either side, further on.
+    expect(keys).toContain('-1,0,-4')
+    expect(keys).toContain('1,0,-4')
+    expect(offs.every((o) => o[2] <= 0 && o[2] >= -5)).toBe(true)
+    expect(new Set(keys).size).toBe(keys.length)
+    // Nearest first along the way.
+    const along = offs.filter((o) => o[0] === 0 && o[1] === 0).map((o) => o[2])
+    expect(along).toEqual([...along].sort((a, b) => b - a))
+  })
+  it('near a chunk floor, the chunk under it too; and never more than asked', () => {
+    const offs = pathOffsets([0.5, 0.1, 0.5], [1, 0, 0], [0, -1, 0], 2)
+    expect(offs.map((o) => o.join(','))).toContain('0,-1,0')
+    expect(pathOffsets([0.5, 0.5, 0.5], [1, 0, 0], [0, -1, 0], 1000, 20)).toHaveLength(20)
   })
 })

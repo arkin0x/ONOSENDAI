@@ -67,7 +67,7 @@ import { walkFacing } from '../lib/walkEye'
 import { upOf } from '../lib/walkDown'
 import { useCyberspace } from './useCyberspace'
 import { rideUnderWay } from './rideRun'
-import { shipGravityHold, useWalk, walkDown } from './useWalk'
+import { fallState, shipGravityHold, useWalk, walkDown } from './useWalk'
 import { shipInHand, useTerrain } from './useTerrain'
 import { fluidMotion } from './walkFluid'
 import { heldLevel, heldNow, holdReleaseAll } from './walkHold'
@@ -79,6 +79,7 @@ import { BRIEF_TOAST_MS, useToast } from './useToast'
 import { wellHold } from './wellHold'
 import { useFluidWalk } from './fluidSwitch'
 import { saveGravity } from './walkGravity'
+import { groundAheadFrame } from './groundAhead'
 import { groundGripFrame } from './groundGrip'
 
 export interface ShipState {
@@ -275,7 +276,7 @@ export function enterShip(kind: ShipKind): boolean {
  * down the screen), the way you face kept. Its forward is the look laid flat (store/walkFluid.ts shipWish), so this
  * changes where it goes not at all; the look stays yours to turn after.
  */
-function tipLook(view: { horizon: number; clearDeg: number }): void {
+function tipLook(view: { horizon: number; crown: number }): void {
   const aspect = typeof window !== 'undefined' && window.innerHeight > 0 ? window.innerWidth / window.innerHeight : 16 / 9
   const p = ridePitch(tanHalfFor(FOV, aspect), view.horizon)
   const g = walkDown()
@@ -669,6 +670,7 @@ export function tickShip(now: number = performance.now()): void {
   if (!walkInputOpen()) allStop()
   bandFrame(now)
   groundFrame(dt)
+  groundAheadFrame(now)
   fuelFrame(dt)
   writeFlight(dt)
   try { shipLook(s.seated.id).sound?.update(shipFlight, dt) } catch { /* a sound that fails never stops the ship */ }
@@ -681,7 +683,7 @@ function writeFlight(dt: number): void {
   if (!k) {
     f.seated = false; f.parked = false; f.kind = ''; f.step = 0; f.speed = 0; f.forward = 0; f.asked = 0; f.ease = 0; f.top = 0; f.burn = 0; f.yawRate = 0; f.pitchRate = 0; f.strafe = 0; f.lift = 0; f.reverse = false
     f.fuel = 1; f.fuelLow = false; f.fuelEmpty = false; f.thrustShare = 1
-    f.accel = 0; f.lean = 0; f.fans = 0; f.camRoll = 0; f.pitch = 0
+    f.accel = 0; f.lean = 0; f.fans = 0; f.camRoll = 0; f.pitch = 0; f.air = false; f.leapt = false
     if (s.empty) useShip.setState({ empty: false })
     return
   }
@@ -745,6 +747,9 @@ function writeFlight(dt: number): void {
   f.lean = dt > 0 ? leanStep(f.lean ?? 0, leanTarget(f.forward ?? f.speed, steerYaw, g), dt, g) : 0
   f.fans = fanOpen(f.speed, g)
   f.camRoll = f.lean * g.camRoll
+  const fall = fallState()
+  f.air = fall !== null
+  f.leapt = fall !== null && (fall.rose ?? fall.v0 > 0)
 }
 
 function startFrames(): void {

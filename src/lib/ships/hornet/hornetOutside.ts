@@ -7,12 +7,14 @@
  * |---|---|
  * | the bike | body.ts, its glass hoops on the ground under you |
  * | the fans | folded under 32 g/s, open in full at 128 (lib/ships/ground/ride.ts fanOpen) |
- * | the trail | HORNET_TRAIL_G gibsons of light from the rear hoop's contact, in the world, so it follows the line you rode: in the bike's colour, fading to nothing at its end; a dark trail for the Singularity core |
+ * | the trail | HORNET_TRAIL_G gibsons of light from the rear hoop's contact, in the world (kept in cyberspace's axes, so over an edge it bends round it), so it follows the line you rode: in the bike's colour, fading to nothing at its end; a dark trail for the Singularity core |
  *
  * The model must have come (data.ts loadHornet): until then it is empty.
  */
 
 import { AdditiveBlending, BufferAttribute, BufferGeometry, DoubleSide, Group, Mesh, MeshBasicMaterial, NormalBlending, Vector3, type Object3D } from 'three'
+import type { ViewAxes } from '../../space'
+import { useCyberspace } from '../../../store/useCyberspace'
 import { shipFlight } from '../flight'
 import { hornetColourNow } from './colour'
 import { hornetLogo, hornetModule } from './data'
@@ -26,13 +28,33 @@ const TRAIL_STEP = HORNET_TRAIL_G / (TRAIL_POINTS - 8)
 export interface HornetTrail { mesh: Mesh; reset(): void; dispose(): void }
 
 /**
- * The light trail: points where the rear hoop touched, in render space, each with the up it was laid on; drawn as a flat
- * ribbon with bright edges, `width` gibsons each side. `tail` says where the hoop touches now, the bike's up and its
+ * Render space to the view's own axes and back (lib/space.ts renderDirection): render x, y, z are the view's right, up
+ * and out, each a cyberspace axis one way or the other. Kept in cyberspace's axes, the trail stays on the faces it was
+ * laid on when the view turns onto a new face: in render space it would turn with the view (slice 1's "yellow beam":
+ * the trail laid along the top of a block stood straight up off the side the bike had gone over onto).
+ */
+const AXIS_INDEX = { x: 0, y: 1, z: 2 } as const
+export function renderToAxes(v: Vector3, axes: ViewAxes, out: Vector3): Vector3 {
+  const r = [v.x, v.y, v.z], o = [0, 0, 0]
+  const basis = [axes.right, axes.up, axes.out]
+  for (let i = 0; i < 3; i++) o[AXIS_INDEX[basis[i].axis]] = basis[i].dir * r[i]
+  return out.set(o[0], o[1], o[2])
+}
+export function axesToRender(v: Vector3, axes: ViewAxes, out: Vector3): Vector3 {
+  const c = [v.x, v.y, v.z]
+  const basis = [axes.right, axes.up, axes.out]
+  return out.set(basis[0].dir * c[AXIS_INDEX[basis[0].axis]], basis[1].dir * c[AXIS_INDEX[basis[1].axis]], basis[2].dir * c[AXIS_INDEX[basis[2].axis]])
+}
+
+/**
+ * The light trail: points where the rear hoop touched, each with the up it was laid on, kept in cyberspace's axes (the
+ * view's `axes()`, renderToAxes) so a turn of the view onto another face leaves them on the faces they were laid on;
+ * drawn in render space as a flat ribbon with bright edges, `width` gibsons each side. `tail` says where the hoop touches now, the bike's up and its
  * nose (render space), and returns how many render units a gibson is (0: nothing to lay). The scene is drawn in a frame
  * that may move with you: the bike's own motion is its speed along its nose, and whatever more it seems to have moved
  * is the frame's, which the trail moves with.
  */
-export function buildHornetTrail(colour: HornetColour, width: number, tail: (out: Vector3, up: Vector3, nose: Vector3) => number): HornetTrail {
+export function buildHornetTrail(colour: HornetColour, width: number, tail: (out: Vector3, up: Vector3, nose: Vector3) => number, axesNow: () => ViewAxes = () => useCyberspace.getState().axes()): HornetTrail {
   const dark = colour.chrome === true
   const pts: Vector3[] = [], ups: Vector3[] = []
   const pos = new Float32Array(TRAIL_POINTS * 3 * 3), col = new Float32Array(TRAIL_POINTS * 3 * 4)
@@ -50,7 +72,7 @@ export function buildHornetTrail(colour: HornetColour, width: number, tail: (out
   mesh.matrixAutoUpdate = false
   mesh.renderOrder = 2
   const c = (() => { const n = parseInt(colour.main.replace('#', ''), 16); return [((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255] })()
-  const now = new Vector3(), up = new Vector3(), nose = new Vector3(), was = new Vector3(), d = new Vector3(), side = new Vector3()
+  const now = new Vector3(), up = new Vector3(), nose = new Vector3(), was = new Vector3(), d = new Vector3(), side = new Vector3(), r = new Vector3(), ru = new Vector3()
   let unit = 1
   let frame = -1, lastAt = 0
   const sample = (renderFrame: number): void => {
@@ -62,6 +84,9 @@ export function buildHornetTrail(colour: HornetColour, width: number, tail: (out
     const u = tail(now, up, nose)
     if (!(u > 0)) return
     unit = u
+    // Into the view's own axes, where the points are kept.
+    const axes = axesNow()
+    renderToAxes(now, axes, now); renderToAxes(up, axes, up); renderToAxes(nose, axes, nose)
     if (pts.length) {
       // The frame's own move: what it seems to have moved less what it rode.
       d.subVectors(now, was).addScaledVector(nose, -Math.abs(shipFlight.speed) * dt * unit)
@@ -83,12 +108,13 @@ export function buildHornetTrail(colour: HornetColour, width: number, tail: (out
       if (d.lengthSq() < 1e-10) d.set(0, 0, -1)
       side.crossVectors(d, ups[i]).normalize().multiplyScalar(width * unit)
       const k = Math.pow(Math.max(0, 1 - run / unit / HORNET_TRAIL_G), 1.3)
-      const lift = ups[i]
+      // Back into render space, as the view's axes are now.
+      axesToRender(pts[i], axes, r); axesToRender(side, axes, side); axesToRender(ups[i], axes, ru)
       for (let j = 0; j < 3; j++) {
         const s = j - 1, o = (i * 3 + j) * 3
-        pos[o] = pts[i].x + side.x * s + lift.x * 0.02 * unit
-        pos[o + 1] = pts[i].y + side.y * s + lift.y * 0.02 * unit
-        pos[o + 2] = pts[i].z + side.z * s + lift.z * 0.02 * unit
+        pos[o] = r.x + side.x * s + ru.x * 0.02 * unit
+        pos[o + 1] = r.y + side.y * s + ru.y * 0.02 * unit
+        pos[o + 2] = r.z + side.z * s + ru.z * 0.02 * unit
         const e = j === 1 ? 0.35 : 1, q = (i * 3 + j) * 4
         if (dark) { col[q] = col[q + 1] = col[q + 2] = 0.02; col[q + 3] = 0.75 * k * e }
         else { col[q] = c[0] * k * e * 1.6; col[q + 1] = c[1] * k * e * 1.6; col[q + 2] = c[2] * k * e * 1.6; col[q + 3] = k }

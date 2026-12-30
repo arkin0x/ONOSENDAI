@@ -59,6 +59,9 @@ export interface ShipFlight {
   fans?: number
   /** A ground vehicle: how far the chase camera rolls with the lean, radians (scene/Scene.tsx). */
   camRoll?: number
+  /** A ground vehicle: off the ground (a jump, or off a ledge), and whether that began as a jump. */
+  air?: boolean
+  leapt?: boolean
 }
 
 export const shipFlight: ShipFlight = { seated: false, kind: '', step: 0, speed: 0, asked: 0, top: 0, burn: 0, yawRate: 0, pitchRate: 0, strafe: 0, lift: 0, reverse: false, fuel: 1, fuelLow: false, fuelEmpty: false, thrustShare: 1 }

@@ -228,6 +228,15 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name ==
   } else if (SET === 'gauntlet') {
     const G = { course: 'gauntlet' }
     for (const [what, id, s] of [['twist-360', 'TWIST-360', 100], ['brink', 'BRINK', 60], ['pillar', 'PILLAR', 300], ['roll-180', 'ROLL-180', 120], ['island', 'ISLAND/0', 150], ['overhang-256', 'OVERHANG-256', 150], ['cove', 'COVE', 100], ['overhang-128', 'OVERHANG-128', 80]]) await frame(`ga-${what}`, { ...G, id, s })
+    // The same frame again with the bike's light trail hidden (additive, vertex coloured, drawn second): whatever the
+    // trail drew across the picture goes with it, and nothing of the course does.
+    if (wanted('ga-brink-notrail')) {
+      const hid = await page.evaluate(() => { let n = 0; window.__scene?.traverse((o) => { const m = o.material; if (o.isMesh && o.renderOrder === 2 && m && m.vertexColors && m.blending === 2 && o.visible) { o.visible = false; o.userData.shotHid = true; n++ } }); return n })
+      await page.waitForTimeout(800)
+      await shot('ga-brink-notrail')
+      console.log(`[${name}] ga-brink-notrail: ${hid} trail meshes hidden`)
+      await page.evaluate(() => window.__scene?.traverse((o) => { if (o.userData.shotHid) { o.visible = true; delete o.userData.shotHid } }))
+    }
     await frame('ga-brink-20', { ...G, id: 'BRINK', s: 20 })
     await frame('ga-brink-100', { ...G, id: 'BRINK', s: 100 })
     await frame('ga-brink-wide', { ...G, id: 'BRINK', s: 60, wide: [90, 60, -70] })

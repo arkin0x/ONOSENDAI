@@ -57,11 +57,11 @@ function way(): { dir: V3; down: V3; speed: number } | null {
 }
 
 /** The way to ask the field for (in chunks from its origin), or null: not in such a seat, or not going anywhere. */
-export function groundPath(): { at: readonly number[] & { length: 3 }; dir: V3; down: V3; reach: number } | null {
+export function groundPath(): { at: V3; dir: V3; down: V3; reach: number } | null {
   const w = way()
   const ride = shipDrive.ground
   if (!w || !ride?.ahead) return null
-  return { at: ahead.at, dir: w.dir, down: w.down, reach: Math.max(1.5, (w.speed * ride.ahead.seconds) / 32) }
+  return { at: [ahead.at[0], ahead.at[1], ahead.at[2]], dir: w.dir, down: w.down, reach: Math.max(1.5, (w.speed * ride.ahead.seconds) / 32) }
 }
 
 /** How far ahead to look for ground on its way at `speed`: its stop, its margin, a chunk more, and never less than its speed's `seconds`. */

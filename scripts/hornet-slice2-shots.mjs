@@ -217,14 +217,14 @@ for (const screen of SCREENS.filter((x) => (!process.env.SHOT_SCREEN && !x.only)
         const at = t.offsetOf(s, t.headNow())
         const cx = Math.floor(at[0] / 32), cy = Math.floor(r.Y1 / 32)
         let cz = Math.floor(at[2] / 32)
-        while (cz > Math.floor(at[2] / 32) - 400) { const sl = w.chunkAt(cx, cy, cz); if (!sl?.blocks || !walls.wallsHeld(sl)) break; cz-- }
+        while (cz > Math.floor(at[2] / 32) - 400) { const sl = w.slotAt(cx, cy, cz); if (!sl?.blocks || !walls.wallsHeld(sl)) break; cz-- }
         const frames = window.__frames; window.__frames = 0
         // The governor's own cost, a frame's worth: what groundPending costs at 128.
         const g0 = performance.now()
         let pend = null
         for (let i = 0; i < 20; i++) pend = t.groundPending([0, 0, -1], [0, -1, 0], 168)
         const pendMs = (performance.now() - g0) / 20
-        const next = w.chunkAt(cx, cy, cz)
+        const next = w.slotAt(cx, cy, cz)
         const why = next ? (next.blocks ? 'walls' : 'building') : 'unasked'
         return { z: -(at[2] - r.at[2]), v: Math.round(f.speed), loaded: at[2] - 32 * (cz + 1), most: ga.most === Infinity ? null : Math.round(ga.most), clear: ga.clear, frames, pendMs, pend, why, building: s.building.size, seated: !!(await import('/src/store/useShip.ts')).useShip.getState().seated, gravity: (await import('/src/store/useWalk.ts')).useWalk.getState().gravity, built: window.__built.length }
       })

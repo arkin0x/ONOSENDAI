@@ -105,6 +105,7 @@ import { ShipCockpit } from './ShipCockpit'
 import { useShip, useShipAccel } from '../store/useShip'
 import { ShipSpeed } from './ShipSpeed'
 import { ShipScreenHud } from './ShipScreenHud'
+import { TrackLapHud } from './TrackLapHud'
 import { ShipRefuel } from '../hud/ShipRefuel'
 import { aurorasFree, useAuroras } from '../store/useAuroras'
 import { flareSlotOf } from '../lib/flare/flareItem'
@@ -2068,6 +2069,8 @@ export function TerrainScreen({ covered }: { covered: boolean }): JSX.Element {
         <ShipSpeed />
         <DeskThrottle />
         <ShipScreenHud />
+        {/* The test course's lap timer, on a preview's ?track=1 only (TrackLapHud.tsx). */}
+        <TrackLapHud />
         {/* PLACE with Singularity cores in hand: the gravity well's card (WellPlaceCard.tsx; DECK-0010 §8.12.3). */}
         <WellPlaceCard />
         {/* MAIN's bottom row under the hotbar (menu, chat, the star, STOP, the bag, VIEW). No key line under it: every

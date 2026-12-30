@@ -339,6 +339,15 @@ export const HORNET: ShipKind = {
     fansFull: HORNET_TOP,
     grip: 'solid',
     wrapDepth: 2,
+    // It reads lanes, at the kit's strength (TRACK-KIT section 6; only the test course has any yet: lib/track/). Where a
+    // lane has no strength of its own, a guard rail half a gibson in from each lip (owner, 2026-12-30: "I'd say 0.5g for
+    // the lip"): only while you slide toward that lip faster than 1 g/s and do not steer toward it, it holds the slide,
+    // nudges you back at up to 28 g/s, turns you at most 5 degrees a second, and costs up to 1.2 of your speed a second
+    // met head on (a glance next to nothing). Hugging the inside of a corner is free. Never turns you round.
+    lane: { strength: 1, rail: { band: 0.5, push: 28, turnDeg: 5, scrub: 1.2, outMin: 1 } },
+    // In the air for more than 0.2 s it rolls toward the track below, at most 180 degrees a second, eased (off the
+    // Drop's underside upside down, 1.2 s to come round; every jump kinder).
+    airRight: { afterS: 0.2, degS: 180, tauS: 0.25 },
     // The horizon a third of the way down the screen; the cowl's crown no higher than 60% down, the road open between.
     view: { horizon: 1 / 3, crown: 0.6 },
     // The owner's framing (2026-12-30, owner-2026-12-30-chase-target.webp, then "the horizon and oncoming track are dead

@@ -86,7 +86,7 @@ const moved = (p: Position, d: AxisDirection, n: bigint): Position => ({ ...p, [
  * under down `g`, `floored` when the walk stands at `to`, `main` the way it goes. Over an outer edge: the step that goes
  * round it, and the turn. Else 'go': ground on, or off a ledge as any walk goes off one.
  */
-export function groundCorner(from: Position, to: Position, g: Readonly<AxisDirection>, floored: boolean, main: Readonly<AxisDirection>): 'go' | { along: AxisDirection; turn: () => void } {
+export function groundCorner(from: Position, _to: Position, g: Readonly<AxisDirection>, floored: boolean, main: Readonly<AxisDirection>): 'go' | { along: AxisDirection; turn: () => void } {
   if (floored || main.axis === g.axis || fallState()) return 'go'
   const ride = shipDrive.ground
   if (!ride) return 'go'

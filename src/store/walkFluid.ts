@@ -1149,7 +1149,8 @@ function shipWish(gravity = false, g: AxisDirection | null = null): Vec {
     const look: Vec = walkFacing.valid ? walkFacing.forward : groundFacing.valid ? groundFacing : axisVec(moveDirection(axes, 'away'))
     const flat = unitOf({ x: look.x, y: look.y, z: look.z, [g.axis]: 0 })
     const speed = Math.max(0, shipDrive.cruise)
-    shipAsk.speed = Math.min(speed, shipDrive.cap)
+    // Held short of ground still on its way (store/groundAhead.ts).
+    shipAsk.speed = Math.min(speed, shipDrive.cap, shipDrive.ahead)
     shipDrive.asking = shipAsk.speed
     return shipAsk.speed > 1e-9 && len(flat) > 1e-9 ? flat : zero()
   }
@@ -1589,7 +1590,7 @@ function wellWalk(dt: number, now: number, length: bigint, plane: number): void 
   env.decel = ride ? shipDrive.decel : FLUID_DECEL * k
   env.airAccel = FLUID_AIR_ACCEL * k
   env.airDecel = FLUID_AIR_DECEL * k
-  wellWishNow(now, ride ? Math.min(Math.max(0, shipDrive.cruise), shipDrive.cap) : capFor(st.run) * factor * k)
+  wellWishNow(now, ride ? Math.min(Math.max(0, shipDrive.cruise), shipDrive.cap, shipDrive.ahead) : capFor(st.run) * factor * k)
   // The substep's numbers go in subIo, not as arguments: a double handed to a call is a number boxed on the heap.
   subIo[SUB_NOW] = now
   subIo[SUB_K] = k

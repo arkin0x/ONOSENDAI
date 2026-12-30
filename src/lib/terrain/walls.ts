@@ -347,9 +347,15 @@ export function craftWallItems(world: TerrainWorld, slot: ChunkSlot): WallItem[]
 }
 
 /** Whether a chunk's walls are made and none of what they were read from has changed. */
-function wallsMade(world: TerrainWorld, slot: ChunkSlot): boolean {
+export function wallsMade(world: TerrainWorld, slot: ChunkSlot): boolean {
   const had = made.get(slot)
   return !!had && had.version === slot.version && same(had.neighbours, neighbourStamp(world, slot, stampNow, heldNow))
+}
+
+/** Whether a chunk has walls of the blocks it holds now, whatever its neighbours did since: what WALK has of it (a ground vehicle's look ahead, store/groundAhead.ts). */
+export function wallsHeld(slot: ChunkSlot): boolean {
+  const had = made.get(slot)
+  return !!had && had.version === slot.version && had.blocks === slot.blocks
 }
 
 /**

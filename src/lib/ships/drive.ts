@@ -17,6 +17,7 @@
  * | accel, decel | walkFluid substep | how fast the speed picks up and drops, gibsons a second per second |
  * | seated | fluidSwitch fluidOn | the walk is fluid, whatever the Settings switch says (a ship has no step WALK) |
  * | cap | walkFluid shipWish | the most all of it together may ask for: an empty tank's crawl (store/shipFuel.ts); no limit otherwise |
+ * | ahead | walkFluid shipWish | a ground vehicle's most, while ground along its way is still loading (store/groundAhead.ts); no limit otherwise |
  * | asking | nothing in WALK | what shipWish asked for this frame, gibsons a second: what the fuel is worked out from |
  * | wall | walkFluid substep | a grid line this machine cannot cross: met as a wall, before the step is taken |
  * | onStop | useWalk stop | the walk stopped (a step that did not land, STOP): the throttle goes to zero |
@@ -49,6 +50,8 @@ export const shipDrive = {
   decel: 0,
   /** The most the ship may ask for, every direction together, gibsons a second. */
   cap: Infinity,
+  /** A ground vehicle's most while the ground along its way is still loading (store/groundAhead.ts), gibsons a second. */
+  ahead: Infinity,
   /** What it asked for this frame, gibsons a second (written by walkFluid). */
   asking: 0,
   /** Whether the one-gibson step from `from` to `to` crosses a line this machine cannot cross (store/useShip.ts). */
@@ -88,6 +91,7 @@ export function resetShipDrive(): void {
   shipDrive.accel = 0
   shipDrive.decel = 0
   shipDrive.cap = Infinity
+  shipDrive.ahead = Infinity
   shipDrive.asking = 0
   shipDrive.frozen = false
   shipDrive.ground = null

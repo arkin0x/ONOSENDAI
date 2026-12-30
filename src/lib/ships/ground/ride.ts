@@ -54,9 +54,27 @@ export interface GroundRide {
    * The rider's view (owner, 2026-12-30: "the horizon is obscured by the bike's front. Need to lower that so I can see
    * ahead of me"): on taking the seat the look tips down so the horizon sits `horizon` of the way down the screen (a
    * third), the ride's forward being the look laid flat whatever its pitch; and the vehicle's own front, drawn from the
-   * saddle, sits at least `clearDeg` under the look's line, so the road ahead is open to it. Left out, the look is kept.
+   * saddle, has its crown no higher than `crown` of the way down the screen, so the road ahead is open between the two.
+   * Left out, the look is kept.
    */
-  view?: { horizon: number; clearDeg: number }
+  view?: { horizon: number; crown: number }
+  /**
+   * The ground ahead (owner's slice 2, item 1: terrain loading ahead at 128 g/s): the chunks along the way it rides are
+   * asked for `seconds` of its speed ahead (store/useTerrain.ts), and while any of them is still on its way (surveyed or
+   * someone's, not yet built or its walls not yet made) it is held to a speed it can stop in `margin` gibsons short of
+   * it (aheadCap), so it never rides off ground that has not come yet. Left out, nothing is asked ahead or held.
+   */
+  ahead?: { seconds: number; margin: number }
+}
+
+/**
+ * The most a ground vehicle may ask for with ground still on its way `clear` gibsons ahead (null: none within reach):
+ * the speed it brakes to a stop from at `decel` in that much less `margin`. Infinity with nothing on its way.
+ */
+export function aheadCap(clear: number | null, decel: number, margin: number): number {
+  if (clear === null || !Number.isFinite(clear)) return Infinity
+  const room = Math.max(0, clear - Math.max(0, finite(margin)))
+  return Math.sqrt(2 * Math.max(0, finite(decel)) * room)
 }
 
 /** ACCEL as it stands between frames: the speed it asks, and how long it has been held (null: not held). */
@@ -162,12 +180,14 @@ export function tanHalfFor(fovDeg: number, aspect: number): number {
 
 /**
  * How far a vehicle drawn from the saddle is lowered under the eye, in its own units, so that its highest front point
- * (`ahead` in front of the eye and `under` below it) sits `clearDeg` under a look tipped by ridePitch: the road ahead
- * and the horizon open over it. Never raised.
+ * (`ahead` in front of the eye and `under` below it) lands `crown` of the way down the screen under a look tipped by
+ * ridePitch: the road ahead and the horizon open over it. Never raised, and never lowered more than `most`.
  */
-export function saddleDrop(tanHalfFov: number, view: { horizon: number; clearDeg: number }, front: { ahead: number; under: number }): number {
-  const a = ridePitch(tanHalfFov, view.horizon) + (finite(view.clearDeg) * Math.PI) / 180
-  return Math.max(0, front.ahead * Math.tan(Math.min(a, 1.2)) - front.under)
+export function saddleDrop(tanHalfFov: number, view: { horizon: number; crown: number }, front: { ahead: number; under: number; most?: number }): number {
+  const t = finite(tanHalfFov)
+  if (!(t > 0)) return 0
+  const a = ridePitch(t, view.horizon) + Math.atan(Math.max(0, 2 * finite(view.crown, 0.5) - 1) * t)
+  return Math.min(front.most ?? Infinity, Math.max(0, front.ahead * Math.tan(Math.min(a, 1.2)) - front.under))
 }
 
 /** How open the heat sink fans are at `speed`, 0 (folded) to 1 (open), eased in and out between the two speeds. */

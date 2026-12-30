@@ -10,7 +10,7 @@
  * | Part | What |
  * |---|---|
  * | the loop | `loop.file`, looped between `loopStart` and `loopEnd` seconds; its rate, a two-stage low-pass's cutoff and its gain each a curve of x = speed / top (HORNET_TURBINE) |
- * | the one-shots | `shots[name]`: a file each, played once when that happens (ACCEL pressed and let go, the fans opening and folding, a jump, a landing). None given, nothing is heard: slice 2 brings them |
+ * | the one-shots | `shots[name]`: a file each, played once when that happens: ACCEL pressed and let go, the fans opening and folding, a jump, and a landing after AIR_MIN_S or more off the ground (public/audio/hornet, CREDITS.md: recordings with a little Mixkit and one quiet synthesised thump) |
  *
  * A failure is silent: a sound never stops the bike.
  */
@@ -44,7 +44,30 @@ export const HORNET_TURBINE: LoopVoiceDef = {
   cutoff: (x) => 700 * Math.pow(18000 / 700, Math.pow(x, 0.9)),
   gain: (x) => 0.32 + 0.68 * Math.pow(x, 0.6),
   level: 0.42,
-  shots: {},
+  // Each at the level its notes give it, over the loop (sound/NOTES.md: the lock in fans-open is the loudest moment).
+  shots: {
+    accelPress: { file: '/audio/hornet/accel-press.mp3', level: 0.5 },
+    accelRelease: { file: '/audio/hornet/accel-release.mp3', level: 0.45 },
+    fansOpen: { file: '/audio/hornet/fans-open.mp3', level: 0.6 },
+    fansFold: { file: '/audio/hornet/fans-fold.mp3', level: 0.55 },
+    jump: { file: '/audio/hornet/jump-launch.mp3', level: 0.55 },
+    land: { file: '/audio/hornet/landing-thump.mp3', level: 0.7 },
+  },
+}
+
+/** Off the ground at least this long, seconds, for its landing to be heard: a step down is no landing. */
+export const AIR_MIN_S = 0.18
+
+/** Which one-shots a frame calls for, from what the flight was last frame (`was`) and is now, `dt` seconds on. Plain, for tests. */
+export function shotsFor(was: { accel: number; fans: number; air: boolean; airS: number }, now: { accel: number; fans: number; air: boolean; leapt: boolean }, dt: number): { shots: HornetShot[]; next: { accel: number; fans: number; air: boolean; airS: number } } {
+  const shots: HornetShot[] = []
+  if (now.accel > 0.5 && was.accel <= 0.5) shots.push('accelPress')
+  if (now.accel <= 0.5 && was.accel > 0.5) shots.push('accelRelease')
+  if (now.fans > 0 && was.fans === 0) shots.push('fansOpen')
+  if (now.fans === 0 && was.fans > 0) shots.push('fansFold')
+  if (now.air && !was.air && now.leapt) shots.push('jump')
+  if (!now.air && was.air && was.airS >= AIR_MIN_S) shots.push('land')
+  return { shots, next: { accel: now.accel, fans: now.fans, air: now.air, airS: now.air ? (was.air ? was.airS + Math.max(0, dt) : 0) : 0 } }
 }
 
 const clamp01 = (n: number): number => (Number.isFinite(n) ? Math.min(1, Math.max(0, n)) : 0)
@@ -67,7 +90,7 @@ interface Live { ac: AudioContext; out: GainNode; gate: GainNode; f1: BiquadFilt
 /** A sound of one pitched, filtered loop and its one-shots, for the flight side (lib/ships/flight.ts ShipSound). */
 export function makeLoopSound(def: LoopVoiceDef): ShipSound & { shot(name: HornetShot): boolean } {
   let live: Live | null = null
-  let was = { accel: 0, fans: 0, air: false }
+  let was = { accel: 0, fans: 0, air: false, airS: 0 }
 
   const gate = (l: Live): void => {
     const open = shipSoundAllowed()
@@ -126,7 +149,7 @@ export function makeLoopSound(def: LoopVoiceDef): ShipSound & { shot(name: Horne
         const l: Live = { ac, out, gate: gateNode, f1, f2, src: null, open: false, timer: null, gone: false }
         live = l
         gate(l)
-        was = { accel: 0, fans: 0, air: false }
+        was = { accel: 0, fans: 0, air: false, airS: 0 }
         const x = state ? clamp01(state.topSpeed > 0 ? Math.abs(state.speed) / state.topSpeed : 0) : 0
         void bufferOf(ac, def.loop.file).then((buf) => {
           if (!buf || live !== l || l.gone) return
@@ -143,19 +166,16 @@ export function makeLoopSound(def: LoopVoiceDef): ShipSound & { shot(name: Horne
         set(l, x, 0.01)
       } catch { end() }
     },
-    update(state: ShipFlightState) {
+    update(state: ShipFlightState, dt = 0) {
       const l = live
       if (!l || l.timer) return
       try {
         gate(l)
         set(l, clamp01(state.topSpeed > 0 ? Math.abs(state.speed) / state.topSpeed : 0), 0.06)
         // What happened since the last frame, from the flight (lib/ships/flight.ts): a one-shot each.
-        const accel = shipFlight.accel ?? 0, fans = shipFlight.fans ?? 0
-        if (accel > 0.5 && was.accel <= 0.5) shot('accelPress')
-        if (accel <= 0.5 && was.accel > 0.5) shot('accelRelease')
-        if (fans > 0 && was.fans === 0) shot('fansOpen')
-        if (fans === 0 && was.fans > 0) shot('fansFold')
-        was = { accel, fans, air: was.air }
+        const r = shotsFor(was, { accel: shipFlight.accel ?? 0, fans: shipFlight.fans ?? 0, air: shipFlight.air === true, leapt: shipFlight.leapt === true }, dt)
+        for (const name of r.shots) shot(name)
+        was = r.next
       } catch { /* never in the bike's way */ }
     },
     exit() {

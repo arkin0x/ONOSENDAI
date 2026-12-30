@@ -142,6 +142,8 @@ afterEach(() => {
 })
 
 import { groundWraps, resetGroundGrip } from '../groundGrip'
+import { groundAheadState, setGroundPending } from '../groundAhead'
+import { groundPending } from '../useTerrain'
 
 /** A solid prism: the convex polygon `poly` ([y, z] pairs, gibsons) run from x0 to x1, its faces turned outward. */
 function prism(poly: Array<[number, number]>, x0: number, x1: number, name = 'Prism'): ShardModel {
@@ -221,6 +223,8 @@ describe('over a convex edge, at every speed', () => {
       const r = await ride(speed, Math.max(2500, (60 / speed) * 1000))
       expect(groundWraps.over).toBeGreaterThanOrEqual(1)
       expect(r.downs.slice(0, 2)).toEqual(['y-', 'z+'])
+      // On round the block, face after face, never back onto the face it has just left (no flicker over an edge).
+      for (let i = 2; i < r.downs.length; i++) expect(r.downs[i], r.downs.join(' ')).not.toBe(r.downs[i - 2])
       expect(r.out).toBe(false)
       expect(r.gravityOff).toBe(false)
       // Never at a standstill, nor near it, through the wrap.
@@ -301,5 +305,47 @@ describe('shards of other shapes', () => {
     expect(r.out).toBe(false)
     expect(r.gravityOff).toBe(false)
     expect(r.slowest).toBeGreaterThan(40 * 0.3)
+  })
+})
+
+describe('ground still on its way ahead (slice 2, item 1: "never drop the rider")', () => {
+  afterEach(() => setGroundPending(groundPending))
+  it('128 g/s: held to a stop short of ground not yet come, never ridden off it; once it comes, on to full speed', async () => {
+    await ridingOn(prism([[0, 20], [0, -2000], [-1, -2000], [-1, 20]], -20, 20, 'Road'))
+    // Past 400 ahead the ground is still loading, until it comes.
+    const edge = -400
+    let come = false
+    setGroundPending((dir, _down, reach) => {
+      if (come || !(dir[2] < -0.5)) return null
+      const d = rel(start)[2] - edge
+      return d <= reach ? Math.max(0, d) : null
+    })
+    cruise(128)
+    let furthest = 0, fastest = 0
+    for (let t = 0; t < 7000; t += 16) {
+      frame(16)
+      await Promise.resolve()
+      furthest = Math.max(furthest, -rel(start)[2])
+      fastest = Math.max(fastest, gps())
+    }
+    expect(fastest).toBeGreaterThan(100)
+    // Stopped short of it, by about its margin, and close to it.
+    expect(furthest).toBeLessThan(400)
+    expect(furthest).toBeGreaterThan(370)
+    expect(gps()).toBeLessThan(2)
+    expect(groundAheadState.clear).not.toBeNull()
+    expect(useShip.getState().seated).not.toBeNull()
+    expect(useWalk.getState().gravity).toBe(true)
+    // It comes: on at once, up to full speed.
+    come = true
+    let after = 0
+    for (let t = 0; t < 4500; t += 16) {
+      frame(16)
+      await Promise.resolve()
+      after = Math.max(after, gps())
+    }
+    expect(after).toBeGreaterThan(120)
+    expect(-rel(start)[2]).toBeGreaterThan(500)
+    expect(groundAheadState.most).toBe(Infinity)
   })
 })

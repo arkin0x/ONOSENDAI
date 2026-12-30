@@ -44,7 +44,7 @@ export interface WildMark {
 }
 
 /** Whether `m` is a watch made under the wells' name now (not a draft-era one). */
-export const isCurrentMark = (m: WildMark | null | undefined): m is WildMark => !!m && m.name === WELL_NAME
+export const isCurrentMark = (m: WildMark | null | undefined): boolean => !!m && m.name === WELL_NAME
 
 /** The watches made under the wells' name now, by id: the wells you watch. */
 export function currentWatched(r: WildWatchRecord): Record<string, WildMark> {

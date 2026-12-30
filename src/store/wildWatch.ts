@@ -13,7 +13,7 @@
 import { create } from 'zustand'
 import { kvGet, kvUpdate } from '../lib/kvStore'
 import {
-  NO_WILD_WATCH, WILD_WATCH_PREFIX, mergeWildWatch, readWildWatch, wildWellsHere, withWildWatch, withoutWildWatch, writeWildWatch, type WildWatchRecord,
+  NO_WILD_WATCH, WILD_WATCH_PREFIX, mergeWildWatch, readWildWatch, wildWellsHere, withWildWatch, withoutDraftWatches, withoutWildWatch, writeWildWatch, type WildWatchRecord,
 } from '../lib/wildWells/watch'
 import type { WildWell } from '../lib/wildWells/wildWells'
 import { wildWellsOn } from '../lib/wildWells/switch'
@@ -45,6 +45,22 @@ export function setWildWatch(id: string, on: boolean, now: number = wildClock.no
   if (!owner) return Promise.resolve()
   const block = useHyperspace.getState().tipHeight ?? -1
   const change = (r: WildWatchRecord): WildWatchRecord => (on ? withWildWatch(r, id, { at: now, block }) : withoutWildWatch(r, id, now))
+  const s = useWildWatch.getState()
+  useWildWatch.setState({ owner, record: change(s.owner === owner ? s.record : readWildWatch(kvGet(WILD_WATCH_PREFIX + owner))) })
+  return kvUpdate(WILD_WATCH_PREFIX + owner, (stored) => writeWildWatch(change(readWildWatch(stored)))).then((text) => {
+    if (me() === owner && text !== null) useWildWatch.setState({ owner, record: readWildWatch(text) })
+  }, () => { /* kept on the page; saved with the next change */ })
+}
+
+/**
+ * The draft-era watches `ids` taken off (wells that moved with 2.66.0: lib/wildWells/watch.ts WELL_NAME), as UNWATCH
+ * takes one off: a tombstone each, saved and synced, so they are gone on every device. One made under the wells' name
+ * since, on this device or another, stays.
+ */
+export function dropDraftWatches(ids: readonly string[], now: number = wildClock.now()): Promise<void> {
+  const owner = me()
+  if (!owner || ids.length === 0) return Promise.resolve()
+  const change = (r: WildWatchRecord): WildWatchRecord => withoutDraftWatches(r, ids, now)
   const s = useWildWatch.getState()
   useWildWatch.setState({ owner, record: change(s.owner === owner ? s.record : readWildWatch(kvGet(WILD_WATCH_PREFIX + owner))) })
   return kvUpdate(WILD_WATCH_PREFIX + owner, (stored) => writeWildWatch(change(readWildWatch(stored)))).then((text) => {

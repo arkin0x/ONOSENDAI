@@ -25,7 +25,9 @@ const OUT = process.argv[3] ?? '/tmp/glassworks-shots'
 const SET = process.env.SHOT_SET ?? 'glassworks'
 const COURSE = process.env.SHOT_COURSE || (SET === 'gauntlet' ? 'gauntlet' : SET === 'stack' ? 'meridian' : 'glassworks')
 mkdirSync(OUT, { recursive: true })
-const browser = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] })
+const ONLY = (process.env.SHOT_ONLY ?? '').split(',').filter(Boolean)
+const wanted = (what) => !ONLY.length || ONLY.some((o) => what === o || what.startsWith(`${o}-`))
+const browser = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist', '--disable-dev-shm-usage', '--js-flags=--max-old-space-size=4096'] })
 let bad = 0, sent = 0
 const check = (screen, what, ok, extra = '') => { if (!ok) bad++; console.log(`[${screen}] ${ok ? 'ok  ' : 'FAIL'} ${what}${extra ? ` ${extra}` : ''}`) }
 
@@ -46,6 +48,7 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name ==
   })
   const page = await ctx.newPage()
   page.setDefaultTimeout(120_000); page.setDefaultNavigationTimeout(120_000)
+  page.on('crash', () => console.log(`[${name}] the page crashed (${new Date().toISOString()})`))
   page.on('pageerror', (e) => { bad++; console.log(`[${name}] page error: ${e.message}`) })
   page.on('console', (m) => { if (m.type() === 'error' && /shader|WebGL|GLSL|program|track/i.test(m.text())) { bad++; console.log(`[${name}] console: ${m.text().slice(0, 900)}`) } })
   const sk = generateSecretKey(); const pk = getPublicKey(sk); const ns = nip19.nsecEncode(sk)
@@ -167,6 +170,7 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name ==
     return { mode: r.mode, piece: c.placed[r.piece].def.id, s: Math.round(r.s), w: Math.round(r.w * 10) / 10, face: r.face, up: r.up.map((x) => Math.round(x * 100) / 100), at: r.at.map((x) => Math.round(x)) }
   }, spec)
   const frame = async (what, spec, wait = 1600) => {
+    if (!wanted(what)) return { skipped: true }
     const got = await put(spec)
     if (got.error) { check(name, what, false, got.error); return got }
     await page.waitForTimeout(wait)
@@ -175,6 +179,7 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name ==
     return got
   }
   const strip = async (what, first, every, n) => {
+    if (!wanted(what)) return []
     const seen = []
     seen.push(await frame(`${what}-0`, first, 2000))
     for (let k = 1; k < n; k++) seen.push(await frame(`${what}-${k}`, { cont: true, steps: every, lane: first.lane }, 1400))
@@ -183,7 +188,7 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name ==
 
   if (SET === 'glassworks') {
     const d = await frame('drop-top', { id: 'DROP/0', s: 190 })
-    check(name, 'on the Drop', d.piece === 'DROP/0' && d.mode === 'road')
+    if (!d.skipped) check(name, 'on the Drop', d.piece === 'DROP/0' && d.mode === 'road')
     await frame('drop-catch', { id: 'DROP/1', s: 300 })
     await frame('barrel', { id: 'BARREL', s: 200 })
     await frame('barrel-bend', { id: 'BARREL-BEND', s: 200 })
@@ -197,12 +202,12 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name ==
     await frame('through-pane', { id: 'PANE', s: 200, under: 18, across: 3 })
     // Round the Barrel (outside) and the Bore (inside) at 64, 70 degrees off the road's way, no lane: a whole roll.
     const rb = await strip('roll-barrel', { id: 'BARREL', s: 150, psi: 70 * DEG, v: 64, lane: false }, 13, 7)
-    check(name, 'a whole roll round the Barrel, on its top all the way', rb.every((x) => x.piece === 'BARREL' && x.face === 'top' && x.mode === 'road'), JSON.stringify(rb.map((x) => x.up)))
+    if (rb.length) check(name, 'a whole roll round the Barrel, on its top all the way', rb.every((x) => x.piece === 'BARREL' && x.face === 'top' && x.mode === 'road'), JSON.stringify(rb.map((x) => x.up)))
     const ro = await strip('roll-bore', { id: 'BORE', s: 110, psi: 70 * DEG, v: 64, lane: false }, 9, 7)
-    check(name, 'a whole roll round the Bore, inside, on its top all the way', ro.every((x) => x.piece === 'BORE' && x.face === 'top' && x.mode === 'road'), JSON.stringify(ro.map((x) => x.up)))
+    if (ro.length) check(name, 'a whole roll round the Bore, inside, on its top all the way', ro.every((x) => x.piece === 'BORE' && x.face === 'top' && x.mode === 'road'), JSON.stringify(ro.map((x) => x.up)))
     // Off the Drop from underneath: the lip, the fall righting itself, the catch road.
     const dx = await strip('drop-under', { id: 'DROP/0', s: 150, w: 0.97 * Math.PI * 24, steps: 18 }, 9, 7)
-    check(name, 'off the Drop from underneath: through the air onto the catch road', dx.some((x) => x.mode === 'air') && dx[dx.length - 1].piece === 'DROP/1' && dx[dx.length - 1].mode === 'road', JSON.stringify(dx.map((x) => `${x.piece}:${x.mode}:${x.face}`)))
+    if (dx.length) check(name, 'off the Drop from underneath: through the air onto the catch road', dx.some((x) => x.mode === 'air') && dx[dx.length - 1].piece === 'DROP/1' && dx[dx.length - 1].mode === 'road', JSON.stringify(dx.map((x) => `${x.piece}:${x.mode}:${x.face}`)))
   } else if (SET === 'braidin') {
     await frame('braidin-in', { id: 'BRAID-IN/0', s: 150 })
     await frame('braidin-tube', { id: 'BRAID-IN/1', s: 400 })

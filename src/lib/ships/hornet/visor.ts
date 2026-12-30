@@ -381,6 +381,7 @@ function ignition(mats, seat) {
   // the strap, its grommet's hole centered under the wire so the wire rests at the top of the hole, a gap below it
   const below = HOLE - TUBE - WIRE - 0.0002, grommetDown = 0.0085
   const strap = new THREE.Group(); strap.position.y = -below + grommetDown; hang.add(strap)
+  const tagMat = crisp(new THREE.MeshStandardMaterial({ map: tagTex(), color: '#b8b8b8', roughness: 0.95, metalness: 0, envMapIntensity: 0 }), seat)
   mesh(tagGeo(0.0275, 0.122), tagMat, strap, 'ignTagStrap')
   for (const s of [1, -1]) mesh(new THREE.TorusGeometry(HOLE, TUBE, 6, 16), steel, strap).position.set(0, -grommetDown, s * 0.0013)
   hangTag(swing, tagState(right.userData.toPlate).d)

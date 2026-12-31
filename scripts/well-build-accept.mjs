@@ -442,10 +442,14 @@ for (const S of SIZES.length ? SIZES : ['1440x900']) {
         await toView(view)
         await pressPlaceTwice()
         await frame(scene, 'ghost')
-        for (const dx of [90, 90, 90]) { await drag(Math.round(dx * w / 390)); await frame(scene, `turned-${dx}`) }
+        // In first person a quarter turn of yourself is a quarter of the screen's width at the mouse's rate
+        // (lib/walkLook.ts walkLookBy, what a drag and a captured mouse call): a test's drag over a captured mouse turns
+        // by no set amount. In VIEW the drag orbits the camera round the cursor, as a hand's does.
+        const turn = async (q) => { if (view === '1p') { await look(97.5 * q, 0); await page.waitForTimeout(1200) } else await drag(Math.round(90 * q * w / 390)) }
+        for (const dx of [90, 90, 90]) { await turn(1); await frame(scene, `turned-${dx}`) }
         await turnY()
         await frame(scene, 'turn-y-90')
-        await drag(Math.round(-90 * w / 390))
+        await turn(-1)
         await frame(scene, 'turned-back-with-turn-y')
         await hide()
         await page.waitForTimeout(2000)
@@ -505,8 +509,20 @@ for (const S of SIZES.length ? SIZES : ['1440x900']) {
       await page.waitForTimeout(1000)
       await frame('persist', 'walked-to-them-again')
       await report('persist', 'back')
+      // Where you stood, to stand there again after the reload: the page starts you at your chain's head, elsewhere on the well.
+      const stood = await page.evaluate(async () => { const p = (await window.__imp('/src/store/useCyberspace.ts')).useCyberspace.getState().position; return [p.x.toString(), p.y.toString(), p.z.toString()] })
       await boot()
       await page.waitForTimeout(3000)
+      await frame('persist', 'after-reload-where-it-starts-you')
+      await page.evaluate(async (q) => { (await window.__imp('/src/store/useCyberspace.ts')).useCyberspace.setState({ position: { x: BigInt(q[0]), y: BigInt(q[1]), z: BigInt(q[2]) } }) }, stood)
+      await page.waitForTimeout(4000)
+      await levelLook(Number(process.env.LOOK_DOWN ?? 14))
+      await page.waitForTimeout(1500)
+      // The reload faces you a set way: turn a quarter at a time till the two are in sight, as a person looks round.
+      for (let i = 0; i < 4; i++) {
+        if ((await drawn()).some((d) => d.onScreen)) break
+        await look(97.5, 0); await page.waitForTimeout(1500)
+      }
       await frame('persist', 'after-reload')
       await report('persist', 'after-reload')
       await toView('3p')
@@ -531,8 +547,9 @@ for (const S of SIZES.length ? SIZES : ['1440x900']) {
     })
 
     if (ONLY.includes('size')) {
-      // The same signpost, one on the well and one in the world just above the well's height, side by side: the same size
-      // and shape (a shard is rigid, at the world's size, never fitted to a cell or bent).
+      // The same signpost on the well and in the world: every drawn shard's size along its own axes, measured in the scene
+      // (a shard is rigid, at the world's size, never fitted to a cell or bent), with the frames of one placed on the well
+      // and, from the same stance off the well, the ones placed in the world by the compare scene.
       await setUpHand()
       await toView('1p')
       await standAt('top')
@@ -540,23 +557,12 @@ for (const S of SIZES.length ? SIZES : ['1440x900']) {
       await pressPlaceTwice()
       await frame('size', 'on-well-ghost')
       await place(); await page.waitForTimeout(2000)
+      await cancelAll()
+      await levelLook(Number(process.env.LOOK_DOWN ?? 14))
       await frame('size', 'on-well-placed')
-      await cancelAll()
-      await levelLook(-70)
-      // The air distance's own buttons are under the cards: set before lining up.
-      await airBy(8)
-      await pressPlaceTwice()
-      await page.waitForTimeout(1200)
-      await frame('size', 'above-the-height-world-ghost')
-      await hide(); await page.waitForTimeout(3000)
-      await cancelAll()
-      await levelLook(-10)
-      await frame('size', 'both-1p')
       console.log(`${S}-size sizes`, JSON.stringify(await sizes()))
       await toView('3p')
-      await drag(0, Math.round(-20 * w / 390))
-      await frame('size', 'both-3p')
-      console.log(`${S}-size sizes-3p`, JSON.stringify(await sizes()))
+      await frame('size', 'on-well-placed-3p')
       await toView('1p')
     }
 

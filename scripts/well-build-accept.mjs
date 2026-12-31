@@ -233,7 +233,8 @@ for (const S of SIZES.length ? SIZES : ['1440x900']) {
     // PLACE: E on a keyboard, the pad's PLACE on touch.
     const place = async () => {
       if (!touch) return key('e')
-      const ok = await tapSel('.touchops__place, [aria-label^="Place"]', 'touch PLACE')
+      // The pad's own PLACE (a bare [aria-label^="Place"] also meets the tools' group, "Place, smash and survey", whose middle is SURVEY).
+      const ok = await tapSel('button.terrain-act--place', 'touch PLACE')
       if (!ok) console.log('  touch ui:', await ui())
     }
     const hide = () => tapSel('.deploybar__deploy', 'HIDE')
@@ -256,7 +257,8 @@ for (const S of SIZES.length ? SIZES : ['1440x900']) {
       return (await window.__imp('/src/store/followView.ts')).useFollowView.getState().on ? '3p' : '1p'
     })
     const vKey = async () => {
-      if (touch) { if (!(await tapSel('[aria-label^="VIEW"], [aria-label^="View"], [aria-label^="RECALL"], [aria-label^="Recall"]', 'VIEW'))) console.log('  touch ui:', await ui()) }
+      // The dock's GO / VIEW button, else VIEW's own in the pad; never one slid away (aria-hidden), whose middle is the scene.
+      if (touch) { if (!(await tapSel('.terraindock__btn--view:not([aria-hidden="true"]), button.touchops__commit.is-view:not([aria-hidden="true"]), button[aria-label^="RECALL"]:not([aria-hidden="true"]), button[aria-label^="Recall"]:not([aria-hidden="true"])', 'VIEW'))) console.log('  touch ui:', await ui()) }
       else await key('v')
       await page.waitForTimeout(2500)
     }

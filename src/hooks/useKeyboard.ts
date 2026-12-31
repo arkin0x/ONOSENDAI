@@ -920,8 +920,12 @@ export function useKeyboard(): void {
       if (event.code === 'KeyX') {
         event.preventDefault()
         if (store.walking) { walkCancel(); return }
-        // In VIEW with NUDGE open, X sets the scale back to 2^0 (owner, 2026-12-20), unless there is something to stop,
-        // a region or a placement, which keep the X below (store/nudgeReset.ts).
+        // A held X with NUDGE open in VIEW does one thing, on the press: its repeats would reset the zoom, then recall the
+        // cursor, then put you behind yourself.
+        if (event.repeat && useNudge.getState().open && store.viewing()) return
+        // In VIEW with NUDGE open and the scale above 2^0, X sets it back to 2^0 (owner, 2026-12-20), unless there is
+        // something to stop, a region or a placement, which keep the X below; at 2^0 X recalls (owner, 2026-12-31;
+        // store/nudgeReset.ts).
         if (xResetsScale()) { resetScale(); return }
         // In region mode, X resets the cursor to where region mode started and
         // collapses the region to that one cell at the zoom you are now at

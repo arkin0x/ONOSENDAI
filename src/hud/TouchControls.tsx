@@ -468,7 +468,8 @@ export function TouchControls(): JSX.Element {
   const viewDock = useViewDock()
   const viewBag = useViewBag()
   const nudgeOpen = useNudge((n) => n.open)
-  // X is the 2^x's while it resets the scale, else RECALL's (store/nudgeReset.ts): printed on the one it presses.
+  // NUDGE open with the scale above 2^0: X resets the zoom, and RECALL's button reads RESET ZOOM and does the same; at
+  // 2^0 it is RECALL again (store/nudgeReset.ts; owner, 2026-12-31). X stays printed on that one button.
   const xIsScale = useXResetsScale()
   // The pointer that last pressed NUDGE (and toggled it), so that press's own click is not a second toggle.
   const nudgePressId = useRef<number | null>(null)
@@ -688,6 +689,9 @@ export function TouchControls(): JSX.Element {
   const touring = useDemo((s) => s.active)
   const recallInViewSlot = viewFromMain && !walking && (!cursorHome || (!building && !touring && recallsBehind()))
   const stopInView = !recallInViewSlot && (computing || stopping || (!resting && !rideOn) || (regionActive && regionGrown))
+  // RESET ZOOM's X lives on RECALL's button; only where that button is not on screen (a tour's VIEW with the cursor home)
+  // is it printed on the 2^x, as before.
+  const xOnHub = xIsScale && viewFromMain && !walking && !recallInViewSlot && !stopInView
   const viewOnButton = (
     <button
       key="mode-view"
@@ -807,20 +811,21 @@ export function TouchControls(): JSX.Element {
   const cancelButton = (inViewSlot: boolean): JSX.Element => (
     <button
       key={inViewSlot ? 'recall-view' : 'cancel'}
-      className={`touchops__cancel${inViewSlot ? ' touchops__recall' : ''}${xIsScale ? ' is-keyless' : ''}${veil('pad.recall')}${recallAway ? ' touchops__away' : ''}${cham}`}
+      className={`touchops__cancel${inViewSlot ? ' touchops__recall' : ''}${xIsScale ? ' is-zoomreset' : ''}${veil('pad.recall')}${recallAway ? ' touchops__away' : ''}${cham}`}
       aria-hidden={recallAway || undefined}
       tabIndex={recallAway ? -1 : undefined}
       title={walking && riding ? 'Stop the ride and go back to where you got on (X)'
         : walking ? 'Stop the walk where the chain is now (X)'
         : computing ? 'Cancel proof (X)'
+        : xIsScale ? 'Reset the zoom to 2^0 (X)'
         : !resting && scanning && scanBuying() ? 'Recall the cursor and the view to your avatar, still in SCAN. HOSAKA keeps scanning (X)'
         : !resting ? 'Cancel the route or the HOSAKA job (X)'
         : regionActive && regionGrown ? 'Reset the region to its size when region mode started (RECALL)'
         : building ? 'Bring the build cursor back to your avatar, still in BUILD (X)'
         : regionActive ? 'Recall the cursor to where region mode started; there already, end region mode and recall it home, still in VIEW'
-        : viewing && recallsBehind() && cursorOnYou ? `Recall: the camera back behind you${xIsScale ? '' : ' (X)'}`
-        : scanning ? `Recall the cursor and the view to your avatar, still in SCAN${xIsScale ? '' : ' (X)'}`
-        : viewing ? `Recall the cursor and the view to your avatar, still in VIEW${xIsScale ? '' : ' (X)'}` : 'Recall cursor (X)'}
+        : viewing && recallsBehind() && cursorOnYou ? 'Recall: the camera back behind you (X)'
+        : scanning ? 'Recall the cursor and the view to your avatar, still in SCAN (X)'
+        : viewing ? 'Recall the cursor and the view to your avatar, still in VIEW (X)' : 'Recall cursor (X)'}
       {...noCallout}
       onPointerDown={(e) => {
         e.preventDefault(); e.stopPropagation()
@@ -831,6 +836,8 @@ export function TouchControls(): JSX.Element {
           else if (!roles.ring.includes('walk')) leaveWalk()
           return
         }
+        // NUDGE open above 2^0: RESET ZOOM, as X and the 2^x do (store/nudgeReset.ts).
+        if (xIsScale) { resetScale(); return }
         recall()
       }}
     >
@@ -840,10 +847,10 @@ export function TouchControls(): JSX.Element {
         // the eye's size, the word and the key.
         // RECALL brings the cursor back to you: an undo arrow (owner, 2026-12-05: "the return icon is a person. it should
         // be like an undo arrow"), not LocateFixed, which the recentre button uses (review 2 of #1133).
-        ? <>{computing || stopping ? <Octagon size={17} strokeWidth={2} aria-hidden /> : regionActive && regionGrown ? <RotateCcw size={17} strokeWidth={2} aria-hidden /> : <Undo2 size={inViewSlot ? 16 : 17} strokeWidth={2} aria-hidden />}<span className={inViewSlot ? 'touchops__word' : 'touchops__sr'}>{computing || stopping ? 'STOP' : regionActive && regionGrown ? 'RESET' : 'RECALL'}</span></>
-        : withKey(computing || stopping ? 'STOP' : regionActive && regionGrown ? 'RESET' : say('RECALL', plain), 'X')}
-      {/* Its key boxed, as MAIN prints keys (terrain/TerrainKey.tsx), on VIEW's row with a mouse; unseen in its place
-          while X is the 2^x's (is-keyless), so the icon and the word never move. */}
+        ? <>{computing || stopping ? <Octagon size={17} strokeWidth={2} aria-hidden /> : (regionActive && regionGrown) || xIsScale ? <RotateCcw size={inViewSlot ? 16 : 17} strokeWidth={2} aria-hidden /> : <Undo2 size={inViewSlot ? 16 : 17} strokeWidth={2} aria-hidden />}<span className={inViewSlot ? 'touchops__word' : 'touchops__sr'}>{computing || stopping ? 'STOP' : regionActive && regionGrown ? 'RESET' : xIsScale ? (inViewSlot ? <span className="touchops__fit">RESET ZOOM</span> : 'RESET ZOOM') : 'RECALL'}</span></>
+        : withKey(computing || stopping ? 'STOP' : regionActive && regionGrown ? 'RESET' : xIsScale ? say('RESET ZOOM', plain) : say('RECALL', plain), 'X')}
+      {/* Its key boxed, as MAIN prints keys (terrain/TerrainKey.tsx), on VIEW's row with a mouse: X, RESET ZOOM or RECALL alike.
+          RESET ZOOM sits on one line in RECALL's own room (styles.css .is-zoomreset), so the icon and the key never move. */}
       {viewDock && !walking && <Key desktop>X</Key>}
     </button>
   )
@@ -949,11 +956,11 @@ export function TouchControls(): JSX.Element {
         {!walking && <button
           className={`touchpad__hub${plated ? ' chamfered' : ''}${veil('pad.zoom')}`}
           aria-label={`Scale 2^${scaleExp}. Tap to reset scale to 2^0.`}
-          title={xIsScale ? 'Reset scale to 2^0 (X)' : 'Reset scale to 2^0'}
-          aria-keyshortcuts={xIsScale ? 'X' : undefined}
+          title={xOnHub ? 'Reset scale to 2^0 (X)' : 'Reset scale to 2^0'}
+          aria-keyshortcuts={xOnHub ? 'X' : undefined}
           {...noCallout}
           onPointerDown={(e) => { e.preventDefault(); e.stopPropagation(); resetScale() }}
-        >2^{scaleExp}{xIsScale && <span className="touchpad__keyhint" aria-hidden>X</span>}</button>}
+        >2^{scaleExp}{xOnHub && <span className="touchpad__keyhint" aria-hidden>X</span>}</button>}
       </div>
 
       {/* The stick's zone: the lower left, under every button, a finger's only (hud/WalkStick.tsx). With the menu

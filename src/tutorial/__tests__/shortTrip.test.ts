@@ -19,7 +19,7 @@ vi.hoisted(() => {
   }
 })
 const cap = vi.hoisted(() => ({ canRide: true }))
-vi.mock('../../lib/proofCapability', async (orig) => ({ ...(await orig() as object), canRideBigints: () => cap.canRide }))
+vi.mock('../../lib/proofCapability', async (orig) => ({ ...(await orig() as object), canRide: () => cap.canRide }))
 vi.mock('../../lib/relay', async (orig) => ({ ...(await orig() as object), publish: vi.fn(async () => ({ ok: true, accepted: [] })), publishMany: vi.fn(async () => ({ ok: true, accepted: [] })), query: vi.fn(async () => []) }))
 
 import { FALLBACK_TRIP_BLOCKS, SHORT_TRIP_MS, TRIP_COUNT, isShortLength, longestShortRide, shortTripsOn, tripTime, type TripLine } from '../shortTrip'

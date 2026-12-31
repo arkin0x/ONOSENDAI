@@ -4,10 +4,33 @@ import type { Position } from './space'
 
 export const FIREFOX_BIGINT_BITS = 1_048_576
 let detectedLimit: number | undefined
+let forcedCap = false
+let probes = 0
+
+/** Behave as an engine with the 2^20-bit cap does, or stop. For tests: it is how the capped path runs under V8. */
+export function forceBigintCap(on: boolean): void {
+  forcedCap = on
+}
+
+/** How many probe numbers this copy of the module has built. A test holds the workers to none. */
+export function bigintProbes(): number {
+  return probes
+}
+
+/**
+ * The cap the page found, handed to a worker with each request, so no worker
+ * builds a probe of its own: a page with seven ride workers would otherwise
+ * build eight. Finite means capped.
+ */
+export function setKnownBigintCap(limit: number): void {
+  if (limit === Infinity || limit > 0) detectedLimit = limit
+}
 
 /** A bounded 128 KiB probe detects the 2^20-bit cap of SpiderMonkey and JavaScriptCore without UA sniffing. */
 export function bigintBitLimit(): number {
+  if (forcedCap) return FIREFOX_BIGINT_BITS
   if (detectedLimit !== undefined) return detectedLimit
+  probes++
   try {
     const probe = 1n << BigInt(FIREFOX_BIGINT_BITS)
     detectedLimit = probe > 0n ? Infinity : FIREFOX_BIGINT_BITS
@@ -43,9 +66,10 @@ export function axisComputeCeiling(ceiling: number, limit = bigintBitLimit()): n
  * kMaxBitsBits = 30); SpiderMonkey 2^20 (js/src/vm/BigIntType.h,
  * MaxBitLength = 1024 * 1024); JavaScriptCore 2^20 (Source/JavaScriptCore/
  * runtime/JSBigInt.h, maxLengthBits = 1024 * 1024). Under 2^20 no tree past
- * height 13 fits (K = 7), so not even the re-roll attempt can be built: no
- * ride can be computed there, and none bought from HOSAKA can be checked
- * before signing.
+ * height 13 fits (K = 7), so not even the re-roll attempt can be built. Those
+ * engines do the same trees in WebAssembly (lib/hyperspace/wideRide.ts), whose
+ * numbers have no such cap, both for a ride computed here and for checking one
+ * bought from HOSAKA before it is signed.
  *
  * RIDE_MAX_HEIGHT and GRIND_HEIGHT are lib/hyperspace/ride.ts's; they are
  * repeated here so the proof workers that import this file do not pull in
@@ -56,7 +80,12 @@ export const RIDE_GRIND_HEIGHT = 16
 /** The largest BigInt a ride makes, in bits (the temporary product of a height-22 tree's top pairing). */
 export const RIDE_BIGINT_BITS = cantorTreeBits(RIDE_TREE_HEIGHT)
 
-/** Chrome on an iPhone is WebKit with the same cap, so the notice says which devices too. */
+/**
+ * Neither path: big numbers capped and no WebAssembly (Lockdown Mode on an
+ * iPhone or a Mac takes it away). Chrome on an iPhone is WebKit too, so the
+ * notice says which devices as well. v2's words, unchanged: new words for
+ * players wait for the owner.
+ */
 export const RIDE_CAPABILITY_ISSUE = 'This browser cannot compute or check a ride proof: use Chrome, Edge or Brave on a computer or an Android phone.'
 
 let rideProbe: boolean | undefined
@@ -71,6 +100,7 @@ let rideProbe: boolean | undefined
 export function canRideBigints(limit: number = bigintBitLimit()): boolean {
   if (Number.isFinite(limit)) return RIDE_BIGINT_BITS <= limit
   if (rideProbe !== undefined) return rideProbe
+  probes++
   try {
     const probe = 1n << BigInt(RIDE_BIGINT_BITS - 1)
     rideProbe = probe > 0n
@@ -80,9 +110,19 @@ export function canRideBigints(limit: number = bigintBitLimit()): boolean {
   return rideProbe
 }
 
+/** Whether this browser runs WebAssembly at all. Whether the ride module loads and gets its memory is wideRide.ts's to find out. */
+export function hasWebAssembly(): boolean {
+  return typeof WebAssembly === 'object' && typeof WebAssembly.instantiate === 'function'
+}
+
+/** Whether this browser can do a ride's trees: in BigInt, or, where BigInt is capped, in WebAssembly. */
+export function canRide(bigints: boolean = canRideBigints(), wasm: boolean = hasWebAssembly()): boolean {
+  return bigints || wasm
+}
+
 /** Why this browser cannot ride (RIDE HERE, or RIDE VIA HOSAKA, whose proof is checked here), or null. */
-export function rideCapabilityIssue(canRide: boolean = canRideBigints()): string | null {
-  return canRide ? null : RIDE_CAPABILITY_ISSUE
+export function rideCapabilityIssue(able: boolean = canRide()): string | null {
+  return able ? null : RIDE_CAPABILITY_ISSUE
 }
 
 /** A cloud hop is checked at Level 1 (hop proof version 2, spec 5.11), which

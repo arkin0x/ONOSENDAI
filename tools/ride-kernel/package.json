@@ -1,0 +1,9 @@
+{
+  "name": "onosendai-ride-kernel-build",
+  "private": true,
+  "description": "Only the compiler of kern.ts, pinned: CI rebuilds the kernel with it and fails on any byte that differs (build.mjs --check).",
+  "license": "CC-BY-SA-4.0",
+  "devDependencies": {
+    "assemblyscript": "0.28.20"
+  }
+}

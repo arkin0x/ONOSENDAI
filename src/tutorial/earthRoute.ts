@@ -46,7 +46,7 @@ import { jobInProgress } from '../lib/cloud'
 import { MENU_SHUT } from './script'
 import { isShortTrip, measureTripSpeed, pickShortStopByTap, tooFarNote, tripBlocks, tripTime, useTripBench } from './shortTrip'
 import { rideEstimateMs } from '../lib/hyperspace/ridePool'
-import { canRideBigints, RIDE_CAPABILITY_ISSUE } from '../lib/proofCapability'
+import { canRide, RIDE_CAPABILITY_ISSUE } from '../lib/proofCapability'
 import { registerTutorialChoice } from '../store/useTutorial'
 
 /**
@@ -153,7 +153,7 @@ registerTutorialEffect('ride-step', () => {
   const index = useTutorial.getState().index
   const unfront = hyperspaceFirst()
   // A browser that cannot ride (a resume from another browser, say): said plainly, and SKIP goes on.
-  if (!canRideBigints()) {
+  if (!canRide()) {
     useTutorial.getState().noteStep(index, RIDE_CANNOT_NOTE)
     return unfront
   }
@@ -182,7 +182,7 @@ export const RIDE_CANNOT_NOTE = `${RIDE_CAPABILITY_ISSUE} Tap SKIP to try someth
 
 /**
  * "Where next?": on a browser that cannot ride (#896, lib/proofCapability.ts
- * canRideBigints: Firefox and Safari), TRAVEL TO EARTH would end at a RIDE
+ * canRide: big numbers capped and WebAssembly off), TRAVEL TO EARTH would end at a RIDE
  * that can never start, so SEE EARTH takes its place (tutorial/script.ts
  * EARTH_LOOK): the planet to look at, and why there is no ride. Probed once,
  * when the card first comes up, never on load.
@@ -191,7 +191,7 @@ let rideChecked = false
 registerTutorialEffect('ride-check', () => {
   if (rideChecked) return
   rideChecked = true
-  if (!canRideBigints()) registerTutorialChoice('cannot-ride', { run: () => undefined })
+  if (!canRide()) registerTutorialChoice('cannot-ride', { run: () => undefined })
 })
 
 /** What the RIDE step says about its trip. */

@@ -371,7 +371,7 @@ export const CHOICE: TutorialStep = {
   // of the course's WALK, an Earth view, a friend watched (tutorial/mainView.ts standInMain).
   home: 'main',
   onMain: true,
-  // On a browser that cannot ride (Firefox, Safari: tutorial/earthRoute.ts 'ride-check'), Earth is offered to look at instead of to ride to.
+  // On a browser that cannot ride (WebAssembly off in Safari or Firefox: tutorial/earthRoute.ts 'ride-check'), Earth is offered to look at instead of to ride to.
   effect: 'ride-check',
   choices: [
     // First (owner, 2026-11-14): the community, where a newcomer meets the rest of us.
@@ -410,8 +410,8 @@ export const EARTH: TutorialStep = {
 
 /**
  * Earth to look at, on a browser that cannot ride (#896: Firefox and Safari
- * cap a number below what a ride's proof needs, so every ride is refused
- * there, HOSAKA's too). One panel: the planet, why there is no ride, and
+ * cap a number below what a ride's proof needs and use WebAssembly instead;
+ * with that off, as in Lockdown Mode, every ride is refused, HOSAKA's too). One panel: the planet, why there is no ride, and
  * FINISH back to the choices.
  */
 export const EARTH_LOOK: TutorialStep = {

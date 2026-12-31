@@ -30,7 +30,8 @@ import { checkBoughtKey, wrongKeyMessage } from '../lib/regionKeyCheck'
 import { setAsideRefused } from '../lib/secrets/backstop'
 import { experienceRatio, recordJobExperience } from '../lib/experience'
 import { lineStateOf, rideStatsOf, zeroLengthRideRefusal } from '../lib/hyperspace/ride'
-import { checkCloudRide, type CloudRideCheck } from '../lib/cloudRide'
+import { checkCloudRide, deviceCheckCause, rideReadiness, type CloudRideCheck } from '../lib/cloudRide'
+import { rideNeedsWide } from '../lib/hyperspace/wideRide'
 import { Quaternion } from 'three'
 import { generateSecretKey, getEventHash, getPublicKey, verifiedSymbol, verifyEvent, type VerifiedEvent } from 'nostr-tools/pure'
 import { withNoBroadcast } from '../lib/noBroadcast'
@@ -6861,7 +6862,12 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
       // Not judged (the line has not synced a sampled block, the verifier
       // broke): kept, never signed unchecked and never thrown away paid.
       if (id !== requestId) return false
-      rideFail(`HOSAKA's ride proof could not be checked yet (${err instanceof Error ? err.message : String(err)}). It is kept: RESUME in the Cloud compute panel checks it and signs it once the line has synced.`, true)
+      const why = err instanceof Error ? err.message : String(err)
+      // This device, not the line, stopped the check (memory, above all, on a phone): said so, and kept the same way.
+      const device = deviceCheckCause(why)
+      rideFail(device !== null
+        ? `HOSAKA's ride proof was not checked: ${device} Nothing was signed, and the proof is kept: RESUME in the Cloud compute panel checks it again.`
+        : `HOSAKA's ride proof could not be checked yet (${why}). It is kept: RESUME in the Cloud compute panel checks it and signs it once the line has synced.`, true)
       sayUnfinished('RIDE', 'It could not be checked yet.', PAID_KEPT, record.pubkey)
       return false
     }
@@ -10056,11 +10062,18 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
     const versionLook = lookBeforeMove()
     if (versionLook instanceof Promise) await versionLook
     if (ask.cancelled?.()) return false
-    const { cloud, cloudPrefs, plan, proof, prevEventId, identity } = get()
     const refuse = (message: string): false => {
       set({ cloud: { ...get().cloud, rideError: message } })
       return false
     }
+    // Where the check runs in WebAssembly (Safari, iPhone, Firefox), it is loaded, tried and given its memory first:
+    // a failure then costs nothing. Before the state is read below, since it takes a moment.
+    if (rideNeedsWide() && get().cloudPrefs.mode !== 'off') {
+      const why = await rideReadiness()
+      if (ask.cancelled?.()) return false
+      if (why !== null) return refuse(why)
+    }
+    const { cloud, cloudPrefs, plan, proof, prevEventId, identity } = get()
     if (cloudPrefs.mode === 'off') return refuse('Cloud compute is off in the Cloud compute panel.')
     // Before anything is paid for: a proof this browser cannot check is never signed.
     const rideIssue = rideCapabilityIssue()
@@ -10419,6 +10432,17 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
     if (record.action === 'ride' && rideCapabilityIssue() !== null) {
       settle(record, `A HOSAKA ride is kept but cannot be finished here. ${rideCapabilityIssue()}`)
       return
+    }
+    // The same where the check is WebAssembly's and does not start now. RESUME asks again.
+    if (record.action === 'ride' && rideNeedsWide()) {
+      const why = await rideReadiness()
+      if (get().cloud.status !== 'checking' || get().cloud.job?.jobId !== kept.jobId) return
+      if (get().identity.pubkey !== identity.pubkey) { settle(null, null); return }
+      if (why !== null) {
+        settle(record, `A HOSAKA ride is kept but cannot be finished yet. ${why}`)
+        say('This device could not check it.', moneyAfter(null, record, record.stage !== 'awaiting_payment'))
+        return
+      }
     }
     const id = ++requestId
     if (record.action === 'ride') {

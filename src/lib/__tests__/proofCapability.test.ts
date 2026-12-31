@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { AXIS_CENTER, computeHopProof, terrainK } from 'cyberspace-core'
-import { axisComputeCeiling, cantorTreeBits, canRideBigints, FIREFOX_BIGINT_BITS, movementCapabilityIssue, RIDE_BIGINT_BITS, RIDE_CAPABILITY_ISSUE, RIDE_GRIND_HEIGHT, RIDE_TREE_HEIGHT, rideCapabilityIssue } from '../proofCapability'
+import { axisComputeCeiling, canRide, cantorTreeBits, canRideBigints, FIREFOX_BIGINT_BITS, movementCapabilityIssue, RIDE_BIGINT_BITS, RIDE_CAPABILITY_ISSUE, RIDE_GRIND_HEIGHT, RIDE_TREE_HEIGHT, rideCapabilityIssue } from '../proofCapability'
 import { GRIND_HEIGHT, RIDE_MAX_HEIGHT } from '../hyperspace/ride'
 
 const limit = FIREFOX_BIGINT_BITS
@@ -54,7 +54,7 @@ describe('ride capability', () => {
     expect(RIDE_GRIND_HEIGHT).toBe(GRIND_HEIGHT)
   })
 
-  it('a 2^20-bit engine holds no tree past height 13, so not even the re-roll attempt: no ride at all', () => {
+  it('a 2^20-bit engine holds no tree past height 13, so not even the re-roll attempt: BigInt makes no ride there', () => {
     expect(axisComputeCeiling(RIDE_TREE_HEIGHT, FIREFOX_BIGINT_BITS)).toBe(13)
     expect(cantorTreeBits(RIDE_GRIND_HEIGHT)).toBeGreaterThan(FIREFOX_BIGINT_BITS)
     // V8's cap, 2^30 bits, holds the largest number a ride makes (a K=16 block's top pairing).
@@ -68,7 +68,11 @@ describe('ride capability', () => {
     expect(canRideBigints(2 ** 30)).toBe(true)
     expect(rideCapabilityIssue()).toBeNull()
     expect(rideCapabilityIssue(false)).toBe(RIDE_CAPABILITY_ISSUE)
+    // Capped, a ride is WebAssembly's; only with that off too (Lockdown Mode) is there none.
+    expect(canRide(false, true)).toBe(true)
+    expect(canRide(false, false)).toBe(false)
     expect(RIDE_CAPABILITY_ISSUE).toMatch(/use Chrome/)
+    expect(RIDE_CAPABILITY_ISSUE).not.toMatch(/WebAssembly|BigInt/)
     expect(RIDE_CAPABILITY_ISSUE).not.toMatch(/\u2014/)
   })
 })

@@ -1,0 +1,4 @@
+# Written by tools/ride-kernel/build.mjs; never edit by hand. rideKernel.test.ts checks both lines.
+# assemblyscript 0.28.20: asc kern.ts -O3 --runtime stub --noAssert --memoryBase 131072 --use abort=
+350094b2642bf8b43d2ad1bd6c1bd5640565560a7bf3f840c086ceb0ea988288  kern.ts
+c92f3ea7e7536ee2d156e81e8069dd24e6a8698e932276e41a87cc840fc7f3d5  kern.wasm

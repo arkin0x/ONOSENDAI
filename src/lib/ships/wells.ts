@@ -1,7 +1,7 @@
 /**
  * wells.ts - what a gravity well does to the ship you fly (owner, RULED 2026-12-22: "yes, slingshots for sure"; 12-26
  * after flying wild wells: a well's pull carries a ship past its top speed for a few seconds, then it eases back).
- * Design: onosendai/ships/WELLS-AND-SHIPS.md. Wired into fluid WALK by store/shipWells.ts, off without `?shipwells=1`
+ * Design: onosendai/ships/WELLS-AND-SHIPS.md. Wired into fluid WALK by store/shipWells.ts, on everywhere since 2.67.0
  * (wellsSwitch.ts).
  *
  * | What | How | Never |

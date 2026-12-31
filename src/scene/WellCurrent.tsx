@@ -102,7 +102,7 @@ export function WellCurrent({ axes }: { axes: ViewAxes }): JSX.Element {
     if (!m) return
     const { current, was } = kit
     // The walker's own step said how hard each well pulled it (wellField.ts pulls), or the ship's (store/shipWells.ts,
-    // ?shipwells=1); standing on a core it has arrived.
+    // on since 2.67.0); standing on a core it has arrived.
     let pull = 0
     if ((wellHold.active || wellHold.ship) && !wellWalker.onCore && !reducedMotionNow()) for (let i = 0; i < wellField.n; i++) pull += wellField.pulls[i]
     const v = wellWalker.v

@@ -1,7 +1,6 @@
 /**
- * wellsSwitch.test.ts - `?shipwells=1` never works in production: gravity wells act on ships only where a preview,
- * localhost or a dev server asked for it (lib/ships/wellsSwitch.ts). Each case loads the modules afresh, as a page
- * load does.
+ * wellsSwitch.test.ts - gravity wells act on ships everywhere (lib/ships/wellsSwitch.ts, 2.67.0); only a preview,
+ * localhost or a dev server can be told `?shipwells=0`. Each case loads the modules afresh, as a page load does.
  */
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
@@ -15,7 +14,7 @@ vi.hoisted(() => {
   }
 })
 
-const KEY = 'onosendai:ship-wells'
+const KEY = 'onosendai:ship-wells-off'
 async function load(hostname: string, search: string, env: { dev: boolean; vercel?: string }) {
   vi.resetModules()
   vi.stubGlobal('window', {})
@@ -29,23 +28,21 @@ afterEach(() => { vi.unstubAllGlobals(); vi.unstubAllEnvs(); vi.resetModules(); 
 
 describe('gravity wells on ships', () => {
   for (const [host, env] of [['www.onosendai.tech', { dev: true }], ['onosendai.tech', { dev: false, vercel: 'production' }], ['www.onosendai.tech', { dev: false, vercel: 'preview' }], ['onosendai-abc.vercel.app', { dev: false, vercel: 'production' }]] as const) {
-    it(`on ${host} (${JSON.stringify(env)}): off, whatever the address asks, the device kept or anything sets`, async () => {
-      expect((await load(host, '?ship=1&shipwells=1', env)).shipWellsOn()).toBe(false)
+    it(`on ${host} (${JSON.stringify(env)}): on, whatever the address asks or the device kept`, async () => {
+      expect((await load(host, '', env)).shipWellsOn()).toBe(true)
+      expect((await load(host, '?shipwells=0', env)).shipWellsOn()).toBe(true)
       expect(localStorage.getItem(KEY)).toBeNull()
       localStorage.setItem(KEY, '1')
-      const kept = await load(host, '', env)
-      expect(kept.shipWellsOn()).toBe(false)
-      kept.setShipWellsSwitchForTest(true)
-      expect(kept.shipWellsOn()).toBe(false)
+      expect((await load(host, '', env)).shipWellsOn()).toBe(true)
     })
   }
 
-  it('on a preview: off until asked, kept once asked, and off again when asked', async () => {
+  it('on a preview: on, off once asked and kept, and on again when asked', async () => {
     const at = async (search: string): Promise<boolean> => (await load('onosendai-git-x.vercel.app', search, { dev: false, vercel: 'preview' })).shipWellsOn()
-    expect(await at('?ship=1')).toBe(false)
-    expect(await at('?ship=1&shipwells=1')).toBe(true)
-    expect(await at('')).toBe(true)
-    expect(await at('?shipwells=0')).toBe(false)
+    expect(await at('?ship=1')).toBe(true)
+    expect(await at('?ship=1&shipwells=0')).toBe(false)
     expect(await at('')).toBe(false)
+    expect(await at('?shipwells=1')).toBe(true)
+    expect(await at('')).toBe(true)
   })
 })

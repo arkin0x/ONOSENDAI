@@ -1,10 +1,11 @@
 /**
- * shipWellsPull.test.ts - gravity wells pull a seated ship, behind `?shipwells=1` (store/shipWells.ts, lib/ships/wells.ts),
+ * shipWellsPull.test.ts - gravity wells pull a seated ship, everywhere since 2.67.0 (store/shipWells.ts, lib/ships/wells.ts),
  * flown as WALK flies it, the view's part played by turning the facing by what the wells turned (lib/walkLook.ts
- * walkTurnBy, which the scene's rig spends). Switched off, a ship is not pulled at all: shipWell.test.ts, and the first
- * case here.
+ * walkTurnBy, which the scene's rig spends). Switched off (a preview's `?shipwells=0`), a ship is not pulled at all:
+ * shipWell.test.ts, and the second case here.
  *
- * - switched off: a flight past a well is the flight without one, to the bit;
+ * - no well in reach: a flight is the flight with the pull switched off, to the bit; switched off, a flight past a well
+ *   is the flight without one;
  * - on: every ship (Skiff, Sailfin, Brawler) is pulled toward a placed well and slung past its throttle's speed, never
  *   below it, and is back at it within SLING_HOLD_S + SLING_EASE_S of the closest pass;
  * - a wild well does the same;
@@ -177,7 +178,7 @@ import { T0_MS, type Orbit } from '../../lib/wildWells/wildWells'
 
 beforeEach(() => { setWildWellsSwitchForTest(true); setWildClockForTest(() => world) })
 afterEach(() => {
-  setShipWellsForTest(false)
+  setShipWellsForTest(true)
   wellField.clear()
   resetWellHold()
   setWildWellsSwitchForTest(null)
@@ -265,8 +266,31 @@ async function cruising(kind: ShipKind): Promise<number> {
 
 const WELL: V3 = [24, 0, -120]
 
-describe('switched off', () => {
-  it('a Sailfin flying past a well flies the very path it flies with none there, frame for frame', async () => {
+describe('no well nearby: unchanged', () => {
+  it('with no well in reach a Sailfin flies the very path it flies with the pull switched off, frame for frame', async () => {
+    // A well far out of reach (8 cores reach 256): nothing to do with it.
+    setShipWellsForTest(false)
+    await cruising(SAILFIN)
+    const off = fly(6000, WELL)
+    exitShip()
+    useWalk.getState().exit()
+    await useCyberspace.getState().respawn()
+    useCyberspace.getState().cancel()
+    resetFluid()
+    resetWalkClock()
+    face(0)
+    setShipWellsForTest(true)
+    well([2000, 0, 0], 8)
+    await cruising(SAILFIN)
+    const on = fly(6000, WELL)
+    expect(on.path).toEqual(off.path)
+    expect(on.speeds).toEqual(off.speeds)
+    expect(lentNow()).toBe(0)
+    expect(wellHold.ship).toBe(false)
+  })
+
+  it('switched off (a preview\'s ?shipwells=0): a Sailfin flying past a well flies the very path it flies with none there, frame for frame', async () => {
+    setShipWellsForTest(false)
     await cruising(SAILFIN)
     const plain = fly(6000, WELL)
     exitShip()
@@ -276,6 +300,7 @@ describe('switched off', () => {
     resetFluid()
     resetWalkClock()
     face(0)
+    setShipWellsForTest(false)
     well(WELL, 8)
     await cruising(SAILFIN)
     const beside = fly(6000, WELL)
@@ -286,7 +311,7 @@ describe('switched off', () => {
   })
 })
 
-describe('switched on (?shipwells=1)', () => {
+describe('on (as everywhere since 2.67.0)', () => {
   for (const kind of [SKIFF, SAILFIN, BRAWLER]) {
     it(`${kind.name}: pulled toward a placed well, slung past its throttle's speed, then back to it in time`, async () => {
       setShipWellsForTest(true)
@@ -419,7 +444,7 @@ function untilEased(ms: number): Array<{ speed: number; asked: number; lent: num
   return out
 }
 
-describe('the build plan\'s cases (switched on)', () => {
+describe('the build plan\'s cases', () => {
   for (const each of [16, 50, 200]) {
     it(`frames of ${each} ms: slung past the throttle's speed and back to it, the same way`, async () => {
       setShipWellsForTest(true)

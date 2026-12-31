@@ -323,7 +323,7 @@ export function tickFluid(now: number = walkNow()): boolean {
   st.anchor = { ...cs.cursor }
   st.scaleExp = cs.scaleExp
   // Gravity wells (DECK-0010 §8.12.7): where their field reaches the walker, under gravity, their own step moves it.
-  // Never a seated ship: its own hold is below (store/shipWells.ts, off without ?shipwells=1), where the pull and all
+  // Never a seated ship: its own hold is below (store/shipWells.ts), where the pull and all
   // that tells of it (the streaks, the red triangle, the chip's pulse) go on together, never one without the other.
   // With gravity off, walking, the triangle still says which wells would pull you if it were on (an outline,
   // store/wellPull.ts), and nothing else.

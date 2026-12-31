@@ -3,7 +3,7 @@
  * its top speed for a few seconds, then it eases back): the room's wells, placed and wild alike, from the field the
  * walker feels (lib/gravityWell/wellField.ts), handed to the rule (lib/ships/wells.ts) in each step of fluid WALK.
  *
- * OFF unless a preview is opened with `?shipwells=1` (lib/ships/wellsSwitch.ts). Off, or with no well reaching the ship
+ * ON everywhere since 2.67.0 (a preview's `?shipwells=0` turns it off: lib/ships/wellsSwitch.ts). Off, or with no well reaching the ship
  * and nothing lent left over from one, `shipWellsFrame` says no and WALK flies the ship exactly as it does without this
  * file. On foot nothing here is asked: a walker's wells are walkFluid's own.
  *

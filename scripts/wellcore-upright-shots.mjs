@@ -2,10 +2,11 @@
  * wellcore-upright-shots.mjs: the Well Cores standing upright (owner, 2026-12-31: "Well Core 16 should be standing upright
  * in 4 columns of 4, not laying on its side. They are supposed to be rotationally invariant toward the black sun"),
  * end to end in a page at `?ship=1&materials=1` (preview grants only):
- *   wellcores-row        the six Well Cores in a row in the world, 1 to 32, and on the bar
- *   wc16-lying-build     sixteen Singularity cores lying along +Z (toward the black sun): the cross says it is no Well Core
- *   wc16-upright-build   the same sixteen stood up, four columns of four (+Y), and the prize they make
- *   wc16-upright-prize
+ *   wc16-upright-build   sixteen Singularity cores standing upright, four columns of four (+Y): the cross says Well Core 16
+ *   wc16-upright-prize   the Well Core 16 they make
+ *   wellcores-row        the six Well Cores in a row in the world, 1 to 32, and on the bar, with further off
+ *   wc16-upright-vs-lying sixteen standing upright beside sixteen lying on a side (4 x 2 x 2)
+ *   wc16-lying-build     sixteen lying on a side where the upright ones stood: the cross says TURNED, no Well Core
  *   wc16-card            Well Core 16's blueprint, EXAMINE: its four columns upright
  * In LOCAL with a throwaway key; every socket is answered here and every other host blocked, so nothing reaches a relay.
  *
@@ -108,7 +109,7 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name ==
 
   // Placed blocks stay put here (clear() resets the ground only), so each part has its own spot and nothing touches.
   // The cross aims where the mouse is on a desktop (terrain/TerrainView.tsx): the middle of the screen, as a phone's cross.
-  const aim = (pitch) => page.evaluate(async (pitch) => { const ti = (await import('/src/terrain/terrainInput.ts')).terrainInput; ti.yaw = 0; ti.pitch = pitch; ti.hover = { x: 0, y: 0 } }, pitch)
+  const aim = () => page.evaluate(async () => { const ti = (await import('/src/terrain/terrainInput.ts')).terrainInput; ti.yaw = 0; ti.pitch = 0; ti.hover = { x: 0, y: 0 } })
   const box = (sx, sy, sz, at) => { const b = []; for (let y = 0; y < sy; y++) for (let z = 0; z < sz; z++) for (let x = 0; x < sx; x++) b.push([at[0] + x, at[1] + y, at[2] + z, 196]); return b }
   const label = () => page.evaluate(async () => (await import('/src/lib/blueprint/smashPreview.ts')).useSmashPreview.getState().label)
   const compiler = () => page.evaluate(async () => { const t = (await import('/src/store/useTerrain.ts')).useTerrain; const inv = t.getState().inventory; t.getState().selectSlot(inv.hotbar.indexOf(1000)) })
@@ -117,36 +118,46 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name ==
 
   // 1. Upright, four columns of four (2 x 4 x 2): Well Core 16, smashed (so it is gone after).
   const wc0 = await count(76)
-  console.log(`[${name}] upright ${await place(box(2, 4, 2, [-1, -1, 6]))}`)
-  await aim(-0.1); await compiler()
+  console.log(`[${name}] upright ${await place(box(2, 4, 2, [-1, -1, 4]))}`)
+  await aim(); await compiler()
   let up = ''
   for (let i = 0; i < 20 && !/Well Core 16/.test(up); i++) { await page.waitForTimeout(500); up = String(await label()) }
   check(name, 'the cross on sixteen cores standing upright says Well Core 16', /Well Core 16/.test(String(up)), String(up))
   await shot('wc16-upright-build')
   await page.evaluate(async () => (await import('/src/lib/blueprint/smashRun.ts')).holdSmash())
-  await page.waitForFunction(async (n) => ((await import('/src/store/useTerrain.ts')).useTerrain.getState().inventory.counts[76] ?? 0) > n, wc0, { timeout: 90000 }).catch(() => console.log(`[${name}] NO Well Core 16`))
-  await page.waitForTimeout(9000)
+  // The prize stands at the cross until taken (prize toy, TAKE ALL).
+  const toys0 = await page.evaluate(async () => (await import('/src/store/useBlueprints.ts')).useBlueprints.getState().toys.length)
+  for (let i = 0; i < 90; i++) { await page.waitForTimeout(1000); if (await page.evaluate(async (n) => (await import('/src/store/useBlueprints.ts')).useBlueprints.getState().toys.length > n, toys0 - 1) && i > 8) break }
   await shot('wc16-upright-prize')
-  check(name, 'sixteen cores standing upright made one Well Core 16', (await count(76)) === wc0 + 1, `held ${await count(76)}`)
-  await page.locator('.prize-card__take').click({ timeout: 5000 }).catch(() => undefined)
+  const prize = await page.evaluate(async () => { const b = (await import('/src/store/useBlueprints.ts')).useBlueprints.getState(); const toy = b.toys[b.toys.length - 1]; return toy ? JSON.stringify(toy).slice(0, 160) : 'none' })
+  console.log(`[${name}] prize ${prize}`)
+  await page.locator('button', { hasText: 'TAKE ALL' }).first().click({ timeout: 10000 }).catch(() => console.log(`[${name}] no TAKE ALL`))
+  for (let i = 0; i < 20 && (await count(76)) <= wc0; i++) await page.waitForTimeout(500)
+  check(name, 'sixteen cores standing upright made one Well Core 16, taken', (await count(76)) === wc0 + 1, `held ${await count(76)}`)
   await page.keyboard.press('Escape'); await page.waitForTimeout(1500)
 
-  // 2. The same sixteen lying on a side (4 x 2 x 2), in the same spot: no Well Core, TURNED.
-  console.log(`[${name}] lying ${await place(box(4, 2, 2, [-2, -1, 6]))}`)
-  await aim(-0.1); await compiler()
-  let lying = ''
-  for (let i = 0; i < 20 && !lying; i++) { await page.waitForTimeout(500); lying = String(await label()) }
-  check(name, 'all sixteen lying cores placed (the upright ones gone into the Well Core)', (await count(196)) === cores - 32, `${await count(196)} left of ${cores}`)
-  check(name, 'sixteen cores lying on a side compile no Well Core: TURNED', lying === 'TURNED', String(lying))
-  await shot('wc16-lying-build')
-
-  // 3. The six Well Cores in a row above, and on the bar.
-  await page.evaluate(async () => { const t = (await import('/src/store/useTerrain.ts')).useTerrain.getState(); for (let id = 72; id <= 77; id++) t.carry(id, 2) })
-  console.log(`[${name}] row ${await place([72, 73, 74, 75, 76, 77].map((id, i) => [2 * i - 5, 4, 6, id]))}`)
-  await aim(0.35)
+  // 2. Further off, out of reach: the six Well Cores in a row above, and sixteen standing upright (left) beside sixteen
+  // lying on a side (right). (The camera here looks level, whatever the pitch.)
+  await page.evaluate(async () => { const t = (await import('/src/store/useTerrain.ts')).useTerrain.getState(); for (let id = 72; id <= 77; id++) t.carry(id, 2); t.carry(196, 32) })
+  console.log(`[${name}] row ${await place([72, 73, 74, 75, 76, 77].map((id, i) => [2 * i - 5, 3, 9, id]))}`)
+  console.log(`[${name}] side by side ${await place([...box(2, 4, 2, [-3, -2, 14]), ...box(4, 2, 2, [0, -2, 14])])}`)
   await page.evaluate(async () => { const t = (await import('/src/store/useTerrain.ts')).useTerrain.getState(); for (let id = 72; id <= 77; id++) if (!t.inventory.hotbar.includes(id)) t.assignSlot(id, id - 70); t.selectSlot(t.inventory.hotbar.indexOf(76)) })
+  await page.evaluate(async () => { const U = await import('/src/store/blueprintUnlock.ts'); U.dropBlueprintUnlocks(new Set(U.useBlueprintUnlock.getState().queue.map((u) => u.rowKey))) })
   await page.waitForTimeout(6000)
   await shot('wellcores-row')
+  // The Compiler in hand: no Well Core ghost in front.
+  await compiler(); await page.waitForTimeout(2500)
+  await shot('wc16-upright-vs-lying')
+
+  // 3. The same sixteen lying on a side (4 x 2 x 2), where the upright ones stood: no Well Core, TURNED.
+  const before = await count(196)
+  console.log(`[${name}] lying ${await place(box(4, 2, 2, [-2, -1, 4]))}`)
+  await aim(); await compiler()
+  let lying = ''
+  for (let i = 0; i < 20 && !lying; i++) { await page.waitForTimeout(500); lying = String(await label()) }
+  check(name, 'all sixteen lying cores placed', (await count(196)) === before - 16, `${await count(196)} left of ${before}`)
+  check(name, 'sixteen cores lying on a side compile no Well Core: TURNED', lying === 'TURNED', String(lying))
+  await shot('wc16-lying-build')
 
   // 4. Well Core 16's blueprint, EXAMINE.
   const rowKey = await page.evaluate(async () => {

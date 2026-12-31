@@ -74,6 +74,7 @@ import { holdEnd, holdReleaseAll, holdStart, setRunKey } from '../store/walkHold
 import { addWalkInputCloser, setWalkMenuCovering, walkInputOpen, walkMenuCovering } from '../store/walkInput'
 import { allStop, gravityChoice, holdAccel, holdBurn, holdReverse, useShip, shipParked, shipKeysReleased, throttleDown, throttleHeld, throttleUp, throttleUpLet } from '../store/useShip'
 import { refuel, useFuelPlate } from '../store/shipFuel'
+import { hoverKeys } from '../lib/ships/undertow/hover'
 import { canFly, stopFlyHere, useViewFly, type FlyDir } from '../lib/viewFly'
 import { useRegion } from '../store/useRegion'
 import { buildToScan, currentPadMode, hotkeyMode, inRing, leaveWalk, MODE_HOTKEYS, viewToAvatar } from '../store/padMode'
@@ -226,6 +227,12 @@ export function walkKeyDown(event: Pick<KeyboardEvent, 'code' | 'ctrlKey' | 'shi
     if (useShip.getState().seated?.ground) {
       if (isShift(event.code) || event.code === 'KeyC') { event.preventDefault(); if (!event.repeat && walkInputOpen(true)) holdAccel(true); return true }
       if (event.code === 'KeyZ') { event.preventDefault(); return true }
+      // A hovercraft (UNDERTOW, lib/ships/undertow/hover.ts): Q and E are its left and right airbrakes while held, both the full brake.
+      if (useShip.getState().seated?.ground?.hover && (event.code === 'KeyQ' || event.code === 'KeyE')) {
+        event.preventDefault()
+        if (walkInputOpen(true)) { if (event.code === 'KeyQ') hoverKeys.left = true; else hoverKeys.right = true }
+        return true
+      }
     }
     if (isShift(event.code)) { event.preventDefault(); if (!event.repeat && walkInputOpen(true)) holdBurn(true); return true }
     const up = event.code === 'KeyW' || event.code === 'ArrowUp', down = event.code === 'KeyS' || event.code === 'ArrowDown'
@@ -292,6 +299,8 @@ export function walkKeyDown(event: Pick<KeyboardEvent, 'code' | 'ctrlKey' | 'shi
  * ends the run.
  */
 export function walkKeyUp(code: string, shiftKey = false): void {
+  if (code === 'KeyQ') hoverKeys.left = false
+  if (code === 'KeyE') hoverKeys.right = false
   if (useShip.getState().seated) {
     if (isShift(code)) holdBurn(false)
     if (isShift(code) || code === 'KeyC') holdAccel(false)

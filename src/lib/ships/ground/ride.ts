@@ -128,6 +128,16 @@ export interface GroundRide {
    * it (aheadCap), so it never rides off ground that has not come yet. Left out, nothing is asked ahead or held.
    */
   ahead?: { seconds: number; margin: number }
+  /**
+   * The rider's eye over the surface it rides, gibsons, where the camera and the drawn vehicle stand on the test course
+   * (scene/trackRide.ts). Left out, a walker's eye (MARKER_EYE): the Hornet's. UNDERTOW's is its cab's, high on a big craft.
+   */
+  eye?: number
+  /**
+   * An anti-gravity hovercraft (UNDERTOW, lib/ships/undertow/hover.ts): airbrakes, the path lagging the nose, gravity
+   * on a curled wall and a lip at its top. Left out, none of it (the Hornet's glued ride).
+   */
+  hover?: boolean
 }
 
 /**

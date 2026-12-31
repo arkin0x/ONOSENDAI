@@ -1,0 +1,33 @@
+/**
+ * state.ts - UNDERTOW as it is this frame, for its look, its voice and its display to read (written by the ride:
+ * scene/trackRide.ts and lib/ships/undertow/hover.ts). Plain numbers, no store, no three.
+ */
+
+export const undertowLive = {
+  /** Each airbrake panel, 0 folded to 1 fully out. */
+  brakeL: 0,
+  brakeR: 0,
+  /** The cushion: 0 at rest, toward 1 squeezed (a landing, a compression, high on a wall), toward -1 light (a crest, the air). */
+  squeeze: 0,
+  /** The hull's float over its glide path this frame, gibsons at scale 1 (squat, landing dip and bob already in). */
+  float: 0.9,
+  /** How fast and its top, gibsons a second. */
+  speed: 0,
+  top: 256,
+  /** ACCEL's spool, 0 to 1. */
+  accel: 0,
+  /** In the air. */
+  air: false,
+  /** How high up a wall, 0 on the floor to 1 at the lip. */
+  wall: 0,
+  /** Scraping the lip now, 0 to 1 (sparks, the scrape sound), and which side (-1 left, 1 right). */
+  lip: 0,
+  lipSide: 0,
+  /** The nose drawn ahead of the path, radians, positive to the right (ARC LAG). */
+  noseYaw: 0,
+  /** The ride's clock when it last landed, seconds (the dip, the thump). */
+  landedAt: -Infinity,
+  clock: 0,
+}
+
+export type UndertowLive = typeof undertowLive

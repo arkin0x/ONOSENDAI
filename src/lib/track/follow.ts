@@ -97,7 +97,19 @@ export interface RideInput {
   jump: number
   /** Air righting (lib/ships/ground/ride.ts GroundRide airRight): after `afterS` in the air, roll toward the surface below at most `degS` a second, settling over about `tauS`. None: the bike keeps the up it left with. */
   airRight?: { afterS: number; degS: number; tauS: number }
+  /**
+   * An anti-gravity hovercraft (UNDERTOW, lib/ships/undertow/hover.ts): it follows the surface through smooth curvature
+   * (banks, dips, crests, the corkscrew, a floor curling up into a wall) but never wraps over an edge (owner, 2026-12-31:
+   * "riding over the edge [is] a property unique to cyber bikes"): past one it flies off and falls. On a curled wall
+   * gravity pulls it back down (`wallGravity`, a share of the walk's, only where the road's line is upright within
+   * about 45 degrees), so a corner's speed climbs the wall and the straight after lets it down; `lipBand` short of a
+   * wall's top the cushion skims the lip and is set back inside, costing `lipCost` of the speed a second (hoverHit).
+   */
+  hover?: { wallGravity: number; lipBand: number; lipCost: number }
 }
+
+/** What the hover hold met last (lib/track/follow.ts hover): the ride's clock at the last lip scrape, and its side (-1 left, 1 right). */
+export const hoverHit = { lipAt: -Infinity, side: 0 }
 
 /** What a step met: a lap line crossed (forward or back), a landing, a launch, a fall with nothing under it. */
 export type RideEvent =
@@ -164,7 +176,7 @@ function takeOff(r: Rider, launch: number): void {
  * Over an edge or along the section: the face you are on after a move across, or 'air' at a blade. Mutates r.face, r.w.
  */
 let tipDw = 0
-function settleFace(pl: Placed, r: Rider, ds = 0, dw = 0): 'ok' | 'air' {
+function settleFace(pl: Placed, r: Rider, ds = 0, dw = 0, noWrap = false): 'ok' | 'air' {
   tipDw = 0
   for (let guard = 0; guard < 4; guard++) {
     surfAt(pl, 'top', Math.max(0, Math.min(pl.L, r.s)), 0, S4)
@@ -184,7 +196,7 @@ function settleFace(pl: Placed, r: Rider, ds = 0, dw = 0): 'ok' | 'air' {
         const back = r.w > eR ? edgeR(S5.sec) - eR : eL - edgeL(S5.sec)
         if (back > 0 && back >= (r.w > eR ? dw : -dw)) { tipDw = r.w > eR ? -back : back; r.w = r.w > eR ? eR : eL; return 'ok' }
       }
-      if (tube || sec.th < BLADE_TH) return 'air'
+      if (tube || sec.th < BLADE_TH || noWrap) return 'air'
       const right = r.w > eR
       r.w = r.face === 'top' ? over / rad : Math.PI - over / rad
       r.face = right ? 'capR' : 'capL'
@@ -263,7 +275,7 @@ function roadStep(course: Ridden, r: Rider, h: number, input: RideInput, at: num
     r.w = to.w
     pl = prev
   }
-  if (settleFace(pl, r, ds, dw) === 'air') {
+  if (settleFace(pl, r, ds, dw, !!input.hover) === 'air') {
     // Off from the tip you went over, not from somewhere back across the face.
     surfAt(pl, 'top', Math.max(0, Math.min(pl.L, r.s)), 0, S4)
     r.w = Math.max(edgeL(S4.sec), Math.min(edgeR(S4.sec), r.w))
@@ -298,8 +310,37 @@ function roadStep(course: Ridden, r: Rider, h: number, input: RideInput, at: num
     // A sheet with two faces (the Pane): the rider's up picks the face's own lane (DECK-0003 §1.22).
     guardRail(pl, r, h, input, pl.laneUnder, -1)
   }
+  if (input.hover && r.face === 'top') hoverWall(pl, r, h, input.hover, at)
   if (r.psi > Math.PI) r.psi -= 2 * Math.PI
   else if (r.psi < -Math.PI) r.psi += 2 * Math.PI
+}
+
+/** The hover hold on a curled wall (RideInput hover): gravity down the curl, and the lip at its top. After basis(). */
+function hoverWall(pl: Placed, r: Rider, h: number, hv: NonNullable<RideInput['hover']>, at: number): void {
+  surfAt(pl, 'top', Math.max(0, Math.min(pl.L, r.s)), 0, S4)
+  const sec = S4.sec
+  const onCurl = r.w > sec.aR || r.w < -sec.aL
+  if (!onCurl) return
+  // Gravity across the curl, only where the road's line is upright (not in the corkscrew's roll or a loop).
+  const i = Math.max(0, Math.min(pl.n - 1, Math.round(r.s / pl.step)))
+  if (pl.U[i * 3 + 1] > Math.SQRT1_2 && hv.wallGravity > 0) {
+    const ga = -TRACK_GRAVITY * hv.wallGravity * rs[1]
+    const lat = Math.sin(r.psi) * r.v + ga * h, al = Math.cos(r.psi) * r.v
+    if (Math.abs(lat) + Math.abs(al) > 1e-6) r.psi = Math.atan2(lat, al)
+  }
+  // The lip: a band short of a wall's top (only a side that curls up: lL or lR), the cushion skims and is set back.
+  const eR = edgeR(sec), eL = edgeL(sec)
+  const right = r.w > 0
+  const lim = right ? eR - hv.lipBand : eL + hv.lipBand
+  if (hv.lipBand > 0 && (right ? sec.lR : sec.lL) > 0 && (right ? r.w > lim : r.w < lim)) {
+    r.w = lim
+    const out = Math.sin(r.psi) * (right ? 1 : -1)
+    // Heading on over the lip: turned back along the wall, a little down it.
+    if (out > 0) r.psi = Math.atan2(-(right ? 1 : -1) * 0.25 * out, Math.cos(r.psi))
+    r.v *= Math.max(0, 1 - hv.lipCost * h)
+    hoverHit.lipAt = at
+    hoverHit.side = right ? 1 : -1
+  }
 }
 
 /**

@@ -1,0 +1,60 @@
+/**
+ * tune.ts - UNDERTOW's knobs, every one in this one place, to tune after the owner's first ride (owner, 2026-12-31: our
+ * own racing knobs, nothing borrowed, no shields, no stat bars). First guesses from hovercraft-2026-12-31/IDEATION.md.
+ * Speeds in gibsons a second, rates in gibsons a second per second, angles in degrees, times in seconds.
+ */
+
+export const UNDERTOW_TUNE = {
+  /** Top speed (class ruled 2026-12-31: 256) and the throttle's four stages under it. */
+  top: 256,
+  steps: [0, 64, 128, 192, 256] as const,
+  /** CLIMB: ACCEL held, the speed climbs from `from` to `to` a second over `rampS` (rest to 256 in about 6 s). */
+  climb: { from: 24, to: 64, rampS: 3 },
+  /** The throttle's own pick-up toward a higher stage. */
+  stageAccel: 40,
+  /** COAST: letting off (or the throttle lower), how slowly it sheds speed. ACCEL let go eases the stage down at `ease`. */
+  coast: { decel: 22, ease: 20 },
+  /** ARC LAG: steering turns the nose at once, the path follows this many seconds behind (the tail swings wide). */
+  arcLag: 0.2,
+  /** How far ahead of the path the nose is drawn at the most while the path catches up, degrees. */
+  noseLeadDeg: 9,
+  /** STEERING CAP: a full push, degrees a second at rest; at speed it keeps `floor` of that (about 40 deg/s at 256). */
+  steer: { degS: 90, halfAt: 96, floor: 0.42 },
+  /** AIRBRAKE BITE: one airbrake fully out adds this turn that side, degrees a second. */
+  airbrakeBiteDeg: 60,
+  /** AIRBRAKE COST: one airbrake fully out takes this share of the speed a second. */
+  airbrakeCost: 0.08,
+  /** How quickly an airbrake panel opens and closes, seconds. */
+  airbrakeTau: 0.09,
+  /** On touch (and with A/D held hard on keys): past this share of the steering's travel the airbrake on that side opens, more the further. */
+  airbrakeFrom: 0.6,
+  /** FULL BRAKE: both airbrakes out, gibsons a second per second. */
+  fullBrake: 150,
+  /** BANK: the most it rolls into a turn, and the chase camera's share of the roll. */
+  bank: { maxDeg: 35, camShare: 0.25, tau: 0.22 },
+  /** FLOAT: the hull's float over the surface at rest (gibsons at scale 1), the squat at the top speed, the landing dip, the bob. */
+  float: { height: 0.9, squat: 0.3, landDip: 0.35, landS: 0.33, bob: 0.05, bobHz: 0.35 },
+  /**
+   * WALL RIDE. The owner's rule (2026-12-31): "operate exactly like the cyber bike except they can't wrap around a sharp
+   * edge", so by default the walls ride as the Hornet's do (no pull down them, the guard rail near the top) and both
+   * extras are off. `gravity`: a share of the walk's gravity pulling the craft down a curled wall (0 off; 1 a corner's
+   * speed climbs it and the straight after lets it down). `lipBand`: gibsons short of a wall's top where the cushion
+   * skims the lip and is set back inside, costing `lipCost` of the speed a second (0 off: past the top it flies off).
+   */
+  wallRide: { gravity: 0, lipBand: 0, lipCost: 0.9 },
+  /**
+   * NOT USED YET, the next step after the first ride (owner, 2026-12-31): the pilot sets the float in flight; low grips
+   * and bottoms out on dips (sparks, speed lost), high rides bumps but lifts off crests. One value now: the float.
+   */
+  floatControl: { min: 0.4, max: 1.6, start: 0.9 },
+  /** WELL FLING: a gravity well's slingshot past top speed (not on the course yet; the Hornet's rules when it comes). */
+  wellFling: 1,
+  /** WELL CORE SIZE: its heart (RECIPE.md proposal, not ruled). */
+  wellCore: 4,
+  /** SIZE: drawn at this share of the design's units (the design is 13 long, 9 across the pads). */
+  size: 0.6,
+  /** SEAT VIEW: the horizon this far down the screen; the eye moved back and down from the model's (craft units). */
+  seat: { horizon: 1 / 3, crown: 0.62, back: 0, down: 0 },
+} as const
+
+export type UndertowTune = typeof UNDERTOW_TUNE

@@ -98,6 +98,9 @@ export function groundCorner(from: Position, to: Position, g: Readonly<AxisDirec
   const along: AxisDirection = { axis: main.axis, dir: main.dir }
   const back: AxisDirection = { axis: main.axis, dir: main.dir > 0 ? -1 : 1 }
   const down: AxisDirection = { axis: g.axis, dir: g.dir }
+  // A hovercraft never goes over an edge (owner, 2026-12-31: "riding over the edge [is] a property unique to cyber
+  // bikes"): off it, as a jump along the way it was going, the walk's own fall.
+  if (ride.hover) return 'go'
   // One on, level with where it stands: room there, and room one down from it.
   const level = moved(from, along, step)
   if (stepLimit(from, along.axis, along.dir, step, items).reach < step) return 'go'

@@ -61,6 +61,7 @@ import { groundAir, shipFlight, shipLook } from '../lib/ships/flight'
 import { engineRunning, ignite } from '../lib/ships/ignition'
 import { EMPTY_CRAWL, EMPTY_DECEL } from '../lib/ships/fuel'
 import { askedSpeed, bandEase, bandLocks, springEase, axisFrame, newAxis } from '../lib/ships/analogThrottle'
+import { hover } from '../lib/ships/undertow/hover'
 import { accelFrame, chaseStep, fanOpen, fansStep, freshAccel, freshChase, leanStep, leanTarget, ridePitch, steerRate, tanHalfFor } from '../lib/ships/ground/ride'
 import { faceWalkToward, walkSteerBy } from '../lib/walkLook'
 import { FOV } from '../scene/camera'
@@ -776,7 +777,8 @@ function writeFlight(dt: number): void {
   const ak = dt > 0 ? Math.min(1, dt / 0.15) : 1
   f.accel = (f.accel ?? 0) + (held - (f.accel ?? 0)) * ak
   // Leaned by the turn the steering asks (the look takes it a frame later, wherever the camera is).
-  f.lean = dt > 0 ? leanStep(f.lean ?? 0, leanTarget(f.forward ?? f.speed, steerYaw, g), dt, g) : 0
+  // A hovercraft banks into its airbrake's turn too (lib/ships/undertow/hover.ts).
+  f.lean = dt > 0 ? leanStep(f.lean ?? 0, leanTarget(f.forward ?? f.speed, steerYaw + (g.hover ? hover.yawAdd : 0), g), dt, g) : 0
   f.fansTo = fanOpen(f.speed, g)
   const fan = fansStep(f.fans ?? 0, fansRate, f.fansTo, dt, g)
   f.fans = fan.open

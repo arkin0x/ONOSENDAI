@@ -18,7 +18,6 @@
  * instead (placeToast), and only there target markers keep clear of it, as of the throttle (hooks/useCover.ts).
  */
 
-import { useCyberspace } from '../store/useCyberspace'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Ban, Check, Footprints, Goal, HardDrive, LoaderCircle, MapPin, Star, TriangleAlert, UserX, Wrench } from 'lucide-react'
 import { toastClockMs, useToast } from '../store/useToast'

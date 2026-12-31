@@ -70,7 +70,6 @@ const BALANCE_STALE_MS = 10 * 60 * 1000
 export function CloudPanel(): JSX.Element {
   const prefs = useCyberspace((s) => s.cloudPrefs)
   const cloud = useCyberspace((s) => s.cloud)
-  const provider = cloud.provider
   const mark = useProviderMark()
   const [editingUrl, setEditingUrl] = useState(false)
   const [topUpOpen, setTopUpOpen] = useState(false)

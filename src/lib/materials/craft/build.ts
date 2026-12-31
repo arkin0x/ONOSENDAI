@@ -812,8 +812,9 @@ function wellCore(p: V, s: number, k: Kit, fine: boolean): void {
 export const WELL_HOUSING = 0.19
 const WELL_CUT = 0.075
 const WELL_BLADES = [2, 4, 6, 8, 10, 12]
-/** The frame under the plates and at the cut corners: Cobaltine, its faint blue lit. The plates: mirror, as Chromeblade's. */
-const FRAME: Mat = { c: [0.1, 0.2, 0.38], rough: 0.32, emit: 0.1, sat: 1 }
+/** The frame under the plates and at the cut corners: Cobaltine, its faint blue lit. The plates: bright steel, as Chromeblade's edge. */
+const FRAME: Mat = { c: [0.11, 0.2, 0.36], rough: 0.32, emit: 0.14, sat: 1 }
+const PLATE: Mat = { c: [0.86, 0.88, 0.92], rough: 0.24 }
 /** A vent's Coil bezel, the core's violet glow seen through it, and the black heart in the middle of the glow (its light kept violet, never white). */
 const BEZEL: Mat = { c: [0.14, 0.24, 0.62], rough: 0.3, emit: 0.08, sat: 1 }
 const VENT_GLOW: Mat = { c: [0.6, 0.3, 1.0], rough: 0.4, emit: 0.34, sat: 1 }
@@ -857,7 +858,7 @@ function wellItem(p: V, s: number, k: Kit, fine: boolean): void {
     fanOut(k, [at(h, -h + t), at(h, h - t), at(h - t, h), at(-h + t, h), at(-h, h - t), at(-h, -h + t), at(-h + t, -h), at(h - t, -h)], out, FRAME)
     for (const su of [1, -1]) for (const sv of [1, -1]) {
       const q = (u: number, v: number): V => at(su * u, sv * v, 0.004)
-      fanOut(k, [q(gap, gap), q(hi, gap), q(hi, hi - tc), q(hi - tc, hi), q(gap, hi)], out, MIRROR)
+      fanOut(k, [q(gap, gap), q(hi, gap), q(hi, hi - tc), q(hi - tc, hi), q(gap, hi)], out, PLATE)
     }
     // The vent: a Coil bezel standing proud of the plates, the core's violet glow in it, and its black heart; bigger as x grows.
     const ro = 0.118, ri = 0.082 + 0.004 * s, loop = (r: number, lift: number): V[] => Array.from({ length: segs }, (_, i) => { const q = (i / segs) * Math.PI * 2; return at(Math.cos(q) * r, Math.sin(q) * r, lift) })

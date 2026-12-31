@@ -1119,7 +1119,7 @@ export const useTerrain = create<TerrainState>((set, get) => ({
         if (pickUpHand(inv, id) && cellInReach(s, target.cell)) { void pickUpAurora(auroraRoom); return true }
         return false
       }
-      // Your own gravity well's centre where PLACE aims, the same way: picked up, its cores back (DECK-0010 §8.12.9).
+      // Your own gravity well's centre where PLACE aims, the same way: picked up, its Well back (its cores, for one placed with cores before the Wells; DECK-0010 §8.12.9).
       const well = ownWellStandingAt(at, s.plane as Plane)
       if (well) {
         if (pickUpHand(inv, id) && cellInReach(s, target.cell)) { void pickUpWell(well.lookupId, well.id); return true }

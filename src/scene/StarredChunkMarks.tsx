@@ -43,6 +43,7 @@
 
 import { useEffect, useMemo, useRef } from 'react'
 import { useFrame } from '@react-three/fiber'
+import { holdUprightFacing } from './viewTurnUpright'
 import {
   BoxGeometry, BufferAttribute, BufferGeometry, CylinderGeometry, DoubleSide, Group, Matrix4, Mesh, MeshBasicMaterial, Points, Quaternion, Shape, ShapeGeometry, ShaderMaterial, Color, Vector3,
 } from 'three'
@@ -304,6 +305,7 @@ function makeParts(): { slots: Slot[]; beacon: Group; core: ShaderMaterial; glow
   // Steady: a breath on the star's opacity would hold a still view at the display's full rate (lib/frameGate.ts).
   const starMat = new MeshBasicMaterial({ color: STAR_GOLD, transparent: true, opacity: 0.92, depthWrite: false, side: DoubleSide, forceSinglePass: true, toneMapped: false, ...NO_BLOOM_BLEND })
   const beacon = new Group()
+  beacon.name = 'starred-chunk-beacon'
   beacon.visible = false
   const coreMesh = new Mesh(coreGeo, core)
   const glowMesh = new Mesh(glowGeo, glow)
@@ -449,8 +451,10 @@ export function StarredChunkMarks({ axes }: { axes: ViewAxes }): JSX.Element {
     const k = beaconPlacement(scratch.pos, scratch.at, state.camera.position, unit)
     b.position.copy(scratch.pos)
     b.scale.setScalar(k)
-    // The star faces you wherever you look from (the beacon has no turn of its own).
-    parts.star.quaternion.copy(state.camera.quaternion)
+    // The beam going up, and the star at its end, are up for the view: they come round with it (viewTurnUpright.ts),
+    // where they would have gone from the old up to the new in one frame.
+    // The star faces you wherever you look from, whatever the beacon's turn.
+    holdUprightFacing(b, parts.star, state.camera.quaternion, now)
     const glow = 0.75 + 0.25 * breath
     parts.core.uniforms.uOpacity.value = 0.9 * glow
     parts.glow.uniforms.uOpacity.value = 0.6 * glow

@@ -953,6 +953,23 @@ describe('a face that turns the walk onto itself (the owner, 2026-12-26: "walkin
     expect(fluidState().v.y).toBe(Math.min(came, MOSS_WALK_SPEED))
     up('KeyW')
   })
+
+  it('a faster arrival a moment after a slower stop at the same face is the speed that carries', async () => {
+    await stoppedAtTheWall()
+    // The first arrival is spent; the next frame's stop at the wall is only the little speed one frame picks up.
+    fluidCarry({ axis: 'z', dir: -1 }, { axis: 'y', dir: 1 }, clock)
+    ;(fluidState().v as { y: number }).y = 0
+    frame(16)
+    // Then, well inside the moment a stopped speed is kept, the wall stops a real walk.
+    ;(fluidState().v as { z: number }).z = -5
+    let n = 0
+    while (fluidState().v.z !== 0 && n < 5) { frame(16); n++ }
+    expect(fluidState().v.z).toBe(0)
+    fluidCarry({ axis: 'z', dir: -1 }, { axis: 'y', dir: 1 }, clock)
+    expect(fluidState().v.y).toBeGreaterThan(4.5)
+    expect(fluidState().v.y).toBeLessThanOrEqual(MOSS_WALK_SPEED)
+    up('KeyW')
+  })
 })
 
 describe('on Mossweave the walk is slower (the owner, 2026-12-26: "can we reduce the Max walk speed while walking on mossweave to like 6?")', () => {
@@ -973,6 +990,18 @@ describe('on Mossweave the walk is slower (the owner, 2026-12-26: "can we reduce
     expect(mossCap(FLUID_WALK_SPEED, 0.5)).toBeCloseTo((FLUID_WALK_SPEED + MOSS_WALK_SPEED) / 2, 9)
     let last = FLUID_WALK_SPEED
     for (let b = 0.05; b <= 1; b += 0.05) { const c = mossCap(FLUID_WALK_SPEED, b); expect(c).toBeLessThan(last); expect(last - c).toBeLessThan(0.3); last = c }
+  })
+
+  it('forgetting the walk forgets the Mossweave underfoot: the next walk on plain ground starts at its own speed, not eased up from 6', async () => {
+    await floor()
+    mossStand([0, 0, 0])
+    down('KeyW')
+    frames(1200)
+    expect(fluidState().moss).toBeGreaterThan(0.9)
+    up('KeyW')
+    mossStand(null)
+    resetFluid()
+    expect(fluidState().moss).toBe(0)
   })
 
   it('standing on it, a held walk tops out at 6; Shift and the stick at its edge go no faster: there is no run on it', async () => {

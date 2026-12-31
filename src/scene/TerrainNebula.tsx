@@ -49,7 +49,8 @@
 
 import { useFrame } from '@react-three/fiber'
 import { useEffect, useLayoutEffect, useMemo, useRef } from 'react'
-import { Color, InstancedBufferAttribute, InstancedBufferGeometry, Matrix4, type Camera, type Fog, type Mesh, type ShaderMaterial } from 'three'
+import { Color, InstancedBufferAttribute, InstancedBufferGeometry, Matrix4, Quaternion, type Camera, type Fog, type Mesh, type ShaderMaterial } from 'three'
+import { laidTurn } from './viewTurnUpright'
 import { useNebulaFar, type FarVolume } from '../hooks/useNebulaFar'
 import { VOLUME_RADIUS, VOLUME_SIZE, type TerrainVolume } from '../hooks/useTerrainVolume'
 import type { ViewWindow } from '../hooks/useViewWindow'
@@ -163,6 +164,16 @@ function farOffset(far: FarVolume, volume: TerrainVolume): [number, number, numb
   return [volume.axes.right, volume.axes.up, volume.axes.out].map(
     (a) => Number((far.centre[a.axis] - volume.centre[a.axis]) / step) * a.dir,
   ) as [number, number, number]
+}
+
+/**
+ * Where a far level stands and how it is turned, for the volume and window now drawn: its middle from the window's,
+ * and, while it is still the one laid out for the view before this one, the turn that keeps it where it is in the
+ * world until its own comes (viewTurnUpright.ts laidTurn).
+ */
+export function farLevelPlace(far: Pick<FarVolume, 'centre' | 'axes'>, volume: Pick<TerrainVolume, 'centre' | 'axes' | 'scaleExp'>, win: Pick<ViewWindow, 'right' | 'up' | 'out'>): { position: [number, number, number]; quaternion: Quaternion } {
+  const [x, y, z] = farOffset(far as FarVolume, volume as TerrainVolume)
+  return { position: [win.right + x, win.up + y, win.out + z], quaternion: laidTurn(far.axes, volume.axes, new Quaternion()) }
 }
 
 /** What the chunk mask was last placed for (keepChunkMask). */
@@ -339,9 +350,9 @@ export function TerrainNebula({ volume, win, idle = false }: Props): JSX.Element
         />
       </group>
       {farBuilt.map((f) => {
-        const [x, y, z] = farOffset(f.volume, volume)
+        const place = farLevelPlace(f.volume, volume, win)
         return (
-          <group key={f.level} position={[win.right + x, win.up + y, win.out + z]}>
+          <group key={f.level} position={place.position} quaternion={place.quaternion}>
             <mesh
               ref={(m: Mesh | null) => { if (m) farMeshes.current.set(f.level, m); else farMeshes.current.delete(f.level) }}
               geometry={f.geometry}

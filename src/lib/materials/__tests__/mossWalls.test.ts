@@ -4,11 +4,11 @@
  * wall, a half turn about the way you face for a ceiling, nothing when it is
  * up already, back again exactly, and always a view the compass can reach.
  */
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Quaternion, Vector3 } from 'three'
 import { canonicalQuaternion, rotateView, viewAxes, type AxisDirection } from '../../space'
 import { viewDown } from '../../walkDown'
-import { VIEW_TURN_MS, beginViewTurn, endViewTurn, mossWallsOn, mossWallsSwitch, viewTurnLeft, viewWithUp } from '../mossWalls'
+import { VIEW_TURN_MS, beginViewTurn, endViewTurn, mossWallsOn, mossWallsSwitch, viewTurnLeft, viewTurnShare, viewWithUp } from '../mossWalls'
 
 const v = (d: AxisDirection): number[] => [d.axis === 'x' ? d.dir : 0, d.axis === 'y' ? d.dir : 0, d.axis === 'z' ? d.dir : 0]
 const axes = (q: ReturnType<typeof canonicalQuaternion>) => { const a = viewAxes(q); return { right: v(a.right), up: v(a.up), out: v(a.out) } }
@@ -36,6 +36,28 @@ describe('the switch: on for everyone (the owner, 2026-12-26: "ship it")', () =>
     expect(mossWallsSwitch('?mosswalls=1', s)).toBe(true)
     expect(mossWallsSwitch('', s)).toBe(true)
     expect(s.m.size).toBe(0)
+  })
+})
+
+describe('the switch on a device whose storage cannot be read', () => {
+  afterEach(() => { vi.unstubAllGlobals(); vi.resetModules() })
+
+  it('storage that throws leaves Mossweave walls on, as for everyone', async () => {
+    vi.stubGlobal('document', {})
+    vi.stubGlobal('location', { search: '' })
+    vi.stubGlobal('localStorage', { getItem: () => { throw new Error('blocked') }, setItem: () => { throw new Error('blocked') }, removeItem: () => { throw new Error('blocked') } })
+    vi.resetModules()
+    const fresh = await import('../mossWalls')
+    expect(fresh.mossWallsOn()).toBe(true)
+  })
+
+  it('the same page with storage that says off is off: the check above reads the storage, not a default', async () => {
+    vi.stubGlobal('document', {})
+    vi.stubGlobal('location', { search: '' })
+    vi.stubGlobal('localStorage', { getItem: () => '0', setItem: () => undefined, removeItem: () => undefined })
+    vi.resetModules()
+    const fresh = await import('../mossWalls')
+    expect(fresh.mossWallsOn()).toBe(false)
   })
 })
 
@@ -146,5 +168,33 @@ describe('the turn still to show', () => {
     beginViewTurn(to, from, 100)
     const after = drawn(from, { axis: 'y', dir: 1 }).applyQuaternion(viewTurnLeft(100, new Quaternion())!.clone().invert())
     near(after, before)
+  })
+})
+
+describe('how much of the turn is left', () => {
+  const from = new Quaternion()
+  const to = new Quaternion().setFromAxisAngle(new Vector3(1, 0, 0), Math.PI / 2)
+
+  it('none with no turn on, all of it as it begins, none when it is over', () => {
+    endViewTurn()
+    expect(viewTurnShare(1000)).toBe(0)
+    beginViewTurn(from, to, 1000)
+    expect(viewTurnShare(1000)).toBe(1)
+    expect(viewTurnShare(1000 + VIEW_TURN_MS)).toBe(0)
+    endViewTurn()
+  })
+
+  it('eased as the turn itself is: slow to leave, slow to arrive, the same share of the angle left at every moment', () => {
+    beginViewTurn(from, to, 1000)
+    // A quarter and three quarters of the way through in time are not a quarter and three quarters of the way round.
+    expect(viewTurnShare(1000 + VIEW_TURN_MS / 4)).toBeCloseTo(0.84375, 9)
+    expect(viewTurnShare(1000 + VIEW_TURN_MS / 2)).toBeCloseTo(0.5, 9)
+    expect(viewTurnShare(1000 + (3 * VIEW_TURN_MS) / 4)).toBeCloseTo(0.15625, 9)
+    const out = new Quaternion()
+    for (const ms of [1, 16, 100, 250, 400, 499]) {
+      const left = viewTurnLeft(1000 + ms, out)!
+      expect(2 * Math.acos(Math.min(1, Math.abs(left.w)))).toBeCloseTo((Math.PI / 2) * viewTurnShare(1000 + ms), 6)
+    }
+    endViewTurn()
   })
 })

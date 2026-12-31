@@ -35,8 +35,6 @@ describe('the ring: one height per size, always above any build (ruling 1)', () 
       expect(Number.isInteger(R)).toBe(true)
       expect(R - buildTop(r)).toBeGreaterThanOrEqual(ORBIT_CLEAR)
       expect(R - buildTop(r)).toBeLessThan(ORBIT_CLEAR + 1)
-      // A parked ship rests in the tube's lower half only above the builds' top, else on the surface (ruling 6).
-      for (const d of [R - tubeHalfWidth(R), R - 1]) { const at = settleAt(d, r, 2); expect(at === r + 2 || at >= buildTop(r)).toBe(true) }
       // It shows from well outside its ring.
       expect(tubeShowAt(r)).toBeGreaterThanOrEqual(R + 64)
     }
@@ -232,11 +230,9 @@ describe('the ship\'s turn while held (ruling 3)', () => {
 })
 
 describe('ruling 6: where a parked ship settles', () => {
-  it('into the tube from above it, where it is inside the tube, onto the surface from below', () => {
+  it('on the surface, from anywhere in the pull: the orbit\'s layer is no floor (owner, 2026-12-31)', () => {
     const r = 8, R = ringRadius(r), w = tubeHalfWidth(R)
-    expect(settleAt(200, r, 2)).toBe(R)
-    expect(settleAt(R - w / 2, r, 2)).toBe(R - w / 2)
-    expect(settleAt(R - w - 1, r, 2)).toBe(r + 2)
+    for (const d of [200, R, R - w / 2, R - w - 1]) expect(settleAt(d, r, 2)).toBe(r + 2)
   })
 
   it('drifts no faster than it may, and comes to rest gently', () => {

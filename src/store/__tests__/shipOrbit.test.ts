@@ -10,7 +10,7 @@
  * - leaving every way: a gear up and the afterburner (out along the nose), zero throttle and back thrust (stopped dead,
  *   held again at once in the lowest gear), the side thrusters (across the tube and out);
  * - the ship's turn (ruling 3): turned by the player it stays turned 5 minutes, then goes home over 10;
- * - a parked ship pulled (ruling 6): into the tube from above it, onto the surface from below, never once nobody has
+ * - a parked ship pulled (ruling 6): past the orbit's layer to the surface from anywhere in the pull, never once nobody has
  *   touched anything for 10 minutes;
  * - a wild well: the ring and the ship go with it.
  */
@@ -638,18 +638,24 @@ describe('the ship\'s turn while held (ruling 3)', () => {
 })
 
 describe('ruling 6: a well pulls a ship parked at zero throttle', () => {
-  it('from above its ring it drifts in and settles in the tube', async () => {
+  // Owner, 2026-12-31: "if I'm inside the well's pull at all, I should get pulled to the surface unless I put myself into
+  // orbit". The orbit's layer is no floor: only docking holds a ship there.
+  it('from above its ring it drifts in, past the orbit\'s layer, and comes to rest on the surface', async () => {
     const W: V3 = [0, 0, -60]
     well(W, 8)
     await seatedIn(SAILFIN)
-    const d0 = dist(W)
-    frames(5000, 50)
-    expect(dist(W)).toBeLessThan(d0 - 0.5)
-    // Never faster than the calm pace round it.
-    let fastest = 0
-    for (let t = 0; t < 120_000; t += 50) { shipTouched(clock); frame(50); fastest = Math.max(fastest, speed()) }
+    let fastest = 0, closest = Infinity, crossed = false
+    for (let t = 0; t < 180_000; t += 50) {
+      shipTouched(clock); frame(50)
+      fastest = Math.max(fastest, speed()); closest = Math.min(closest, dist(W))
+      if (dist(W) < R8 - tubeHalfWidth(R8)) crossed = true
+      expect(orbitHeld()).toBe(false)
+    }
+    expect(crossed).toBe(true)
+    // Never faster than the calm pace round it, never into the core.
     expect(fastest).toBeLessThan(orbitPace(R8, SAILFIN.steps[1]) + 1e-6)
-    expect(Math.abs(dist(W) - R8)).toBeLessThan(0.3)
+    expect(closest).toBeGreaterThan(8)
+    expect(Math.abs(dist(W) - 10)).toBeLessThan(0.3)
     expect(speed()).toBeLessThan(0.05)
   })
 
@@ -660,6 +666,34 @@ describe('ruling 6: a well pulls a ship parked at zero throttle', () => {
     for (let t = 0; t < 30_000; t += 50) { shipTouched(clock); frame(50) }
     expect(Math.abs(dist(W) - 10)).toBeLessThan(0.3)
   })
+
+  it('docked, the engine off keeps it in orbit (it never falls out of the tube)', async () => {
+    await onTheRing()
+    frames(3000)
+    setThrottle(0)
+    for (let t = 0; t < 60_000; t += 50) { shipTouched(clock); frame(50) }
+    expect(orbitHeld()).toBe(true)
+    expect(Math.abs(dist(BESIDE) - R8)).toBeLessThan(1e-6)
+  })
+
+  // Owner, 2026-12-31: "I can strafe inside the gravity well but I can't throttle into it". Every way it moves is kept off
+  // the core alike.
+  for (const [what, go, stop] of [
+    ['the side thruster at zero throttle', () => pushSide(1), () => pushSide(0)],
+    ['the side thruster with the throttle on', () => { setThrottle(2); pushSide(1) }, () => { pushSide(0); setThrottle(0) }],
+  ] as const) {
+    it(`${what} never takes it into the core`, async () => {
+      await seatedIn(SAILFIN)
+      const r = shipAtt.right
+      const W: V3 = [Math.round(r[0] * 14), Math.round(r[1] * 14), Math.round(r[2] * 14)]
+      well(W, 8)
+      go()
+      let closest = Infinity
+      for (let t = 0; t < 15_000; t += 16) { shipTouched(clock); frame(16); closest = Math.min(closest, dist(W)) }
+      stop()
+      expect(closest).toBeGreaterThan(8)
+    })
+  }
 
   it('once nobody has touched anything for 10 minutes it is not moved', async () => {
     const W: V3 = [0, 0, -60]

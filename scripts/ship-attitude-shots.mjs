@@ -190,6 +190,7 @@ async function fly(size) {
   // Any throttle: still held (owner, 2026-12-31), the engine silent.
   await thr(0)
   await run(4000)
+  await shot('01b-docked-engine-off', 'docked, the engine off: still held, carried round')
   const zero = await page.evaluate(async () => ({ held: (await import('/src/store/shipOrbit.ts')).orbitHeld(), docked: (await import('/src/lib/ships/flight.ts')).shipFlight.docked }))
   await thr(3)
   await run(2000)
@@ -232,6 +233,30 @@ async function fly(size) {
   await run(2500)
   await shot('08-redocked-behind', 'held again')
   }
+
+  // E. The engine off above a well's orbit, not docked: it drifts in past the orbit's layer and comes to rest on the
+  //    surface (owner, 2026-12-31: "I should get pulled to the surface unless I put myself into orbit").
+  await page.evaluate(async () => (await import('/src/store/useShip.ts')).holdBurn(true))
+  await run(800)
+  await page.evaluate(async () => (await import('/src/store/useShip.ts')).holdBurn(false))
+  await thr(0)
+  await run(3000)
+  // A fresh well, its centre this far below: above its ring by 12.
+  await place(0, 0, 'shots-e', ring + 12)
+  await run(1500)
+  const fall = []
+  fall.push(await shot('17-engine-off-above-orbit', 'the engine off, above the orbit\'s layer'))
+  let past = null, rest = null
+  for (let i = 0; i < 600; i++) {
+    await runLong(200)
+    const s = await state()
+    if (!past && s.d < ring - 4) past = await shot('18-engine-off-past-orbit', 'drifting in, past the orbit\'s layer')
+    if (s.d < CORES + 2.6 && s.speed < 0.1) { rest = s; break }
+  }
+  await run(1500)
+  const surf = await shot('19-engine-off-on-surface', 'at rest on the surface, following the well')
+  check(`${size}: engine off: past the orbit's layer, never held`, !!past && !past.held, past ? past.d.toFixed(1) : 'never')
+  check(`${size}: engine off: at rest on the surface`, !!rest && surf.d > CORES && surf.d < CORES + 2.6 && !surf.held, surf.d.toFixed(2))
 
   // C. Away from the well (it is taken away), a whole loop about the ship's own right.
   await page.evaluate(async () => (await import('/src/store/useShip.ts')).holdBurn(true))

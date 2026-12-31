@@ -59,7 +59,7 @@ let asked = 0
 let acting = false
 /**
  * Parked at zero throttle with parking orbits on (`?orbits=1`; owner, RULED 2026-12-31, ruling 6: "PULL IT"): the nearest
- * well draws the seated ship in, gently, until it settles in its tube or on its surface (lib/ships/orbit.ts settleAt).
+ * well draws the seated ship in, gently, past the orbit's layer, until it rests on its surface, following the well (lib/ships/orbit.ts settleAt).
  * Each move is WALK's, signed as any; the 10-minute untouched stop ends it; a WORK PAD set down, or a ship you stepped
  * out of, is never moved. Switched off, a parked ship never moves, as before.
  */
@@ -253,7 +253,11 @@ export function shipWellsBefore(anchor: Position, frac: Vec, vel: Vec, wish: Vec
 export function shipWellsAfter(anchor: Position, frac: Vec, vel: Vec, step: number): void {
   // Throttle at zero, a parked ship never moves: no core pushes it, even one that moves over it (a wild well's), which
   // is then as it is with the switch off.
-  if (count === 0 || (!(asked > 0) && !drifting)) return
+  // Moving at all, on the throttle, the side or vertical thrusters or adrift, it is kept off every core the same way
+  // (owner, 2026-12-31: "I can strafe inside the gravity well but I can't throttle into it").
+  if (count === 0) return
+  const moving = Math.hypot(vel.x, vel.y, vel.z) > 1e-12
+  if (!(asked > 0) && !drifting && !moving) return
   set(p, frac.x * step, frac.y * step, frac.z * step)
   set(v, vel.x * step, vel.y * step, vel.z * step)
   const x = p[0], y = p[1], z = p[2]

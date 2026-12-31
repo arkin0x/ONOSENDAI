@@ -46,7 +46,7 @@ export type V3 = Float64Array
  * | ORBIT_RECATCH_S | 1 | pushed out across the tube on the thrusters, held again this long after, the moment it is back in the tube (no need to fly away first) |
  * | ORBIT_SLIP | 1 gibson | a wall that holds the ship this far off its circle ends the orbit there |
  * | ORBIT_CATCH | 4 | how much faster than the pace a ship held back a moment (a crossing waiting) may catch up |
- * | PARK_BRAKE | 1 gibson/s/s | how gently a parked ship pulled by a well settles into the tube or onto the surface (ruling 6) |
+ * | PARK_BRAKE | 1 gibson/s/s | how gently a parked ship pulled by a well comes to rest on its surface (ruling 6; never caught at the orbit's layer but by docking) |
  */
 export const ORBIT_CLEAR = 12
 export const ORBIT_TURN_MAX = (3 * Math.PI) / 180
@@ -467,19 +467,12 @@ export function attitudeFrom(nose: ArrayLike<number>, up: ArrayLike<number>, lan
 }
 
 // ---------------------------------------------------------------------------
-// Ruling 6: a well pulls a seated ship parked at zero throttle. It drifts in and settles into the tube, or onto the
-// surface when it is already below it.
+// Ruling 6: a well pulls a seated ship parked at zero throttle. It drifts in, past the orbit's layer (only the tube,
+// docking in the lowest gear, ever holds a ship there: owner, 2026-12-31, "if I'm inside the well's pull at all, I should
+// get pulled to the surface unless I put myself into orbit"), and comes to rest on the surface, following the well.
 
-/**
- * Where a parked ship `d` gibsons from the centre of a well of core radius `r` settles, gibsons from the centre: the
- * ring from above it; where it is, inside the tube's lower half (above the builds' top); else the core's surface, `hull`
- * above it.
- */
-export function settleAt(d: number, r: number, hull: number): number {
-  const R = ringRadius(r)
-  if (d >= R) return R
-  // Never in the builds: on the biggest wells the tube's lower edge reaches below their top.
-  if (d >= Math.max(R - tubeHalfWidth(R), buildTop(r))) return d
+/** Where a parked ship settles, gibsons from the centre of a well of core radius `r`: on its surface, `hull` above it. */
+export function settleAt(_d: number, r: number, hull: number): number {
   return r + hull
 }
 

@@ -147,8 +147,8 @@ export function buildHornetCockpit(): Cockpit {
       // go from 3rd to first person"): it starts where the bike is now, never easing in from where it was left.
       const now = typeof performance !== 'undefined' ? performance.now() : 0
       const fresh = now - seenAt > 150
-      // The ring and tag carry on through a slow frame or two; only after a real while unseen do they start at rest.
-      const tagFresh = now - seenAt > 1000
+      // The ring and tag carry on through a slow frame or two; only after five seconds unseen do they start at rest (a step is never more than 0.05 s: tagSwing.ts).
+      const tagFresh = now - seenAt > 5000
       seenAt = now
       // The look's pitch against the bike: on a course, the camera's way against the bike's own up (rideLookAbout.own),
       // not against the walk's level (owner, 2026-12-31: "going around the loop still causes the bizarre bike bug", "I

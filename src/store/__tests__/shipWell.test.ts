@@ -1,7 +1,8 @@
 /**
  * shipWell.test.ts - a seated ship beside a gravity well (store/walkFluid.ts wellFrame, store/wellPull.ts).
  *
- * Wells do not pull ships yet. So:
+ * Wells pull ships everywhere since 2.67.0 (store/shipWells.ts; that pull: shipWellsPull.test.ts). With it switched off
+ * (a preview's `?shipwells=0`), as here, so a seat's own rules are seen alone:
  * - past a 32-core core a ship flies the very path it flies with no well in the room, frame for frame;
  * - seated, nothing says you are pulled (no hold, so no streaks; no well told to the chip, none warned of), even with
  *   the GRAVITY switch left on; the moment you are out and on foot, the well takes hold and the chip is told.
@@ -172,7 +173,10 @@ import { wellField, resetWellHold } from '../wellHold'
 import { useWellPull } from '../wellPull'
 import { SAILFIN, type ShipKind } from '../../lib/ships/shipDef'
 
-afterEach(() => { wellField.clear(); resetWellHold() })
+import { setShipWellsForTest } from '../shipWells'
+
+beforeEach(() => { setShipWellsForTest(false) })
+afterEach(() => { wellField.clear(); resetWellHold(); setShipWellsForTest(true) })
 
 /** One well of `cores`, `o` gibsons from the start, in your plane, applied at once. */
 function well(o: V3, cores: number): void {
@@ -219,7 +223,7 @@ function flight(): V3[] {
   return path
 }
 
-describe('a seated ship beside a gravity well: wells do not pull ships yet', () => {
+describe('a seated ship beside a gravity well, the pull on ships switched off', () => {
   for (const kind of [SKIFF, SAILFIN]) {
     it(`${kind.name} flies past a 32-core core exactly as with no well there, frame for frame`, async () => {
       await seatedIn(kind)

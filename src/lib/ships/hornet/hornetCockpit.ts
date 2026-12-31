@@ -110,7 +110,7 @@ export function buildHornetCockpit(): Cockpit {
     ign.capMat.emissiveIntensity = 1.5 * p.lit
     ign.haloMat.opacity = 0.28 * p.lit
     tag = dt > 0 ? tagStep(tag, dt, { lean: shipFlight.lean ?? 0, speed: shipFlight.speed ?? 0, air: !!shipFlight.air, key: ign.key.rotation.z }, tip) : { ...tagState(tip), fresh: true }
-    hangTag(ign.swing, tag.d)
+    hangTag(ign.swing, tag)
   }
   const ride = HORNET.ground!
   // The front as seen from the saddle's own eye (ride.seat): farther ahead and less under it.

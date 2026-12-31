@@ -66,3 +66,28 @@ describe('the tag', () => {
     expect(Math.hypot(s.d[0] - rest[0], s.d[1] - rest[1], s.d[2] - rest[2])).toBeLessThan(0.02)
   })
 })
+
+describe('the ring and the tag, two links', () => {
+  const angle = (a: number[], b: number[]): number => Math.acos(Math.max(-1, Math.min(1, a[0] * b[0] + a[1] * b[1] + a[2] * b[2])))
+  it('at rest hang still at an odd angle to each other, each a little twisted', () => {
+    const s = tagState(tip)
+    expect(angle(s.r, s.d)).toBeGreaterThan(0.25)
+    expect(s.tw[0]).not.toBeCloseTo(s.tw[1], 1)
+    const r = run(s, 3, () => still)
+    expect(angle(r.s.r, s.r)).toBeLessThan(1e-6)
+  })
+  it('swing apart: over a lean and a landing the angle between them keeps changing, and the ring never folds into the key', () => {
+    let s = tagState(tip)
+    const gaps: number[] = []
+    let lowest = Infinity
+    for (let t = 0; t < 2.5; t += 1 / 60) {
+      const f = { ...still, lean: Math.min(0.55, t * 2), air: t > 1.2 && t < 1.5 }
+      s = tagStep(s, 1 / 60, f, tip)
+      gaps.push(angle(s.r, s.d))
+      lowest = Math.min(lowest, s.r[2])
+    }
+    expect(Math.max(...gaps) - Math.min(...gaps)).toBeGreaterThan(0.2)
+    expect(lowest).toBeGreaterThanOrEqual(-0.3 - 1e-9)
+    expect(Math.max(...s.tw.map(Math.abs))).toBeLessThanOrEqual(0.9)
+  })
+})

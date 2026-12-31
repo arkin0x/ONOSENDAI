@@ -31,6 +31,11 @@ export const TAG = {
   accelMost: 0.45,
   land: 2.2,
   key: 0.035,
+  /** The split ring, its own link from the key's bow (owner, 2026-12-31: "they move as 1 piece right now"): short and
+   *  heavy for its size, so it swings faster than the tag and settles flopped the other way, at an odd angle to it. */
+  ring: { hz: 3.3, zeta: 0.2, flop: -0.42, pull: 0.6, lowest: -0.3 },
+  /** Each link's twist about its own length (radians), its own spring: the ring quick, the tag slow; rest a little off. */
+  twist: { ringHz: 2.6, tagHz: 1.05, zeta: 0.18, ringRest: 0.22, tagRest: -0.16, most: 0.9, lean: 2.4, key: 0.25, land: 3 },
 }
 
 const dot = (a: V3, b: V3): number => a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
@@ -69,10 +74,41 @@ export function restDir(g: V3): V3 {
   return keepOut([d[0] * c - d[1] * s, d[0] * s + d[1] * c, d[2]])
 }
 
-export interface TagState { d: V3; v: V3; leanSlow: number; speedWas: number; airWas: boolean; keyWas: number; fresh: boolean }
+/**
+ * `d` and `v`: the tag (the grommet to its far end) and how fast it turns. `r` and `rv`: the ring (the key's bow to its
+ * lowest wire), its own pendulum pulled down and along the tag hanging from it. `tw`: the ring's and the tag's twists
+ * about their own lengths, and `tv` how fast. Two links that swing at their own rates, never one piece.
+ */
+export interface TagState { d: V3; v: V3; r: V3; rv: V3; tw: [number, number]; tv: [number, number]; leanSlow: number; speedWas: number; airWas: boolean; keyWas: number; fresh: boolean }
+
+/** The ring's rest with `g` pulling and the tag hanging along `d`: between them, flopped off square the other way. */
+export function ringRest(g: V3, d: V3): V3 {
+  const R = TAG.ring
+  const u = unit(add(unit(g), scale(d, R.pull)))
+  const c = Math.cos(R.flop), s = Math.sin(R.flop)
+  return keepRing([u[0] * c - u[1] * s, u[0] * s + u[1] * c, u[2]])
+}
+/** Kept off the key: the ring never folds back down into the key's head and shank under the bow (an angle limit). */
+export function keepRing(r: V3): V3 {
+  const u = unit(r), m = TAG.ring.lowest
+  if (u[2] >= m) return u
+  const flat = Math.hypot(u[0], u[1]) || 1, k = Math.sqrt(1 - m * m) / flat
+  return [u[0] * k, u[1] * k, m]
+}
 
 export function tagState(tip: Tip): TagState {
-  return { d: restDir(toPlate([0, -1, 0], tip)), v: [0, 0, 0], leanSlow: 0, speedWas: 0, airWas: false, keyWas: 0, fresh: true }
+  const g = toPlate([0, -1, 0], tip), d = restDir(g)
+  return { d, v: [0, 0, 0], r: ringRest(g, d), rv: [0, 0, 0], tw: [TAG.twist.ringRest, TAG.twist.tagRest], tv: [0, 0], leanSlow: 0, speedWas: 0, airWas: false, keyWas: 0, fresh: true }
+}
+
+/** A damped spring toward `rest` on the unit sphere, kept by `keep`, at `hz`: the direction and its speed after `h`. */
+function swingTo(d: V3, v: V3, rest: V3, hz: number, zeta: number, h: number, keep: (x: V3) => V3): [V3, V3] {
+  const w = 2 * Math.PI * hz
+  const acc = add(scale(add(rest, scale(d, -1)), w * w), scale(v, -2 * zeta * w))
+  let nv = add(v, scale(acc, h))
+  const nd = keep(add(d, scale(nv, h)))
+  nv = add(nv, scale(nd, -dot(nv, nd)))
+  return [nd, nv]
 }
 
 export interface TagFeel { lean: number; speed: number; air: boolean; key: number }
@@ -84,21 +120,30 @@ export function tagStep(s: TagState, dt: number, f: TagFeel, tip: Tip): TagState
   const leanSlow = s.leanSlow + (f.lean - s.leanSlow) * (1 - Math.exp(-h / 0.35))
   const accel = Math.max(-TAG.accelMost, Math.min(TAG.accelMost, ((f.speed - s.speedWas) / h) * TAG.accel))
   // In bike space: down, pushed across by the lean changing and back (+Z) under ACCEL.
-  const pull = toPlate([Math.max(-0.9, Math.min(0.9, -TAG.lean * (f.lean - leanSlow))), -1, accel], tip)
-  const rest = restDir(pull)
-  const w = 2 * Math.PI * TAG.hz
-  let v = s.v
-  // Landing: the far end flicks up off the face; the key's turn swings it across.
-  if (s.airWas && !f.air) v = add(v, scale(toPlate([0, 1, 0], tip), TAG.land))
+  const leanPush = Math.max(-0.9, Math.min(0.9, -TAG.lean * (f.lean - leanSlow)))
+  const pull = toPlate([leanPush, -1, accel], tip)
+  let v = s.v, rv = s.rv
+  const tv: [number, number] = [s.tv[0], s.tv[1]]
+  const T = TAG.twist
+  // Landing: both flick up off the face, the ring harder (it is lighter); the key's turn swings and twists them.
+  const landed = s.airWas && !f.air
+  if (landed) { const up = toPlate([0, 1, 0], tip); v = add(v, scale(up, TAG.land)); rv = add(rv, scale(up, TAG.land * 1.7)); tv[0] += T.land; tv[1] -= T.land * 0.6 }
   const keyRate = (f.key - s.keyWas) / h
-  if (keyRate) v = add(v, [keyRate * TAG.key, 0, 0])
-  const acc = add(scale(add(rest, scale(s.d, -1)), w * w), scale(v, -2 * TAG.zeta * w))
-  v = add(v, scale(acc, h))
-  const d = keepOut(add(s.d, scale(v, h)))
-  // Only the part of the speed along the sphere stays; against the face it stops dead.
-  v = add(v, scale(d, -dot(v, d)))
-  if (d[2] <= minOut() + 1e-6 && v[2] < 0) v = [v[0], v[1], 0]
-  return { d, v, leanSlow, speedWas: f.speed, airWas: f.air, keyWas: f.key, fresh: false }
+  if (keyRate) { v = add(v, [keyRate * TAG.key, 0, 0]); rv = add(rv, [keyRate * TAG.key * 1.6, 0, 0]); tv[0] += keyRate * T.key * h * 10; tv[1] -= keyRate * T.key * h * 4 }
+  // The tag swings to its rest; the ring to its own, which the tag hanging from it pulls along.
+  const [d, nv] = swingTo(s.d, v, restDir(pull), TAG.hz, TAG.zeta, h, keepOut)
+  if (d[2] <= minOut() + 1e-6 && nv[2] < 0) nv[2] = 0
+  const [r, nrv] = swingTo(s.r, rv, ringRest(pull, d), TAG.ring.hz, TAG.ring.zeta, h, keepRing)
+  // Twists: each its own spring, the lean's rate setting them going the opposite ways.
+  const leanRate = (f.lean - leanSlow) * T.lean
+  const tw: [number, number] = [s.tw[0], s.tw[1]]
+  const rests = [T.ringRest, T.tagRest], hzs = [T.ringHz, T.tagHz], drive = [leanRate, -leanRate * 0.5]
+  for (let k = 0; k < 2; k++) {
+    const w = 2 * Math.PI * hzs[k]
+    tv[k] += ((rests[k] + drive[k] - tw[k]) * w * w - 2 * T.zeta * w * tv[k]) * h
+    tw[k] = Math.max(-T.most, Math.min(T.most, tw[k] + tv[k] * h))
+  }
+  return { d, v: nv, r, rv: nrv, tw, tv, leanSlow, speedWas: f.speed, airWas: f.air, keyWas: f.key, fresh: false }
 }
 
 /** The tag's axes for a direction: its length along -Y down `d`, its face out of the dash (+Z) as near as it can. */
@@ -111,18 +156,52 @@ export function tagAxes(d: V3): { x: V3; y: V3; z: V3 } {
   return { x, y, z }
 }
 
-const basis = new Matrix4(), bx = new Vector3(), by = new Vector3(), bz = new Vector3(), qd = new Quaternion()
-/** The tag's pivot turned to hang down `d`. */
-export function hangTag(swing: Object3D, d: V3): void {
+const basis = new Matrix4(), bx = new Vector3(), by = new Vector3(), bz = new Vector3(), qd = new Quaternion(), qr = new Quaternion()
+const qInv = new Quaternion(), qTw = new Quaternion(), dl = new Vector3(), tan = new Vector3(), ax = new Vector3()
+/** How far the tag's face may lean off the ring's wire through its grommet (radians): the hole holds the wire. */
+const GROMMET_TILT = 0.95
+/**
+ * The ring and the tag posed, two links (owner, 2026-12-31: "disconnect the keyring from the 'remove' tag so they jingle
+ * jangle together at odd angles"): the ring (`swing`, pivoting on the key's bow) hangs down `s.r` twisted `s.tw[0]`; the
+ * tag's link (`swing.userData.tag`, visor.ts) sits where its grommet has slid round the ring's wire (toward the way the
+ * tag hangs, `swing.userData.ring`: the wire's centre and radius), hangs down `s.d` twisted `s.tw[1]`, its face kept
+ * across the wire so the wire always runs through the hole. Given a bare direction, the whole pivot hangs down it.
+ */
+export function hangTag(swing: Object3D, st: TagState | V3): void {
+  const s = Array.isArray(st) ? null : (st as TagState)
+  const d = s ? s.d : (st as V3)
+  const tag = swing.userData.tag as Object3D | undefined, ring = swing.userData.ring as { c: number; r: number } | undefined
   const a = tagAxes(d)
-  qd.setFromRotationMatrix(basis.makeBasis(bx.set(...a.x), by.set(...a.y), bz.set(...a.z)))
-  // Two links (owner, 2026-12-31: "disconnect the REMOVE BEFORE FLIGHT tag from the keyring itself"): the split ring
-  // hangs from the key's bow and turns part of the way, the tag hangs from the ring's wire through its grommet and turns
-  // the rest (`swing.userData.tag`, visor.ts); a pivot with no tag link turns whole, as before.
-  const tag = swing.userData.tag as Object3D | undefined
-  if (!tag) { swing.quaternion.copy(qd); return }
-  swing.quaternion.identity().slerp(qd, TAG_RING_SHARE)
-  tag.quaternion.copy(swing.quaternion).invert().multiply(qd)
+  if (!s || !tag || !ring) {
+    qd.setFromRotationMatrix(basis.makeBasis(bx.set(...a.x), by.set(...a.y), bz.set(...a.z)))
+    swing.quaternion.copy(qd)
+    return
+  }
+  // The ring: its length down s.r, its plane holding the dash's out (+Z) as near as it can, twisted about its length.
+  const ra = tagAxes(s.r)
+  qr.setFromRotationMatrix(basis.makeBasis(bx.set(...ra.x), by.set(...ra.y), bz.set(...ra.z)))
+  qr.multiply(qTw.setFromAxisAngle(ax.set(0, 1, 0), s.tw[0]))
+  swing.quaternion.copy(qr)
+  // Where the grommet rests on the wire: the ring's circle (its plane the pivot's Y and Z) toward the tag's way.
+  qInv.copy(qr).invert()
+  dl.set(...d).applyQuaternion(qInv)
+  let ny = dl.y, nz = dl.z
+  const n = Math.hypot(ny, nz)
+  if (n < 1e-6) { ny = -1; nz = 0 } else { ny /= n; nz /= n }
+  tag.position.set(0, ring.c + ring.r * ny, ring.r * nz)
+  // The tag: its length down d, its face out of the dash, twisted, then kept within GROMMET_TILT of the wire's way.
+  by.set(...a.y)
+  bz.set(...a.z).applyAxisAngle(by, s.tw[1])
+  tan.set(0, -nz, ny).applyQuaternion(qr)
+  tan.addScaledVector(by, -tan.dot(by))
+  if (tan.lengthSq() > 1e-10) {
+    tan.normalize()
+    if (tan.dot(bz) < 0) tan.negate()
+    const off = Math.acos(Math.max(-1, Math.min(1, bz.dot(tan))))
+    if (off > GROMMET_TILT) { ax.crossVectors(tan, bz).normalize(); bz.copy(tan).applyAxisAngle(ax, GROMMET_TILT) }
+  }
+  bx.crossVectors(by, bz).normalize()
+  bz.crossVectors(bx, by).normalize()
+  qd.setFromRotationMatrix(basis.makeBasis(bx, by, bz))
+  tag.quaternion.copy(qInv).multiply(qd)
 }
-/** How much of the tag's swing its ring takes (the rest is the tag about the ring's wire). */
-export const TAG_RING_SHARE = 0.55

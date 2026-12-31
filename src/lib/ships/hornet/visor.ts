@@ -377,14 +377,14 @@ function ignition(mats, seat) {
   const ring = mesh(new THREE.TorusGeometry(RING_R, WIRE, 6, 24), steel, swing); ring.rotation.y = Math.PI / 2; ring.position.y = ringC
   const ring2 = mesh(new THREE.TorusGeometry(RING_R, WIRE, 6, 24), steel, swing); ring2.rotation.set(0.12, Math.PI / 2, 0); ring2.position.y = ringC
   // the tag's own pivot on the ring's wire
-  const hang = new THREE.Group(); hang.position.y = ringLow; hang.name = 'ignTagLink'; swing.add(hang); swing.userData.tag = hang
+  const hang = new THREE.Group(); hang.position.y = ringLow; hang.name = 'ignTagLink'; swing.add(hang); swing.userData.tag = hang; swing.userData.ring = { c: ringC, r: RING_R }
   // the strap, its grommet's hole centered under the wire so the wire rests at the top of the hole, a gap below it
   const below = HOLE - TUBE - WIRE - 0.0002, grommetDown = 0.0085
   const strap = new THREE.Group(); strap.position.y = -below + grommetDown; hang.add(strap)
   const tagMat = crisp(new THREE.MeshStandardMaterial({ map: tagTex(), color: '#b8b8b8', roughness: 0.95, metalness: 0, envMapIntensity: 0 }), seat)
   mesh(tagGeo(0.0275, 0.122), tagMat, strap, 'ignTagStrap')
   for (const s of [1, -1]) mesh(new THREE.TorusGeometry(HOLE, TUBE, 6, 16), steel, strap).position.set(0, -grommetDown, s * 0.0013)
-  hangTag(swing, tagState(right.userData.toPlate).d)
+  hangTag(swing, tagState(right.userData.toPlate))
   return { parts: [left, right], handles: { key, swing, cap, capMat, halo, haloMat } }
 }
 

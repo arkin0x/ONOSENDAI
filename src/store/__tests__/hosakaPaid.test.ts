@@ -338,7 +338,7 @@ describe('a payment to HOSAKA always reaches the balance', () => {
   })
 
   it('a key whose start was not answered may have been paid from the balance, and that is said', async () => {
-    const first = S().buyRegionKey({ ...S().position }, 0, 13)
+    const first = S().buyRegionKey({ ...S().position }, 0, 13, undefined, 62)
     await paying()
     hosaka.lose = [{ path: /start$/, times: 20 }]
     pay()
@@ -390,21 +390,21 @@ describe('a payment to HOSAKA always reaches the balance', () => {
 
   it('a region key bought again takes the payment already made', async () => {
     const at = { ...S().position }
-    const first = S().buyRegionKey(at, 0, 13)
+    const first = S().buyRegionKey(at, 0, 13, undefined, 62)
     await paying()
     hosaka.refuse = [{ path: /claim$/, status: 401, detail: 'Authentication failed: Invalid event signature' }]
     pay()
     expect((await first).ok).toBe(false)
     expect(open()).toHaveLength(1)
     expect(useToast.getState().failure?.label).toBe('THE KEY WAS NOT BOUGHT')
-    await S().buyRegionKey(at, 0, 13)
+    await S().buyRegionKey(at, 0, 13, undefined, 62)
     expect(hosaka.rows).toHaveLength(1)
     expect(hosaka.jobs.size).toBe(1)
     expect(hosaka.charges).toBe(1)
   })
 
   it('a ride asked for again takes the payment already made', async () => {
-    const ride = { previousId: S().prevEventId, fromHeight: 100, toHeight: 105, toCoordHex: S().coordHex(), estSeconds: null }
+    const ride = { previousId: S().prevEventId, fromHeight: 100, toHeight: 105, toCoordHex: S().coordHex(), estSeconds: null , approvedMsats: COST}
     const first = S().rideViaHosaka(ride)
     await paying()
     hosaka.refuse = [{ path: /claim$/, status: 401, detail: 'Authentication failed: Invalid event signature' }]
@@ -493,7 +493,7 @@ describe('what did not happen is said', () => {
     const f = useToast.getState().failure
     expect({ label: f?.label, meta: f?.meta, resume: f?.resume === true }).toEqual({ label, meta, resume })
   }
-  const ride = () => ({ previousId: S().prevEventId, fromHeight: 100, toHeight: 105, toCoordHex: S().coordHex(), estSeconds: null })
+  const ride = () => ({ previousId: S().prevEventId, fromHeight: 100, toHeight: 105, toCoordHex: S().coordHex(), estSeconds: null , approvedMsats: COST})
 
   it('a move HOSAKA could not finish', async () => {
     await lineUp()
@@ -538,7 +538,7 @@ describe('what did not happen is said', () => {
       ['a portal\'s hop', async () => S().hopTo(near(), S().headPlane)],
       ['a hop HOSAKA computes', async () => { await lineUp(); old(); return S().commit() }],
       ['a ride HOSAKA computes', async () => S().rideViaHosaka(ride())],
-      ['a key HOSAKA computes', async () => S().buyRegionKey({ ...S().position }, 0, 13)],
+      ['a key HOSAKA computes', async () => S().buyRegionKey({ ...S().position }, 0, 13, undefined, 62)],
     ])('%s', async (_, start) => {
       // Looked at as it begins: no answer of HOSAKA's has come yet.
       let answer = (): void => {}
@@ -627,10 +627,10 @@ describe('what did not happen is said', () => {
 
   it('a region key HOSAKA could not finish, and one that does not fit', async () => {
     hosaka.fails = 'out of memory'
-    expect((await S().buyRegionKey({ ...S().position }, 0, 13)).ok).toBe(false)
+    expect((await S().buyRegionKey({ ...S().position }, 0, 13, undefined, 62)).ok).toBe(false)
     said('THE KEY WAS NOT BOUGHT', 'HOSAKA did not finish it. Your sats are back on your HOSAKA balance.')
     hosaka.fails = null
-    expect((await S().buyRegionKey({ ...S().position }, 0, 14)).ok).toBe(false)
+    expect((await S().buyRegionKey({ ...S().position }, 0, 14, undefined, 62)).ok).toBe(false)
     said('THE KEY WAS NOT BOUGHT', 'HOSAKA sent a key that does not fit. Your sats were spent on it.')
   })
 
@@ -657,7 +657,7 @@ describe('what did not happen is said', () => {
   it('a scan whose key was not bought says it once', async () => {
     hosaka.fails = 'out of memory'
     const before = Date.now()
-    await useSecrets.getState().buy({ ...S().position }, 0, 13)
+    await useSecrets.getState().buy({ ...S().position }, 0, 13, undefined, 62)
     expect(keyFailedSince(before)).toBe(true)
     expect(keyFailedSince(Date.now() + 1000)).toBe(false)
   })
@@ -735,7 +735,7 @@ describe('paid means paid', () => {
     const ev = await s.signEvent(enterHyperspaceTemplate({ createdAt: last.created_at + 1, genesisId: s.genesisId, previousId: s.prevEventId, coordHex: s.coordHex(), proofHash: '0'.repeat(64) }))
     useCyberspace.setState({ events: [...S().events, ev], prevEventId: ev.id, published: { ...S().published, [ev.id]: 'ok' } })
   }
-  const ride = () => ({ previousId: S().prevEventId, fromHeight: 100, toHeight: 105, toCoordHex: S().coordHex(), estSeconds: null })
+  const ride = () => ({ previousId: S().prevEventId, fromHeight: 100, toHeight: 105, toCoordHex: S().coordHex(), estSeconds: null , approvedMsats: COST})
   /** Nothing is kept, on disk or on screen, and RESUME finds nothing to take sats for. */
   const nothingKept = async (balance: number): Promise<void> => {
     expect({ disk: loadCloudJob(me()), job: S().cloud.job, charged: hosaka.charges }).toEqual({ disk: null, job: null, charged: 0 })
@@ -832,7 +832,7 @@ describe('paid means paid', () => {
   it('a region key cancelled while an earlier payment is being credited is not bought', async () => {
     old()
     const claim = hold(/claim$/)
-    const done = S().buyRegionKey({ ...S().position }, 0, 13)
+    const done = S().buyRegionKey({ ...S().position }, 0, 13, undefined, 62)
     await claim.out
     S().cancelCloud()
     claim.answer()

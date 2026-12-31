@@ -55,6 +55,13 @@ export function CloudApproval(): JSX.Element | null {
     )
   const withReuse = (
     <>
+      {/* Asked again: HOSAKA asked more than the price approved before, and nothing was paid at it. */}
+      {q.repriced && (
+        <>
+          <span className="modal__repriced">HOSAKA's price went up since you approved it.</span>
+          <br />
+        </>
+      )}
       {body}
       {reuse && (
         <>

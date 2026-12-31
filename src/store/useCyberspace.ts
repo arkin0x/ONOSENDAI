@@ -215,6 +215,10 @@ import {
   saveBalance,
   type KnownBalance,
   formatWait,
+  approvedCap,
+  overApproved,
+  priceRefusalOf,
+  PriceAboveApproved,
 } from '../lib/cloud'
 import { nextStep, planSummary, type Ceilings, type PlanStep, type PlanSummary } from '../lib/movePlan'
 import { stepHeight, walkCeilings, walkHopCeiling, walkStepKind } from '../lib/walkSidestep'
@@ -698,6 +702,11 @@ export interface MovePlan {
   plane?: Plane
   /** Started from your own VIEW (HOP HERE): P in that VIEW waits for it, as at your head (togglePlane). */
   view?: true
+  /**
+   * Each cloud step's price as approved (approvalKey), in msats: its submit carries it as max_cost_msats and its job may
+   * ask no more (startCloudStep). A step without one asks for a yes on a fresh quote first.
+   */
+  approved?: Record<string, number>
 }
 
 export interface ChainStats {
@@ -787,6 +796,8 @@ export interface CloudQuote {
    * and this wait. Absent when there is none, or when HOSAKA does not say.
    */
   reuse?: { axes: number; savedMsats: number; savedSeconds: number }
+  /** Asked again because HOSAKA's price went above the one approved: a yes is always asked for, whatever the budget. */
+  repriced?: true
 }
 
 export interface CloudState {
@@ -907,6 +918,10 @@ export interface CloudRideAsk {
   toCoordHex: string
   /** HOSAKA's quoted seconds; how patiently the job is polled. */
   estSeconds: number | null
+  /** The price on the button that was pressed, in msats: the most HOSAKA may charge for this ride. */
+  approvedMsats: number
+  /** HOSAKA asked more than approvedMsats, and nothing was paid at it: its price now (null when it named none), for the button. */
+  onRepriced?: (costMsats: number | null) => void
   /** CANCEL was pressed before anything was sent: nothing is bought. */
   cancelled?: () => boolean
 }
@@ -1662,7 +1677,12 @@ export interface CyberspaceState {
    * and the job starts when the invoice settles. Resolves to the key, or to
    * the reason it did not.
    */
-  buyRegionKey: (at: Position, plane: Plane, height: number, expect?: { lookupId?: string }) => Promise<{ ok: true; result: HosakaRegionKeyResult; job?: { id: string; pollToken: string; apiUrl: string } } | { ok: false; error: string }>
+  /**
+   * `approvedSats`: the price the person said yes to (or the budget did), the most HOSAKA may charge. Refused, never
+   * bought, without one. When HOSAKA asks more, nothing more is shown or paid and `repricedSats` is its price now, for
+   * a fresh yes (null when it named none).
+   */
+  buyRegionKey: (at: Position, plane: Plane, height: number, expect?: { lookupId?: string }, approvedSats?: number | null) => Promise<{ ok: true; result: HosakaRegionKeyResult; job?: { id: string; pollToken: string; apiUrl: string } } | { ok: false; error: string; repricedSats?: number | null }>
   /**
    * Buy a ride's proof from HOSAKA and sign the hyperjump (onosendai-launch
    * #35 P5; arkinox, 2026-10-11): submit with the ride's idempotency key,
@@ -5931,11 +5951,16 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
     return out
   }
 
+  /** A cloud step's name in MovePlan.approved: the same kind of step, from the same place to the same place. */
+  const approvalKey = (st: Pick<PlanStep, 'kind' | 'from' | 'to'>): string => `${st.kind}|${st.from.x},${st.from.y},${st.from.z}|${st.to.x},${st.to.y},${st.to.z}`
+
   /**
    * Quote every cloud step of the route (public, never a signer prompt), add
    * them up, and either ask for PAY or fund straight away within the budget.
+   * `repriced`: HOSAKA asked more than was approved, so PAY is asked for on
+   * the new price whatever the budget says.
    */
-  const quoteRoute = async (id: number): Promise<void> => {
+  const quoteRoute = async (id: number, repriced = false): Promise<void> => {
     const { position, cloudPrefs, plan } = get()
     if (!plan) return
     // The route's own plane (MovePlan.plane), not the lined-up one.
@@ -5980,6 +6005,7 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
     let reusedAxes = 0
     let savedMsats = 0
     let savedSeconds = 0
+    const approved: Record<string, number> = {}
     try {
       for (const step of steps) {
         // Under LOOT a hop is quoted with the destination's cubes, since that
@@ -5992,6 +6018,7 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
           return
         }
         total += q.cost_msats
+        approved[approvalKey(step)] = q.cost_msats
         if (typeof q.est_seconds === 'number') seconds += q.est_seconds
         else secondsKnown = false
         if (q.max_height > tallest) { tallest = q.max_height; estTime = q.est_time }
@@ -6017,8 +6044,12 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
       K: 0,
       route: { steps: plan.summary.steps, cloudSteps: steps.length },
       ...(reusedAxes > 0 ? { reuse: { axes: reusedAxes, savedMsats, savedSeconds } } : {}),
+      ...(repriced ? { repriced: true as const } : {}),
     }
-    if (needsApproval(total, cloudPrefs)) {
+    // Each step's price, for its submit to carry and its job to be held to; worth nothing until PAY or the budget says yes.
+    const live = get().plan
+    if (live) set({ plan: { ...live, approved } })
+    if (repriced || needsApproval(total, cloudPrefs)) {
       set({ cloud: { ...get().cloud, status: 'confirm', quote, message: null } })
       return
     }
@@ -6042,6 +6073,24 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
       proof: plan ? IDLE_PROOF : { ...IDLE_PROOF, status: 'infeasible', message },
       cloud: { ...cloud, status: keepJob ? 'error' : 'idle', message, quote: null, invoice: null, invoiceOpen: false, progress: null, job: keepJob ? cloud.job : null },
     })
+  }
+
+  /**
+   * HOSAKA asks more for a step than was approved (lib/cloud.ts overApproved,
+   * or its own 409 price_above_approved): nothing more is bought on that
+   * price. The route asks for a fresh quote and for PAY on it, never an
+   * automatic yes; whatever was paid is on the balance, and pays toward it.
+   */
+  const routeReprice = (repriced: boolean): void => {
+    const { plan } = get()
+    if (!plan) return
+    set({
+      pendingTarget: null,
+      proof: IDLE_PROOF,
+      plan: { ...plan, status: 'funding', message: null, awaiting: null, approved: {} },
+      cloud: { ...get().cloud, invoice: null, invoiceOpen: false, job: null, progress: null },
+    })
+    void quoteRoute(++requestId, repriced)
   }
 
   /** The most deposits asked about at a time: each is a signature, and a remote signer asks the person for every one. */
@@ -6207,6 +6256,8 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
 
   /** Where the money is after a job stopped, from how far that job had come: no other payment of theirs is spoken of. */
   const moneyAfter = (err: unknown, at: PendingCloudJob, kept: boolean): string => {
+    // An invoice asked more than was approved and was never shown: what this job's invoices brought in before is on the balance.
+    if (err instanceof PriceAboveApproved) return (at.paidMsats ?? 0) > 0 ? ON_BALANCE : NOTHING_CHARGED
     // Its invoice came in after your chain had moved: it was not started.
     if (err instanceof CloudFlowError && err.code === 'head_moved') return ON_BALANCE
     if (err instanceof HosakaError && err.jobNotRunnable) return ON_BALANCE
@@ -6233,6 +6284,9 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
     const d = err.detail as { current_balance_msats?: unknown } | null
     if (d && typeof d.current_balance_msats === 'number') get().noteBalance(d.current_balance_msats, owner)
   }
+
+  /** A ride refused for HOSAKA asking more than the price pressed: the new price, and what to do. */
+  const repricedRideWords = (over: PriceAboveApproved): string => `${over.message} Nothing was charged. Check the new price and ride again.`
 
   /** The route cannot be bought: the plan ends with the reason, nothing is signed. */
   const routeFail = (message: string): void => {
@@ -6368,6 +6422,9 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
       const tooTall = cloudVerifyIssue({ from: step.from, to: step.to, plane })
       if (tooTall) { routeFail(tooTall); return }
     }
+    // Only at a price the person said yes to: a step with none is quoted and asked about first.
+    const approvedMsats = get().plan?.approved?.[approvalKey(step)]
+    if (approvedMsats === undefined) { routeReprice(false); return }
     const client = cloudClient(cloudPrefs.apiUrl)
     set({
       pendingTarget: step.to,
@@ -6396,8 +6453,8 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
       const v1 = hosakaCoord(step.from, plane)
       const v2 = hosakaCoord(step.to, plane)
       const order = (): Promise<HosakaJob> => step.kind === 'hop'
-        ? client.submitHop(v1, v2, prevEventId, abort.signal, hopWants('hop'))
-        : client.submitSidestep(v1, v2, prevEventId, abort.signal)
+        ? client.submitHop(v1, v2, prevEventId, abort.signal, hopWants('hop'), approvedCap(approvedMsats))
+        : client.submitSidestep(v1, v2, prevEventId, abort.signal, approvedCap(approvedMsats))
       job = await creditThenOrder(client, await order(), identity.pubkey, id, () => {
         // Another tab moved you meanwhile: started, the move would be charged for a proof nobody can sign.
         if (get().prevEventId !== prevEventId) throw new CloudFlowError('head_moved', 'Your chain moved before the move began, so it was not started. What you paid is on your HOSAKA balance.')
@@ -6418,6 +6475,8 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
       if (id !== requestId || abort.signal.aborted) return
       // Paused: nothing was charged, and RESUME submits the same step again.
       if (err instanceof HosakaError && err.hopPaused) { routePause(describeCloudError(err), false, false); return }
+      // Above the approved price, by HOSAKA's own word: nothing was charged, and the new price is asked about.
+      if (priceRefusalOf(err, approvedMsats)) { routeReprice(true); return }
       noteRefusalBalance(err, identity.pubkey)
       routeFail(describeCloudError(err))
       const money = moneyAfterSubmit(err)
@@ -6427,11 +6486,25 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
       if (cloudAbort === abort) cloudAbort = null
     }
     if (id !== requestId || abort.signal.aborted) return
+    const over = overApproved(job, approvedMsats)
+    if (over && job.payment_required === true) {
+      // Not paid for: its invoice is never shown, and the new price is asked about.
+      routeReprice(true)
+      return
+    }
+    if (over) {
+      // Taken from the balance already (a HOSAKA that does not read max_cost_msats): this step goes on, since it is
+      // paid for, and no further step is bought before a yes on a fresh quote.
+      const live = get().plan
+      if (live) set({ plan: { ...live, approved: {} } })
+      useToast.getState().show({ label: 'HOSAKA CHARGED MORE', meta: `${over.message} The rest of the route waits for your yes.`, mark: 'hosaka' })
+    }
     const paying = job.payment_required === true && job.deposit !== undefined
     const record: PendingCloudJob = {
       version: 1,
       jobId: job.id,
       pollToken: job.poll_token ?? '',
+      approvedMsats,
       action: step.kind,
       pubkey: identity.pubkey,
       from: wirePosition(step.from),
@@ -6505,6 +6578,15 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
       if (err instanceof HosakaError && err.hopPaused) {
         routePause(describeCloudError(err), false, true)
         sayUnfinished('MOVE', HOPS_PAUSED, UNUSED_SATS, record.pubkey)
+        return
+      }
+      // Its invoice asked more than was approved: never shown, the job is let go (it never started), and what its
+      // invoices brought in is on the balance. Within a route, the new price is asked about.
+      if (err instanceof PriceAboveApproved) {
+        clearCloudJob(record.pubkey, record.jobId)
+        if (get().plan) { routeReprice(true); return }
+        cloudFail(describeCloudError(err), false)
+        sayUnfinished('MOVE', err, moneyAfter(err, at, false), record.pubkey)
         return
       }
       // job_not_runnable: failed, refunded to the balance, and the record
@@ -9951,7 +10033,7 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
     }
   },
 
-  buyRegionKey: async (at, plane, height, expect) => {
+  buyRegionKey: async (at, plane, height, expect, approvedSats) => {
     const { cloud, cloudPrefs, plan, proof } = get()
     // Whose balance HOSAKA's answers below report.
     const owner = get().identity.pubkey
@@ -9962,6 +10044,11 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
     }
     // Not persisted itself, but it takes the cloud flow over, and the kept job with it.
     if (refusesOverKeptJob()) return { ok: false, error: KEPT_JOB_MESSAGE }
+    // Never a key bought at a price nobody said yes to.
+    if (typeof approvedSats !== 'number' || !Number.isFinite(approvedSats) || approvedSats < 0) return { ok: false, error: 'No price from HOSAKA yet. Try again in a moment.' }
+    const approvedMsats = Math.ceil(approvedSats) * 1000
+    const repriced = (over: PriceAboveApproved): { ok: false; error: string; repricedSats: number | null } =>
+      ({ ok: false, error: over.message, repricedSats: over.costMsats === null ? null : satsOf(over.costMsats) })
     const client = cloudClient(cloudPrefs.apiUrl)
     stopCloud()
     const id = ++requestId
@@ -9973,9 +10060,18 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
     let bought: PendingCloudJob | null = null
     try {
       set({ cloud: { ...get().cloud, status: 'quoting', invoice: null, invoiceOpen: false, job: null, progress: null, message: currentSigner.kind === 'local' ? 'Asking HOSAKA for the key.' : 'Waiting for your signer to approve the HOSAKA request.' } })
-      const order = (): Promise<HosakaJob> => client.submitRegionKey(at, height, abort.signal)
+      const order = (): Promise<HosakaJob> => client.submitRegionKey(at, height, abort.signal, approvedMsats)
       const job = await creditThenOrder(client, await order(), owner, id, order)
       if (id !== requestId) return { ok: false, error: 'Superseded by another cloud job.' }
+      const over = overApproved(job, approvedMsats)
+      if (over && job.payment_required === true) {
+        // Not paid for: its invoice is never shown, and the price goes back to the person.
+        set({ cloud: { ...get().cloud, ...idle } })
+        return repriced(over)
+      }
+      // Taken from the balance already, by a HOSAKA that does not read max_cost_msats: the key is paid for, so it is
+      // fetched, and said.
+      if (over) useToast.getState().show({ label: 'HOSAKA CHARGED MORE', meta: over.message, mark: 'hosaka' })
       if (typeof job.new_balance_msats === 'number') get().noteBalance(job.new_balance_msats, owner)
       if (!job.poll_token) { set({ cloud: { ...get().cloud, ...idle } }); sayUnfinished('KEY', null, 'Buy it again: you are not charged twice.', owner); return { ok: false, error: 'HOSAKA took the job but gave no way to follow it.' } }
       const paying = job.payment_required === true && job.deposit !== undefined
@@ -9994,6 +10090,7 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
         costMsats: typeof job.cost_msats === 'number' ? job.cost_msats : 0, createdAt: Date.now(),
         stage: paying ? 'awaiting_payment' : 'computing', deposit: paying && job.deposit ? invoiceOf(job.deposit) : null,
         estSeconds: regionKeyQuote(height, get().cloud.provider)?.seconds ?? undefined,
+        approvedMsats,
       }
       set({ cloud: { ...get().cloud, job: record, message: null } })
       bought = record
@@ -10039,6 +10136,13 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
       return { ok: true, result: r, job: { id: done.id, pollToken: outcome.record.pollToken, apiUrl: client.apiUrl } }
     } catch (err) {
       if (abort.signal.aborted) { set({ cloud: { ...get().cloud, ...idle } }); return { ok: false, error: 'Canceled.' } }
+      // Above the approved price, by HOSAKA's word or its invoice's: nothing more was paid, and the price goes back to
+      // the person. What an invoice of this job brought in already is on the balance.
+      const over = priceRefusalOf(err, approvedMsats)
+      if (over) {
+        if (id === requestId) set({ cloud: { ...get().cloud, ...idle } })
+        return repriced(over)
+      }
       if (id === requestId) {
         set({ cloud: { ...get().cloud, ...idle } })
         sayUnfinished('KEY', err, bought === null ? moneyAfterSubmit(err) : moneyAfter(err, bought, false), owner)
@@ -10101,6 +10205,7 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
         createdAt: Date.now(),
         stage: paying ? 'awaiting_payment' : 'computing',
         deposit: paying && job.deposit ? invoiceOf(job.deposit) : null,
+        approvedMsats: ask.approvedMsats,
         ...(ask.estSeconds !== null ? { estSeconds: ask.estSeconds } : {}),
         ...placed,
         ride: { fromHeight: ask.fromHeight, toHeight: ask.toHeight, toCoordHex: ask.toCoordHex, ...(ask.asOf !== undefined ? { asOf: ask.asOf } : {}) },
@@ -10142,7 +10247,7 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
           if (rideOrders.get(identity.pubkey)?.abort === abort) return
           if (cloudAbort === abort) cloudAbort = null
           rideOrders.set(identity.pubkey, { previousId: ask.previousId, abort, settled })
-        }, () => get().identity.pubkey === identity.pubkey)
+        }, () => get().identity.pubkey === identity.pubkey, approvedCap(ask.approvedMsats))
       } catch (err) {
         if (id !== requestId || abort.signal.aborted) return null
         throw err
@@ -10172,11 +10277,23 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
       })
     } catch (err) {
       if (id !== requestId) return false
+      // Above the price on the button, by HOSAKA's word: nothing was charged, and the button takes its price now.
+      const over = priceRefusalOf(err, ask.approvedMsats)
+      if (over) { rideFail(repricedRideWords(over), false); ask.onRepriced?.(over.costMsats); return false }
       rideFail(describeCloudError(err), false)
       sayUnfinished('RIDE', err, moneyAfterSubmit(err), identity.pubkey)
       return false
     }
     if (!job || id !== requestId) return false
+    const over = overApproved(job, ask.approvedMsats)
+    if (over && job.payment_required === true) {
+      // Not paid for: its invoice is never shown.
+      rideFail(repricedRideWords(over), false)
+      ask.onRepriced?.(over.costMsats)
+      return false
+    }
+    // Taken from the balance already, by a HOSAKA that does not read max_cost_msats: the ride is paid for, so it goes on, and that is said.
+    if (over) useToast.getState().show({ label: 'HOSAKA CHARGED MORE', meta: over.message, mark: 'hosaka' })
     const balanceNow = job.new_balance_msats ?? job.current_balance_msats
     if (typeof balanceNow === 'number') get().noteBalance(balanceNow, identity.pubkey)
     if (!job.poll_token) {

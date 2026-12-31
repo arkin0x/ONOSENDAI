@@ -89,7 +89,7 @@ beforeEach(() => {
 describe('buyRegionKey checks the key at purchase', () => {
   it('passes the right key, and derives it once off the main thread to check', async () => {
     hosaka.state.result = result()
-    const out = await C().buyRegionKey(AT, 0, HEIGHT)
+    const out = await C().buyRegionKey(AT, 0, HEIGHT, undefined, 2)
     expect(out).toMatchObject({ ok: true, result: { lookup_id: regionKeyAt(AT, HEIGHT, 20).lookupId } })
     expect(hosaka.fake.submitRegionKey).toHaveBeenCalledTimes(1)
     expect(regionKeyOffThread).toHaveBeenCalledWith(AT, HEIGHT, 20)
@@ -97,28 +97,28 @@ describe('buyRegionKey checks the key at purchase', () => {
 
   it('refuses a key whose lookup id is not sha256 of it, saying HOSAKA RETURNED A WRONG KEY', async () => {
     hosaka.state.result = result(AT, { lookup_id: 'ee'.repeat(32) })
-    const out = await C().buyRegionKey(AT, 0, HEIGHT)
+    const out = await C().buyRegionKey(AT, 0, HEIGHT, undefined, 2)
     expect(out.ok).toBe(false)
     expect(!out.ok && out.error).toMatch(new RegExp(`^${WRONG_KEY}: its lookup id is not the sha256 of its key`))
   })
 
   it('refuses a well-formed key of another cube when this device can derive the right one', async () => {
     hosaka.state.result = result(ELSEWHERE)
-    const out = await C().buyRegionKey(AT, 0, HEIGHT)
+    const out = await C().buyRegionKey(AT, 0, HEIGHT, undefined, 2)
     expect(!out.ok && out.error).toMatch(new RegExp(`^${WRONG_KEY}: it is not the key this device derives`))
   })
 
   it('above this device\'s ceiling: no derivation, so a well-formed key of another cube is the documented gap', async () => {
     useCalibration.setState({ hopHeight: HEIGHT - 1 })
     hosaka.state.result = result(ELSEWHERE)
-    expect((await C().buyRegionKey(AT, 0, HEIGHT)).ok).toBe(true)
+    expect((await C().buyRegionKey(AT, 0, HEIGHT, undefined, 2)).ok).toBe(true)
     expect(regionKeyOffThread).not.toHaveBeenCalled()
   })
 
   it('refuses a key that does not hash to the lookup id of the bag it was bought to open', async () => {
     useCalibration.setState({ hopHeight: HEIGHT - 1 })
     hosaka.state.result = result(ELSEWHERE)
-    const out = await C().buyRegionKey(AT, 0, HEIGHT, { lookupId: regionKeyAt(AT, HEIGHT, 20).lookupId })
+    const out = await C().buyRegionKey(AT, 0, HEIGHT, { lookupId: regionKeyAt(AT, HEIGHT, 20).lookupId }, 2)
     expect(!out.ok && out.error).toMatch(new RegExp(`^${WRONG_KEY}: it is not the key to the bag`))
   })
 })
@@ -126,7 +126,7 @@ describe('buyRegionKey checks the key at purchase', () => {
 describe('the Region keys BUY (useSecrets.buy)', () => {
   it('never holds a wrong key, and says HOSAKA RETURNED A WRONG KEY', async () => {
     hosaka.state.result = result(AT, { lookup_id: 'ee'.repeat(32) })
-    expect(await useSecrets.getState().buy(AT, 0, HEIGHT)).toBeNull()
+    expect(await useSecrets.getState().buy(AT, 0, HEIGHT, undefined, 2)).toBeNull()
     expect(useSecrets.getState().buyError).toMatch(new RegExp(`^${WRONG_KEY}`))
     expect(useSecrets.getState().buyError).toContain('It was set aside, not used')
     expect(Object.keys(useSecrets.getState().keys)).toHaveLength(0)
@@ -135,8 +135,8 @@ describe('the Region keys BUY (useSecrets.buy)', () => {
 
   it('sets a refused key aside, once, where nothing offers it as held, so a false refusal can be put right', async () => {
     hosaka.state.result = result(ELSEWHERE)
-    expect(await useSecrets.getState().buy(AT, 0, HEIGHT)).toBeNull()
-    expect(await useSecrets.getState().buy(AT, 0, HEIGHT)).toBeNull()
+    expect(await useSecrets.getState().buy(AT, 0, HEIGHT, undefined, 2)).toBeNull()
+    expect(await useSecrets.getState().buy(AT, 0, HEIGHT, undefined, 2)).toBeNull()
     const aside = readRefused()
     expect(aside).toHaveLength(1)
     expect(aside[0]).toMatchObject({
@@ -153,7 +153,7 @@ describe('the Region keys BUY (useSecrets.buy)', () => {
     const realSet = localStorage.setItem
     localStorage.setItem = (k: string, v: string) => { if (k === REFUSED_KEY) throw new Error('quota exceeded'); realSet(k, v) }
     try {
-      const out = await C().buyRegionKey(AT, 0, HEIGHT)
+      const out = await C().buyRegionKey(AT, 0, HEIGHT, undefined, 2)
       expect(!out.ok && out.error).toContain('could not be set aside on this device (quota exceeded)')
     } finally {
       localStorage.setItem = realSet
@@ -162,7 +162,7 @@ describe('the Region keys BUY (useSecrets.buy)', () => {
 
   it('holds the right one', async () => {
     hosaka.state.result = result()
-    const held = await useSecrets.getState().buy(AT, 0, HEIGHT)
+    const held = await useSecrets.getState().buy(AT, 0, HEIGHT, undefined, 2)
     expect(held?.lookupId).toBe(regionKeyAt(AT, HEIGHT, 20).lookupId)
     expect(useSecrets.getState().buyError).toBeNull()
   })
@@ -224,5 +224,31 @@ describe('a deploy above this device\'s ceiling never seals with a wrong key', (
     vi.mocked(keyFitsLookup).mockReturnValueOnce(true).mockReturnValueOnce(false)
     await deployWith(async () => ({ lookupId: rk.lookupId, keyHex: bytesToHex(rk.key), height: 14, base: BASE, plane: 0, source: 'cloud', at: 1 } as HeldKey))
     expect(useToast.getState().toast).toMatchObject({ label: 'KEY CHECK FAILED', meta: expect.stringContaining(WRONG_KEY) })
+  })
+})
+
+describe('a region key is bought at the price approved, never more (M-12)', () => {
+  it('goes with the approved price, and is refused without one', async () => {
+    hosaka.state.result = result()
+    expect((await C().buyRegionKey(AT, 0, HEIGHT, undefined, 2)).ok).toBe(true)
+    expect(hosaka.fake.submitRegionKey).toHaveBeenLastCalledWith(AT, HEIGHT, expect.any(AbortSignal), 2_000)
+    hosaka.fake.submitRegionKey.mockClear()
+    expect(await C().buyRegionKey(AT, 0, HEIGHT)).toEqual({ ok: false, error: 'No price from HOSAKA yet. Try again in a moment.' })
+    expect(hosaka.fake.submitRegionKey).not.toHaveBeenCalled()
+  })
+
+  it('HOSAKA asking more (its 409, or an invoice over the price) is never shown nor paid: the purchase says the new price', async () => {
+    const { HosakaError } = await import('../../lib/hosaka')
+    hosaka.fake.submitRegionKey.mockRejectedValueOnce(new HosakaError(409, 'price_above_approved', 'x', { error: 'price_above_approved', cost_msats: 9_000, max_cost_msats: 2_000 }))
+    expect(await C().buyRegionKey(AT, 0, HEIGHT, undefined, 2)).toEqual({ ok: false, error: 'HOSAKA now asks 9 sats, more than the 2 sats you approved.', repricedSats: 9 })
+    hosaka.fake.submitRegionKey.mockResolvedValueOnce({
+      id: 'job2', status: 'pending', cost_msats: 7_000, poll_token: 'tok', result: null, error: null, payment_required: true, amount_due_msats: 7_000,
+      deposit: { deposit_id: 'dep', status: 'pending', amount_msats: 7_000, bolt11: 'lnbc-dep', payment_hash: 'h', created_at: 1, expires_at: Math.floor(Date.now() / 1000) + 3600, settled_at: null, settled_msats: null, preimage: null },
+    } as never)
+    expect(await useSecrets.getState().buy(AT, 0, HEIGHT, undefined, 2)).toBeNull()
+    expect(useSecrets.getState().buyRepriced).toEqual({ height: HEIGHT, sats: 7 })
+    expect(C().cloud.invoice).toBeNull()
+    expect(hosaka.fake.waitForDeposit).not.toHaveBeenCalled()
+    expect(hosaka.fake.waitForJob).not.toHaveBeenCalled()
   })
 })

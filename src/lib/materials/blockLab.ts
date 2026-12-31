@@ -4,10 +4,12 @@
  * wall and a row of four; the Lens also lit on glowing blocks) and the Brawler built of them, whole and its widest layer
  * alone, so every case can be seen and walked round without placing a block. Never on production, whatever is asked.
  *
- * You stand at your station's start facing it (+z). `&blockrow=<station>` (a name below, such as lens or brawler) starts
- * you at that one, the others round it in two rows; `&blockback=6` stands you that many blocks further back, and
- * `&blockshift=5` that many to the left (the lab laid to your right). All of it lies within 32 blocks of where you stand (lib/terrain/
- * world.ts RING).
+ * You stand at your station's start facing it, toward -z, so you see each block's cut-corner side (+x +y +z: a Darkglass
+ * block's cut). The lab below is written from your side (y 0 the cell your feet are in, z away from you, x to your right)
+ * and laid turned round. `&blockrow=<station>` (a name below, such as lens or brawler) starts you at that one, the
+ * others round it in two rows; `&blockback=6` stands you that many blocks further back, and `&blockshift=5` that many
+ * to the left (the lab laid to your right). All of it lies within 32 blocks of where you stand (lib/terrain/world.ts
+ * RING).
  *
  * LOCAL ONLY, as the Mossweave course is (mossCourse.ts): the blocks are written straight into the world this page holds
  * (world.ts setCs): no placement, no log, no row, nothing in the bag, no event. A device that opens the lab publishes
@@ -124,13 +126,15 @@ export async function startBlockLab(): Promise<void> {
     await wait(i < 4 ? 2500 : 1000)
     const s = t.terrainSession
     if (!s) { if (i % 4 === 0) { try { pad.enterTerrainMode({ noFall: true }) } catch { /* asked again */ } } continue }
-    if (!at) { const h = t.offsetOf(s, t.headNow()); at = [h[0] + shift, h[1], h[2] + back] }
+    if (!at) { const h = t.offsetOf(s, t.headNow()); at = [h[0] - shift, h[1], h[2] - back] }
     const cx = (v: number): number => Math.floor(v / 32)
-    for (let x = cx(at[0] + LAB_BOX.x0); x <= cx(at[0] + LAB_BOX.x1); x++) for (let y = cx(at[1] - 1); y <= cx(at[1] + STATION_BOX.top); y++) for (let z = cx(at[2] + LAB_BOX.z0 - back); z <= cx(at[2] + LAB_BOX.z1); z++) {
+    for (let x = cx(at[0] - LAB_BOX.x1); x <= cx(at[0] - LAB_BOX.x0); x++) for (let y = cx(at[1] - 1); y <= cx(at[1] + STATION_BOX.top); y++) for (let z = cx(at[2] - LAB_BOX.z1); z <= cx(at[2] - LAB_BOX.z0 + back); z++) {
       const slot = s.world.slotAt(x, y, z)
       if (slot && !slot.blocks) { const air = new Uint8Array(32768); s.world.setBlocks(slot.key, air, air.slice()) }
     }
-    if (!labStands(s.world, at, start) && layBlockLab(s.world, at, start, back) > 0) s.version++
-    if (!ready && labStands(s.world, at, start)) { ready = true; try { look.faceWalkToward({ x: 0, y: 0, z: 1 }) } catch { /* the owner turns */ } }
+    // Turned round about where it is laid: x and z both the other way.
+    const o = at, w = s.world, turned: LabWorld = { setCs: (x, y, z, id) => w.setCs(2 * o[0] - x, y, 2 * o[2] - z, id), blockCs: (x, y, z) => w.blockCs(2 * o[0] - x, y, 2 * o[2] - z) }
+    if (!labStands(turned, at, start) && layBlockLab(turned, at, start, back) > 0) s.version++
+    if (!ready && labStands(turned, at, start)) { ready = true; try { look.faceWalkToward({ x: 0, y: 0, z: -1 }) } catch { /* the owner turns */ } }
   }
 }

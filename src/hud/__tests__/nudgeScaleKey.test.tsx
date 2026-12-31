@@ -1,7 +1,9 @@
 /**
- * nudgeScaleKey.test.tsx - X in VIEW with NUDGE open is the pad's 2^x: the scale back to 2^0 (owner, 2026-12-20: "in view
- * mode, nudge panel open - X should reset the 2^x to 2^0"). X is printed on whichever button it presses, the 2^x or
- * RECALL, never on both, and what X had to stop, a region and a placement keep theirs (store/nudgeReset.ts).
+ * nudgeScaleKey.test.tsx - X in VIEW with NUDGE open and the scale above 2^0: the scale back to 2^0 (owner, 2026-12-20:
+ * "in view mode, nudge panel open - X should reset the 2^x to 2^0"), and RECALL's button reads RESET ZOOM and does the
+ * same; at 2^0 X recalls the cursor to your avatar and the button reads RECALL (owner, 2026-12-31: "I want to be able to
+ * press X to return the cursor to my avatar"). X is printed on that button either way, never on the 2^x, and what X had
+ * to stop, a region and a placement keep theirs (store/nudgeReset.ts).
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -44,7 +46,7 @@ vi.mock('../../lib/chains', async (orig) => ({
 // Mounted with no layout (test/elementRoot.ts): the HUD's covers and guards measure nothing.
 vi.mock('../../hooks/useCover', async (orig) => ({ ...(await orig<typeof import('../../hooks/useCover')>()), useCover: () => () => {}, useGuard: () => () => {} }))
 
-import { mount, settled, type Host, type Mounted } from '../../test/elementRoot'
+import { mount, settled, textOf, type Host, type Mounted } from '../../test/elementRoot'
 import { keyWindow, printed, tapHost, wears, type KeyWindow } from '../../test/keyWindow'
 import { TouchControls } from '../TouchControls'
 import { useKeyboard } from '../../hooks/useKeyboard'
@@ -99,29 +101,75 @@ afterEach(async () => {
 })
 
 const button = (cls: string): Host => on!.all().find((h) => h.type === 'button' && wears(h, cls))!
-/** Where X is printed: on the 2^x, on RECALL, both or neither. RECALL's box is always there, unseen (is-keyless) while X is not its. */
-const xOn = (): { scale: boolean; recall: boolean } => ({ scale: printed(button('touchpad__hub'), 'touchpad__keyhint') === 'X', recall: printed(button('touchops__cancel'), 'terrain-key') === 'X' && !wears(button('touchops__cancel'), 'is-keyless') })
-const away = (): boolean => S().cursor.x !== S().position.x
+/** Where X is printed: on the 2^x, on RECALL's button, both or neither. */
+const xOn = (): { scale: boolean; recall: boolean } => ({ scale: printed(button('touchpad__hub'), 'touchpad__keyhint') === 'X', recall: printed(button('touchops__cancel'), 'terrain-key') === 'X' })
+/** RECALL's button's word: RECALL, RESET ZOOM, STOP or RESET (shown in VIEW's slot, for a screen reader in the STOP column). */
+const word = (): string => {
+  const b = button('touchops__cancel')
+  const span = b.children.find((c): c is Host => typeof c !== 'string' && (wears(c, 'touchops__word') || wears(c, 'touchops__sr')))
+  return span ? textOf(span) : ''
+}
+const away = (): boolean => S().cursor.x !== S().position.x || S().cursor.y !== S().position.y || S().cursor.z !== S().position.z
 
 describe('X in VIEW with NUDGE open', () => {
-  it('sets the scale back to 2^0 as a tap on the 2^x does, which prints it, and leaves the cursor where it is', async () => {
-    expect(xOn()).toEqual({ scale: true, recall: false })
-    expect(String(button('touchpad__hub').props.title)).toContain('(X)')
-    // RECALL keeps the box's room, so opening NUDGE moves nothing on it (review of #1379).
-    expect(printed(button('touchops__cancel'), 'terrain-key')).toBe('X')
-    expect(readFileSync(new URL('../../styles.css', import.meta.url), 'utf8')).toContain('.touchops__cancel.is-keyless .terrain-key { visibility: hidden; }')
-    expect(String(button('touchops__cancel').props.title)).not.toContain('(X)')
+  it('above 2^0 sets the scale back to 2^0, RECALL\'s button reading RESET ZOOM with X on it, and leaves the cursor where it is', async () => {
+    expect(xOn()).toEqual({ scale: false, recall: true })
+    expect(word()).toBe('RESET ZOOM')
+    expect(String(button('touchops__cancel').props.title)).toBe('Reset the zoom to 2^0 (X)')
+    expect(String(button('touchpad__hub').props.title)).not.toContain('(X)')
+    // The hint box that hid X on RECALL while it was the 2^x's is gone with it.
+    expect(readFileSync(new URL('../../styles.css', import.meta.url), 'utf8')).not.toContain('is-keyless')
+    // The 2^x still resets on a tap; so does a tap of RESET ZOOM.
     tapHost(button('touchpad__hub'))
     expect(S().scaleExp).toBe(0)
     useCyberspace.setState({ scaleExp: 3 })
+    await settled()
+    tapHost(button('touchops__cancel'))
+    expect(S().scaleExp).toBe(0)
+    expect(away()).toBe(true)
+    useCyberspace.setState({ scaleExp: 3 })
+    await settled()
     expect(w.key('KeyX')).toBe(true)
     expect(S().scaleExp).toBe(0)
     expect(away()).toBe(true)
-    // At 2^0 already, and held: nothing, never RECALL.
+  })
+
+  it('at 2^0, X recalls the cursor to your avatar, still in VIEW, and the button reads RECALL with X on it', async () => {
+    useCyberspace.setState({ scaleExp: 0 })
+    await settled()
+    expect(xOn()).toEqual({ scale: false, recall: true })
+    expect(word()).toBe('RECALL')
+    expect(String(button('touchops__cancel').props.title)).toContain('(X)')
     w.key('KeyX')
-    w.key('KeyX', { repeat: true })
+    expect(away()).toBe(false)
+    expect(S().viewing()).toBe(true)
+    expect(useNudge.getState().open).toBe(true)
+  })
+
+  it('NUDGE open, the cursor moved and zoomed out: X resets the zoom (RESET ZOOM), and X again recalls the cursor (RECALL)', async () => {
+    // From home at 2^0, as a player starts: the cursor on the avatar.
+    useCyberspace.setState({ scaleExp: 0, cursor: { ...S().position } })
+    await settled()
+    expect(away()).toBe(false)
+    // Moved with NUDGE's keys (D steps it a cell), then zoomed out with Q.
+    w.key('KeyD')
+    expect(away()).toBe(true)
+    w.key('KeyQ')
+    w.key('KeyQ')
+    await settled()
+    expect(S().scaleExp).toBeGreaterThan(0)
+    expect(word()).toBe('RESET ZOOM')
+    expect(xOn()).toEqual({ scale: false, recall: true })
+    w.key('KeyX')
+    await settled()
     expect(S().scaleExp).toBe(0)
     expect(away()).toBe(true)
+    expect(word()).toBe('RECALL')
+    expect(xOn()).toEqual({ scale: false, recall: true })
+    w.key('KeyX')
+    await settled()
+    expect(away()).toBe(false)
+    expect(S().viewing()).toBe(true)
   })
 
   it('NUDGE shut, X is RECALL again: the cursor home, still in VIEW (owner, 2026-12-27); again, you behind yourself at the controls, at their 2^0 (owner, 2026-12-21)', async () => {
@@ -172,7 +220,7 @@ describe('X in VIEW with NUDGE open', () => {
     // Canceled: the next X is the scale's, SCAN's visor still on.
     useScan.setState({ job: null, confirm: null })
     await settled()
-    expect(xOn().scale).toBe(true)
+    expect(word()).toBe('RESET ZOOM')
     w.key('KeyX')
     expect(S().scaleExp).toBe(0)
   })

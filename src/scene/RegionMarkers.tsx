@@ -1,7 +1,8 @@
 /**
  * RegionMarkers.tsx - the Region Markers standing in the room you are in, each the Tablet Disc (lib/marker/markerModel.ts)
  * in the gibson its entry's `C` names (DECK-0010 §8.19.4), as the Aurora's machine stands (scene/AuroraSky.tsx Stone).
- * Each turns its carved face toward you. Yours, and every other you have not muted or set aside for this visit; only in the plane you stand in and within 256
+ * Each stands in its default orientation (owner, 2026-12-31: "just leave it in the default orientation for now"; turning
+ * toward you is kept behind FACE_VIEWER, off). Yours, and every other you have not muted or set aside for this visit; only in the plane you stand in and within 256
  * gibsons of the drawn anchor. Nothing at all while the Marker is off, or during the tutorial.
  */
 
@@ -27,6 +28,9 @@ const near = (a: Position, b: Position): boolean => {
   return d(a.x, b.x) < MARKER_NEAR && d(a.y, b.y) < MARKER_NEAR && d(a.z, b.z) < MARKER_NEAR
 }
 
+/** Whether a Marker turns its carved face toward you (owner, 2026-12-31: off, "just leave it in the default orientation for now"). */
+const FACE_VIEWER = false
+
 /** How fast a Marker turns to follow you round it, seconds (an ease, never a snap after the first frame). */
 const TURN_TAU_S = 0.35
 
@@ -50,6 +54,10 @@ function Standing({ at, axes, model }: { at: Position; axes: ViewAxes; model: Sh
     g.matrixWorldNeedsUpdate = true
     const t = turn.current
     if (!t) return
+    if (!FACE_VIEWER) {
+      t.rotation.y = 0
+      return
+    }
     // The eye in the gibson's own frame, whatever the view's axes do to it.
     g.updateWorldMatrix(true, false)
     eye.setFromMatrixPosition(state.camera.matrixWorld).applyMatrix4(inv.copy(g.matrixWorld).invert())

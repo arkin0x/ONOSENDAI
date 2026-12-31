@@ -15,6 +15,8 @@ import * as proofCapability from '../../lib/proofCapability'
 
 import { provedFor } from '../fixtures/provedHop'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+// Records from an earlier build name no HOSAKA: they belong to the default one (lib/cloud.ts providerOf), which here is this test's.
+vi.stubEnv('VITE_HOSAKA_URL', 'http://fake')
 import { movedOn } from '../../test/movedOn'
 
 const { fake, storage } = vi.hoisted(() => {

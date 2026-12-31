@@ -23,7 +23,7 @@
 
 import { create } from 'zustand'
 import { askingRelays } from '../lib/chainStore'
-import { clearCloudJob, loadCloudJob, type PendingCloudJob } from '../lib/cloud'
+import { clearCloudJob, loadCloudJob, providerOf, type PendingCloudJob } from '../lib/cloud'
 import { HosakaError } from '../lib/hosaka'
 import { lineStateOf } from '../lib/hyperspace/ride'
 import { awaitsKeptJob, cloudBusy, cloudClient, paidMoveKept, rideOrderOut, setRideGate, useCyberspace, whyNoMove, type RideAnswer } from './useCyberspace'
@@ -136,7 +136,10 @@ export function forfeitPaidRide(): void {
 /** What HOSAKA says of the job: gone (failed and refunded, or no such job), or still worth something. An answer that never comes is no reason to drop it. */
 async function gone(job: PendingCloudJob, signal: AbortSignal): Promise<boolean> {
   try {
-    return (await cloudClient(useCyberspace.getState().cloudPrefs.apiUrl).getJob(job.jobId, job.pollToken, signal)).status === 'failed'
+    // At the HOSAKA the ride was bought from, whichever is set now; one that names none is asked only while the default is set.
+    const at = providerOf(job, useCyberspace.getState().cloudPrefs.apiUrl)
+    if (at === null) return false
+    return (await cloudClient(at).getJob(job.jobId, job.pollToken, signal)).status === 'failed'
   } catch (err) {
     return err instanceof HosakaError && (err.status === 404 || err.status === 410)
   }

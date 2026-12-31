@@ -786,7 +786,7 @@ describe('two identities on one device, each buying a HOSAKA step (review of #58
     const A = S().identity.pubkey
     const at = wirePosition(S().position)
     // The first identity's hop landed; its cubes were still computing when the socket dropped.
-    saveKeysTicket({ version: 1, pubkey: A, jobId: 'job-a', pollToken: 'tok-a', to: at, plane: S().plane, at: Date.now() })
+    saveKeysTicket({ version: 1, pubkey: A, jobId: 'job-a', pollToken: 'tok-a', to: at, plane: S().plane, at: Date.now(), apiUrl: 'http://fake' })
     fake.waitForJob.mockRejectedValueOnce(new Error('socket dropped'))
     await S().collectCloudKeys()
     expect(loadKeysTicket(A)?.jobId).toBe('job-a')
@@ -794,7 +794,7 @@ describe('two identities on one device, each buying a HOSAKA step (review of #58
     // Another identity's paid hop leaves its own ticket, as the hop flow writes it, and collects it.
     await asIdentity(skB)
     const B = S().identity.pubkey
-    saveKeysTicket({ version: 1, pubkey: B, jobId: 'job-b', pollToken: 'tok-b', to: at, plane: S().plane, at: Date.now() })
+    saveKeysTicket({ version: 1, pubkey: B, jobId: 'job-b', pollToken: 'tok-b', to: at, plane: S().plane, at: Date.now(), apiUrl: 'http://fake' })
     fake.waitForJob.mockResolvedValueOnce({ ...completed({ destination_keys: [{ height: 13, secret_key: 'b1'.repeat(32), lookup_id: 'b2'.repeat(32) }] }), id: 'job-b' })
     await S().collectCloudKeys()
     expect(useSecrets.getState().keys['b2'.repeat(32)]).toBeTruthy()

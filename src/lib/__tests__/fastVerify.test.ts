@@ -15,6 +15,7 @@ import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { finalizeEvent, generateSecretKey, getPublicKey } from 'nostr-tools/pure'
 import type { NostrEvent } from '../events'
 import { fastVerifyDeps, fastVerifyReady, loadFastVerify, nobleHolds, resetFastVerify, verifyFast, wasmHolds } from '../fastVerify'
+import { signLive } from '../signers'
 
 const sk = generateSecretKey()
 const other = generateSecretKey()
@@ -125,5 +126,24 @@ describe('the worker', () => {
     const want = all.filter((c) => !c.name.startsWith('authentic')).map((c) => c.e.id)
     expect([...new Set(replies[0].bad)].sort()).toEqual([...new Set(want)].sort())
     vi.unstubAllGlobals()
+  })
+})
+
+describe('signing with a throwaway key (live movement)', () => {
+  it('gives an event noble takes, the same id either way, and the key left whole', async () => {
+    const t = { kind: 23335, created_at: 1_000, tags: [['d', 'ab'.repeat(32)]], content: 'sealed ✓ "q" \\' }
+    const kept = Uint8Array.from(sk)
+    await loadFastVerify()
+    const byWasm = signLive(t, sk)
+    expect(nobleHolds(byWasm)).toBe(true)
+    expect(byWasm.pubkey).toBe(getPublicKey(sk))
+    expect(sk).toEqual(kept)
+    expect(byWasm.tags).toEqual([...t.tags, ['client', 'ONOSENDAI']])
+    expect(t.tags).toHaveLength(1)
+    resetFastVerify()
+    const byNoble = signLive(t, sk)
+    expect(nobleHolds(byNoble)).toBe(true)
+    expect(byNoble.id).toBe(byWasm.id)
+    await loadFastVerify()
   })
 })

@@ -190,10 +190,20 @@ export const HALO_NOISE = 0.3
 /** The gaussian's steepness: the share of GLOW STRENGTH left halfway out is about (e^-0.75k - e^-k) / (1 - e^-k). */
 export const HALO_FALLOFF = 3
 
+/**
+ * With HALO_EACH, one draw of several objects' halos, many times over
+ * (scene/live/oneDraw.ts): each halo says its own radius, core and strength
+ * (`aHalo`), each time it is drawn its share of the budget (`aKeep`).
+ */
 const haloVertex = /* glsl */ `
   attribute vec3 aOffset;
   attribute vec3 aColor;
   attribute float aSeed;
+  #ifdef HALO_EACH
+    attribute vec3 aHalo;
+    attribute float aKeep;
+    varying float vStrength;
+  #endif
 
   uniform float uRadius;
   uniform float uCore;
@@ -239,17 +249,30 @@ const haloVertex = /* glsl */ `
     float a0 = aSeed * 6.2831853;
     vTurn = vec4(cos(a0), sin(a0), aSeed * 7.13, aSeed * 3.71);
 
-    vec4 mv = modelViewMatrix * vec4(aOffset, 1.0);
+    float radius = uRadius;
+    float core = uCore;
+    float share = uKeep;
+    #ifdef HALO_EACH
+      radius = aHalo.x;
+      core = aHalo.y;
+      vStrength = aHalo.z;
+      share = aKeep;
+    #endif
+    mat4 toView = modelViewMatrix;
+    #ifdef USE_INSTANCING
+      toView = modelViewMatrix * instanceMatrix;
+    #endif
+    vec4 mv = toView * vec4(aOffset, 1.0);
     // The scale of everything above it (unit, placement steps, motion): the view matrix is rigid.
-    float k = length(modelViewMatrix[0].xyz);
-    float r = uRadius * k;
+    float k = length(toView[0].xyz);
+    float r = radius * k;
     float depth = max(-mv.z, 0.0001);
     // Drawing-buffer px per view unit at this depth, as pointDisc's attenuation.
     float att = uBufferHeight * projectionMatrix[1][1] * 0.5 / depth;
     float px = r * att;
 
     // Inside the budget's share, faded at its edge so a share that moves does not pop.
-    float keep = uKeep >= 1.0 ? 1.0 : clamp((uKeep - aSeed) * 25.0, 0.0, 1.0);
+    float keep = share >= 1.0 ? 1.0 : clamp((share - aSeed) * 25.0, 0.0, 1.0);
     // The radius drawn: capped on screen. The camera-inside fade reads it too, so zooming never changes the strength.
     float shown = min(px, uMaxPx) / att;
     float fade = keep
@@ -258,7 +281,7 @@ const haloVertex = /* glsl */ `
       * (1.0 - fogShare(length(mv.xyz)));
     vFade = fade;
     // The point's own disc, as a share of the halo drawn: the halo leaves it clear, so the point shows on top of its own glow.
-    float corePx = uCore > 0.0 ? clamp(uCore * k * att, uCoreMinPx * uDpr, uCoreMaxPx * uDpr) * 0.5 : 0.0;
+    float corePx = core > 0.0 ? clamp(core * k * att, uCoreMinPx * uDpr, uCoreMaxPx * uDpr) * 0.5 : 0.0;
     vHole = corePx / max(min(px, uMaxPx), 0.0001);
 
     mv.xy += position.xy * shown;
@@ -281,11 +304,18 @@ const haloFragment = /* glsl */ `
   varying vec4 vTurn;
   varying float vFade;
   varying float vHole;
+  #ifdef HALO_EACH
+    varying float vStrength;
+  #endif
 
   #include <clipping_planes_pars_fragment>
 
   void main() {
     #include <clipping_planes_fragment>
+    float strength = uStrength;
+    #ifdef HALO_EACH
+      strength = vStrength;
+    #endif
     float d2 = dot(vUv, vUv);
     if (d2 >= 1.0) discard;
     float fall = (exp(-${HALO_FALLOFF.toFixed(1)} * d2) - exp(-${HALO_FALLOFF.toFixed(1)})) / (1.0 - exp(-${HALO_FALLOFF.toFixed(1)}));
@@ -294,7 +324,7 @@ const haloFragment = /* glsl */ `
     float n2 = texture2D(uNoiseTex, q * 0.97 - vTurn.wz - uFlowB).r;
     float n = n1 * 0.65 + n2 * 0.35;
     float density = fall * mix(1.0, smoothstep(0.18, 0.82, n) * 1.7, uNoise);
-    float a = clamp(density * uStrength * uOpacity * vFade, 0.0, 1.0);
+    float a = clamp(density * strength * uOpacity * vFade, 0.0, 1.0);
     if (vHole > 0.0) a *= smoothstep(vHole * 0.85, vHole * 1.05, sqrt(d2));
     if (a < 0.002) discard;
     gl_FragColor = vec4(vColor * a, a);
@@ -384,6 +414,10 @@ export function keepHaloBlend(m: Material): void {
 const coreVertex = /* glsl */ `
   attribute vec3 aOffset;
   attribute vec3 aColor;
+  // Several objects' points in one draw (scene/live/oneDraw.ts): each says its own size.
+  #ifdef CORE_EACH
+    attribute float aSize;
+  #endif
 
   uniform float uSize;
   uniform float uMinPx;
@@ -402,11 +436,19 @@ const coreVertex = /* glsl */ `
   void main() {
     vColor = aColor;
     vUv = position.xy;
-    vec4 mv = modelViewMatrix * vec4(aOffset, 1.0);
-    float k = length(modelViewMatrix[0].xyz);
+    float size = uSize;
+    #ifdef CORE_EACH
+      size = aSize;
+    #endif
+    mat4 toView = modelViewMatrix;
+    #ifdef USE_INSTANCING
+      toView = modelViewMatrix * instanceMatrix;
+    #endif
+    vec4 mv = toView * vec4(aOffset, 1.0);
+    float k = length(toView[0].xyz);
     float att = uBufferHeight * projectionMatrix[1][1] * 0.5 / max(-mv.z, 0.0001);
     // Kept in perspective between a floor (a far point stays dust) and a cap, in CSS px times the device ratio.
-    vPx = clamp(uSize * k * att, uMinPx * uDpr, uMaxPx * uDpr);
+    vPx = clamp(size * k * att, uMinPx * uDpr, uMaxPx * uDpr);
     mv.xy += position.xy * (0.5 * vPx / att);
     vec4 mvPosition = mv;
     #include <clipping_planes_vertex>

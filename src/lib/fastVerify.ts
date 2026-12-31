@@ -23,7 +23,7 @@
 import { validateEvent, verifyEvent as nobleVerify, type VerifiedEvent } from 'nostr-tools/pure'
 import type { NostrEvent } from './events'
 
-interface WasmNostr { verifyEvent: (e: NostrEvent) => void }
+interface WasmNostr { verifyEvent: (e: NostrEvent) => void; finalizeEvent?: (e: NostrEvent, secret: Uint8Array) => void }
 
 const HEX64 = /^[0-9a-f]{64}$/
 const SIG = /^[0-9a-f]{128}$/i
@@ -70,6 +70,9 @@ export function wasmHolds(w: WasmNostr, e: NostrEvent): boolean {
 export function verifyFast(e: NostrEvent): boolean {
   return wasm ? wasmHolds(wasm, e) : nobleHolds(e)
 }
+
+/** The wasm's way of signing, once it is loaded, for lib/signers.ts signLive: it fills in the id, the pubkey and the signature. */
+export const fastFinalize = (): WasmNostr['finalizeEvent'] => wasm?.finalizeEvent
 
 /** For tests: forget the loaded wasm. */
 export function resetFastVerify(): void {

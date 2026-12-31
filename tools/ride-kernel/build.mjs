@@ -10,8 +10,10 @@
  * --check rebuilds in memory and exits 1 unless the committed files match.
  *
  * The compiled bytes are committed, so the app never needs the compiler and
- * AssemblyScript is not one of its packages: install exactly the version below
- * in an empty folder and name that folder. The same source, compiler and flags
+ * AssemblyScript is not one of its packages. This folder's lockfile pins it,
+ * integrity hash included: `npm ci --prefix tools/ride-kernel --ignore-scripts`,
+ * then name this folder. The suite does exactly that on every pull request
+ * (.github/workflows/suite.yml, step kernel). The same source, compiler and flags
  * give the same bytes, so anyone can rebuild and compare. A test holds the
  * committed module and source to kern.sha256. cyberspace-core's word kernel is
  * built the same way.

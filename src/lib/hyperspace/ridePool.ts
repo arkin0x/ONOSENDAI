@@ -52,6 +52,7 @@ import {
   type RideProof,
 } from './ride'
 import { loadRideKernel, rideNeedsWide, TALL_TREE_HEIGHT } from './wideRide'
+import { bigintBitLimit } from '../proofCapability'
 import type { CalibrateRequest, RideChunkResponse, RideReadyRequest, RideWorkerRequest } from '../../workers/ride.worker'
 
 export interface RideJob {
@@ -541,7 +542,8 @@ function runPool(
         return
       }
       inFlight++
-      worker.postMessage(request)
+      // With the cap this page found: no worker builds a probe number of its own.
+      worker.postMessage({ ...request, bigintBits: bigintBitLimit() })
     }
 
     signal?.addEventListener('abort', onAbort)
@@ -871,7 +873,7 @@ function timeSamplesOnPool(width: number): Promise<Sample[]> {
         if (msg.type === 'ready') {
           if (++ready < width) return
           const request: CalibrateRequest = { type: 'calibrate', id: 1 }
-          for (const w of workers) w.postMessage(request)
+          for (const w of workers) w.postMessage({ ...request, bigintBits: bigintBitLimit() })
         } else if (msg.type === 'calibrated') {
           samples.push({ elapsedMs: msg.elapsedMs, work: msg.work })
           if (samples.length === width) done(() => resolve(samples))
@@ -881,7 +883,7 @@ function timeSamplesOnPool(width: number): Promise<Sample[]> {
       })
       worker.addEventListener('error', (event) => done(() => reject(new Error(event.message || 'ride worker failed'))))
       const ping: RideReadyRequest = { type: 'ready', id: 0 }
-      worker.postMessage(ping)
+      worker.postMessage({ ...ping, bigintBits: bigintBitLimit() })
     }
   })
 }

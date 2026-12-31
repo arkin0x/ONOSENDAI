@@ -63,6 +63,14 @@ describe('the same bytes as BigInt', { timeout: 60_000 }, () => {
     }
   })
 
+  it('at height 19, a ride leaf of K = 13 (in CI: about ten seconds)', async () => {
+    await loadRideKernel()
+    const hash = hashOfK(13)
+    const wide = bytesToHex(computeRideLeaf(PREV, 813_000, hash))
+    forceBigintCap(false)
+    expect(bytesToHex(computeRideLeaf(PREV, 813_000, hash))).toBe(wide)
+  })
+
   it('for re-roll attempts, and a proof made one way passes the other', async () => {
     await loadRideKernel()
     const blocks = [1, 2, 3, 4, 5]
@@ -166,6 +174,49 @@ describe('a browser it does not work in', () => {
   })
 })
 
+describe('a check that does not end', () => {
+  it('is given up at a timeout that grows with the sampled blocks, terminated, and said to be this device', async () => {
+    vi.resetModules()
+    ;(await import('../../proofCapability')).forceBigintCap(true)
+    const { rideCheckTimeoutMs, VERIFIER_TIMEOUT, deviceCheckCause } = await import('../../cloudRide')
+    expect(rideCheckTimeoutMs([])).toBe(60_000)
+    // One K = 16 block: 33.2 s in WebKit, a second more, six times over, and the minute.
+    expect(rideCheckTimeoutMs([16])).toBe(60_000 + 6 * 34_200)
+    expect(rideCheckTimeoutMs(Array(32).fill(8))).toBeLessThan(5 * 60_000)
+    expect(rideCheckTimeoutMs([14])).toBeGreaterThan(rideCheckTimeoutMs([12]))
+    expect(deviceCheckCause(VERIFIER_TIMEOUT)).toMatch(/too long on this device/)
+    expect(deviceCheckCause(RIDE_NO_MEMORY)).toMatch(/memory/)
+    expect(deviceCheckCause('block 5 is not on this device\'s line yet')).toBeNull()
+
+    vi.useFakeTimers()
+    let terminated = 0
+    class StuckWorker {
+      onmessage: ((e: { data: unknown }) => void) | null = null
+      onerror: (() => void) | null = null
+      terminate() { terminated++ }
+      postMessage(m: { id: number; kind: string }) {
+        // Names the samples, then never answers the check itself.
+        if (m.kind === 'ride-samples') setTimeout(() => this.onmessage?.({ data: { id: m.id, heights: Array(32).fill(101) } }))
+      }
+    }
+    vi.stubGlobal('Worker', StuckWorker)
+    try {
+      const { checkCloudRide } = await import('../../cloudRide')
+      const job = { id: 'j', status: 'completed', cost_msats: 0, error: null, result: { root: '07'.repeat(32), mp: '', mn: '0'.repeat(16), previous_event_id: PREV, from_height: 100, to_height: 101 } }
+      const hash = hashOfK(16)
+      const check = checkCloudRide(job as never, { previousId: PREV, fromHeight: 100, toHeight: 101 }, () => hash)
+      const settled = check.then(() => 'answered', (e: Error) => e.message)
+      await vi.advanceTimersByTimeAsync(rideCheckTimeoutMs(Array(32).fill(16)) - 1_000)
+      expect(terminated).toBe(1) // the samples' worker only
+      await vi.advanceTimersByTimeAsync(2_000)
+      expect(await settled).toBe(VERIFIER_TIMEOUT)
+      expect(terminated).toBe(2)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+})
+
 describe('tall blocks in the pool', { timeout: 60_000 }, () => {
   it('are computed one at a time, each on a worker that ends with it, and every leaf comes back', async () => {
     let tallNow = 0, tallMost = 0, made = 0, live = 0
@@ -176,7 +227,9 @@ describe('tall blocks in the pool', { timeout: 60_000 }, () => {
       constructor() { live++ }
       addEventListener(type: string, fn: (e: { data: unknown }) => void) { if (type === 'message') this.onMsg = fn }
       terminate() { live-- }
-      postMessage(m: { type: string; id: number; chunk: Array<{ height: number; blockHash: string }>; tallFrom?: number; start: number }) {
+      postMessage(m: { type: string; id: number; chunk: Array<{ height: number; blockHash: string }>; tallFrom?: number; start: number; bigintBits?: number }) {
+        // The page's cap goes with every request, so the worker never probes for it.
+        expect(m.bigintBits).toBe(2 ** 20)
         // A worker that built a tall tree is never given anything again.
         expect(spoiled.has(this.index)).toBe(false)
         const say = (data: unknown) => this.onMsg?.({ data })
@@ -211,6 +264,32 @@ describe('tall blocks in the pool', { timeout: 60_000 }, () => {
 })
 
 describe('the workers', { timeout: 60_000 }, () => {
+  it('on Chrome, build no probe number: told the cap by the page, they ask nothing of their own', async () => {
+    const posts: Array<Record<string, unknown>> = []
+    vi.stubGlobal('self', { postMessage: (m: Record<string, unknown>) => posts.push(m) })
+    vi.resetModules()
+    const cap = await import('../../proofCapability')
+    const ask = async (m: unknown): Promise<void> => (self as unknown as { onmessage: (e: unknown) => Promise<void> }).onmessage({ data: structuredClone(m) })
+    const bigintBits = Infinity
+    await import('../../../workers/ride.worker')
+    await ask({ type: 'ready', id: 1, bigintBits })
+    await ask({ type: 'chunk', id: 2, previousEventIdHex: PREV, chunk: [{ height: 1, blockHash: hashOfK(4) }], bigintBits })
+    await ask({ type: 'grind', id: 3, previousEventIdHex: PREV, rootHex: '07'.repeat(32), attempts: 1, start: 0, count: 1, bigintBits })
+    await import('../../../workers/verify.worker')
+    await ask({ id: 4, kind: 'ride-samples', ride: { previousEventIdHex: PREV, fromHeight: 0, toHeight: 5, rootHex: '07'.repeat(32), mn: '0'.repeat(16) }, bigintBits })
+    await ask({ id: 5, kind: 'ride', ride: { previousEventIdHex: PREV, fromHeight: 0, toHeight: 1, rootHex: '07'.repeat(32), mp: '', mn: '0'.repeat(16) }, hashes: { 1: hashOfK(4) }, bigintBits })
+    expect(posts.map((p) => p.type ?? Object.keys(p).find((k) => k !== 'id'))).toEqual(['ready', 'leaf', 'attempt', 'heights', 'ride'])
+    expect(cap.bigintProbes()).toBe(0)
+    // Without the page's word a worker would probe: the count would see it.
+    cap.bigintBitLimit()
+    expect(cap.bigintProbes()).toBe(0)
+    vi.resetModules()
+    const bare = await import('../../proofCapability')
+    bare.bigintBitLimit()
+    expect(bare.bigintProbes()).toBe(1)
+  })
+
+
   it('the verify worker proves the kernel and names a proof\'s samples; the ride worker hands back a tall block', async () => {
     const posts: Array<Record<string, unknown>> = []
     vi.stubGlobal('self', { postMessage: (m: Record<string, unknown>) => posts.push(m) })
@@ -218,7 +297,7 @@ describe('the workers', { timeout: 60_000 }, () => {
     ;(await import('../../proofCapability')).forceBigintCap(true)
     const ask = async (m: unknown): Promise<void> => (self as unknown as { onmessage: (e: unknown) => Promise<void> }).onmessage({ data: structuredClone(m) })
     await import('../../../workers/verify.worker')
-    await ask({ id: 1, kind: 'ride-kernel' })
+    await ask({ id: 1, kind: 'ride-kernel', bigintBits: 2 ** 20 })
     await ask({ id: 2, kind: 'ride-samples', ride: { previousEventIdHex: PREV, fromHeight: 0, toHeight: 5, rootHex: '07'.repeat(32), mn: '0'.repeat(16) } })
     expect(posts[0]).toEqual({ id: 1, proven: true })
     expect((posts[1] as { heights: number[] }).heights).toHaveLength(32)

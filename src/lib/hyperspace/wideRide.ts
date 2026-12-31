@@ -17,7 +17,7 @@
  * instance is dropped, and ridePool.ts ends the worker, which is what surely
  * gives the memory back.
  */
-import { canRideBigints, RIDE_TREE_HEIGHT } from '../proofCapability'
+import { bigintBitLimit, RIDE_TREE_HEIGHT } from '../proofCapability'
 
 interface RideKernel {
   readonly memory: WebAssembly.Memory
@@ -29,7 +29,7 @@ interface RideKernel {
 
 export const RIDE_NOT_LOADED = 'The ride code did not load. Check your connection and try again.'
 export const RIDE_NO_MEMORY = 'This device has too little free memory for a ride. Close other tabs or apps and try again.'
-export const RIDE_WRONG_ANSWER = 'This device computed a ride wrongly, so nothing was used.'
+export const RIDE_WRONG_ANSWER = 'This device computed part of the ride wrongly, so nothing was signed. The ride is kept: RESUME tries again.'
 
 /** Trees from this height up (K = 14 and more, 1 block in 478) take 49 to 196 MB: ridePool.ts computes one at a time. */
 export const TALL_TREE_HEIGHT = 20
@@ -40,9 +40,14 @@ let module: WebAssembly.Module | null = null
 let loading: Promise<void> | null = null
 let kernel: RideKernel | null = null
 
-/** Whether this browser does a ride's trees in WebAssembly: only where BigInt cannot. */
+/**
+ * Whether this browser does a ride's trees in WebAssembly: only where BigInt
+ * is capped. Decided from the cap alone, never from canRideBigints, whose
+ * 46 MB probe would run in every worker; a worker is told the cap by the page
+ * (setKnownBigintCap) and builds no probe at all.
+ */
 export function rideNeedsWide(): boolean {
-  return !canRideBigints()
+  return Number.isFinite(bigintBitLimit())
 }
 
 /** Fetch and compile the kernel, once. Await it before any tree; nothing to do where BigInt does them. */

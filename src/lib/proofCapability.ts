@@ -5,16 +5,32 @@ import type { Position } from './space'
 export const FIREFOX_BIGINT_BITS = 1_048_576
 let detectedLimit: number | undefined
 let forcedCap = false
+let probes = 0
 
 /** Behave as an engine with the 2^20-bit cap does, or stop. For tests: it is how the capped path runs under V8. */
 export function forceBigintCap(on: boolean): void {
   forcedCap = on
 }
 
+/** How many probe numbers this copy of the module has built. A test holds the workers to none. */
+export function bigintProbes(): number {
+  return probes
+}
+
+/**
+ * The cap the page found, handed to a worker with each request, so no worker
+ * builds a probe of its own: a page with seven ride workers would otherwise
+ * build eight. Finite means capped.
+ */
+export function setKnownBigintCap(limit: number): void {
+  if (limit === Infinity || limit > 0) detectedLimit = limit
+}
+
 /** A bounded 128 KiB probe detects the 2^20-bit cap of SpiderMonkey and JavaScriptCore without UA sniffing. */
 export function bigintBitLimit(): number {
   if (forcedCap) return FIREFOX_BIGINT_BITS
   if (detectedLimit !== undefined) return detectedLimit
+  probes++
   try {
     const probe = 1n << BigInt(FIREFOX_BIGINT_BITS)
     detectedLimit = probe > 0n ? Infinity : FIREFOX_BIGINT_BITS
@@ -65,11 +81,12 @@ export const RIDE_GRIND_HEIGHT = 16
 export const RIDE_BIGINT_BITS = cantorTreeBits(RIDE_TREE_HEIGHT)
 
 /**
- * Neither path: big numbers capped and no WebAssembly, which is what Lockdown
- * Mode on an iPhone or a Mac takes away. Chrome on an iPhone is WebKit too, so
- * the notice says which devices as well.
+ * Neither path: big numbers capped and no WebAssembly (Lockdown Mode on an
+ * iPhone or a Mac takes it away). Chrome on an iPhone is WebKit too, so the
+ * notice says which devices as well. v2's words, unchanged: new words for
+ * players wait for the owner.
  */
-export const RIDE_CAPABILITY_ISSUE = 'This browser cannot compute or check a ride proof: WebAssembly is off (Lockdown Mode turns it off), so use Chrome, Edge or Brave on a computer or an Android phone.'
+export const RIDE_CAPABILITY_ISSUE = 'This browser cannot compute or check a ride proof: use Chrome, Edge or Brave on a computer or an Android phone.'
 
 let rideProbe: boolean | undefined
 
@@ -83,6 +100,7 @@ let rideProbe: boolean | undefined
 export function canRideBigints(limit: number = bigintBitLimit()): boolean {
   if (Number.isFinite(limit)) return RIDE_BIGINT_BITS <= limit
   if (rideProbe !== undefined) return rideProbe
+  probes++
   try {
     const probe = 1n << BigInt(RIDE_BIGINT_BITS - 1)
     rideProbe = probe > 0n

@@ -170,7 +170,7 @@ describe('the HOSAKA choice in the Hyperspace panel', () => {
       quote.state = { status: 'hidden' }
       let page = html()
       expect(button(page, '>RIDE<')).toContain('disabled')
-      expect(page).toContain('cannot compute or check a ride proof: WebAssembly is off (Lockdown Mode turns it off), so use Chrome, Edge or Brave on a computer or an Android phone.')
+      expect(page).toContain('cannot compute or check a ride proof: use Chrome, Edge or Brave on a computer or an Android phone.')
       expect(page).toContain('<dt>Est. time</dt><dd>NOT IN THIS BROWSER</dd>')
       quote.state = { status: 'ready', offer: OFFER }
       // Even under COST, which would light RIDE HERE anywhere else.

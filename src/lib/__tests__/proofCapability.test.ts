@@ -71,7 +71,8 @@ describe('ride capability', () => {
     // Capped, a ride is WebAssembly's; only with that off too (Lockdown Mode) is there none.
     expect(canRide(false, true)).toBe(true)
     expect(canRide(false, false)).toBe(false)
-    expect(RIDE_CAPABILITY_ISSUE).toMatch(/WebAssembly is off.*Lockdown Mode.*use Chrome/)
+    expect(RIDE_CAPABILITY_ISSUE).toMatch(/use Chrome/)
+    expect(RIDE_CAPABILITY_ISSUE).not.toMatch(/WebAssembly|BigInt/)
     expect(RIDE_CAPABILITY_ISSUE).not.toMatch(/\u2014/)
   })
 })

@@ -22,9 +22,9 @@
  */
 
 import type { HosakaJob, HosakaProvider, HosakaRideQuote, CloudRideResult } from './hosaka'
-import { rideBlocks, rideSampleHeights, verifyRideLevel1, type RideVerifyResult } from './hyperspace/ride'
-import { loadRideKernel, proveRideKernel, rideNeedsWide } from './hyperspace/wideRide'
-import { rideCapabilityIssue } from './proofCapability'
+import { lineTerrainK, PAIR_NS_BY_K, rideBlocks, rideSampleHeights, verifyRideLevel1, type RideVerifyResult } from './hyperspace/ride'
+import { loadRideKernel, proveRideKernel, RIDE_NO_MEMORY, RIDE_NOT_LOADED, RIDE_WRONG_ANSWER, rideNeedsWide } from './hyperspace/wideRide'
+import { bigintBitLimit, rideCapabilityIssue } from './proofCapability'
 import type { RouteProfile } from './movePlan'
 import type { RideSamplesRequest, VerifyRequest, VerifyResponse } from '../workers/verify.worker'
 
@@ -126,23 +126,65 @@ export { rideSampleHeights }
 
 let verifyId = 0
 
-const VERIFIER_STOPPED = 'The ride check stopped on this device. Close other tabs or apps and try again.'
+export const VERIFIER_STOPPED = 'The ride check stopped on this device. Close other tabs or apps and try again.'
+export const VERIFIER_TIMEOUT = 'The ride check took too long on this device. Close other tabs or apps and try again.'
+/** Before anything is bought, a kernel that gives a wrong answer: no ride here at all. */
+export const RIDE_UNSOUND = 'This device cannot compute a ride correctly: use Chrome, Edge or Brave on a computer or an Android phone.'
 
-/** One question to a verify worker of its own, which ends with the answer and gives its memory back. */
-function askVerifier(request: VerifyRequest): Promise<VerifyResponse> {
+/**
+ * How long a check in the verify worker may take before it is given up, so a
+ * worker the browser stalled never holds a paid ride forever. From WebKit's
+ * real engine on our server (scripts/wide-rides-probe.mjs, 2026-12-31): a
+ * K = 16 block took 33.2 s with its worker's start, the rest scaled by their
+ * pairings and PAIR_NS_BY_K. One second more a block for the rest, then six
+ * times that for a slower phone, and a minute on top. A check of 32 typical
+ * blocks gets about three minutes; 32 tallest blocks, which never happens, an
+ * hour and three quarters. `ks` are the sampled blocks' line terrain, repeats
+ * included (each is recomputed).
+ */
+const K16_MS = 33_200
+const CHECK_MARGIN = 6
+const CHECK_BASE_MS = 60_000
+export function rideCheckTimeoutMs(ks: number[]): number {
+  // The re-roll attempt, one height-16 tree, is well inside the base.
+  let ms = 0
+  for (const k of ks) ms += 1_000 + K16_MS * 2 ** (k - 16) * (PAIR_NS_BY_K[k] / PAIR_NS_BY_K[16])
+  return CHECK_BASE_MS + CHECK_MARGIN * ms
+}
+
+/** One question to a verify worker of its own, which ends with the answer, or the timeout, and gives its memory back. */
+function askVerifier(request: VerifyRequest, timeoutMs: number = CHECK_BASE_MS): Promise<VerifyResponse> {
   return new Promise((resolve, reject) => {
     const worker = new Worker(new URL('../workers/verify.worker.ts', import.meta.url), { type: 'module' })
-    worker.onmessage = (event: MessageEvent<VerifyResponse>) => {
+    const end = (fn: () => void): void => {
+      clearTimeout(timer)
       worker.terminate()
+      fn()
+    }
+    const timer = setTimeout(() => end(() => reject(new Error(VERIFIER_TIMEOUT))), timeoutMs)
+    worker.onmessage = (event: MessageEvent<VerifyResponse>) => end(() => {
       if ('error' in event.data) reject(new Error(event.data.error))
       else resolve(event.data)
-    }
-    worker.onerror = () => {
-      worker.terminate()
-      reject(new Error(VERIFIER_STOPPED))
-    }
-    worker.postMessage(request)
+    })
+    worker.onerror = () => end(() => reject(new Error(VERIFIER_STOPPED)))
+    // With the cap this page found: the worker builds no probe number of its own.
+    worker.postMessage({ ...request, bigintBits: bigintBitLimit() })
   })
+}
+
+/**
+ * Why a paid HOSAKA proof was not checked, when the reason is this device
+ * rather than the line it synced, in words for the person; null otherwise.
+ */
+export function deviceCheckCause(message: string): string | null {
+  switch (message) {
+    case RIDE_NO_MEMORY:
+    case VERIFIER_STOPPED: return 'this device ran out of free memory. Close other tabs or apps first.'
+    case VERIFIER_TIMEOUT: return 'the check took too long on this device. Close other tabs or apps first.'
+    case RIDE_WRONG_ANSWER: return 'this device computed part of it wrongly.'
+    case RIDE_NOT_LOADED: return 'the ride code did not load. Check your connection first.'
+    default: return null
+  }
 }
 
 /**
@@ -161,7 +203,9 @@ export async function rideReadiness(): Promise<string | null> {
     else await askVerifier({ id: ++verifyId, kind: 'ride-kernel' })
     return null
   } catch (err) {
-    return err instanceof Error ? err.message : String(err)
+    const message = err instanceof Error ? err.message : String(err)
+    // Asked before a ride is bought or computed: there is no ride yet to keep.
+    return message === RIDE_WRONG_ANSWER ? RIDE_UNSOUND : message
   }
 }
 
@@ -177,7 +221,7 @@ async function sampleHeights(ride: RideSamplesRequest['ride']): Promise<number[]
 }
 
 /** verifyRideLevel1 over a table of hashes, in the verify worker when there is one. */
-function level1(input: { previousEventIdHex: string; fromHeight: number; toHeight: number; rootHex: string; mp: string; mn: string }, hashes: Record<number, string>): Promise<RideVerifyResult> {
+function level1(input: { previousEventIdHex: string; fromHeight: number; toHeight: number; rootHex: string; mp: string; mn: string }, hashes: Record<number, string>, heights: number[]): Promise<RideVerifyResult> {
   const inline = (): Promise<RideVerifyResult> => verifyRideLevel1({
     ...input,
     blockHashFor: (h) => {
@@ -189,12 +233,13 @@ function level1(input: { previousEventIdHex: string; fromHeight: number; toHeigh
   if (typeof Worker === 'undefined') return inline()
   // Never on the page itself: the trees would hold it still, and a check that stopped is asked again with RESUME.
   if (rideNeedsWide()) {
-    return askVerifier({ id: ++verifyId, kind: 'ride', ride: input, hashes }).then((answer) => {
+    const timeout = rideCheckTimeoutMs(heights.map((h) => lineTerrainK(hashes[h])))
+    return askVerifier({ id: ++verifyId, kind: 'ride', ride: input, hashes }, timeout).then((answer) => {
       if (!('ride' in answer)) throw new Error('the verifier answered for something else')
       return answer.ride
     })
   }
-  const request: VerifyRequest = { id: ++verifyId, kind: 'ride', ride: input, hashes }
+  const request: VerifyRequest = { id: ++verifyId, kind: 'ride', ride: input, hashes, bigintBits: bigintBitLimit() }
   return new Promise<RideVerifyResult>((resolve, reject) => {
     let worker: Worker
     try {
@@ -270,7 +315,7 @@ export async function checkCloudRide(job: HosakaJob, asked: RideAsked, blockHash
     if (!/^[0-9a-f]{64}$/.test(hash)) throw new Error(`block ${h} has no usable hash on this device yet`)
     hashes[h] = hash
   }
-  const result = await level1({ previousEventIdHex: asked.previousId, fromHeight: asked.fromHeight, toHeight: asked.toHeight, rootHex: r.root, mp: r.mp, mn: r.mn }, hashes)
+  const result = await level1({ previousEventIdHex: asked.previousId, fromHeight: asked.fromHeight, toHeight: asked.toHeight, rootHex: r.root, mp: r.mp, mn: r.mn }, hashes, heights)
   if (result.ok) return proofOnly([])
   return { failed: [result.reason ?? 'Level 1 verification failed'], disagreesAt: result.openingHeight ?? null }
 }

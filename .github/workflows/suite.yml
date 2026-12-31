@@ -46,8 +46,16 @@ jobs:
       - run: npm ci --no-audit --no-fund
       - id: tsc
         run: npm run typecheck
+      # The ride kernel's WebAssembly is committed as bytes (src/lib/hyperspace/rideKernelWasm.ts). Rebuilt here from
+      # tools/ride-kernel/kern.ts with the compiler pinned in that folder's lockfile; any byte that differs fails it, and
+      # it counts as the typecheck in the summary.
+      - id: kernel
+        if: ${{ !cancelled() }}
+        run: |
+          npm ci --prefix tools/ride-kernel --ignore-scripts --no-audit --no-fund
+          node tools/ride-kernel/build.mjs --check tools/ride-kernel
       - if: ${{ !cancelled() }}
-        run: mkdir -p suite-report && echo '{"typecheck":"${{ steps.tsc.outcome }}","attempt":${{ github.run_attempt }}}' > suite-report/typecheck.json
+        run: mkdir -p suite-report && echo '{"typecheck":"${{ steps.tsc.outcome == 'success' && steps.kernel.outcome == 'success' && 'success' || 'failure' }}","attempt":${{ github.run_attempt }}}' > suite-report/typecheck.json
       # Its name is asked for in gather.mjs.
       - name: Keep this part
         if: ${{ !cancelled() }}

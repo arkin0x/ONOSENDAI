@@ -30,7 +30,7 @@ import { checkBoughtKey, wrongKeyMessage } from '../lib/regionKeyCheck'
 import { setAsideRefused } from '../lib/secrets/backstop'
 import { experienceRatio, recordJobExperience } from '../lib/experience'
 import { lineStateOf, rideStatsOf, zeroLengthRideRefusal } from '../lib/hyperspace/ride'
-import { checkCloudRide, rideReadiness, type CloudRideCheck } from '../lib/cloudRide'
+import { checkCloudRide, deviceCheckCause, rideReadiness, type CloudRideCheck } from '../lib/cloudRide'
 import { rideNeedsWide } from '../lib/hyperspace/wideRide'
 import { Quaternion } from 'three'
 import { generateSecretKey, getEventHash, getPublicKey, verifiedSymbol, verifyEvent, type VerifiedEvent } from 'nostr-tools/pure'
@@ -6862,7 +6862,12 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
       // Not judged (the line has not synced a sampled block, the verifier
       // broke): kept, never signed unchecked and never thrown away paid.
       if (id !== requestId) return false
-      rideFail(`HOSAKA's ride proof could not be checked yet (${err instanceof Error ? err.message : String(err)}). It is kept: RESUME in the Cloud compute panel checks it and signs it once the line has synced.`, true)
+      const why = err instanceof Error ? err.message : String(err)
+      // This device, not the line, stopped the check (memory, above all, on a phone): said so, and kept the same way.
+      const device = deviceCheckCause(why)
+      rideFail(device !== null
+        ? `HOSAKA's ride proof was not checked: ${device} Nothing was signed, and the proof is kept: RESUME in the Cloud compute panel checks it again.`
+        : `HOSAKA's ride proof could not be checked yet (${why}). It is kept: RESUME in the Cloud compute panel checks it and signs it once the line has synced.`, true)
       sayUnfinished('RIDE', 'It could not be checked yet.', PAID_KEPT, record.pubkey)
       return false
     }

@@ -18,6 +18,7 @@
 import { bytesToHex, hexToBytes } from 'cyberspace-core'
 import { computeRideLeaf, grindAttempt, K_LINE, lineTerrainK, meetsPrice, timeCalibrationSample } from '../lib/hyperspace/ride'
 import { loadRideKernel, rideNeedsWide } from '../lib/hyperspace/wideRide'
+import { setKnownBigintCap } from '../lib/proofCapability'
 
 export interface RideChunkRequest {
   type: 'chunk'
@@ -54,7 +55,8 @@ export interface RideReadyRequest {
   id: number
 }
 
-export type RideWorkerRequest = RideChunkRequest | CalibrateRequest | RideGrindRequest | RideReadyRequest
+/** Every request carries the page's BigInt cap (bigintBitLimit), so this worker never probes for it. */
+export type RideWorkerRequest = (RideChunkRequest | CalibrateRequest | RideGrindRequest | RideReadyRequest) & { bigintBits?: number }
 
 export type RideChunkResponse =
   | { type: 'leaf'; id: number; height: number; leafHex: string }
@@ -68,6 +70,7 @@ export type RideChunkResponse =
   | { type: 'error'; id: number; message: string }
 
 self.onmessage = async (event: MessageEvent<RideWorkerRequest>) => {
+  if (typeof event.data.bigintBits === 'number') setKnownBigintCap(event.data.bigintBits)
   // Where BigInt is capped the trees are WebAssembly's, loaded before 'ready' so no timing counts the download.
   if (rideNeedsWide()) {
     try {

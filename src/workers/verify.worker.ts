@@ -29,6 +29,7 @@ import { checkSidestepClaim } from '../lib/sidestepLevel1'
 import type { HosakaAction } from '../lib/hosaka'
 import { rideSampleHeights, verifyRideLevel1, type RideVerifyResult } from '../lib/hyperspace/ride'
 import { loadRideKernel, proveRideKernel } from '../lib/hyperspace/wideRide'
+import { setKnownBigintCap } from '../lib/proofCapability'
 
 export interface MoveVerifyRequest {
   id: number
@@ -66,7 +67,8 @@ export interface SidestepVerifyRequest {
   claim: SidestepClaim
 }
 
-export type VerifyRequest = MoveVerifyRequest | RideVerifyRequest | RideKernelRequest | RideSamplesRequest | SidestepVerifyRequest
+/** A ride's requests carry the page's BigInt cap (bigintBitLimit), so this worker never probes for it. */
+export type VerifyRequest = (MoveVerifyRequest | RideVerifyRequest | RideKernelRequest | RideSamplesRequest | SidestepVerifyRequest) & { bigintBits?: number }
 
 export type VerifyResponse =
   | { id: number; failed: string[] }
@@ -77,6 +79,7 @@ export type VerifyResponse =
 
 self.onmessage = async (event: MessageEvent<VerifyRequest>) => {
   const req = event.data
+  if (typeof req.bigintBits === 'number') setKnownBigintCap(req.bigintBits)
   let response: VerifyResponse
   try {
     if (req.kind === 'ride') {

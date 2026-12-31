@@ -449,6 +449,42 @@ describe('a reload while HOSAKA computes', () => {
     }
   })
 
+  it('on a capped browser that runs out of memory checking a paid proof, it is kept, nothing is signed, and the words say memory', async () => {
+    const { forceBigintCap } = await import('../../lib/proofCapability')
+    const prev = await boarded()
+    const before = useCyberspace.getState().events.length
+    const done = completed(prev)
+    const record: PendingCloudJob = {
+      version: 1, jobId: 'job-ride', pollToken: 'tok', action: 'ride', pubkey: useCyberspace.getState().identity.pubkey,
+      from: wirePosition(useCyberspace.getState().position), to: wirePosition({ x: 1n, y: 2n, z: 3n }), plane: 1,
+      prevEventId: prev, costMsats: 6_000, createdAt: Date.now() - 30_000, stage: 'computing', deposit: null, estSeconds: 60, computingAt: Date.now() - 20_000,
+      ride: { fromHeight: 100, toHeight: 105, asOf: 110, toCoordHex: 'cd'.repeat(32) },
+    }
+    saveCloudJob(record)
+    fake.waitForJob.mockResolvedValue(done)
+    fake.limits.mockResolvedValue({ max_hop_height: 25, max_sidestep_height: 29, hop_min_msats: 1000, deposit_min_msats: 1000, deposit_max_msats: 5e9, invoice_ttl_seconds: 3600 })
+    fake.provider.mockResolvedValue({ version: 1, name: 'HOSAKA' })
+    forceBigintCap(true)
+    // The check before going on gets its memory; the proof's own check does not.
+    const Real = WebAssembly.Instance
+    let made = 0
+    const instance = vi.spyOn(WebAssembly, 'Instance').mockImplementation(function (m: WebAssembly.Module) {
+      if (made++ > 0) throw new RangeError('out of memory')
+      return new Real(m, {})
+    } as never)
+    try {
+      await useCyberspace.getState().resumeCloudJob()
+      expect(fake.waitForJob).toHaveBeenCalled()
+      expect(useCyberspace.getState().cloud.rideError).toMatch(/was not checked: this device ran out of free memory.*Nothing was signed.*kept: RESUME/)
+      expect(useCyberspace.getState().cloud.rideError).not.toMatch(/line/)
+      expect(useCyberspace.getState().events).toHaveLength(before)
+      expect(loadCloudJob(useCyberspace.getState().identity.pubkey)?.jobId).toBe('job-ride')
+    } finally {
+      instance.mockRestore()
+      forceBigintCap(false)
+    }
+  })
+
   it('on a browser that cannot check a ride, a kept ride is neither paid nor started: kept, with the words why', async () => {
     const prev = await boarded()
     const before = useCyberspace.getState().events.length

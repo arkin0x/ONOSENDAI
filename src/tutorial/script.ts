@@ -417,7 +417,7 @@ export const EARTH: TutorialStep = {
 export const EARTH_LOOK: TutorialStep = {
   id: 'earth-look',
   title: 'Earth',
-  caption: "This is Earth! Hyperspace is a train line with stops all over the planet. Riding it needs WebAssembly, which is off in this browser (Lockdown Mode turns it off), so here you can look but not ride.",
+  caption: "This is Earth! Hyperspace is a train line with stops all over the planet. Riding it needs Chrome, Edge or Brave on a computer or an Android phone, so here you can look but not ride.",
   hint: 'Drag to look around. FINISH when you are done.',
   effect: 'view-earth',
   // Past the basics the routes stand on MAIN (onMain), where the player will be after the tour (owner, 2026-12-08).

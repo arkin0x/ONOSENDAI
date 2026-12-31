@@ -228,6 +228,30 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name ==
     await page.waitForTimeout(800)
     await strip('bore', () => roll(3))
   }
+  if (process.env.PAINT) {
+    // A colorway built elsewhere (scripts/hornet-blueprint-shots.mjs), ridden here: owned as a made ship, on the bar, its slot pressed.
+    await page.keyboard.up('ShiftLeft')
+    await page.evaluate(async () => (await import('/src/store/useShip.ts')).exitShip())
+    await page.waitForTimeout(2500)
+    for (const id of process.env.PAINT.split(',')) {
+      const slot = await page.evaluate(async (id) => {
+        const { shipKind } = await import('/src/lib/ships/shipDef.ts'), t = (await import('/src/store/useTerrain.ts')).useTerrain
+        const k = shipKind(id)
+        t.setState((s) => ({ inventory: { ...s.inventory, ships: { ...s.inventory.ships, [id]: 'made' } } }))
+        t.getState().assignSlot(k.itemId, 8)
+        return t.getState().inventory.hotbar.indexOf(k.itemId)
+      }, id)
+      await page.keyboard.press(`Digit${slot + 1}`)
+      const s = await until((x) => x.seated === id && x.riding, 8000)
+      check(name, `${id} sat in on the course`, s.seated === id && s.riding, JSON.stringify(s))
+      await put({ course: 'meridian', id: 'ST-512', s: 60, v: 0 })
+      await behind()
+      await page.waitForTimeout(4000)
+      await page.screenshot({ path: `${OUT}/ride-${id}-${name}.png`, timeout: 120000 })
+      await page.evaluate(async () => (await import('/src/store/useShip.ts')).exitShip())
+      await page.waitForTimeout(2500)
+    }
+  }
   await ctx.close()
 }
 // The frames on one sheet each, four across, each labelled with its time.

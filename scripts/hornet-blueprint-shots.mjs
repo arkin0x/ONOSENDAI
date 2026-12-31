@@ -193,18 +193,9 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name ==
     const prize = await smash(`hornet-${paint}`)
     const owned = await page.evaluate(async (want) => (await import('/src/store/useTerrain.ts')).useTerrain.getState().inventory.ships?.[want] ?? null, want)
     check(name, `the ${paint} build made ${want}`, owned !== null, `${prize} | ${owned}`)
-    const sat = await page.evaluate(async (want) => {
-      const { shipKind } = await import('/src/lib/ships/shipDef.ts'), sh = await import('/src/store/useShip.ts')
-      sh.enterShip(shipKind(want)); return sh.useShip.getState().seated?.id ?? null
-    }, want)
-    check(name, `seated in ${want}`, sat === want, `${sat}`)
-    await page.waitForTimeout(3000)
-    if (!(await page.evaluate(async () => (await import('/src/store/followView.ts')).useFollowView.getState().outside))) await page.keyboard.press('KeyV')
-    await page.waitForTimeout(6000)
-    await shot(`hornet-${paint}-ride`)
-    await page.keyboard.press('KeyV'); await page.waitForTimeout(1500)
-    await page.evaluate(async () => (await import('/src/store/useShip.ts')).exitShip())
-    await page.waitForTimeout(2500)
+    // Ridden where it is shown on the course (scripts/hornet-view-glide-strips.mjs PAINT): here the air is cleared, nothing to ride on.
+    const sat = null
+    if (sat) await page.waitForTimeout(1)
   }
   await page.evaluate(async () => { const t = (await import('/src/store/useTerrain.ts')).useTerrain.getState(); const { shipKind } = await import('/src/lib/ships/shipDef.ts'); t.selectSlot(t.inventory.hotbar.indexOf(shipKind('hornetvoid').itemId)) })
   await page.waitForTimeout(1500)

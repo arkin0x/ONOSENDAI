@@ -20,12 +20,14 @@
 import type { SeatButtonTheme } from './splitMenu'
 import { padKeysFrom, type PadKeyTheme } from './padKeys'
 import type { IgnitionDef } from './ignition'
-import { hornetColourNow } from './hornet/colour'
+import { hornetColourOf } from './hornet/colour'
+import { HORNET_COLOURS, hornetColour, hornetKindId, hornetPaintName } from './hornet/palette'
 import { chevronFill } from './hornet/hud'
 import type { Arrangement } from '../blueprint/format'
 import type { SwarmProfileId } from '../swarm/swarmProfiles'
 import { SAILFIN_BUILD } from './sailfinRecipe'
 import { BRAWLER_BUILD } from './brawlerRecipe'
+import { HORNET_BUILD, HORNET_RECIPES, HORNET_SLOT_BLOCKS } from './hornetRecipe'
 import type { ShipPower } from './fuel'
 import type { GroundRide } from './ground/ride'
 import { previewHost } from '../blueprint/devGrant'
@@ -49,6 +51,17 @@ export interface ShipKind {
   recipe?: Arrangement
   keyHex?: string
   lookup?: string
+  /**
+   * Where its blueprint has a slot of your choice (the Cyber Hornet's color, owner 2026-12-31): every exact build of it and
+   * the kind each makes. `recipe` is then only the guide its card shows, the unknown block (255) in the slot, and is never
+   * matched. Left out, `recipe` itself makes this kind.
+   */
+  builds?: ReadonlyArray<{ arrangement: Arrangement; ship: string }>
+  /**
+   * A kind that is one colorway of another (the Cyber Hornet's, lib/ships/hornet/palette.ts): the block whose color it
+   * wears. Its own item, synced and owned as any kind is; it has no blueprint of its own, its family's makes it.
+   */
+  paint?: number
   /** The block types that show its blueprint: the first time you hold one. */
   unlock: readonly number[]
   /** The throttle's steps, gibsons a second, the first always 0 (stationary). A step holds its speed with nothing held. */
@@ -300,7 +313,13 @@ export const HORNET: ShipKind = {
   name: 'The Cyber Hornet',
   itemId: 1103,
   cardId: 'game:ship-hornet',
-  about: 'A cyberbike on a Singularity core. It rides any surface at up to 128 gibsons a second, over edges and up walls.',
+  about: 'A cyberbike on a Well Core 2. It rides any surface at up to 128 gibsons a second, over edges and up walls. A rare block in its rear hub sets its color.',
+  // Its blueprint (hornetRecipe.ts; owner, 2026-12-31): the guide on its card, and the nine builds, one a colorway, each
+  // making its own Hornet (HORNET_KINDS); the hub left empty, this yellow one.
+  recipe: HORNET_BUILD,
+  keyHex: 'f978c1e74bc44b8450cd50558b097c1a404ac5b3a23448425ee29ba2353bc401',
+  lookup: 'cdb5060fa0df33f77a17fba9eb5d428a24f92a41ebfb8055ee5d6ed18bcf0e47',
+  builds: [...HORNET_RECIPES].map(([block, arrangement]) => ({ arrangement, ship: hornetKindId(block) })),
   unlock: [],
   steps: [0, 32 * HK, 64 * HK, 96 * HK, 128 * HK],
   burn: HORNET_TOP,
@@ -314,7 +333,7 @@ export const HORNET: ShipKind = {
   seatButtons: { main: '#ffc400', sub: '#ffb400', bg: 'rgba(5, 6, 8, 0.88)' },
   // JUMP and ACCEL in the bike's own colour (owner, 2026-12-31: "hornet yellow while in the hornet, not green"): the
   // colourway's, as its Chevron is (coordinator's call, 2026-12-31: a Voidpearl Hornet's keys are violet).
-  padKeys: () => padKeysFrom(chevronFill(hornetColourNow())),
+  padKeys: () => padKeysFrom(chevronFill(hornetColourOf(null))),
   // Getting on (owner, 2026-12-31): the key a quarter turn, the button in and lit, the engine roaring to life by 1.2 s.
   ignition: { keyS: 0.3, pressAt: 0.3, pressS: 0.14, runAt: 1.2 },
   ground: {
@@ -373,8 +392,29 @@ export const HORNET: ShipKind = {
   ],
 }
 
+/**
+ * The Cyber Hornet's colorways (owner, 2026-12-31: one item per colorway): one kind for each rare block its blueprint's
+ * slot takes, the Hornet in every way but its color, its own item (1104 on) and its own name. Built only from the
+ * Hornet's blueprint (HORNET builds), with that block in the slot.
+ */
+export const HORNET_PAINTED: readonly ShipKind[] = HORNET_SLOT_BLOCKS.map((block, i) => ({
+  ...HORNET,
+  id: hornetKindId(block),
+  name: `The ${hornetPaintName(block)} Cyber Hornet`,
+  itemId: 1104 + i,
+  about: `A cyberbike on a Well Core 2, in ${HORNET_COLOURS[block].name}. It rides any surface at up to 128 gibsons a second, over edges and up walls.`,
+  recipe: undefined, keyHex: undefined, lookup: undefined, builds: undefined,
+  paint: block,
+  padKeys: () => padKeysFrom(chevronFill(hornetColour(block))),
+}))
+/** Every Cyber Hornet: the yellow one, then a kind for each colorway. */
+export const HORNET_KINDS: readonly ShipKind[] = [HORNET, ...HORNET_PAINTED]
+
 /** Every kind of ship, in the order their blueprints are listed: the starter first. */
-export const SHIP_KINDS: readonly ShipKind[] = [SAILFIN, SKIFF, BRAWLER, HORNET]
+export const SHIP_KINDS: readonly ShipKind[] = [SAILFIN, SKIFF, BRAWLER, ...HORNET_KINDS]
+
+/** The exact builds of a kind's blueprint and the kind each makes: its `builds`, else its recipe making itself. */
+export const shipBuildsOf = (k: BlueprintShip): ReadonlyArray<{ arrangement: Arrangement; ship: string }> => k.builds ?? [{ arrangement: k.recipe, ship: k.id }]
 
 /** A kind whose recipe this code holds: one with a blueprint to show and to build. */
 export type BlueprintShip = ShipKind & { recipe: Arrangement; keyHex: string; lookup: string }

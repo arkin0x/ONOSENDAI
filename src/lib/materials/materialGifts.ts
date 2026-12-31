@@ -6,10 +6,10 @@
 import type { GameGift } from '../blueprint/gameBlueprint'
 import { obtainAny } from '../blueprint/unlockRules'
 import { blockName } from '../terrain/blocks'
-import { MATERIAL_RECIPES } from './materialRecipes'
+import { MATERIAL_RECIPES, WELL_CORE_MATERIALS, type MaterialRecipe } from './materialRecipes'
 import { materialShape } from './materialShape'
 
-export const MATERIAL_GIFTS: readonly GameGift[] = MATERIAL_RECIPES.map((m) => {
+const giftOf = (m: MaterialRecipe): GameGift => {
   const unlock = obtainAny(m.recipe)
   return {
     cardId: m.cardId, title: m.title, text: `${m.count} ${blockName(m.id)}.`,
@@ -25,4 +25,8 @@ export const MATERIAL_GIFTS: readonly GameGift[] = MATERIAL_RECIPES.map((m) => {
       return shape ? (await import('../blueprint/prizeViews')).geometryImages(shape, 'render', ['iso', 'z', 'y', 'x']) : {}
     },
   }
-})
+}
+
+export const MATERIAL_GIFTS: readonly GameGift[] = MATERIAL_RECIPES.map(giftOf)
+/** The Well Cores' blueprints (lib/gravityWell/wellCore.ts), each shown once you hold a Singularity core; listed only where they are open (gameBlueprint.ts gameGifts). */
+export const WELL_CORE_GIFTS: readonly GameGift[] = WELL_CORE_MATERIALS.map(giftOf)

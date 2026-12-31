@@ -23,3 +23,8 @@ export function hornetColourNow(): HornetColour {
   chosen = c
   return c
 }
+
+/** The colour of the Hornet painted with `block` (shipDef.ts ShipKind paint): its own; with none, the yellow one's as above. */
+export function hornetColourOf(block: number | null | undefined): HornetColour {
+  return block ? hornetColour(block) : hornetColourNow()
+}

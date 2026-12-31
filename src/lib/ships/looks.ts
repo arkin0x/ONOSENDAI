@@ -21,7 +21,7 @@
  */
 
 import { registerShipLook, shipFlight, type ShipFlight, type ShipLook } from './flight'
-import { BRAWLER, HORNET, SAILFIN, SHIP_KINDS, SKIFF, type ShipKind } from './shipDef'
+import { BRAWLER, HORNET_KINDS, SAILFIN, SHIP_KINDS, SKIFF, type ShipKind } from './shipDef'
 import { buildBrawlerCockpit } from './brawler/brawlerCockpit'
 import { brawlerData, loadBrawler } from './brawler/data'
 import { brawlerLaunch, brawlerSeat } from './brawler/launch'
@@ -34,9 +34,12 @@ import { BRAWLER_VOICE } from './sound/brawlerVoice'
 import { buildHornetCockpit } from './hornet/hornetCockpit'
 import { hornetModule, loadHornet } from './hornet/data'
 import { chevronSvg } from './hornet/hud'
-import { hornetColourNow } from './hornet/colour'
+import { hornetColourOf } from './hornet/colour'
+import { hornetKindId, type HornetColour } from './hornet/palette'
 import { hornetToyGeometry } from './hornet/item'
 import hornetIcon from './hornet/hornet.png'
+/** Each colorway's hotbar picture, taken in the ship bay (scripts/ship-icon.mjs, INTO=src/lib/ships/hornet/paint), by its kind's id. */
+const HORNET_PAINT_ICONS: Readonly<Record<string, string>> = Object.fromEntries(Object.entries(import.meta.glob<string>('./hornet/paint/*.png', { eager: true, import: 'default' })).map(([path, url]) => [path.replace(/^.*\/(\w+)\.png$/, '$1'), url]))
 import { hornetSound } from './hornet/hornetVoice'
 import { buildSailfinCockpit } from './sailfin/sailfinCockpit'
 import { sailfinToyGeometry } from './sailfin/sailfinItem'
@@ -92,11 +95,18 @@ export const SHIP_PARTS: Record<string, ShipParts> = {
   },
   // The Cyber Hornet: its body comes in a chunk of its own (hornet/data.ts), its engine is recordings (hornet/hornetVoice.ts,
   // the owner's pick of 2026-12-29, "Turbine"), and its display is the Chevron, on the screen (hornet/hud.ts).
-  [HORNET.id]: {
-    sound: hornetSound, cockpit: buildHornetCockpit, icon: hornetIcon, geometry: hornetToyGeometry,
+  // Each colorway (shipDef.ts HORNET_KINDS) the same bike in its own color, its own picture from the bay (hornet/paint/).
+  ...Object.fromEntries(HORNET_KINDS.map((k) => [k.id, hornetParts(k.paint)])),
+}
+
+/** The Cyber Hornet's parts in the color of `paint` (none: the yellow one's, hornet/colour.ts hornetColourOf). */
+function hornetParts(paint: number | undefined): ShipParts {
+  const colour = (): HornetColour => hornetColourOf(paint)
+  return {
+    sound: hornetSound, cockpit: () => buildHornetCockpit(colour()), icon: (paint ? HORNET_PAINT_ICONS[hornetKindId(paint)] : undefined) ?? hornetIcon, geometry: () => hornetToyGeometry(colour()),
     model: { load: loadHornet, loaded: () => hornetModule() !== null },
-    screenHud: (o) => chevronSvg({ ...o, colour: hornetColourNow() }),
-  },
+    screenHud: (o) => chevronSvg({ ...o, colour: colour() }),
+  }
 }
 
 const clamp01 = (n: number): number => (Number.isFinite(n) ? Math.min(1, Math.max(0, n)) : 0)

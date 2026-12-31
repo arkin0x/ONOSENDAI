@@ -19,10 +19,10 @@ import { alignedOrigin, useCyberspace } from '../../../store/useCyberspace'
 import { committedAnchor } from '../../renderFrame'
 import { shipFlight } from '../flight'
 import { hornetColourNow } from './colour'
+import type { HornetColour } from './palette'
 import { hornetLogo, hornetModule } from './data'
 import { HORNET_EYE, HORNET_SCALE, HORNET_TRAIL_G } from './look'
 import { wheelStepper } from './wheels'
-import type { HornetColour } from './palette'
 
 /** How many points the trail keeps, and how far apart they are at least, gibsons. */
 const TRAIL_POINTS = 160
@@ -179,11 +179,11 @@ function sceneFrame(): { origin: Position; scaleExp: number } {
 }
 
 /** Build the bike seen from outside. `lite`: the light bike, as other people's and a well's reflection are drawn: no fans, no trail. */
-export function buildHornetOutside(opts: { lite?: boolean } = {}): { object: Object3D; dispose: () => void } {
+export function buildHornetOutside(opts: { lite?: boolean; colour?: HornetColour } = {}): { object: Object3D; dispose: () => void } {
   const mod = hornetModule()
   const object = new Group()
   if (!mod) return { object, dispose: () => undefined }
-  const colour = hornetColourNow()
+  const colour = opts.colour ?? hornetColourNow()
   const body = mod.buildHornetBody(colour, { logo: opts.lite ? null : hornetLogo(), lite: opts.lite })
   body.group.position.set(-HORNET_EYE[0], -HORNET_EYE[1], -HORNET_EYE[2])
   object.add(body.group)

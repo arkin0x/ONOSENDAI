@@ -8,18 +8,20 @@
 
 import { Color, Matrix4, Vector3, type Mesh, type MeshStandardMaterial } from 'three'
 import { hornetColourNow } from './colour'
+import type { HornetColour } from './palette'
 import { hornetModule } from './data'
 
 type Toy = { positions: Float32Array; colors: Float32Array; index: number[] }
-let made: Toy | null = null
+const made = new Map<string, Toy>()
 const EMPTY: Toy = { positions: new Float32Array(0), colors: new Float32Array(0), index: [] }
 
-/** The bike as a geometry in render axes, the nose toward -Z, about a unit long. Made once, after the model has come; empty before. */
-export function hornetToyGeometry(): Toy {
-  if (made) return made
+/** The bike as a geometry in render axes, the nose toward -Z, about a unit long, in `colour`. Made once a colour, after the model has come; empty before. */
+export function hornetToyGeometry(colour: HornetColour = hornetColourNow()): Toy {
+  const had = made.get(colour.name)
+  if (had) return had
   const mod = hornetModule()
   if (!mod) return EMPTY
-  const body = mod.buildHornetBody(hornetColourNow(), { lite: true })
+  const body = mod.buildHornetBody(colour, { lite: true })
   body.group.updateMatrixWorld(true)
   const pos: number[] = [], col: number[] = []
   const k = 1 / 6.8, v = new Vector3(), c = new Color(), m = new Matrix4()
@@ -41,6 +43,7 @@ export function hornetToyGeometry(): Toy {
     if (g !== mesh.geometry) g.dispose()
   })
   body.dispose()
-  made = { positions: new Float32Array(pos), colors: new Float32Array(col), index: Array.from({ length: pos.length / 3 }, (_, i) => i) }
-  return made
+  const toy: Toy = { positions: new Float32Array(pos), colors: new Float32Array(col), index: Array.from({ length: pos.length / 3 }, (_, i) => i) }
+  made.set(colour.name, toy)
+  return toy
 }

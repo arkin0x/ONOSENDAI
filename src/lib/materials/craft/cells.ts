@@ -11,9 +11,12 @@ import { materialsOn } from '../released'
 import { add, AX, axisOf, DIRS, mul, sub, type V } from './kit'
 
 export const HULL = 64, CHROME = 65, GLASS = 66, STRUT = 67, COIL = 68, THRUSTER = 69, LENS = 70, MOSS = 71
+/** The Well Cores, 1 to 32 (lib/gravityWell/wellCore.ts): each a piece alone, whatever is beside it. */
+export const WELL_LO = 72, WELL_HI = 77
+export const isWellCell = (id: number): boolean => id >= WELL_LO && id <= WELL_HI
 const ON = materialsOn()
 /** Whether a block has a crafted shape of its own. Never, where materials are off (lib/materials/released.ts). */
-export const crafted = (id: number): boolean => ON && id >= HULL && id <= MOSS
+export const crafted = (id: number): boolean => ON && id >= HULL && id <= WELL_HI
 
 /** Cells read round the chunk (or the one cell) being built. */
 export const PAD = 8

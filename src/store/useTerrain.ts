@@ -481,7 +481,8 @@ export function grantedShips(inv: Inventory): Inventory {
   // One made while its kind was shut comes out the day the kind opens; one whose kind is shut goes aside (terrainDb.ts shipsOpened).
   if (!shipGranted()) return withoutGrantedShips(shipsOpened(inv))
   let out = shipsOpened(inv)
-  for (const k of SHIP_KINDS) out = withShip(out, k, 'granted')
+  // A colorway (shipDef.ts ShipKind paint) is never granted: it is built, from its family's blueprint.
+  for (const k of SHIP_KINDS) if (k.paint === undefined) out = withShip(out, k, 'granted')
   return out
 }
 

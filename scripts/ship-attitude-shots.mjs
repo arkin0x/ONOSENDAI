@@ -249,17 +249,17 @@ async function fly(size) {
   await run(1500)
   const fall = []
   fall.push(await shot('17-engine-off-above-orbit', 'the engine off, above the orbit\'s layer'))
-  let past = null, rest = null
+  let past = null, atRest = null
   for (let i = 0; i < 600; i++) {
     await runLong(200)
     const s = await state()
     if (!past && s.d < ring - 4) past = await shot('18-engine-off-past-orbit', 'drifting in, past the orbit\'s layer')
-    if (s.d < CORES + 2.6 && s.speed < 0.1) { rest = s; break }
+    if (s.d < CORES + 2.6 && s.speed < 0.1) { atRest = s; break }
   }
   await run(1500)
   const surf = await shot('19-engine-off-on-surface', 'at rest on the surface, following the well')
   check(`${size}: engine off: past the orbit's layer, never held`, !!past && !past.held, past ? past.d.toFixed(1) : 'never')
-  check(`${size}: engine off: at rest on the surface`, !!rest && surf.d > CORES && surf.d < CORES + 2.6 && !surf.held, surf.d.toFixed(2))
+  check(`${size}: engine off: at rest on the surface`, !!atRest && surf.d > CORES && surf.d < CORES + 2.6 && !surf.held, surf.d.toFixed(2))
 
   // C. Away from the well (it is taken away), a whole loop about the ship's own right.
   await page.evaluate(async () => (await import('/src/store/useShip.ts')).holdBurn(true))

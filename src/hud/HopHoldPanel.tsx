@@ -111,7 +111,7 @@ export function HopHoldPanel(): JSX.Element | null {
           ? <img className="hophold__mark" src={mark.src} alt="" width={308} height={334} decoding="async" />
           : <Crosshair size={14} strokeWidth={2.25} aria-hidden />}
         {/* A paid bar never shows done: the HOSAKA card takes its place at once (store/hopHold.ts fillHopHold). */}
-        {done ? 'HOP COMMITTED' : paid ? 'HOP HERE WITH HOSAKA' : 'HOP HERE'}
+        {done ? 'HOP COMMITTED' : paid ? `HOP HERE WITH ${mark.name.toUpperCase()}` : 'HOP HERE'}
         {/* Into the other plane, free or paid, held and done alike: on the title's own row, right, so nothing moves. */}
         {crossing && <span className="hophold__into">{`INTO ${plane === 0 ? 'DATASPACE' : 'IDEASPACE'}`}</span>}
       </p>

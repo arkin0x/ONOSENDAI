@@ -88,7 +88,7 @@ export const MATERIAL_RECIPES: readonly MaterialRecipe[] = [
 
 /**
  * The Well Cores (lib/gravityWell/wellCore.ts) as made blocks with blueprints of their own, one way round each as their
- * cards show them: listed with the materials, but compiled turned any way (smash.ts compile, wellCoreOf), and only where
+ * cards show them: listed with the materials, but compiled upright, turned about +Y any way (smash.ts compile, wellCoreOf), and only where
  * they are open (wellCoresOpen).
  */
 export const WELL_CORE_MATERIALS: readonly MaterialRecipe[] = WELL_CORES.map((w) => ({

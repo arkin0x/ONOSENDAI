@@ -1,6 +1,6 @@
 /**
  * wellCore.test.ts - the Well Cores (owner's design, 2026-12-31: onosendai/well-blueprint-2026-12-31/DESIGN.md, step 1):
- * each a box of Singularity cores turned any way, compiling into one block-sized Well Core of its own, its own stack; a
+ * each a box of Singularity cores standing upright (+Y), turned about that axis any way, compiling into one block-sized Well Core of its own, its own stack; a
  * sculpted piece with a picture, never a cube; behind the preview's grant until released.
  */
 
@@ -56,12 +56,35 @@ describe('the six Well Cores', () => {
       expect([bytesToHex(k.key), k.lookup], w.name).toEqual([w.keyHex, w.lookup])
     }
     expect(new Set(WELL_CORES.map((w) => w.lookup)).size).toBe(6)
-    expect(WELL_CORES.map((w) => w.box)).toEqual([[1, 1, 1], [1, 2, 1], [2, 1, 2], [2, 2, 2], [2, 2, 4], [4, 2, 4]])
+    expect(WELL_CORES.map((w) => w.box)).toEqual([[1, 1, 1], [1, 2, 1], [2, 1, 2], [2, 2, 2], [2, 4, 2], [4, 2, 4]])
   }, 60_000)
 
-  it('are the same recipe turned any way: standing, lying or on its side', () => {
-    expect(WELL_CORES.map((w) => wellCoreTurns(w).length)).toEqual([1, 3, 3, 1, 3, 3])
+  it('stand upright (+Y) on a square footprint, so a quarter turn about +Y is the same recipe; lying on a side is none', () => {
+    // Owner, 2026-12-31: "Well Core 16 should be standing upright in 4 columns of 4, not laying on its side."
+    for (const w of WELL_CORES) expect(w.box[0], w.name).toBe(w.box[2])
+    expect(WELL_CORES.map((w) => wellCoreTurns(w).length)).toEqual([1, 1, 1, 1, 1, 1])
     for (const w of WELL_CORES) for (const box of wellCoreTurns(w)) expect(wellCoreOf(coreBox(box))?.x, `${w.x} as ${box.join('x')}`).toBe(w.x)
+    // Four columns of four: upright compiles; lying along X or along Z does not.
+    expect(wellCoreOf(coreBox([2, 4, 2]))?.x).toBe(16)
+    expect(wellCoreOf(coreBox([2, 2, 4]))).toBeNull()
+    expect(wellCoreOf(coreBox([4, 2, 2]))).toBeNull()
+    // Two stacked, not two side by side; a flat quad, not one on its edge; the slab flat, not on its side.
+    expect(wellCoreOf(coreBox([2, 1, 1]))).toBeNull()
+    expect(wellCoreOf(coreBox([1, 1, 2]))).toBeNull()
+    expect(wellCoreOf(coreBox([2, 2, 1]))).toBeNull()
+    expect(wellCoreOf(coreBox([1, 2, 2]))).toBeNull()
+    expect(wellCoreOf(coreBox([2, 4, 4]))).toBeNull()
+    expect(wellCoreOf(coreBox([4, 4, 2]))).toBeNull()
+  })
+
+  it('a quarter turn about +Y, built cell by cell turned, still compiles (the black sun on any side)', () => {
+    for (const w of WELL_CORES) {
+      const [X, Y, Z] = w.box
+      const turned: Array<{ at: [number, number, number]; id: number }> = []
+      // (x, z) -> (z, X - 1 - x): a quarter turn about +Y.
+      for (let y = 0; y < Y; y++) for (let z = 0; z < Z; z++) for (let x = 0; x < X; x++) turned.push({ at: [z + 7, y + 3, X - 1 - x - 5], id: CORE_BLOCK })
+      expect(wellCoreOf(arrangementFrom(turned))?.x, w.name).toBe(w.x)
+    }
   })
 
   it('a box with a hole, another block in it, or a size no Well Core has, is no Well Core', () => {
@@ -88,7 +111,7 @@ describe('compiling one', () => {
     expect(knownName(coreBox([1, 2, 1]))).toBeNull()
   })
 
-  it('on a preview with the grant, each box turned any way yields one of its Well Core, without reading a record', async () => {
+  it('on a preview with the grant, each box standing upright yields one of its Well Core, without reading a record', async () => {
     setShipGrantForTest(true)
     for (const w of WELL_CORES) for (const box of wellCoreTurns(w)) {
       const { found, lookup } = await compile(coreBox(box), deps())
@@ -99,7 +122,7 @@ describe('compiling one', () => {
       expect(knownName(coreBox(box))).toBe(w.name)
     }
     expect(asked).toEqual([])
-    expect(gameBuilds().filter((b) => b.name.startsWith('Well Core'))).toHaveLength(14)
+    expect(gameBuilds().filter((b) => b.name.startsWith('Well Core'))).toHaveLength(6)
   }, 60_000)
 
   it('each has its blueprint among the materials, shown once you hold a Singularity core, its prize one Well Core', () => {

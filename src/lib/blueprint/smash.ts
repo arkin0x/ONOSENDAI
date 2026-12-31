@@ -209,7 +209,7 @@ export async function compile(a: Arrangement, deps: SmashDeps): Promise<{ lookup
   // A Salvage's three (lib/salvage/salvage.ts), the Voidsiren's (lib/voidsiren/recipe.ts) and the Quarry Charge+'s, each its own prize from the
   // client's own copy, whether or not its blueprint has come yet; records under their lookups are never read.
   for (const b of CARD_BUILDS) if (sameArrangement(a, b.arrangement)) return { lookup: b.lookup, found: [{ prize: b.prize, name: b.name, maker: 'game', lookup: b.lookup, record: null }], offline: false, unknown: 0, more: false }
-  // A box of Singularity cores turned any way yields its Well Core (lib/gravityWell/wellCore.ts), from the client's own
+  // A box of Singularity cores standing upright, turned about +Y any way, yields its Well Core (lib/gravityWell/wellCore.ts), from the client's own
   // copy, under its blueprint's lookup; records under it are never read.
   const well = materialsOn() && wellCoresOpen() ? wellCoreOf(a) : null
   if (well) return { lookup: well.lookup, found: [{ prize: { type: 'block', block: well.id, count: 1 }, name: well.name, maker: 'game', lookup: well.lookup, record: null }], offline: false, unknown: 0, more: false }

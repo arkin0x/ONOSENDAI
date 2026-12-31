@@ -28,6 +28,7 @@ import { HOP_HOLD_MS, HOP_REFUSAL_WORDS, useHopHold } from '../store/hopHold'
 import { useFingerInput } from '../hooks/useFingerInput'
 import { MAIN_VIEW_MODES, useEffectiveModes } from '../store/modeOrder'
 import type { Plane } from 'cyberspace-core'
+import { useProviderMark } from './useProviderMark'
 
 /** Gibsons in plain words: 1 234 567, or a power of two past a billion. */
 export function distanceWords(g: bigint): string {
@@ -66,6 +67,7 @@ export function HopHoldPanel(): JSX.Element | null {
   const sidestepCeil = useCalibration((s) => s.sidestepHeight)
   const cantorMsByHeight = useCalibration((s) => s.cantorMsByHeight)
   const provider = useCyberspace((s) => s.cloud.provider)
+  const mark = useProviderMark()
   const ceiling = Math.min(MAX_COMPUTE_HEIGHT, hopCeil)
 
   const facts = useMemo(() => {
@@ -106,7 +108,7 @@ export function HopHoldPanel(): JSX.Element | null {
     <div className={`hophold hudplate chamfered${paid ? ' hophold--paid' : ''}${done ? ' is-done' : ''}`} role="status" aria-live="polite">
       <p className="hophold__title">
         {paid
-          ? <img className="hophold__mark" src={provider?.logo ?? '/hosaka-mark.png'} alt="" width={308} height={334} decoding="async" />
+          ? <img className="hophold__mark" src={mark.src} alt="" width={308} height={334} decoding="async" />
           : <Crosshair size={14} strokeWidth={2.25} aria-hidden />}
         {/* A paid bar never shows done: the HOSAKA card takes its place at once (store/hopHold.ts fillHopHold). */}
         {done ? 'HOP COMMITTED' : paid ? 'HOP HERE WITH HOSAKA' : 'HOP HERE'}

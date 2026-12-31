@@ -65,18 +65,22 @@ for (const size of SIZES) {
   })
   note(made.found === 1 && made.reading.includes('Quiet Stacks'), `${size.name}: bag made ${JSON.stringify(made)}`)
   await page.waitForTimeout(1500)
-  if (size.touch && (await page.locator('.loot__row').count()) === 0) {
-    await page.locator('button[aria-label*="enu" i]').first().click().catch(() => {})
-    await page.waitForTimeout(1500)
-  }
+  // The Escapes above fold the menu: open it again, and unfold DISCOVERED BAGS.
+  await page.evaluate(async () => {
+    (await import('/src/hooks/useMenuOpen.ts')).setMenuOpen(true)
+    const pl = (await import('/src/store/usePanelLayout.ts')).usePanelLayout
+    const { discovered: _d, ...rest } = pl.getState().collapsed
+    pl.setState({ collapsed: rest })
+  })
+  await page.waitForTimeout(1500)
   const row = page.locator('.loot__row', { has: page.locator('.lucide-signpost') }).first()
   note((await row.count()) === 1, `${size.name}: a DISCOVERED row wears the signpost`)
   await row.scrollIntoViewIfNeeded().catch(() => {})
   await page.waitForTimeout(500)
-  const panel = row.locator('xpath=ancestor::*[contains(@class,"panel") or contains(@class,"hudpanel")][1]')
+  const panel = row.locator('xpath=ancestor::section[contains(@class,"panel--loot")][1]')
   await page.screenshot({ path: `${OUT}/${size.name}-1-discovered-screen.png` })
   if (await panel.count()) await panel.screenshot({ path: `${OUT}/${size.name}-2-discovered-panel.png` }).catch((e) => console.log('panel shot', e.message))
-  await row.locator('.loot__open').click()
+  await row.locator('.loot__open').dispatchEvent('click')
   await page.waitForTimeout(1200)
   const rec = page.locator('.lootd')
   const recText = await rec.textContent().catch(() => '')

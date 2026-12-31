@@ -374,8 +374,11 @@ export const HORNET: ShipKind = {
     // wheel and a little over the seat, the bike wholly under the horizon with 5% of the screen clear over it; higher as
     // the fans open over it (riseOpen); a fifth farther and 13 degrees wider at 128, a little farther while ACCEL gains,
     // all eased (lib/ships/ground/ride.ts chaseStep, scene/__tests__/hornetChase.test.ts).
-    // Between the seat and behind at once (owner, 2026-12-31): a glide passed the camera back through the bike.
-    chase: { rise: 0.22, riseOpen: 0.78, level: 0, near: 0.54, nearest: 2.6, far: 0.2, fov: 13, surge: 0.12, ease: 0.45, cut: true },
+    // Between the seat and behind a smooth move (owner, 2026-12-31: "the transition between first and third person is
+    // not smooth"; the straight glide before it passed the camera back through the bike): 0.45 s eased, lifted 0.6 of a
+    // cell over the straight way, up and over the tail; the cockpit fades and the bike shows from 0.4 cells out, just
+    // over the canopy's crown.
+    chase: { rise: 0.22, riseOpen: 0.78, level: 0, near: 0.54, nearest: 2.6, far: 0.2, fov: 13, surge: 0.12, ease: 0.45, glide: { ms: 450, arc: 0.6, cross: 0.4 } },
     // The fans deploy and fold in about half a second, a little past the end and back (lib/ships/ground/ride.ts fansStep).
     fansEase: { hz: 1.4, zeta: 0.7 },
     // Its way asked for 2.5 s ahead (320 gibsons at the top); held to stop 8 short of ground still coming.

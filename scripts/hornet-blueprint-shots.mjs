@@ -141,13 +141,39 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name ==
   const p1 = await smash('wellcore2')
   check(name, 'two Singularity cores stacked made one Well Core 2', (await count(73)) === wc0 + 1, `${p1} | held ${await count(73)}`)
 
-  // 3. The Hornet's blueprint.
-  await page.evaluate(async () => (await import('/src/store/useTerrain.ts')).useTerrain.getState().setSheet(true))
-  await page.waitForTimeout(800)
-  await page.evaluate(async () => (await import('/src/terrain/bagOpen.ts')).showTab('blueprints'))
-  await page.waitForTimeout(2500)
-  const examined = await page.evaluate(() => { const r = [...document.querySelectorAll('[data-blueprint]')].find((e) => e.getAttribute('data-blueprint').endsWith('game:ship-hornet')); r?.scrollIntoView({ block: 'center' }); const b = [...(r?.querySelectorAll('button') ?? [])].find((b) => b.textContent === 'EXAMINE'); b?.click(); return [!!r, !!b] })
-  check(name, 'the Hornet blueprint is in the bag, with EXAMINE', examined[0] && examined[1], JSON.stringify(examined))
+  // 3. The Hornet's blueprint: its row in the bag's BLUEPRINTS (as scripts/brawler-recipe-card-shots.mjs finds a card), then EXAMINE.
+  const rowKey = await page.evaluate(async () => {
+    const { useBlueprints } = await import('/src/store/useBlueprints.ts')
+    const card = useBlueprints.getState().cards.find((c) => c.rowKey.endsWith('/game:ship-hornet'))
+    if (card) return card.rowKey
+    // Not given yet on this load: made from its gift, as the game gives it.
+    const g = await import('/src/lib/blueprint/gameBlueprint.ts')
+    const gift = g.SHIP_GIFTS.find((x) => x.prize.type === 'tool' && x.prize.ship === 'hornet')
+    if (!gift) return null
+    const views = await gift.draw()
+    useBlueprints.getState().addGame({ lookup: gift.lookup, record: await g.giftRecord(gift, views) })
+    return useBlueprints.getState().cards.find((c) => c.rowKey.endsWith('/game:ship-hornet'))?.rowKey ?? null
+  })
+  await page.evaluate(async () => { const U = await import('/src/store/blueprintUnlock.ts'); U.dropBlueprintUnlocks(new Set(U.useBlueprintUnlock.getState().queue.map((u) => u.rowKey))) })
+  await page.evaluate(async (rowKey) => { (await import('/src/terrain/openBag.ts')).openBagOn('blueprints', { focus: rowKey }) }, rowKey)
+  await page.waitForTimeout(1500)
+  const examined = await page.evaluate(async (rowKey) => {
+    const sel = `li[data-blueprint="${CSS.escape(rowKey ?? '')}"]`
+    const tab = [...document.querySelectorAll('button, [role=tab]')].find((b) => /^\s*BLUEPRINTS\s*$/.test(b.textContent ?? ''))
+    if (!document.querySelector(sel)) tab?.click()
+    await new Promise((r) => setTimeout(r, 800))
+    const held = [...document.querySelectorAll('button, [role=tab]')].find((b) => /^\s*OBTAINED/.test(b.textContent ?? ''))
+    if (!document.querySelector(sel)) held?.click()
+    await new Promise((r) => setTimeout(r, 800))
+    const row = document.querySelector(sel)
+    row?.scrollIntoView({ block: 'center' })
+    if (!row) return [false, false]
+    let ex = [...row.querySelectorAll('button')].find((b) => /^\s*EXAMINE\s*$/.test(b.textContent ?? ''))
+    if (!ex) { [...row.querySelectorAll('button')].find((b) => /ACTIONS/.test(b.textContent ?? ''))?.click(); await new Promise((r) => setTimeout(r, 500)); ex = [...document.querySelectorAll('button')].find((b) => /^\s*EXAMINE\s*$/.test(b.textContent ?? '')) }
+    ex?.click()
+    return [true, !!ex]
+  }, rowKey)
+  check(name, 'the Hornet blueprint is in the bag, with EXAMINE', examined[0] && examined[1], `${rowKey} ${JSON.stringify(examined)}`)
   await page.waitForTimeout(5000)
   await shot('hornet-card')
   await page.keyboard.press('Escape'); await page.waitForTimeout(400)

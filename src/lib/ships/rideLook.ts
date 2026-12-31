@@ -57,7 +57,7 @@ export function rideLookStep(dt: number): boolean {
  * `own`: `up` is the vehicle's own up, the surface it rides (a course: scene/trackRide.ts), not the camera's; whatever
  * the camera's way against it is, is the look's own pitch (hornet/hornetCockpit.ts reads it so).
  */
-export const rideLookAbout = { valid: false, orbit: false, own: false, pivot: new Vector3(), up: new Vector3(0, 1, 0) }
+export const rideLookAbout = { valid: false, orbit: false, own: false, pivot: new Vector3(), up: new Vector3(0, 1, 0), seat: 1 }
 
 const saved = { on: false, pos: new Vector3(), quat: new Quaternion() }
 /** The camera back as it was placed, before the look turned it (the start of the next frame). */
@@ -73,11 +73,12 @@ export function rideLookRestore(camera: Camera): void {
 export function rideLookFrame(camera: Camera, dt: number, seated: boolean, feel?: GroundRide['seat']): void {
   if (!seated) { rideLookReset(); seatFeelReset(); return }
   const looking = rideLookStep(dt)
-  const felt = !!feel && rideLookAbout.valid && !rideLookAbout.orbit && seatFeelStep(dt, feel, still())
+  // The saddle's feel by `seat` (1 in it, 0 from behind): faded on the way between them, never cut.
+  const felt = !!feel && rideLookAbout.valid && rideLookAbout.seat > 0 && seatFeelStep(dt, feel, still())
   if (!felt) seatFeelReset()
   if ((!looking && !felt) || !rideLookAbout.valid) return
   saved.pos.copy(camera.position); saved.quat.copy(camera.quaternion); saved.on = true
-  if (felt) seatFeelApply(camera)
+  if (felt) seatFeelApply(camera, rideLookAbout.seat)
   if (looking) rideLookApply(camera, rideLookAbout.up, rideLookAbout.orbit ? rideLookAbout.pivot : null)
 }
 
@@ -134,11 +135,11 @@ export function seatFeelStep(dt: number, f: NonNullable<GroundRide['seat']>, cal
 
 const fwd = new Vector3(), qa = new Quaternion()
 /** The feel on the camera: rolled about where it looks, pitched about its right (back up is positive). */
-export function seatFeelApply(camera: Camera): void {
+export function seatFeelApply(camera: Camera, share = 1): void {
   fwd.set(0, 0, -1).applyQuaternion(camera.quaternion)
   right.set(1, 0, 0).applyQuaternion(camera.quaternion)
-  const pitch = seatFeel.pitch - seatFeel.nod + seatFeel.buzz
-  if (seatFeel.roll !== 0) camera.quaternion.premultiply(qa.setFromAxisAngle(fwd, seatFeel.roll))
+  const pitch = (seatFeel.pitch - seatFeel.nod + seatFeel.buzz) * share
+  if (seatFeel.roll !== 0) camera.quaternion.premultiply(qa.setFromAxisAngle(fwd, seatFeel.roll * share))
   if (pitch !== 0) camera.quaternion.premultiply(qa.setFromAxisAngle(right, pitch))
   camera.updateMatrixWorld()
 }
@@ -167,5 +168,6 @@ export function rideLookApply(camera: Camera, up: Vector3, pivot: Vector3 | null
  */
 export function seatHudRoll(f: GroundRide['seat'] | undefined): number {
   if (!f || !seatFeel.on || !(f.roll > 0)) return 0
-  return (seatFeel.roll / f.roll) * (1 - f.roll)
+  // Faded with the saddle's feel on the way to and from behind (rideLookAbout seat).
+  return (seatFeel.roll / f.roll) * (1 - f.roll) * rideLookAbout.seat
 }

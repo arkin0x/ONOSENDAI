@@ -53,5 +53,6 @@ export function ShipCockpitLayer(): JSX.Element | null {
   if (!look.buildCockpit || !look.state) return null
   // From behind you it is kept, only hidden: built anew and its shaders compiled on every way back into the seat, the
   // screen froze there (owner, 2026-12-30: "a hard screen freeze when going from 3rd person to 1st person").
-  return <ShipCockpit key={kind.id} state={look.state} build={look.buildCockpit} hidden={outside} />
+  // A ground vehicle that glides between the seat and behind fades its cockpit on the way (lib/ships/ground/ride.ts chase.glide).
+  return <ShipCockpit key={kind.id} state={look.state} build={look.buildCockpit} hidden={outside} fadeTo={kind.ground?.chase?.glide?.cross} />
 }

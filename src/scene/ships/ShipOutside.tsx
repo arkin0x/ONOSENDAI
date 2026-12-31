@@ -50,7 +50,7 @@ const nose = new Quaternion()
  * reflection shows it (scene/Avatar.tsx): it points where that camera does, does not lean, and is the light ship. Either is
  * made while you sit and kept (lib/ships/reflected.ts); looked at before the whole ship is ready, the light one stands in.
  */
-export function ShipOutside({ id, eye, fromSeat = false }: { id: string; eye: number; fromSeat?: boolean }): JSX.Element | null {
+export function ShipOutside({ id, eye, fromSeat = false, shown = true }: { id: string; eye: number; fromSeat?: boolean; shown?: boolean }): JSX.Element | null {
   const look = shipOutside(id)
   const ready = useShipReady(id, fromSeat ? 'lite' : 'outside')
   const hull = fromSeat ? (ready ? reflectedShip(id) : null) : ready ? outsideShip(id) : lightShipMade(id)
@@ -72,11 +72,19 @@ export function ShipOutside({ id, eye, fromSeat = false }: { id: string; eye: nu
   // Its first frame drawn (back from the saddle, owner 2026-12-31): banked as it is now, never easing in from level.
   const banked = useRef(false)
   const power = useRef(0)
+  // `shown` false (kept from the seat, scene/Avatar.tsx): the body and its glow not drawn; what is marked to stay (a
+  // trail, userData.stays) is, and goes on.
+  useEffect(() => {
+    if (!hull) return
+    for (const c of hull.children) c.visible = shown || c.userData.stays === true
+    glow.group.visible = shown
+  }, [hull, shown, glow])
   useFrame((state, dt) => {
     const g = group.current
     if (!g || !look) return
-    if (followCam.applied) nose.copy(followCam.pilot)
-    else if (fromSeat) nose.copy(state.camera.quaternion)
+    // Your eye's way (scene/followCam.ts pilot), from the seat too while it is kept there; a reflection's, the camera's.
+    if (fromSeat) nose.copy(state.camera.quaternion)
+    else if (followCam.applied || !shown) nose.copy(followCam.pilot)
     if (look.rides) {
       // On a wall or a ceiling the eye is over your feet along the surface's up, not the world's.
       if (followCam.up.lengthSq() > 0.5) pivot.current?.position.copy(followCam.up).multiplyScalar(eye)

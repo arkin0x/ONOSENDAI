@@ -167,7 +167,8 @@ describe('never through a thin surface', () => {
 
 describe('the Cyber Hornet in the ship table', () => {
   it('is the fourth kind, with its own item, card and id, and rides surfaces', () => {
-    expect(SHIP_KINDS.map((k) => k.id)).toEqual(['sailfin', 'skiff', 'brawler', 'hornet'])
+    // Then its colorways (lib/ships/shipDef.ts HORNET_PAINTED), each its own kind.
+    expect(SHIP_KINDS.map((k) => k.id)).toEqual(['sailfin', 'skiff', 'brawler', 'hornet', 'hornetglow', 'hornetgibson', 'hornetrelic', 'hornetvoid', 'hornetaurora', 'hornetchrono', 'hornetchrome', 'hornetgenesis'])
     expect(shipKind('hornet')).toBe(HORNET)
     expect(shipByItem(1103)).toBe(HORNET)
     expect(HORNET.itemId).toBeGreaterThanOrEqual(SHIP_ID_BASE)
@@ -175,7 +176,8 @@ describe('the Cyber Hornet in the ship table', () => {
     expect(new Set(SHIP_KINDS.map((k) => k.itemId)).size).toBe(SHIP_KINDS.length)
     expect(HORNET.cardId).toBe('game:ship-hornet')
     expect(HORNET.ground).toBeDefined()
-    expect(SHIP_KINDS.filter((k) => k.ground)).toEqual([HORNET])
+    expect(SHIP_KINDS.filter((k) => k.ground)).toEqual(SHIP_KINDS.filter((k) => k.id.startsWith('hornet')))
+    expect(SHIP_KINDS.filter((k) => k.ground && !k.paint)).toEqual([HORNET])
   })
 
   it('throttle stages 0, 32, 64, 96 and 128, the top its fastest; no thrusters; the Brawler\'s eased band under the first stage, in yellow', () => {
@@ -185,9 +187,9 @@ describe('the Cyber Hornet in the ship table', () => {
     expect(HORNET.analog).toMatchObject({ lockMs: expect.any(Number), tap: BRAWLER.analog!.tap, springMs: BRAWLER.analog!.springMs, tone: 'yellow' })
   })
 
-  it('on a Singularity core (no fuel), with no recipe and nothing unlocked by it yet: how it is made is not ruled', () => {
+  it('never runs out (no fuel); its blueprint is the guide with a colour slot, shown by crafting what it is built of (hornetRecipe.test.ts)', () => {
     expect(HORNET.power).toBeUndefined()
-    expect(HORNET.recipe).toBeUndefined()
+    expect(HORNET.recipe?.size).toEqual([3, 4, 11])
     expect(HORNET.unlock).toEqual([])
   })
 

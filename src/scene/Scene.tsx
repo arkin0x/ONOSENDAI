@@ -1910,14 +1910,15 @@ export function Rig(): JSX.Element {
         rise: ship?.ground ? chaseRise(ship.ground, shipFlight.fans ?? 0) : undefined,
         nearest: ship?.ground?.chase?.nearest,
         level: ship?.ground?.chase?.level,
-        cut: ship?.ground?.chase?.cut,
+        glide: ship?.ground?.chase?.glide,
         // Only a ship may slide into first person where it is tight (owner, 2026-12-21).
         slidesIn: ship !== null,
         free: room.free,
       })
       // A ground vehicle's chase camera widens with speed (lib/ships/ground/ride.ts chaseStep): only from behind, never
-      // in the saddle; back to the lens's own angle the moment it is not asked.
-      const wide = on && ship?.ground ? shipFlight.chaseFov ?? 0 : 0
+      // in the saddle, by how far along the way between them the camera is (followCam share): the lens's own angle in the
+      // saddle, the chase's behind, blended on the way.
+      const wide = followCam.applied && ship?.ground ? (shipFlight.chaseFov ?? 0) * followCam.share : 0
       const lens = state.camera as PerspectiveCamera
       if (lens.isPerspectiveCamera && (wide > 0.01 || chaseWidened)) {
         const want = sceneFov() + wide
@@ -1927,6 +1928,9 @@ export function Rig(): JSX.Element {
       // What LOOK turns round on a ground vehicle (lib/ships/rideLook.ts): the bike's eye from behind, the head in the seat.
       rideLookAbout.valid = !!ship?.ground
       rideLookAbout.orbit = followCam.applied
+      // The saddle's feel (its roll into a lean, its nod and buzz) by how near the seat the camera is: all of it there,
+      // none behind, faded on the way (lib/ships/rideLook.ts seatFeel).
+      rideLookAbout.seat = followCam.applied ? 1 - followCam.share : 1
       rideLookAbout.own = false
       if (followCam.applied) { rideLookAbout.pivot.copy(followCam.eye); rideLookAbout.up.copy(followCam.up) }
       else rideLookAbout.up.set(0, 1, 0).applyQuaternion(state.camera.quaternion)
@@ -1944,7 +1948,10 @@ export function Rig(): JSX.Element {
     // The whole of you is drawn once the camera is clear of you, and only then (scene/Avatar.tsx).
     const reach = 0.6 * Math.max(ship ? shipReach(ship.id) : 0, avatarReach(useAvatars.getState().shards[s.focusPubkey()] ?? null)) + 0.25
     const was2 = useFollowView.getState().outside
-    const outside = followCam.applied && followCam.distance > (was2 ? reach * 0.85 : reach)
+    // A ground vehicle that glides between the seat and behind (lib/ships/ground/ride.ts chase.glide): seen from outside
+    // from where the camera leaves the canopy (`cross`), so the parts only the seat hides switch where the glass is.
+    const cross = ship?.ground?.chase?.glide?.cross
+    const outside = followCam.applied && (cross !== undefined ? followCam.offset > cross : followCam.distance > (was2 ? reach * 0.85 : reach))
     // Away from your eye as drawn: the tools, which aim through the camera, rest till it is home (store/followView.ts toolsRest).
     if (outside !== was2 || followCam.applied !== useFollowView.getState().away) useFollowView.setState({ outside, away: followCam.applied })
     const nearNow = followCam.applied ? followCam.near : near

@@ -60,7 +60,8 @@ import { ownsShip } from '../terrain/terrainDb'
 import { shipOpen } from '../ships/released'
 import { craftAny, unlocked, type UnlockRule } from './unlockRules'
 import type { ShardModel } from 'sno-core/shards'
-import { MATERIAL_GIFTS } from '../materials/materialGifts'
+import { MATERIAL_GIFTS, WELL_CORE_GIFTS } from '../materials/materialGifts'
+import { wellCoresOpen } from '../gravityWell/wellCore'
 import { materialsOn } from '../materials/released'
 
 export { COMPILER_CARD_ID, GAME_MAKER, GAME_NO_DEPLOY, QUARRY_CARD_ID, QUARRY_KEY_HEX, QUARRY_LOOKUP, QUARRY_NO_DEPLOY, gameNoDeploy, isGameCard } from './gameCard'
@@ -180,7 +181,7 @@ export const FLARE_FOUND = 'You found the Beacon Flare blueprint'
  * not ANY block"): the centre is never among its types, so no other block, the unknown one included, reveals it.
  */
 export const FLARE_GIFT: GameGift = {
-  cardId: FLARE_CARD_ID, title: 'Beacon Flare', text: 'A beacon flare in the colour of the block in the bottom centre. Place it to light it.',
+  cardId: FLARE_CARD_ID, title: 'Beacon Flare', text: 'A beacon flare in the color of the block in the bottom center. Place it to light it.',
   recipe: FLARE_RECIPE, keyHex: FLARE_KEY_HEX, lookup: FLARE_LOOKUP, prize: { type: 'tool', tool: 'beacon-flare', block: FLARE_GLOWCORE },
   types: FLARE_TYPES, found: FLARE_FOUND, hidePrize: true,
   // Its prize hidden (owner, 2026-12-11): no picture is drawn, and the sealed one is never opened; a smash of a recipe
@@ -253,7 +254,7 @@ export const AURORA_FOUND = 'You found the Aurora blueprint'
  * DECK's suggestion of the Auroric alone is the client's to take or not).
  */
 export const AURORA_GIFT: GameGift = {
-  cardId: AURORA_CARD_ID, title: AURORA_NAME, text: 'The Aurora: place it and it colours the sky of the h12 region you are in, in a colour you pick.',
+  cardId: AURORA_CARD_ID, title: AURORA_NAME, text: 'The Aurora: place it and it colors the sky of the h12 region you are in, in a color you pick.',
   recipe: AURORA_RECIPE, keyHex: AURORA_KEY_HEX, lookup: AURORA_LOOKUP, prize: { type: 'tool', tool: 'aurora' },
   // The Sky Projector (owner, 2026-12-18), the prize toy and the machine in the room (lib/aurora/auroraModel.ts), as
   // the pod's card shows the Hex Hive: a card granted before it, drawn with the crystal at 1_795_000_000, is made
@@ -367,7 +368,7 @@ export const AMMO_CAN_GIFT: GameGift = {
 const ammoGifts = (): GameGift[] => (materialsOn() && GUN_SHIPS.some((k) => shipOpen(k.id)) ? [AMMO_CAN_GIFT] : [])
 
 /** Every gift given on this page, in the order they are checked: the game's, a ship's once it is out, the materials' where they can be made, the Ammo Can's once a ship with a gatling is out, the Voidsiren's, the Quarry Charge+'s, and Salvage's. */
-export const gameGifts = (): readonly GameGift[] => [...GAME_GIFTS, ...shipGifts(), ...(materialsOn() ? MATERIAL_GIFTS : []), ...ammoGifts(), VOIDSIREN_GIFT, QUARRY_PLUS_GIFT, ...SALVAGE_GIFTS]
+export const gameGifts = (): readonly GameGift[] => [...GAME_GIFTS, ...shipGifts(), ...(materialsOn() ? MATERIAL_GIFTS : []), ...(materialsOn() && wellCoresOpen() ? WELL_CORE_GIFTS : []), ...ammoGifts(), VOIDSIREN_GIFT, QUARRY_PLUS_GIFT, ...SALVAGE_GIFTS]
 
 /**
  * A game blueprint's record: every block shown, the prize public with its pictures (or described, with none). A record

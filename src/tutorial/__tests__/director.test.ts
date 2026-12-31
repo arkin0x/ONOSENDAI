@@ -208,6 +208,40 @@ describe('the director', () => {
     useInventory.setState({ items: {} })
   })
 
+  it("a chest's card goes once everything in it is taken, not before; one opened again empty, or any other card, stays (2026-12-30)", async () => {
+    useTutorial.getState().start({ restart: true })
+    await staged()
+    const { ids } = useTutorialStage.getState().stage!
+    const card = (): string | null => useShards.getState().selectedSecret
+    const entry = (id: string) => ({ id, body: { type: 'note' } }) as never
+    const hold = (...held: string[]): void => useInventory.setState({ items: Object.fromEntries(held.map((id) => [id, { id, type: 'note' } as never])) })
+    for (const chest of [ids.chest, ids.finishChest]) {
+      hold()
+      useOpenedChests.setState({ opened: { [openedKey(pubkey(), chest)]: [entry('one'), entry('two')] } })
+      useShards.getState().selectSecret(chest)
+      hold('one')
+      expect(card()).toBe(chest)
+      hold('one', 'two')
+      expect(card()).toBeNull()
+      // Looked at again, empty, while something else comes in.
+      useShards.getState().selectSecret(chest)
+      hold('one', 'two', 'three')
+      expect(card()).toBe(chest)
+    }
+    hold()
+    useShards.getState().selectSecret('another')
+    hold('one', 'two')
+    expect(card()).toBe('another')
+    // Out of the tutorial the card is left alone.
+    hold()
+    useShards.getState().selectSecret(ids.chest)
+    useTutorial.getState().pause()
+    hold('one', 'two')
+    expect(card()).toBe(ids.chest)
+    useShards.getState().selectSecret(null)
+    hold()
+  })
+
   it('counts the course: the target reached, WALK and GRAVITY on, the finish chest found and taken from', async () => {
     useTutorial.getState().start({ restart: true })
     await staged()

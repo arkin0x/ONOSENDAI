@@ -276,7 +276,7 @@ describe('each card is done by the real thing', () => {
     expect(tut().stepHighlight).toBe(null)
   })
 
-  it('gravity cores in hand are no block to place: the slot with the mined blocks glows instead', async () => {
+  it('Singularity cores in hand are a block to place, as any other (owner, 2026-12-30): no slot is asked for', async () => {
     await toolsOut()
     await terrainSession!.ready
     await T().survey(headKey())
@@ -287,8 +287,8 @@ describe('each card is done by the real thing', () => {
     const cores = mined === 8 ? 7 : mined + 1
     useTerrain.setState({ inventory: { ...inv, hotbar: inv.hotbar.map((id, i) => (i === cores ? CORE_BLOCK : id)), counts: { ...inv.counts, [CORE_BLOCK]: 32 }, slot: cores } })
     await settle(0)
-    expect(tut().stepNote).toBe(pickABlock())
-    expect(tut().stepHighlight).toBe(`.terrain-hotbar > .terrain-slot:nth-child(${mined + 1})`)
+    expect(tut().stepNote).toBe(null)
+    expect(tut().stepHighlight).toBe(null)
   })
 
   it('ground surveyed already counts at once, and the mine card says so', async () => {

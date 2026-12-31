@@ -6,6 +6,7 @@
 import { MARKER_EYE } from '../../avatarEye'
 import type { GlowLight } from '../shipGlow'
 import { hornetColourNow } from './colour'
+import type { HornetColour } from './palette'
 
 /** The rider's eye in the bike (the study's crucible: 1.78 over the body, which stands 0.27 up on its hoops). */
 export const HORNET_EYE = [0, 2.05, 0.05] as const
@@ -37,8 +38,7 @@ const rgb = (hex: string): readonly [number, number, number] => {
 }
 
 /** Its hoops' light on the ground under them, in its colour, from the eye at scale 1. */
-export function hornetGlows(): readonly GlowLight[] {
-  const c = hornetColourNow()
+export function hornetGlows(c: HornetColour = hornetColourNow()): readonly GlowLight[] {
   const color = c.chrome ? ([0.75, 0.78, 0.85] as const) : rgb(c.main)
   return [
     { at: [0, -1.75, -2.35], color, strength: 0.7, radius: 5 },

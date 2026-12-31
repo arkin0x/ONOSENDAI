@@ -127,7 +127,7 @@ function glassMat(col, o = {}) {
     blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor,
     uniforms: {
       edge: { value: c }, etch: { value: etchTex(o.style) }, tint: { value: new THREE.Color(o.tint ?? '#0a1420') },
-      streak: { value: o.streak ?? 0.12 }, base: { value: o.base ?? 0.1 }, rim: { value: o.rim ?? 0.5 }, band: { value: o.band ?? 0.3 }, fres: { value: o.fres ?? 1 }, scan: { value: o.scan ?? 1 }, show: { value: 0 }, etchRep: { value: new THREE.Vector2(...(o.rep ?? [1, 1])) },
+      streak: { value: o.streak ?? 0.12 }, base: { value: o.base ?? 0.1 }, rim: { value: o.rim ?? 0.5 }, band: { value: o.band ?? 0.3 }, fres: { value: o.fres ?? 1 }, scan: { value: o.scan ?? 1 }, show: { value: 0 }, fade: { value: 1 }, etchRep: { value: new THREE.Vector2(...(o.rep ?? [1, 1])) },
     },
     vertexShader: `#include <clipping_planes_pars_vertex>
       varying vec3 vN; varying vec3 vV; varying vec2 vUv; varying vec3 vP; varying vec3 vO;
@@ -135,7 +135,7 @@ function glassMat(col, o = {}) {
         #include <clipping_planes_vertex>
       }`,
     fragmentShader: `#include <clipping_planes_pars_fragment>
-      uniform vec3 edge; uniform vec3 tint; uniform sampler2D etch; uniform float base, rim, band, fres, scan, show, streak; uniform vec2 etchRep;
+      uniform vec3 edge; uniform vec3 tint; uniform sampler2D etch; uniform float base, rim, band, fres, scan, show, streak, fade; uniform vec2 etchRep;
       varying vec3 vN; varying vec3 vV; varying vec2 vUv; varying vec3 vP; varying vec3 vO;
       void main(){
         #include <clipping_planes_fragment>
@@ -157,7 +157,8 @@ function glassMat(col, o = {}) {
         vec3 glow = mix(cold, edge, 0.3);
         vec3 add = glow * (fr * 0.3 + sl * 0.07) + edge * (pow(deep, 6.0) * 0.16) + cold * show * 0.05 + cold * (strip * band * (1.0 + fr) + sky * 0.03 * band) + mix(cold, edge, 0.35) * e * (0.2 + fr + deep * 0.3 + show * 0.3);
         add *= mix(0.15, 1.0, aft);
-        gl_FragColor = vec4(tint * a + add, clamp(a, 0.0, 0.95));
+        // Premultiplied: all of it scaled by fade fades it (scene/ships/ShipCockpit.tsx, on the way to and from behind).
+        gl_FragColor = vec4(tint * a + add, clamp(a, 0.0, 0.95)) * fade;
       }`,
   })
 }

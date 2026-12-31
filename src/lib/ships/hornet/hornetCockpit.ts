@@ -15,6 +15,7 @@ import { shipFlight } from '../flight'
 import { rideLookAbout } from '../rideLook'
 import { HORNET } from '../shipDef'
 import { hornetColourNow } from './colour'
+import type { HornetColour } from './palette'
 import { hornetLogo, hornetModule } from './data'
 import { HORNET_EYE, HORNET_FRONT, HORNET_SCALE } from './look'
 import { wheelStepper } from './wheels'
@@ -27,12 +28,12 @@ export const SADDLE_ENV = 0.35
 
 const ease = (now: number, to: number, dt: number, tau: number): number => now + (to - now) * (1 - Math.exp(-dt / tau))
 
-export function buildHornetCockpit(): Cockpit {
+export function buildHornetCockpit(colour: HornetColour = hornetColourNow()): Cockpit {
   const group = new Group()
   const mod = hornetModule()
   if (!mod) return { group, layout() { /* empty */ }, update() { /* empty */ }, stats: () => ({ draws: 0, triangles: 0 }), dispose() { /* empty */ } }
   // From the saddle: the visor in the canopy's place (visor.ts), no outside glass, rails or dash.
-  const body = mod.buildHornetBody(hornetColourNow(), { logo: hornetLogo(), seat: true })
+  const body = mod.buildHornetBody(colour, { logo: hornetLogo(), seat: true })
   for (const g of body.glass) g.visible = false
   // Seen from the saddle its tank fills the lower screen under the studio's overhead light: its reflections taken down
   // further than outside, so it reads black with a sheen, as the study's view from the seat did.

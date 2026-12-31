@@ -9,7 +9,8 @@
 import type { Object3D } from 'three'
 import { FOLLOW_DISTANCE, FOLLOW_DISTANCE_PER_CELL } from '../followSettings'
 import { shipFlight } from './flight'
-import { BRAWLER, HORNET, SAILFIN, SKIFF } from './shipDef'
+import { BRAWLER, HORNET_KINDS, SAILFIN, SKIFF } from './shipDef'
+import { hornetColourOf } from './hornet/colour'
 import { BRAWLER_ENGINE, BRAWLER_GLOWS, BRAWLER_REACH, BRAWLER_SCALE, BRAWLER_SPAN, BRAWLER_TIPS } from './brawler/model'
 import type { GlowLight } from './shipGlow'
 import { buildBrawlerOutside } from './brawler/brawlerOutside'
@@ -86,16 +87,17 @@ const LOOKS: Record<string, ShipOutsideLook> = {
   },
   // The Cyber Hornet (hornet/hornetOutside.ts): a bike on the ground under you, its rider's eye where a walker's is, its
   // fans opening with the speed and its light trail behind it; its hoops light the ground in its colour.
-  [HORNET.id]: {
+  // Each colorway (shipDef.ts HORNET_KINDS) in its own color.
+  ...Object.fromEntries(HORNET_KINDS.map((k) => [k.id, {
     scale: HORNET_SCALE,
     reach: HORNET_REACH,
     engine: { at: [0, -1.2, 2.4], size: 0 },
     span: HORNET_SPAN,
     tips: HORNET_TIPS,
-    build: (lite) => buildHornetOutside({ lite }),
-    glowLights: hornetGlows(),
+    build: (lite?: boolean) => buildHornetOutside({ lite, colour: hornetColourOf(k.paint) }),
+    glowLights: hornetGlows(hornetColourOf(k.paint)),
     rides: true,
-  },
+  } satisfies ShipOutsideLook])),
 }
 
 export function shipOutside(id: string): ShipOutsideLook | null {

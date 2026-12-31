@@ -27,6 +27,11 @@ export interface HornetColour {
   chrome?: boolean
   /** The rare block's own effect, for the trail; none for the default. */
   fx?: HornetFx
+  /**
+   * The kind of Hornet it makes (lib/ships/shipDef.ts HORNET_PAINTED), lower case letters, at most 13 of them: the synced
+   * record's ship names are `taken_<kind>_<12 hex>` in at most 32 (lib/inventoryRecord.ts NAME_KEY, lib/ships/count.ts).
+   */
+  kind?: string
 }
 
 /** The default, with no rare block built in. */
@@ -34,14 +39,14 @@ export const HORNET_YELLOW: HornetColour = { name: 'Yellow', main: '#ffb400' }
 
 /** The rare band, by block id (lib/terrain/blocks.ts). */
 export const HORNET_COLOURS: Readonly<Record<number, HornetColour>> = {
-  42: { name: 'Glowcore', main: '#00e5ff', fx: 'heartbeat' },
-  193: { name: 'Voidpearl', main: '#b48cff', accent: '#0a0614', fx: 'void' },
-  194: { name: 'Auroric', main: '#6dffd8', fx: 'auroric' },
-  195: { name: 'Chronite', main: '#ffffff', accent: '#f0d29c', fx: 'echo' },
-  43: { name: 'Gibsonite', main: '#d33bff', accent: '#dfe6f2', fx: 'static' },
-  196: { name: 'Singularity core', main: '#e4e8ee', chrome: true, fx: 'singularity' },
-  192: { name: 'Relic shard', main: '#ff3474', accent: '#ffffff', fx: 'relic' },
-  197: { name: 'Genesis shard', main: '#F7931A', accent: '#fff1c2', fx: 'genesis' },
+  42: { name: 'Glowcore', main: '#00e5ff', fx: 'heartbeat', kind: 'hornetglow' },
+  193: { name: 'Voidpearl', main: '#b48cff', accent: '#0a0614', fx: 'void', kind: 'hornetvoid' },
+  194: { name: 'Auroric', main: '#6dffd8', fx: 'auroric', kind: 'hornetaurora' },
+  195: { name: 'Chronite', main: '#ffffff', accent: '#f0d29c', fx: 'echo', kind: 'hornetchrono' },
+  43: { name: 'Gibsonite', main: '#d33bff', accent: '#dfe6f2', fx: 'static', kind: 'hornetgibson' },
+  196: { name: 'Singularity core', main: '#e4e8ee', chrome: true, fx: 'singularity', kind: 'hornetchrome' },
+  192: { name: 'Relic shard', main: '#ff3474', accent: '#ffffff', fx: 'relic', kind: 'hornetrelic' },
+  197: { name: 'Genesis shard', main: '#F7931A', accent: '#fff1c2', fx: 'genesis', kind: 'hornetgenesis' },
 }
 
 /** The colour of a Hornet built with `block` (a block id; 0 or null for none): its row, or yellow for any block without one. */
@@ -75,4 +80,15 @@ export function hornetBlockNamed(name: string | null | undefined): number | null
     if (own === want || own.startsWith(want)) return Number(id)
   }
   return null
+}
+
+/** A colourway's short name: the block's, less " shard" and " core" (Relic, Genesis, Singularity). */
+export const hornetPaintName = (block: number): string => hornetColour(block).name.replace(/ (shard|core)$/i, '')
+
+/**
+ * The kind of Hornet a block in the blueprint's slot makes (lib/ships/shipDef.ts HORNET_KINDS): 'hornet' for none (the
+ * yellow one), else its colour's own ('hornetvoid', 'hornetgenesis').
+ */
+export function hornetKindId(block: number | null | undefined): string {
+  return (block ? HORNET_COLOURS[block]?.kind : undefined) ?? 'hornet'
 }

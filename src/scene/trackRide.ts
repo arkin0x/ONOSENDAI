@@ -421,12 +421,17 @@ export function trackFrame(camera: Camera, dt: number): void {
   cRight.crossVectors(cam.fwd, cam.up).normalize()
   cUp.crossVectors(cRight, cam.fwd).normalize()
   const chase = useShip.getState().seated?.ground
-  if (behind > 0.5 && chase?.chase?.level !== undefined) {
+  // On the way between the seat and behind (scene/followCam.ts share): how far along, eased, 0 in the seat.
+  const share = followCam.applied ? followCam.share : 0
+  const glides = !!chase?.chase?.glide
+  if ((glides ? share > 0 : behind > 0.5) && chase?.chase?.level !== undefined) {
     // The vehicle's own chase framing (lib/ships/ground/ride.ts chase, as scene/followCam.ts frames it off the course):
     // level along the road's frame, the horizon and the road's vanishing point at the screen's middle, the camera
-    // `rise` over the eye (more as the fans open) and the arm's length behind (owner, 2026-12-30).
-    const rise = (chaseRise(chase, shipFlight.fans ?? 0) ?? 0) * 2 ** cs.scaleExp
-    cPos.copy(cEye).addScaledVector(cam.fwd, -behind).addScaledVector(cUp, rise)
+    // `rise` over the eye (more as the fans open) and the arm's length behind (owner, 2026-12-30). On the way from the
+    // seat it looks the same way, from the eye up and over the tail to there (followCam lift): the course's frame.
+    const rise = (chaseRise(chase, shipFlight.fans ?? 0) ?? 0) * 2 ** cs.scaleExp * (glides ? share : 1)
+    const lift = glides ? followCam.lift * 2 ** cs.scaleExp : 0
+    cPos.copy(cEye).addScaledVector(cam.fwd, -behind).addScaledVector(cUp, rise + lift)
     cLook.copy(cam.fwd)
   } else if (behind > 0.5) {
     cPos.copy(cEye).addScaledVector(cam.fwd, -behind * Math.cos(CAM_DOWN)).addScaledVector(cUp, behind * Math.sin(CAM_DOWN) + 0.4)
@@ -454,7 +459,8 @@ export function trackFrame(camera: Camera, dt: number): void {
   camera.updateMatrixWorld()
   // What LOOK turns round (lib/ships/rideLook.ts): the bike's eye, and its up, in render space.
   rideLookAbout.valid = !track.shot
-  rideLookAbout.orbit = behind > 0.5
+  rideLookAbout.orbit = glides ? share > 0 : behind > 0.5
+  rideLookAbout.seat = 1 - share
   // Its up is the bike's own (the surface's), whatever way the course has turned it: the look's pitch is read against it.
   rideLookAbout.own = true
   rideLookAbout.pivot.copy(cEye).applyMatrix4(track.M)

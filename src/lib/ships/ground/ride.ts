@@ -62,7 +62,12 @@ export interface GroundRide {
    *   ease   how quickly all of it follows, seconds
    *   cut    between the seat and behind at once, never a glide back through the body (owner, 2026-12-31)
    */
-  chase?: { rise: number; riseOpen?: number; level?: number; near?: number; nearest?: number; far?: number; fov?: number; surge?: number; ease?: number; cut?: boolean }
+  /**
+   * `glide`: between the seat and behind over `ms`, eased in and out, lifted `arc` cells over the straight way at its
+   * middle (up and over the tail, never through the canopy or the seat), the cockpit fading and the bike seen from
+   * outside from where the camera leaves the canopy, `cross` cells from the eye (scene/followCam.ts glide).
+   */
+  chase?: { rise: number; riseOpen?: number; level?: number; near?: number; nearest?: number; far?: number; fov?: number; surge?: number; ease?: number; glide?: { ms: number; arc: number; cross: number } }
   /** The heat sink fans: folded below `fansFrom`, fully open at `fansFull`. */
   fansFrom: number
   fansFull: number

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { xyzToCoord } from 'cyberspace-core'
-import { canonicalViewAt, forgetView, parseViewAt, rememberView, type RecentView } from '../viewAt'
+import { canonicalViewAt, forgetView, namesCity, parseBlock, parseViewAt, rememberView, whyNoBlock, whyNoPlace, type RecentView } from '../viewAt'
 
 describe('parseViewAt', () => {
   it('reads three decimal axis values', () => {
@@ -86,5 +86,29 @@ describe('rememberView', () => {
     expect(rememberView([at(hex)], at(hex.toLowerCase()))).toHaveLength(1)
     // The same place in the other plane is another place.
     expect(rememberView([at('1, 2, 3', 0)], at('1, 2, 3', 1))).toHaveLength(2)
+  })
+})
+
+describe('a block, or the Cyber City, typed', () => {
+  it('reads a number, with or without commas, with or without "block"', () => {
+    for (const t of ['500000', '500,000', ' block 500000 ', 'BLOCK 500,000', 'block #500000', 'block500000']) expect(parseBlock(t), t).toBe(500_000)
+    for (const t of ['5 0 0', '5,00', '-5', '5.5', 'block', 'blockbuster 5', '10 Downing Street', '1,2']) expect(parseBlock(t), t).toBeNull()
+  })
+  it('knows the city by name, and nowhere longer', () => {
+    for (const t of ['Cyber City', 'cyber city', 'THE CYBER CITY', 'cybercity']) expect(namesCity(t), t).toBe(true)
+    for (const t of ['Cyber City, Gurugram', 'cyber', 'city']) expect(namesCity(t), t).toBe(false)
+  })
+  it('says why in a few words', () => {
+    expect(whyNoBlock(930_001, 930_000, false, 'syncing')).toBe('The newest block is 930000.')
+    expect(whyNoBlock(5, 930_000, false, 'syncing')).toBe('Blocks are still loading.')
+    expect(whyNoBlock(5, null, false, 'idle')).toBe('Blocks are still loading.')
+    // Never "still loading" once the list has failed, or is in without that block.
+    expect(whyNoBlock(5, 930_000, false, 'error')).toBe('Blocks did not load.')
+    expect(whyNoBlock(930_001, 930_000, false, 'error')).toBe('Blocks did not load.')
+    expect(whyNoBlock(5, 930_000, false, 'ready')).toBe('That block did not load.')
+    expect(whyNoBlock(5, 930_000, true, 'error')).toBeNull()
+    expect(whyNoPlace('95, 20')).toBe('Latitude goes to 90, longitude to 180.')
+    expect(whyNoPlace(`${2n ** 90n}, 1, 1`)).toBe('Past the edge of cyberspace.')
+    expect(whyNoPlace('???')).toBe('Not a place, a coordinate or a block.')
   })
 })

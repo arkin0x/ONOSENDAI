@@ -28,6 +28,8 @@ import { TwoPressButton } from './twoPress'
 import { coordToHex, coordToXyz, hexToCoord, xyzToCoord, type Plane } from 'cyberspace-core'
 import { coordToLatLon } from '../lib/hyperspace/landfall'
 import { EARTH_SCALE_EXP } from '../lib/hyperspace/interest'
+import { CITY_HEIGHT } from '../lib/hyperspace/city'
+import { viewCity } from '../store/cityView'
 import { formatLatLonDeg } from '../lib/earthSurface'
 import { expectedPricePairs, expectedRidePairs, lineStateOf, zeroLengthRideRefusal } from '../lib/hyperspace/ride'
 import { calibrate, computeRideProof, rideBenchmark, rideEstimateMs, rideFraction, type RideBench } from '../lib/hyperspace/ridePool'
@@ -80,9 +82,21 @@ export function stopPlane(stop: Stop): Plane {
   return coordToXyz(stop.coordApprox).plane
 }
 
-/** VIEW a block: the standard VIEW on it, marked as the viewed block, at stopScale. */
-export function viewStop(stop: Stop, label = `BLOCK ${stop.height} · ${stop.kind === 'port' ? 'PORT' : 'LANDFALL'}`, scaleExp = stopScale(stop)): void {
-  viewHyperspace(stopPosition(stop), stopPlane(stop), label, scaleExp, stop.height)
+/**
+ * VIEW a block: the standard VIEW on it, marked as the viewed block, at stopScale; block 500,000 as the Cyber City,
+ * whole (store/cityView.ts). A `scaleExp` given (a tap in the scene keeps the player's zoom) is kept, there too.
+ */
+export function viewStop(stop: Stop, label = `BLOCK ${stop.height} · ${stop.kind === 'port' ? 'PORT' : 'LANDFALL'}`, scaleExp?: number): void {
+  if (stop.height === CITY_HEIGHT && scaleExp === undefined) { viewCity(label); return }
+  viewHyperspace(stopPosition(stop), stopPlane(stop), label, scaleExp ?? stopScale(stop), stop.height)
+}
+
+/**
+ * VIEW STATION. 2^34: one render cell is 2 meters, the spec's h34 human
+ * scale, so the stop reads as a place you could stand at.
+ */
+export function viewStation(stop: Stop): void {
+  viewStop(stop, `STATION · BLOCK ${stop.height}`, stop.height === CITY_HEIGHT ? undefined : 34)
 }
 
 /** A landfall as a place on Earth: "31.6°N 98.8°W". */
@@ -779,9 +793,7 @@ export function HyperspacePanel(): JSX.Element {
             </dl>
             <button
               className="hyper__btn hyper__btn--view"
-              // 2^34: one render cell is 2 meters, the spec's h34 human
-              // scale, so the stop reads as a place you could stand at.
-              onClick={() => viewStop(nearest.stop, `STATION · BLOCK ${nearest.stop.height}`, 34)}
+              onClick={() => viewStation(nearest.stop)}
             >VIEW STATION</button>
           </>
         ) : (

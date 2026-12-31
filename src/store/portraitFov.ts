@@ -213,6 +213,12 @@ export function sceneFov(): number {
   return applied
 }
 
+/** The window's width over its height, for the same framings; 1 where there is no window. */
+export function sceneAspect(): number {
+  if (typeof window === 'undefined' || !(window.innerHeight > 0)) return 1
+  return window.innerWidth / window.innerHeight
+}
+
 /** For tests: forget refused choices and the address's override, or set the override as a page load with `search` would. */
 export function resetPortraitFov(search = ''): void {
   unsaved.clear()

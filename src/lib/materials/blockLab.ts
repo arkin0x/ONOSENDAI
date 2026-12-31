@@ -47,8 +47,8 @@ function brawler(name: string, layers: readonly number[]): Station {
 export const STATIONS: readonly Station[] = [
   material('hullplate', 64), material('chromeblade', 65), material('darkglass', 66), material('strut', 67), material('coil', 68),
   material('thruster', 69),
-  // The Lens: dark alone and as a wall; lit as a row on glowing blocks, and one lit beside the dark one.
-  material('lens', 70, (o) => { box(o, 2, 5, 0, 0, 5, 5, GLOW); box(o, 2, 5, 1, 1, 5, 5, 70); box(o, -5, -5, 0, 0, 3, 3, GLOW); box(o, -5, -5, 1, 1, 3, 3, 70) }),
+  // The Lens: dark alone and as a wall; lit as a row on glowing blocks, and one lit behind the dark one.
+  material('lens', 70, (o) => { box(o, 2, 5, 0, 0, 5, 5, GLOW); box(o, 2, 5, 1, 1, 5, 5, 70); box(o, -5, -5, 0, 0, 8, 8, GLOW); box(o, -5, -5, 1, 1, 8, 8, 70) }),
   material('mossweave', 71),
   brawler('brawler', [0, 1, 2, 3, 4]), brawler('brawler-layer2', [1]),
 ]
@@ -85,8 +85,8 @@ export function blockLabStation(search: string = typeof location !== 'undefined'
 const askedInt = (search: string, name: string, lo: number, hi: number): number => {
   try { return Math.min(hi, Math.max(lo, Math.round(Number(new URLSearchParams(search).get(name) ?? 0) || 0))) } catch { return 0 }
 }
-/** How many blocks further ahead the lab is laid (`blockback`, 0 to 8), so more of a station is in view. */
-export function blockLabBack(search: string = typeof location !== 'undefined' ? location.search : ''): number { return askedInt(search, 'blockback', 0, 8) }
+/** How many blocks further ahead the lab is laid (`blockback`, -3 to 8): more of a station in view, or (below 0) a phone closer in. */
+export function blockLabBack(search: string = typeof location !== 'undefined' ? location.search : ''): number { return askedInt(search, 'blockback', -3, 8) }
 /** How many blocks to the right the lab is laid (`blockshift`, -6 to 6): a narrow phone faces the lone block (5), the wall (1) or the row (-3). */
 export function blockLabShift(search: string = typeof location !== 'undefined' ? location.search : ''): number { return askedInt(search, 'blockshift', -6, 6) }
 

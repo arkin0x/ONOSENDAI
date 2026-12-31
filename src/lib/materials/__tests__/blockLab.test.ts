@@ -31,7 +31,7 @@ describe('the blocks lab', () => {
     expect(blockLabStation('?blocklab=1&blockrow=nope')).toBe(0)
     expect(blockLabStation('')).toBe(0)
     expect(blockLabOn()).toBe(false)
-    expect([blockLabBack(''), blockLabBack('?blockback=6'), blockLabBack('?blockback=99'), blockLabBack('?blockback=x')]).toEqual([0, 6, 8, 0])
+    expect([blockLabBack(''), blockLabBack('?blockback=6'), blockLabBack('?blockback=99'), blockLabBack('?blockback=x'), blockLabBack('?blockback=-9')]).toEqual([0, 6, 8, 0, -3])
     expect([blockLabShift('?blockshift=5'), blockLabShift('?blockshift=-3'), blockLabShift('?blockshift=-40')]).toEqual([5, -3, -6])
   })
 })

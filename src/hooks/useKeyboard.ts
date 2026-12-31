@@ -920,6 +920,9 @@ export function useKeyboard(): void {
       if (event.code === 'KeyX') {
         event.preventDefault()
         if (store.walking) { walkCancel(); return }
+        // A held X with NUDGE open in VIEW does one thing, on the press: its repeats would reset the zoom, then recall the
+        // cursor, then put you behind yourself.
+        if (event.repeat && useNudge.getState().open && store.viewing()) return
         // In VIEW with NUDGE open and the scale above 2^0, X sets it back to 2^0 (owner, 2026-12-20), unless there is
         // something to stop, a region or a placement, which keep the X below; at 2^0 X recalls (owner, 2026-12-31;
         // store/nudgeReset.ts).

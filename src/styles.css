@@ -23487,6 +23487,20 @@ body:has(.terrainview.is-behind) :is(.terrain-held, .terrain-compiler, .terrain-
   color: var(--warn, #ffb020);
 }
 .touchops--viewdock > .touchops__cancel.touchops__recall .terrain-key { position: static; }
+/* RESET ZOOM (store/nudgeReset.ts) in RECALL's room: the word box keeps RECALL's width (an unseen RECALL holds it, never
+   read out), so the icon and the X stand exactly where they stand for RECALL; the words sit on one line over it, centred,
+   a touch smaller and without the spacing, across the gaps but never onto the icon or the key. */
+.touchops--viewdock > .touchops__cancel.touchops__recall.is-zoomreset .touchops__word { position: relative; }
+.touchops--viewdock > .touchops__cancel.touchops__recall.is-zoomreset .touchops__word::before { content: 'RECALL'; content: 'RECALL' / ''; visibility: hidden; }
+.touchops--viewdock > .touchops__cancel.touchops__recall.is-zoomreset .touchops__fit {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  white-space: nowrap;
+  font-size: 0.875em;
+  letter-spacing: 0;
+}
 /* With SCAN on, ROUTE and HOP HERE stand down: SCAN's status line takes their three columns. */
 .app:has(.terraindock--view) .scanorbs__line { left: calc(6 * (var(--dock-slot) + var(--dock-gap))); right: 0; }
 

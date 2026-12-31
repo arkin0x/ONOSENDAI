@@ -7,7 +7,7 @@
  *
  * At 1440x900 with a mouse and keys, and at 390x844 with a finger: VIEW from MAIN, NUDGE open, the cursor moved, zoomed
  * out, then photographed and checked: 1 RESET ZOOM, 2 RECALL after the first X (or tap), 3 the cursor home after the
- * second. The button keeps its place and size, and its word fits inside it.
+ * second. The button keeps its place and size, its icon and X box do not move, and its words sit on one line between them.
  *
  * Never publishes: LOCAL mode, every socket is answered here (EOSE to a REQ, OK false to an EVENT, nothing forwarded), every
  * other host refused.
@@ -69,21 +69,29 @@ async function run(width, height, finger) {
     const stand = s.standing ?? s.position
     return { home: s.cursor.x === stand.x && s.cursor.y === stand.y && s.cursor.z === stand.z, viewing: s.viewing(), scale: s.scaleExp }
   })
-  // RECALL's button in VIEW's slot: its word, its X box (shown or not), its box, and whether the word fits inside it.
+  // RECALL's button in VIEW's slot: its word, its X box (shown or not), its box, where its icon and its key stand, whether
+  // the words sit on one line, and whether they fit between the icon and the key (or the button's right edge).
   const button = () => page.evaluate(() => {
     const b = document.querySelector('.touchops__recall')
     if (!b) return null
     const r = b.getBoundingClientRect()
+    const box = (q) => q ? { x: Math.round(q.left * 10) / 10, y: Math.round(q.top * 10) / 10, w: Math.round(q.width * 10) / 10, h: Math.round(q.height * 10) / 10 } : null
     const w = b.querySelector('.touchops__word')
-    const wr = w?.getBoundingClientRect()
+    const label = b.querySelector('.touchops__fit') ?? w
+    const range = document.createRange()
+    if (label) range.selectNodeContents(label)
+    const lines = label ? [...range.getClientRects()].filter((q) => q.width > 0) : []
+    const lr = label ? range.getBoundingClientRect() : null
+    const icon = b.querySelector('svg')?.getBoundingClientRect()
     const k = b.querySelector('.terrain-key')
     const kVisible = !!k && getComputedStyle(k).visibility !== 'hidden' && getComputedStyle(k).display !== 'none' && k.getBoundingClientRect().width > 0
-    const kr = k?.getBoundingClientRect()
-    const inside = (q) => !q || (q.left >= r.left - 0.5 && q.right <= r.right + 0.5 && q.top >= r.top - 0.5 && q.bottom <= r.bottom + 0.5)
+    const kr = kVisible ? k.getBoundingClientRect() : null
+    const rightEdge = kr ? kr.left : r.right - 1
     return {
       word: w?.textContent ?? '', key: kVisible ? k.textContent : '', title: b.getAttribute('title'),
-      box: { x: Math.round(r.left), y: Math.round(r.top), w: Math.round(r.width), h: Math.round(r.height) },
-      fits: inside(wr) && (!kVisible || inside(kr)) && (!wr || !kVisible || wr.right <= kr.left + 0.5) && (!w || w.scrollWidth <= Math.ceil(wr.width) + 1),
+      box: box(r), icon: box(icon), keyBox: box(kr), label: box(lr),
+      oneLine: new Set(lines.map((q) => Math.round(q.top))).size === 1,
+      fits: !!lr && !!icon && lr.left >= icon.right && lr.right <= rightEdge && lr.top >= r.top && lr.bottom <= r.bottom,
       hubX: !!document.querySelector('.touchpad__hub .touchpad__keyhint'),
     }
   })
@@ -119,7 +127,8 @@ async function run(width, height, finger) {
   console.log(`${tag}: 1 ${JSON.stringify(b1)}`)
   check(b1?.word === 'RESET ZOOM', `${tag}: the button reads RESET ZOOM`)
   if (!finger) check(b1?.key === 'X', `${tag}: X printed on RESET ZOOM`)
-  check(!!b1?.fits, `${tag}: RESET ZOOM fits inside the button`)
+  check(!!b1?.oneLine, `${tag}: RESET ZOOM on one line`)
+  check(!!b1?.fits, `${tag}: RESET ZOOM fits between the icon and the key (or the edge)`)
   check(!b1?.hubX, `${tag}: no X on the 2^x`)
   await zoomShot('1-reset-zoom')
 
@@ -131,8 +140,10 @@ async function run(width, height, finger) {
   console.log(`${tag}: 2 ${JSON.stringify(b2)}`)
   check(b2?.word === 'RECALL', `${tag}: the button reads RECALL`)
   if (!finger) check(b2?.key === 'X', `${tag}: X printed on RECALL`)
-  check(!!b2?.fits, `${tag}: RECALL fits inside the button`)
+  check(!!b2?.oneLine && !!b2?.fits, `${tag}: RECALL on one line, between the icon and the key (or the edge)`)
   check(!!b1 && !!b2 && JSON.stringify(b1.box) === JSON.stringify(b2.box), `${tag}: the button kept its place and size (${JSON.stringify(b1?.box)} / ${JSON.stringify(b2?.box)})`)
+  check(!!b1 && !!b2 && JSON.stringify(b1.icon) === JSON.stringify(b2.icon), `${tag}: the icon did not move (${JSON.stringify(b1?.icon)} / ${JSON.stringify(b2?.icon)})`)
+  check(!!b1 && !!b2 && JSON.stringify(b1.keyBox) === JSON.stringify(b2.keyBox), `${tag}: the X box did not move (${JSON.stringify(b1?.keyBox)} / ${JSON.stringify(b2?.keyBox)})`)
   await zoomShot('2-recall')
 
   await press('.touchops__recall', 'KeyX')

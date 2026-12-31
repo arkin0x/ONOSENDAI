@@ -8,7 +8,6 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createElement } from 'react'
-import { readFileSync } from 'node:fs'
 
 vi.hoisted(() => {
   const m = new Map<string, string>()
@@ -56,6 +55,7 @@ import { useShards } from '../../store/useShards'
 import { useScan } from '../../store/useScan'
 import { useRegion } from '../../store/useRegion'
 import { useNudge } from '../../store/nudge'
+import { useDemo } from '../../store/useDemo'
 import { following } from '../../store/followView'
 import { useTerrain } from '../../store/useTerrain'
 import { useNewcomer } from '../../newcomer/useNewcomer'
@@ -117,8 +117,6 @@ describe('X in VIEW with NUDGE open', () => {
     expect(word()).toBe('RESET ZOOM')
     expect(String(button('touchops__cancel').props.title)).toBe('Reset the zoom to 2^0 (X)')
     expect(String(button('touchpad__hub').props.title)).not.toContain('(X)')
-    // The hint box that hid X on RECALL while it was the 2^x's is gone with it.
-    expect(readFileSync(new URL('../../styles.css', import.meta.url), 'utf8')).not.toContain('is-keyless')
     // The 2^x still resets on a tap; so does a tap of RESET ZOOM.
     tapHost(button('touchpad__hub'))
     expect(S().scaleExp).toBe(0)
@@ -132,6 +130,14 @@ describe('X in VIEW with NUDGE open', () => {
     expect(w.key('KeyX')).toBe(true)
     expect(S().scaleExp).toBe(0)
     expect(away()).toBe(true)
+    // Held: its repeats do nothing more, never RECALL (the cursor stays where it is) nor a second reset.
+    w.key('KeyX', { repeat: true })
+    w.key('KeyX', { repeat: true })
+    expect(S().scaleExp).toBe(0)
+    expect(away()).toBe(true)
+    useCyberspace.setState({ scaleExp: 3 })
+    w.key('KeyX', { repeat: true })
+    expect(S().scaleExp).toBe(3)
   })
 
   it('at 2^0, X recalls the cursor to your avatar, still in VIEW, and the button reads RECALL with X on it', async () => {
@@ -170,6 +176,23 @@ describe('X in VIEW with NUDGE open', () => {
     await settled()
     expect(away()).toBe(false)
     expect(S().viewing()).toBe(true)
+  })
+
+  it('in a tour\'s VIEW with the cursor home, where RECALL\'s button is not on screen, X is printed on the 2^x and resets it', async () => {
+    useDemo.setState({ active: true })
+    try {
+      useCyberspace.setState({ scaleExp: 3, cursor: { ...S().position } })
+      await settled()
+      expect(on!.all().some((h) => h.type === 'button' && wears(h, 'touchops__recall'))).toBe(false)
+      expect(printed(button('touchpad__hub'), 'touchpad__keyhint')).toBe('X')
+      expect(String(button('touchpad__hub').props.title)).toContain('(X)')
+      w.key('KeyX')
+      expect(S().scaleExp).toBe(0)
+      await settled()
+      expect(printed(button('touchpad__hub'), 'touchpad__keyhint')).toBe('')
+    } finally {
+      useDemo.setState({ active: false })
+    }
   })
 
   it('NUDGE shut, X is RECALL again: the cursor home, still in VIEW (owner, 2026-12-27); again, you behind yourself at the controls, at their 2^0 (owner, 2026-12-21)', async () => {

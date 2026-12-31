@@ -817,9 +817,9 @@ export function TouchControls(): JSX.Element {
       title={walking && riding ? 'Stop the ride and go back to where you got on (X)'
         : walking ? 'Stop the walk where the chain is now (X)'
         : computing ? 'Cancel proof (X)'
+        : xIsScale ? 'Reset the zoom to 2^0 (X)'
         : !resting && scanning && scanBuying() ? 'Recall the cursor and the view to your avatar, still in SCAN. HOSAKA keeps scanning (X)'
         : !resting ? 'Cancel the route or the HOSAKA job (X)'
-        : xIsScale ? 'Reset the zoom to 2^0 (X)'
         : regionActive && regionGrown ? 'Reset the region to its size when region mode started (RECALL)'
         : building ? 'Bring the build cursor back to your avatar, still in BUILD (X)'
         : regionActive ? 'Recall the cursor to where region mode started; there already, end region mode and recall it home, still in VIEW'
@@ -847,9 +847,10 @@ export function TouchControls(): JSX.Element {
         // the eye's size, the word and the key.
         // RECALL brings the cursor back to you: an undo arrow (owner, 2026-12-05: "the return icon is a person. it should
         // be like an undo arrow"), not LocateFixed, which the recentre button uses (review 2 of #1133).
-        ? <>{computing || stopping ? <Octagon size={17} strokeWidth={2} aria-hidden /> : (regionActive && regionGrown) || xIsScale ? <RotateCcw size={inViewSlot ? 16 : 17} strokeWidth={2} aria-hidden /> : <Undo2 size={inViewSlot ? 16 : 17} strokeWidth={2} aria-hidden />}<span className={inViewSlot ? 'touchops__word' : 'touchops__sr'}>{computing || stopping ? 'STOP' : regionActive && regionGrown ? 'RESET' : xIsScale ? 'RESET ZOOM' : 'RECALL'}</span></>
+        ? <>{computing || stopping ? <Octagon size={17} strokeWidth={2} aria-hidden /> : (regionActive && regionGrown) || xIsScale ? <RotateCcw size={inViewSlot ? 16 : 17} strokeWidth={2} aria-hidden /> : <Undo2 size={inViewSlot ? 16 : 17} strokeWidth={2} aria-hidden />}<span className={inViewSlot ? 'touchops__word' : 'touchops__sr'}>{computing || stopping ? 'STOP' : regionActive && regionGrown ? 'RESET' : xIsScale ? (inViewSlot ? <span className="touchops__fit">RESET ZOOM</span> : 'RESET ZOOM') : 'RECALL'}</span></>
         : withKey(computing || stopping ? 'STOP' : regionActive && regionGrown ? 'RESET' : xIsScale ? say('RESET ZOOM', plain) : say('RECALL', plain), 'X')}
-      {/* Its key boxed, as MAIN prints keys (terrain/TerrainKey.tsx), on VIEW's row with a mouse: X, RESET ZOOM or RECALL alike. */}
+      {/* Its key boxed, as MAIN prints keys (terrain/TerrainKey.tsx), on VIEW's row with a mouse: X, RESET ZOOM or RECALL alike.
+          RESET ZOOM sits on one line in RECALL's own room (styles.css .is-zoomreset), so the icon and the key never move. */}
       {viewDock && !walking && <Key desktop>X</Key>}
     </button>
   )

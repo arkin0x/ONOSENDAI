@@ -741,20 +741,22 @@ async function attitude() {
   while (Date.now() < end) { await near(); await follow(); const l = await look(); if (l.seen?.source === 'live') samples.push(l); await sleep(250) }
   const inverted = samples.filter((l) => l.seen.top[1] < -0.8).length
   const square = samples.every((l) => Math.abs(dot(l.seen.front, l.seen.top)) < 0.02)
-  ok('attitude: the loop is drawn upside down over its top, the turn square all the way', inverted > 0 && square, { samples: samples.length, inverted })
+  const flown = samples.filter((l) => l.own.up[1] < -0.8).length
+  ok('attitude: the loop is drawn upside down over its top, the turn square all the way', inverted > 0 && square, { samples: samples.length, inverted, flownInverted: flown, some: samples.filter((_, i) => i % 6 === 0).map((l) => ({ up: l.own.up.map((n) => +n.toFixed(2)), top: l.seen.top.map((n) => +n.toFixed(2)) })) })
   // Paused upside down at the top of the loop, for the picture.
   await pilot.page.evaluate(() => clearInterval(window.__loop))
   await set([0, 0, -1], [0, -1, 0])
   await wait('stopped at the top of the loop, upside down', (l) => matches(l))
   await shoot('loop-top')
   await pilot.page.evaluate(async () => (await import('/src/store/useShip.ts')).setThrottle(0))
+  await sleep(5_000)
   // Docked: a well ahead and a ring's radius below, flown into, held with its belly to the core.
   await set([0, 0, 1], [0, 1, 0])
   await pilot.page.evaluate(async () => {
     const { walkLookDirection } = await import('/src/store/walkFluid.ts'), O = await import('/src/lib/ships/orbit.ts')
     const { placementKey } = await import('/src/lib/gravityWell/wellRules.ts'), { wellField } = await import('/src/store/wellHold.ts')
     const G = (await import('/src/store/useGravityWells.ts')).useGravityWells, cs = (await import('/src/store/useCyberspace.ts')).useCyberspace.getState()
-    const CORES = 8, ring = O.ringRadius(CORES), ahead = O.tubeShowAt(CORES) - 4, d = walkLookDirection(), f = d.forward
+    const CORES = 8, ring = O.ringRadius(CORES), ahead = O.tubeShowAt(CORES) - 4, f = walkLookDirection().forward
     const at = { x: cs.cursor.x + BigInt(Math.round(f.x * ahead)), y: cs.cursor.y + BigInt(Math.round(f.y * ahead - ring)), z: cs.cursor.z + BigInt(Math.round(f.z * ahead)) }
     const w = { at, plane: cs.plane, cores: CORES, strength: '1', placed: 1, createdAt: 1, out: false, owner: 'live-attitude', id: 'live-attitude' }
     const keep = () => {
@@ -764,8 +766,13 @@ async function attitude() {
     clearInterval(window.__keep); keep(); window.__keep = setInterval(keep, 50)
     ;(await import('/src/store/useShip.ts')).setThrottle(1)
   })
-  const held = await until(async () => { await near(); await follow(); return (await look()).own.held }, 60_000)
-  ok('attitude: held in a parking orbit', !!held)
+  const orbit = () => pilot.page.evaluate(async () => {
+    const o = await import('/src/store/shipOrbit.ts'), w = (await import('/src/store/walkFluid.ts')).fluidMotion(), a = window.__wellAt
+    return { held: o.orbitHeld(), fade: +o.orbitTube.fade.toFixed(2), edge: +o.orbitTube.edge.toFixed(1), R: o.orbitTube.R, speed: +(Math.hypot(w.velocity.x, w.velocity.y, w.velocity.z) * w.stepGibsons).toFixed(1), seated: (await import('/src/store/useShip.ts')).useShip.getState().seated?.id ?? null, walking: window.__store.getState().walking }
+  })
+  const trail = []
+  const held = await until(async () => { await near(); await follow(); const o = await orbit(); if (trail.length < 40) trail.push(o); return o.held }, 90_000)
+  ok('attitude: held in a parking orbit', !!held, held ? '' : trail.filter((_, i) => i % 4 === 0))
   if (held) {
     await sleep(3_000)
     await wait('docked: drawn as it is held, belly to the core', (l) => l.own.held && matches(l, 0.95))

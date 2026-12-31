@@ -106,38 +106,43 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name ==
     return prize
   }
 
-  // 1. The six Well Cores, stood in a row in the world (given here: only the look is asked), and on the bar.
+  // Placed blocks stay put here (clear() resets the ground only), so each part has its own spot and nothing touches.
+  const aim = (pitch) => page.evaluate(async (pitch) => { const ti = (await import('/src/terrain/terrainInput.ts')).terrainInput; ti.yaw = 0; ti.pitch = pitch }, pitch)
+  const box = (sx, sy, sz, at) => { const b = []; for (let y = 0; y < sy; y++) for (let z = 0; z < sz; z++) for (let x = 0; x < sx; x++) b.push([at[0] + x, at[1] + y, at[2] + z, 196]); return b }
+  const label = () => page.evaluate(async () => (await import('/src/lib/blueprint/smashPreview.ts')).useSmashPreview.getState().label)
+  const compiler = () => page.evaluate(async () => { const t = (await import('/src/store/useTerrain.ts')).useTerrain; const inv = t.getState().inventory; t.getState().selectSlot(inv.hotbar.indexOf(1000)) })
+  const cores = await count(196)
+  check(name, 'the preview holds 32 Singularity cores to build with', cores >= 32, `${cores}`)
+
+  // 1. Upright, four columns of four (2 x 4 x 2): Well Core 16, smashed (so it is gone after).
+  const wc0 = await count(76)
+  console.log(`[${name}] upright ${await place(box(2, 4, 2, [-1, -2, 8]))}`)
+  await aim(-0.05); await compiler(); await page.waitForTimeout(3500)
+  const up = await label()
+  check(name, 'the cross on sixteen cores standing upright says Well Core 16', /Well Core 16/.test(String(up)), String(up))
+  await shot('wc16-upright-build')
+  await page.evaluate(async () => (await import('/src/lib/blueprint/smashRun.ts')).holdSmash())
+  await page.waitForFunction(async (n) => ((await import('/src/store/useTerrain.ts')).useTerrain.getState().inventory.counts[76] ?? 0) > n, wc0, { timeout: 90000 }).catch(() => console.log(`[${name}] NO Well Core 16`))
+  await page.waitForTimeout(9000)
+  await shot('wc16-upright-prize')
+  check(name, 'sixteen cores standing upright made one Well Core 16', (await count(76)) === wc0 + 1, `held ${await count(76)}`)
+  await page.locator('.prize-card__take').click({ timeout: 5000 }).catch(() => undefined)
+  await page.keyboard.press('Escape'); await page.waitForTimeout(1500)
+
+  // 2. The same sixteen lying on a side (4 x 2 x 2), in the same spot: no Well Core, TURNED.
+  console.log(`[${name}] lying ${await place(box(4, 2, 2, [-2, -2, 8]))}`)
+  await aim(-0.12); await compiler(); await page.waitForTimeout(3500)
+  const lying = await label()
+  check(name, 'sixteen cores lying on a side compile no Well Core', !/COMPILES/.test(String(lying)), String(lying))
+  await shot('wc16-lying-build')
+
+  // 3. The six Well Cores in a row above, and on the bar.
   await page.evaluate(async () => { const t = (await import('/src/store/useTerrain.ts')).useTerrain.getState(); for (let id = 72; id <= 77; id++) t.carry(id, 2) })
-  console.log(`[${name}] row ${await place([72, 73, 74, 75, 76, 77].map((id, i) => [2 * i - 5, 0, 4, id]))}`)
-  await look()
+  console.log(`[${name}] row ${await place([72, 73, 74, 75, 76, 77].map((id, i) => [2 * i - 5, 2, 6, id]))}`)
+  await aim(0.25)
   await page.evaluate(async () => { const t = (await import('/src/store/useTerrain.ts')).useTerrain.getState(); for (let id = 72; id <= 77; id++) if (!t.inventory.hotbar.includes(id)) t.assignSlot(id, id - 70); t.selectSlot(t.inventory.hotbar.indexOf(76)) })
   await page.waitForTimeout(6000)
   await shot('wellcores-row')
-  await clear()
-  await page.waitForTimeout(2000)
-
-  const cores = await count(196)
-  check(name, 'the preview holds 32 Singularity cores to build with', cores >= 32, `${cores}`)
-  const box = (sx, sy, sz, at) => { const b = []; for (let y = 0; y < sy; y++) for (let z = 0; z < sz; z++) for (let x = 0; x < sx; x++) b.push([at[0] + x, at[1] + y, at[2] + z, 196]); return b }
-  const label = () => page.evaluate(async () => (await import('/src/lib/blueprint/smashPreview.ts')).useSmashPreview.getState().label)
-
-  // 2. Lying on its side, along +Z toward the black sun (2 x 2 x 4): no Well Core.
-  console.log(`[${name}] lying ${await place(box(2, 2, 4, [-1, -1, 4]))}`)
-  await look()
-  await page.evaluate(async () => { const t = (await import('/src/store/useTerrain.ts')).useTerrain; const inv = t.getState().inventory; t.getState().selectSlot(inv.hotbar.indexOf(1000)) })
-  await page.waitForTimeout(3500)
-  const lying = await label()
-  check(name, 'sixteen cores lying along +Z compile no Well Core', !/Well Core/.test(String(lying)), String(lying))
-  await shot('wc16-lying-build')
-  await clear()
-  await page.waitForTimeout(1500)
-
-  // 3. Upright, four columns of four (2 x 4 x 2): Well Core 16.
-  const wc0 = await count(76)
-  console.log(`[${name}] upright ${await place(box(2, 4, 2, [-1, -1, 5]))}`)
-  const p = await smash('wc16-upright')
-  check(name, 'sixteen cores standing upright made one Well Core 16', (await count(76)) === wc0 + 1, `${p} | held ${await count(76)}`)
-  await clear()
 
   // 4. Well Core 16's blueprint, EXAMINE.
   const rowKey = await page.evaluate(async () => {

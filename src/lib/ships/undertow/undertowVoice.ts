@@ -313,7 +313,7 @@ export function makeChoirSound(def: ChoirDef = UNDERTOW_CHOIR): ShipSound & { up
         set(l, choirMix(input(state, ac.currentTime)), 0.01)
       } catch { end() }
     },
-    update(state: ShipFlightState, dt = 0) {
+    update(state: ShipFlightState, dt: number = 0) {
       const l = live
       if (!l || l.timer) return
       try {

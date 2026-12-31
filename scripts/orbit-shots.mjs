@@ -170,13 +170,16 @@ async function fly(size) {
   await view(false)
   await run(400)
   await place(showAt + 40, ring, 'shots-b')
-  for (let i = 0; i < 400 && (await state()).fade < 0.9; i++) await run(50)
+  // Until it is this well's tube that shows (the last one's fades as it goes).
+  for (let i = 0; i < 400; i++) { await run(50); const s = await state(); if (s.fade >= 0.9 && s.d <= showAt + 1) break }
   const far = await shot('03-far-seat', 'the tube faded in, far out, from the seat')
-  check(`${size}: the tube shows far out (${showAt} from the middle at most)`, far.fade >= 0.9 && !far.held && far.d > ring + 40, `${far.d.toFixed(1)} from the middle`)
+  check(`${size}: the tube shows far out (from ${showAt} from the middle)`, far.fade >= 0.9 && !far.held && far.d > ring + 40 && far.d <= showAt + 1, `${far.d.toFixed(1)} from the middle`)
   await view(true)
   await run(400)
   await shot('04-near-behind-before', 'near the tube, before a drag left')
   await steer('near the tube', '05-near-behind-after-left')
+  // The drag and its undoing moved the ship off the line: a well straight down the new line, a little nearer.
+  await place(showAt - 10, ring, 'shots-c')
   let held = false
   for (let i = 0; i < 400 && !held; i++) { await run(50); held = (await state()).held }
   check(`${size}: held`, held)

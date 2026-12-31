@@ -76,7 +76,7 @@ import { firstClaimGround, inHome, mayDevelop } from '../lib/terrain/blockLayer'
 import { EMPTY, blockName, inMadeRange, isMade, kindId, solid as isSolid } from '../lib/terrain/blocks'
 import { MATERIALS_RELEASED, materialsSwitched } from '../lib/materials/released'
 import { withMaterialKit } from '../lib/materials/materialGrant'
-import { terrainWallItems } from '../lib/terrain/walls'
+import { terrainWallItems, wallsHeld } from '../lib/terrain/walls'
 import {
   coresBack, coresSpent, testCoresOf, wellCoresOf, withCoreGrant, withTestCoresClamped, AURORA_ID, COMPILER_ID, FOLD_AT, HOTBAR_SLOTS, POD_ID, QUARRY_ID, QUARRY_PLUS_ID, chargesOf, chargesPlusOnBar, aurorasHeld, isAurora, carriedInto, isPod, isShip, ownsShip, shipsOpened, withBuiltShip, withShip, withBuiltVoidsiren, withoutGrantedShips, missilesHeld, ownsPod, spentMissile, roundsHeld, spentRounds, ammoCansHeld, openedCan, withAmmoCans, withMissiles, withPod, withoutPod, emptyInventory, isCompiler, isHammer, isQuarry, withHammer, HAMMER_ID, openTerrainDb, placeable, readOwner, slotsFromNewer, withCharges, withChargesPlus, withCompiler, withoutCompiler, writeSurveyed, readDestroyedRow, readSwarmWall, writeDestroyed, writeMadeHeld, writeSwarmWall, writeBag, putInventory,
   type ChunkSurvey, type Inventory, type OpRow,
@@ -119,7 +119,8 @@ import { flushInventorySoon, inventoryRecordFor, loadedInventory, noteDelta, hol
 import { LOOK_LINGER_MS, lookCentre, lookKeeps, lookRing, type LookHeld } from '../terrain/lookCentre'
 import { TOUR_BUILDS_NOTHING, tourBuildsNothing } from './tourBuilds'
 import { pulseSlot } from '../terrain/slotPulseState'
-import { ahead, beside, chunkDist, chunkRank, fullMax, fullOffsets, meshWanted, setFullFit } from '../terrain/ahead'
+import { ahead, beside, chunkDist, chunkRank, fullMax, fullOffsets, meshWanted, pathOffsets, setFullFit } from '../terrain/ahead'
+import { groundPath, setGroundPending } from './groundAhead'
 import { wallsNear, wallsStillHold, type WallsGiven } from '../terrain/wallsHold'
 import { fieldRing } from '../terrain/fieldRing'
 import { preloadSfx, preloadToolSfx, sfx } from '../lib/sfx'
@@ -480,7 +481,8 @@ export function grantedShips(inv: Inventory): Inventory {
   // One made while its kind was shut comes out the day the kind opens; one whose kind is shut goes aside (terrainDb.ts shipsOpened).
   if (!shipGranted()) return withoutGrantedShips(shipsOpened(inv))
   let out = shipsOpened(inv)
-  for (const k of SHIP_KINDS) out = withShip(out, k, 'granted')
+  // A colorway (shipDef.ts ShipKind paint) is never granted: it is built, from its family's blueprint.
+  for (const k of SHIP_KINDS) if (k.paint === undefined) out = withShip(out, k, 'granted')
   return out
 }
 
@@ -3100,6 +3102,19 @@ async function syncOnce(): Promise<TerrainSession | null> {
     if (!s.surveyedKeys.has(k) && !shared.has(k)) continue
     want.add(world.slotAt(centre[0] + cx, centre[1] + cy, centre[2] + cz, true)!)
   }
+  // A ground vehicle: the chunks along the way it rides, its speed's `seconds` ahead (store/groundAhead.ts), built in the
+  // same order as the rest (by rank), drawn in full only where the egg reaches; past it built, and hidden, for the walls.
+  const path = leaning ? groundPath() : null
+  const onPath = new Set<string>()
+  if (path) for (const off of pathOffsets(path.at, path.dir, path.down, path.reach)) {
+    const o = world.origin
+    const k = chunkKey({ x: o.x + BigInt(32 * off[0]), y: o.y + BigInt(32 * off[1]), z: o.z + BigInt(32 * off[2]), plane })
+    if (!s.surveyedKeys.has(k) && !shared.has(k)) continue
+    const slot = world.slotAt(off[0], off[1], off[2], true)!
+    want.add(slot)
+    onPath.add(slot.key)
+  }
+  groundPathKeys = onPath
   // Where a third-person camera looks, when far from you (terrain/lookCentre.ts): the surveyed and others' chunks round
   // it too, nearest it first, LOOK_MAX_CHUNKS at most beyond those round you. Never in first-person WALK.
   const now = Date.now()
@@ -3177,6 +3192,38 @@ async function syncOnce(): Promise<TerrainSession | null> {
   return s
 }
 
+/**
+ * How far ahead, in gibsons, the first ground still on its way lies along `dir` (a unit vector, cs axes) from where you
+ * are, out to `reach`: a chunk surveyed or someone's that is not built yet, or whose walls are not made yet, at your
+ * height or `down` (a unit vector) under it. Null when none is, or with no field. For a ground vehicle (store/groundAhead.ts).
+ */
+export function groundPending(dir: readonly number[], down: readonly number[], reach: number): number | null {
+  const s = terrainSession
+  if (!s) return null
+  const world = s.world, o = world.origin, plane = s.plane
+  const at = offsetOf(s, headNow())
+  const shared = sharedKeys()
+  const seen = new Set<string>()
+  const pending = (p: readonly number[]): boolean => {
+    const c = [Math.floor(p[0] / 32), Math.floor(p[1] / 32), Math.floor(p[2] / 32)]
+    const id = c.join(',')
+    if (seen.has(id)) return false
+    seen.add(id)
+    const sl = world.slotAt(c[0], c[1], c[2])
+    if (sl?.blocks) return !wallsHeld(sl)
+    const k = sl?.key ?? chunkKey({ x: o.x + BigInt(32 * c[0]), y: o.y + BigInt(32 * c[1]), z: o.z + BigInt(32 * c[2]), plane })
+    return s.surveyedKeys.has(k) || shared.has(k)
+  }
+  for (let t = 0; t <= reach; t += 4) {
+    const p = [at[0] + 0.5 + dir[0] * t, at[1] + 0.5 + dir[1] * t, at[2] + 0.5 + dir[2] * t]
+    if (pending(p)) return t
+    if (pending([p[0] + down[0] * 3, p[1] + down[1] * 3, p[2] + down[2] * 3])) return t
+  }
+  return null
+}
+// Held for ground on its way, the field is asked again (a held bike crosses no chunk, which is what asks it otherwise).
+setGroundPending(groundPending, () => { void syncTerrain() })
+
 /** Whether the look centre is in another chunk than `lc` now (or came or went): a build for the old one is out of date. */
 function lookChunkMoved(s: TerrainSession, plane: number, lc: readonly number[] | null): boolean {
   const look = useCyberspace.getState().walking ? null : lookCentre(plane)
@@ -3214,6 +3261,9 @@ let wallsOwed: { at: string; when: number } | null = null
 /** One chunk's walls at most this often, ms: every other frame, as each list that comes is sorted into WALK's index again. */
 const WALLS_EVERY_MS = 33
 
+/** The chunks along a ground vehicle's way, as the last sync asked for them (store/groundAhead.ts): their walls never wait for the ring. */
+let groundPathKeys = new Set<string>()
+
 /** The walls given to WALK last (terrain/wallsHold.ts). */
 let wallsGiven: WallsGiven | null = null
 /** How fast you travel, blocks a second. */
@@ -3236,7 +3286,8 @@ function wallsCanWait(cell: readonly number[], leaning: boolean): (slot: ChunkSl
       chunks = Math.max(chunks, Math.abs(slot.off[i] - at[i]))
       blocks = Math.max(blocks, low - cell[i] - 1, cell[i] - low - 32)
     }
-    return blocks <= near ? null : leaning && chunks > ring ? Infinity : blocks
+    // Along a ground vehicle's way its walls have their turn however far ahead: the ground it rides onto (store/groundAhead.ts).
+    return blocks <= near ? null : groundPathKeys.has(slot.key) ? blocks : leaning && chunks > ring ? Infinity : blocks
   }
 }
 

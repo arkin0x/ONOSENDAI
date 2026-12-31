@@ -8,7 +8,7 @@
  * Pure: runs in the blocks worker, and on the page for WALK.
  */
 
-import { CHROME, COIL, crafted, fieldSide, GLASS, HULL, LENS, MOSS, PAD, STRUT, THRUSTER, type CraftField } from './cells'
+import { CHROME, COIL, crafted, fieldSide, GLASS, HULL, isWellCell, LENS, MOSS, PAD, STRUT, THRUSTER, WELL_LO, type CraftField } from './cells'
 import type { Kit, Mat, V } from './kit'
 import { BLACK, GUN, MIRROR, PANELS, STEEL, VELVET, mul } from './kit'
 
@@ -60,6 +60,8 @@ function price(b: Uint8Array, i: number, n: number): number {
       return n
     }
   }
+  // A Well Core: its heart, its rings and its points (build.ts wellCore), more of each as it grows.
+  if (isWellCell(v)) return 760 + 110 * (v - WELL_LO)
   return 0
 }
 
@@ -104,6 +106,7 @@ const SEALED: Readonly<Record<number, Mat>> = {
   [HULL]: { ...BLACK, mode: PANELS }, [CHROME]: MIRROR, [GLASS]: { c: [0.05, 0.08, 0.15], rough: 0.06, sat: 0.6 },
   [STRUT]: { ...BLACK, c: mul(BLACK.c, 0.75), rough: 0.2 }, [COIL]: { ...STEEL, c: mul(STEEL.c, 0.55) }, [THRUSTER]: GUN, [LENS]: { c: [0.05, 0.08, 0.15], rough: 0.06, sat: 0.6 },
   [MOSS]: { c: [0.02, 0.3, 0.17], rough: 0.92, mode: VELVET, sat: 1 },
+  ...Object.fromEntries([72, 73, 74, 75, 76, 77].map((id) => [id, { c: [0.04, 0.03, 0.07], rough: 0.06, sat: 0.6 }])),
 }
 
 /**

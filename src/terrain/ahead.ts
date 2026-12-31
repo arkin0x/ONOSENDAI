@@ -294,6 +294,39 @@ export function fullOffsets(): Array<[number, number, number]> {
   return out.sort((p, q) => p.rank - q.rank).map((o) => o.off)
 }
 
+/**
+ * The chunks along the way a ground vehicle rides (lib/ships/ground/ride.ts ahead), the nearest first: from `at` (in
+ * chunks from the field's origin) along `dir` (a unit vector, cs axes) out to `reach` chunks, a point each half chunk,
+ * each with the chunk a few blocks further down (`down`, a unit vector), where the ground it rides on may lie, and those
+ * either side of the way, so a turn finds them there too. Never more than `most`.
+ */
+export function pathOffsets(at: V3, dir: V3, down: V3, reach: number, most = 96): Array<[number, number, number]> {
+  const out: Array<[number, number, number]> = []
+  const seen = new Set<string>()
+  const add = (p: readonly number[]): void => {
+    const o: [number, number, number] = [Math.floor(p[0]), Math.floor(p[1]), Math.floor(p[2])]
+    const k = o.join(',')
+    if (seen.has(k) || out.length >= most) return
+    seen.add(k)
+    out.push(o)
+  }
+  // Square to the way and to down: either side.
+  const side = [dir[1] * down[2] - dir[2] * down[1], dir[2] * down[0] - dir[0] * down[2], dir[0] * down[1] - dir[1] * down[0]]
+  const sl = Math.hypot(side[0], side[1], side[2]) || 1
+  const r = Math.max(0, Number.isFinite(reach) ? reach : 0)
+  for (let t = 0; t <= r + 1e-9; t += 0.5) {
+    const p = [at[0] + dir[0] * t, at[1] + dir[1] * t, at[2] + dir[2] * t]
+    const under = [p[0] + down[0] * 0.25, p[1] + down[1] * 0.25, p[2] + down[2] * 0.25]
+    add(p); add(under)
+    // Wider the further on: a turn at speed sweeps further aside there.
+    const w = Math.min(1, 0.35 + t * 0.1)
+    for (const s of [-1, 1]) {
+      add([under[0] + (side[0] / sl) * w * s, under[1] + (side[1] / sl) * w * s, under[2] + (side[2] / sl) * w * s])
+    }
+  }
+  return out
+}
+
 /** How far from you, in blocks, a chunk drawn in full can end: past this the band where blocks drop by distance begins. */
 export function fullEnd(): number {
   return 32 * (Math.ceil(keepRank() + 2) + 1)

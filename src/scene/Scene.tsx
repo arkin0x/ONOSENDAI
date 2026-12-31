@@ -30,6 +30,8 @@ import { EffectComposer } from '@react-three/postprocessing'
 import { WorldBloom, resolveColourOnly } from './worldBloom'
 import { memo, useEffect, useLayoutEffect, useMemo, useRef } from 'react'
 import { flushSync, useFrame } from '@react-three/fiber'
+import { sceneFov } from '../store/portraitFov'
+import { chaseRise } from '../lib/ships/ground/ride'
 import { BackSide, Quaternion, Spherical, Vector3, type Fog, type Mesh, type PerspectiveCamera } from 'three'
 import { lockShift } from './lockFrame'
 import { applyLensShift, lensShift, stepShift, uncoveredBand, type Cover } from '../lib/coverBand'
@@ -50,6 +52,10 @@ import { takeCameraSnap } from '../lib/cameraSnap'
 import { setWalkFacing, walkBody, walkEye, walkFacing, walkFall, walkFallUp, walkGlide, walkRide, walkRise } from '../lib/walkEye'
 import { WalkEyeRig } from './walkEyeRig'
 import { followCam, FreeGlide } from './followCam'
+import { trackFrame, trackRestore } from './trackRide'
+import { TrackCourse } from './TrackCourse'
+import { trackOn } from '../lib/track/switch'
+import { rideLookAbout, rideLookFrame, rideLookRestore } from '../lib/ships/rideLook'
 import { FollowRoom } from './followRoom'
 import { FollowDrag } from '../lib/followDrag'
 import { FOLLOW_RECALL_GLIDE, FOLLOW_STEER_DEG_S } from '../lib/followSettings'
@@ -395,6 +401,8 @@ export function World(): JSX.Element {
       <AuroraStones axes={axes} />
       {/* Each gravity well's dark core and faint ring, and the placing card's ghost (GravityWells.tsx; DECK-0010 §8.12). */}
       <GravityWells axes={axes} />
+      {/* The test course, on a preview's ?track=1 only, drawn on this device and never published (TrackCourse.tsx). */}
+      {trackOn() && <TrackCourse />}
       {/* Wild gravity wells, moving through space (WildWells.tsx): for everyone unless turned off (lib/wildWells/switch.ts). */}
       {wildWellsOn() && <WildWells axes={axes} />}
       {wildWellsOn() && <WildLens />}
@@ -829,6 +837,9 @@ const ROCK_FAR = 60
 const noTap = (): void => {}
 
 /** Exported for the test that the black sun stands on the reticle at load (scene/__tests__/blackSunCentred.test.tsx). */
+/** Whether the chase camera has widened the view (Rig's frame, lib/ships/ground/ride.ts chaseStep), to give the lens its own angle back. */
+let chaseWidened = false
+
 export function Rig(): JSX.Element {
   const view = useCyberspace((s) => s.view)
   const genesisId = useCyberspace((s) => s.genesisId)
@@ -1214,6 +1225,10 @@ export function Rig(): JSX.Element {
   const steerSph = useMemo(() => new Spherical(), [])
 
   useFrame((state, dt) => {
+    // LOOK's turn round a ground vehicle undone first, as it was applied last (lib/ships/rideLook.ts); then the test
+    // course's camera (scene/trackRide.ts, ?track=1 on a preview): the rig's frame is its own.
+    rideLookRestore(state.camera)
+    trackRestore(state.camera)
     const c = controls.current
     if (!c) return
     // Your eye's camera, from behind you in VIEW (followCam.ts), then as the rig left it, before a gravity well's
@@ -1886,12 +1901,39 @@ export function Rig(): JSX.Element {
         body,
         // Seated, on a screen taller than wide, the camera comes in until the ship fills about half the width, and eases
         // back on the afterburner (lib/ships/outside.ts shipViewShare). 1 on foot and on a wide screen.
-        zoom: followZoom.value * (ship ? shipViewShare(ship.id, state.size.width / Math.max(1, state.size.height), Math.tan((rigCamera.fov * Math.PI) / 360)) * rearShare(ship.id, swing) : 1),
+        // A ground vehicle's chase camera comes in close at rest and eases back with speed instead (lib/ships/ground/ride.ts chaseStep).
+        zoom: followZoom.value * (ship ? shipViewShare(ship.id, state.size.width / Math.max(1, state.size.height), Math.tan((sceneFov() * Math.PI) / 360), ship.ground?.chase?.near !== undefined ? 0 : undefined) * (ship.ground ? shipFlight.chase ?? 1 : 1) * rearShare(ship.id, swing) : 1),
         swing,
+        // A ground vehicle's lean, the camera's share of it (lib/ships/ground/ride.ts camRoll).
+        roll: ship ? shipFlight.camRoll ?? 0 : 0,
+        // A ground vehicle's chase camera stands higher, the road open over it (lib/ships/ground/ride.ts chase).
+        rise: ship?.ground ? chaseRise(ship.ground, shipFlight.fans ?? 0) : undefined,
+        nearest: ship?.ground?.chase?.nearest,
+        level: ship?.ground?.chase?.level,
+        glide: ship?.ground?.chase?.glide,
         // Only a ship may slide into first person where it is tight (owner, 2026-12-21).
         slidesIn: ship !== null,
         free: room.free,
       })
+      // A ground vehicle's chase camera widens with speed (lib/ships/ground/ride.ts chaseStep): only from behind, never
+      // in the saddle, by how far along the way between them the camera is (followCam share): the lens's own angle in the
+      // saddle, the chase's behind, blended on the way.
+      const wide = followCam.applied && ship?.ground ? (shipFlight.chaseFov ?? 0) * followCam.share : 0
+      const lens = state.camera as PerspectiveCamera
+      if (lens.isPerspectiveCamera && (wide > 0.01 || chaseWidened)) {
+        const want = sceneFov() + wide
+        if (Math.abs(lens.fov - want) > 1e-3) { lens.fov = want; lens.updateProjectionMatrix() }
+        chaseWidened = wide > 0.01
+      }
+      // What LOOK turns round on a ground vehicle (lib/ships/rideLook.ts): the bike's eye from behind, the head in the seat.
+      rideLookAbout.valid = !!ship?.ground
+      rideLookAbout.orbit = followCam.applied
+      // The saddle's feel (its roll into a lean, its nod and buzz) by how near the seat the camera is: all of it there,
+      // none behind, faded on the way (lib/ships/rideLook.ts seatFeel).
+      rideLookAbout.seat = followCam.applied ? 1 - followCam.share : 1
+      rideLookAbout.own = false
+      if (followCam.applied) { rideLookAbout.pivot.copy(followCam.eye); rideLookAbout.up.copy(followCam.up) }
+      else rideLookAbout.up.set(0, 1, 0).applyQuaternion(state.camera.quaternion)
       if (followCam.applied && followUp.y > 0.999) {
         b.valid = true
         b.distance = followCam.distance
@@ -1906,7 +1948,10 @@ export function Rig(): JSX.Element {
     // The whole of you is drawn once the camera is clear of you, and only then (scene/Avatar.tsx).
     const reach = 0.6 * Math.max(ship ? shipReach(ship.id) : 0, avatarReach(useAvatars.getState().shards[s.focusPubkey()] ?? null)) + 0.25
     const was2 = useFollowView.getState().outside
-    const outside = followCam.applied && followCam.distance > (was2 ? reach * 0.85 : reach)
+    // A ground vehicle that glides between the seat and behind (lib/ships/ground/ride.ts chase.glide): seen from outside
+    // from where the camera leaves the canopy (`cross`), so the parts only the seat hides switch where the glass is.
+    const cross = ship?.ground?.chase?.glide?.cross
+    const outside = followCam.applied && (cross !== undefined ? followCam.offset > cross : followCam.distance > (was2 ? reach * 0.85 : reach))
     // Away from your eye as drawn: the tools, which aim through the camera, rest till it is home (store/followView.ts toolsRest).
     if (outside !== was2 || followCam.applied !== useFollowView.getState().away) useFollowView.setState({ outside, away: followCam.applied })
     const nearNow = followCam.applied ? followCam.near : near
@@ -1921,6 +1966,10 @@ export function Rig(): JSX.Element {
       rock.visible = followCam.applied && room.inBlock(state.camera.position)
       if (rock.visible) rock.position.copy(state.camera.position)
     }
+    // Riding the test course (scene/trackRide.ts): the ride's frame, and the camera on the course.
+    trackFrame(state.camera, handDt)
+    // LOOK on a ground vehicle (lib/ships/rideLook.ts): the view turned round the bike, last of the frame's camera.
+    rideLookFrame(state.camera, handDt, !!useShip.getState().seated?.ground, useShip.getState().seated?.ground?.seat)
   })
 
   return (

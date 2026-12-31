@@ -16,7 +16,7 @@ vi.mock('../../audioWake', () => ({ wakeAudio: () => undefined, whenRunning: () 
 
 import { HEAR_GIBSONS, HEAR_MAX, KEEP_MARGIN, KIND_IDS, LEAD_S, MAX_VOICES, SIZE_SHARE, SOUND_OF, hearGain, hearRadius, pickVoices, type HeardSprite } from '../spriteSound'
 import { GYRE_PAN_HZ, LOOP_GAIN, MASTER_PEAK, RATE_SPREAD, RETRY_MAX_MS, RETRY_MS, SPRITE_LOOPS, SPRITE_PEAK, SpriteLoopFiles, spriteLoopUrl, startShareOf, varyOf } from '../spriteLoops'
-import { FADE_S, installSpriteSoundGates, SpriteSoundBank, STALE_MS, TAIL_S, TOGETHER_MOST, WATCH_MS } from '../spriteSoundBank'
+import { FADE_S, installSpriteSoundGates, PAN_SHARE, SpriteSoundBank, STALE_MS, TAIL_S, TOGETHER_MOST, WAKE_MS, WATCH_MS } from '../spriteSoundBank'
 import { useSoundMutes } from '../../../store/useSoundMutes'
 import { forgetSfxSwitch, setSfxOn } from '../../../store/sfxSwitch'
 import { setBroadcastForTest } from '../../tv/broadcast'
@@ -30,6 +30,7 @@ function fakeContext(state: 'running' | 'suspended' = 'running') {
   const sources: Src[] = []
   const filters: Flt[] = []
   const gains: { values: number[]; targets: number[]; constants: number[]; disconnected: boolean }[] = []
+  const pans: { values: number[]; targets: number[] }[] = []
   const destination = { name: 'destination' }
   const param = (rec?: number[], targets?: number[], constants?: number[]) => ({
     value: 0,
@@ -61,7 +62,11 @@ function fakeContext(state: 'running' | 'suspended' = 'running') {
       gains.push(g)
       return node({ gain: param(g.values, g.targets, g.constants), disconnect: () => { g.disconnected = true } })
     },
-    createStereoPanner: () => node({ pan: param() }),
+    createStereoPanner: () => {
+      const p = { values: [] as number[], targets: [] as number[] }
+      pans.push(p)
+      return node({ pan: param(p.values, p.targets) })
+    },
     createBiquadFilter: () => {
       const f: Flt = { type: '', freqs: [], q: [] }
       filters.push(f)
@@ -95,7 +100,7 @@ function fakeContext(state: 'running' | 'suspended' = 'running') {
   }
   /** Sources started and not stopped by `t`. */
   const sounding = (t: number) => sources.filter((s) => s.started && (s.stopAt === undefined || s.stopAt > t)).length
-  return { ctx, sources, filters, gains, sounding }
+  return { ctx, sources, filters, gains, pans, sounding }
 }
 
 let fake: ReturnType<typeof fakeContext>
@@ -149,11 +154,18 @@ describe('how loud, by how near', () => {
     for (let d = 0; d < 5; d += 0.05) expect(hearGain(d)).toBeLessThanOrEqual(1)
   })
 
-  it("never loud: next to it, every loop peaks at SPRITE_PEAK at most (#1624's level), well below the message chime", () => {
-    expect(SPRITE_PEAK).toBe(0.03)
-    expect(SPRITE_PEAK).toBeLessThan(0.08)
+  it('never loud: next to it, every loop peaks at SPRITE_PEAK at most, under the message chime, at one level for all', () => {
     expect(LOOP_GAIN).toBe(0.075)
-    expect(LOOP_GAIN * MASTER_PEAK).toBeLessThanOrEqual(SPRITE_PEAK + 1e-12)
+    expect(SPRITE_PEAK).toBeLessThan(0.08)
+    // MASTER_PEAK is the true loudest instant of any file (measured on the decoded files; there is no MP3 decoder in
+    // the test, so the measured peaks are in SPRITE_LOOPS): the Seraph's fire.
+    const peaks = Object.values(SPRITE_LOOPS).map((l) => l.peak)
+    for (const pk of peaks) { expect(pk).toBeGreaterThan(0.2); expect(pk).toBeLessThanOrEqual(MASTER_PEAK) }
+    expect(Math.max(...peaks)).toBe(SPRITE_LOOPS.fire.peak)
+    expect(MASTER_PEAK - Math.max(...peaks)).toBeLessThan(0.01)
+    expect(LOOP_GAIN * MASTER_PEAK).toBeLessThanOrEqual(SPRITE_PEAK)
+    // Those that crackle or fizz peak above the held hums of the same loudness.
+    for (const sound of ['fire', 'ember', 'fizz', 'glass', 'paper', 'flutter']) expect(SPRITE_LOOPS[sound].peak, sound).toBeGreaterThan(0.4)
   })
 })
 
@@ -487,31 +499,49 @@ describe('what keeps it quiet', () => {
     }
   })
 
-  it('while the browser holds sound back nothing is made', () => {
+  it('while the browser holds sound back nothing is made, sound is asked for, and the context woken at most once a second', () => {
     fake = fakeContext('suspended')
     audio.ctx = fake.ctx
-    const b = bank()
-    b.update([near('a', 'knot', 1)])
+    let wants = 0
+    let wakes = 0
+    const b = new SpriteSoundBank({ allowed: () => true, later: () => undefined, clock: () => clock.ms, files: ready, want: () => { wants++ }, wake: () => { wakes++ } })
+    for (const ms of [0, 100, 500, WAKE_MS - 1]) { clock.ms = ms; b.update([near('a', 'knot', 1)]) }
     expect(b.voices).toBe(0)
     expect(fake.sources.length).toBe(0)
+    expect(wants).toBe(4)
+    expect(wakes).toBe(1)
+    clock.ms = WAKE_MS
+    b.update([near('a', 'knot', 1)])
+    expect(wakes).toBe(2)
   })
 
-  it('when the frames stop (the workshop bench, a game), the watchdog fades every voice out', () => {
+  it('when the frames stop (the workshop bench, a game), the watchdog trails every voice off; frames back in time carry on', () => {
+    expect(STALE_MS).toBe(1500)
     const b = bank()
     clock.ms = 1000
     b.update([near('a', 'seraph', 1)])
     b.watch()
-    expect(b.voices).toBe(1)
+    expect(b.sounding()).toMatchObject([{ id: 'a', tail: false }])
     clock.ms = 1000 + STALE_MS - 1
     b.watch()
-    expect(b.voices).toBe(1)
+    expect(b.sounding()).toMatchObject([{ id: 'a', tail: false }])
     clock.ms = 1000 + STALE_MS + 1
+    b.watch()
+    // Trailing off over TAIL_S, not cut: still playing.
+    expect(b.sounding()).toMatchObject([{ id: 'a', tail: true }])
+    expect(fake.gains[0].constants[fake.gains[0].constants.length - 1]).toBeCloseTo(TAIL_S / 5, 9)
+    expect(fake.sounding(fake.ctx.currentTime + 1)).toBe(1)
+    // A hitch: frames back within the tail, the same loop carries on, no restart.
+    b.update([near('a', 'seraph', 1)])
+    expect(b.sounding()).toMatchObject([{ id: 'a', tail: false }])
+    expect(fake.sources.filter((x) => x.kind === 'buffer')).toHaveLength(1)
+    // Frames gone for good: once its tail is done it stops.
+    clock.ms += STALE_MS + 1
+    b.watch()
+    fake.ctx.currentTime += TAIL_S
     b.watch()
     expect(b.voices).toBe(0)
     expect(fake.sounding(fake.ctx.currentTime + 1)).toBe(0)
-    // Frames again: it comes back.
-    b.update([near('a', 'seraph', 1)])
-    expect(b.voices).toBe(1)
   })
 
   it('the gates run the watchdog on a timer', () => {
@@ -523,6 +553,9 @@ describe('what keeps it quiet', () => {
       b.update([near('a', 'seraph', 1)])
       clock.ms = STALE_MS + WATCH_MS
       vi.advanceTimersByTime(WATCH_MS * 3)
+      expect(b.sounding()).toMatchObject([{ id: 'a', tail: true }])
+      fake.ctx.currentTime += TAIL_S
+      vi.advanceTimersByTime(WATCH_MS * 2)
       expect(b.voices).toBe(0)
       off()
     } finally {
@@ -588,11 +621,22 @@ describe('the loops are fetched only when a kind comes near', () => {
     expect(f.asked[1]).toMatch(/audio\/sprites\/knot\.mp3$/)
   })
 
+  it('a kind near enough to follow has its file fetched before one is heard, once', () => {
+    const f = files()
+    const b = fileBank(f.loops)
+    b.prefetch(['seraph', 'not-a-kind'])
+    b.prefetch(['seraph'])
+    expect(f.asked).toHaveLength(1)
+    expect(f.asked[0]).toMatch(/audio\/sprites\/seraph\.mp3$/)
+    expect(b.voices).toBe(0)
+  })
+
   it('muted, nothing is fetched', () => {
     const f = files()
     const b = fileBank(f.loops)
     allowedNow.v = false
     b.update([near('s', 'seraph', 1)])
+    b.prefetch(['seraph', 'knot'])
     expect(f.asked).toEqual([])
   })
 
@@ -691,22 +735,50 @@ describe('one that is gone trails off', () => {
     expect(b.sounding()).toMatchObject([{ id: 'a', tail: true }])
   })
 
-  it('a quick one passing keeps its place among the MAX_VOICES while it trails off', () => {
+  it('a quick one passing keeps its place among the MAX_VOICES while it trails off, against anything quieter', () => {
     const b = bank()
     at(10)
     b.update([near('a', 'lattice', 1), near('b', 'gyre', 1.2), near('fast', 'seraph', 1.4)])
     expect(b.voices).toBe(3)
-    // The Seraph is gone; a Knot comes near, nearer than it was.
+    // The Seraph is gone; a Knot at the edge of its range comes in, quieter than the Seraph's tail.
+    const others = (k: number) => [near('a', 'lattice', 1), near('b', 'gyre', 1.2), near('k', 'knot', k)]
     at(10.1)
-    b.update([near('a', 'lattice', 1), near('b', 'gyre', 1.2), near('k', 'knot', 0.5)])
+    b.update(others(4.5))
     expect(b.sounding().map((s) => s.id).sort()).toEqual(['a', 'b', 'fast'])
-    at(10.1 + TAIL_S - 0.05)
-    b.update([near('a', 'lattice', 1), near('b', 'gyre', 1.2), near('k', 'knot', 0.5)])
+    at(10.3)
+    b.update(others(4.5))
     expect(b.sounding().map((s) => s.id).sort()).toEqual(['a', 'b', 'fast'])
-    // Its tail done, the Knot takes the place.
-    at(10.1 + TAIL_S)
-    b.update([near('a', 'lattice', 1), near('b', 'gyre', 1.2), near('k', 'knot', 0.5)])
+    // The tail has fallen under the Knot: the Knot takes the place.
+    at(10.8)
+    b.update(others(4.5))
     expect(b.sounding().map((s) => s.id).sort()).toEqual(['a', 'b', 'k'])
+  })
+
+  it('a louder newcomer takes a tail\'s place at once', () => {
+    const b = bank()
+    at(10)
+    b.update([near('a', 'lattice', 1), near('b', 'gyre', 1.2), near('fast', 'seraph', 1.4)])
+    at(10.1)
+    b.update([near('a', 'lattice', 1), near('b', 'gyre', 1.2), near('k', 'knot', 0.3)])
+    expect(b.sounding().map((s) => s.id).sort()).toEqual(['a', 'b', 'k'])
+    // The tail it took the place of goes out quickly.
+    const seraph = fake.sources.filter((x) => x.kind === 'buffer')[2]
+    expect(seraph.stopAt).toBeCloseTo(10.1 + FADE_S + 0.1, 9)
+  })
+
+  it('only a sprite whose file has come takes a place: one still coming does not keep a ready one quiet', () => {
+    const asked: string[] = []
+    const b = new SpriteSoundBank({ allowed: () => true, later: () => undefined, clock: () => 0, files: { get: (_ac, sound) => { asked.push(sound); return sound === 'twang' ? null : BUFFER } } })
+    b.update([near('k', 'knot', 0.1), near('a', 'lattice', 1), near('r', 'ray', 1.2), near('s', 'seraph', 1.4)])
+    expect(b.sounding().map((x) => x.id).sort()).toEqual(['a', 'r', 's'])
+    expect(asked).toContain('twang')
+  })
+
+  it('a new voice starts where it is, with no glide in from the middle', () => {
+    const b = bank()
+    b.update([near('a', 'knot', 1, 0.8)])
+    expect(fake.pans[0].values[0]).toBeCloseTo(0.8 * PAN_SHARE, 9)
+    expect(fake.pans[0].targets).toHaveLength(0)
   })
 
   it('one that comes back while trailing off carries on, the same loop', () => {

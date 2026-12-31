@@ -9,7 +9,8 @@ repository's license like the code (nothing here is excluded in `NOTICE.md`). Th
 48 recordings in all. A few quiet layers are our own synthesis: a sine under the Wire jelly's hum, three sines under
 the Ray, a short soft tone under each Lamp grid blip.
 
-Each file is one seamless loop, mono, brought to -24 LUFS (none peaking past 0.4 of full scale) and encoded as MP3
+Each file is one seamless loop, mono, brought to -24 LUFS (so all are as loud to the ear; their peaks run from 0.22 of full scale, the
+Lattice's held chord, to 0.61, the Seraph's fire crackles) and encoded as MP3
 (LAME VBR quality 4 or 5), with the loop's own last 0.3 s before it and its first 0.3 s after it, so the app loops
 from 0.3 s to 0.3 s plus the loop's length whatever delay a browser's MP3 decoder adds. About 1.53 MB together.
 

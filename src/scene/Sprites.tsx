@@ -260,7 +260,7 @@ export function Sprites({ axes }: { axes: ViewAxes }): JSX.Element {
   // The sprites near you, heard (lib/sprites/spriteSoundBank.ts): silent the moment a gate shuts, and when this goes.
   const sounds = useMemo(() => new SpriteSoundBank(), [])
   useEffect(() => installSpriteSoundGates(sounds), [sounds])
-  const hearing = useMemo(() => ({ at: -1, me: { x: 0, y: 0, z: 0 }, right: [1, 0, 0], heard: [] as HeardSprite[], ears: new SpriteHearing() }), [])
+  const hearing = useMemo(() => ({ at: -1, me: { x: 0, y: 0, z: 0 }, right: [1, 0, 0], heard: [] as HeardSprite[], kinds: new Set<string>(), ears: new SpriteHearing() }), [])
   const buffers = useMemo<FieldOut>(() => ({
     head: (geometry.getAttribute('aHead') as InstancedBufferAttribute).array as Float32Array,
     tail: (geometry.getAttribute('aTail') as InstancedBufferAttribute).array as Float32Array,
@@ -386,8 +386,11 @@ export function Sprites({ axes }: { axes: ViewAxes }): JSX.Element {
       if (t - hearing.at >= HEAR_EVERY_S) {
         hearing.at = t
         hearing.right[0] = e[0]; hearing.right[1] = e[1]; hearing.right[2] = e[2]
-        if (avatarInFrame(fv, hearing.me, t * 1000)) sounds.update(hearing.ears.hear(drawnFrame, fv, hearing.me, hearing.right, hearing.heard, t))
-        else sounds.update([])
+        if (avatarInFrame(fv, hearing.me, t * 1000)) {
+          hearing.ears.hear(drawnFrame, fv, hearing.me, hearing.right, hearing.heard, t, hearing.kinds)
+          sounds.prefetch(hearing.kinds)
+          sounds.update(hearing.heard)
+        } else sounds.update([])
       }
     } else if (t - hearing.at >= HEAR_EVERY_S) {
       hearing.at = t

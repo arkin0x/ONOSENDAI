@@ -56,17 +56,19 @@ export class SpriteHearing {
   /**
    * The sprites of `frame` within earshot of `me` (gibsons, the frame's), into `out` (cleared): each one's distance
    * to its body (centre less radius), its hearing radius and its pan, the way to it along `right` (the camera's right,
-   * in the world). A sprite going out (`show` 0) or outside its radius is left out. `t` is seconds.
+   * in the world). A sprite going out (`show` 0) or outside its radius is left out. `t` is seconds. The kinds of every
+   * sprite followed (within TRACK_GIBSONS, going out or not) go into `kinds` (cleared), so their sounds' files can be
+   * fetched before one is heard.
    */
-  hear(frame: FieldFrame, f: FieldAxes, me: { x: number; y: number; z: number }, right: readonly number[], out: HeardSprite[], t: number): HeardSprite[] {
+  hear(frame: FieldFrame, f: FieldAxes, me: { x: number; y: number; z: number }, right: readonly number[], out: HeardSprite[], t: number, kinds?: Set<string>): HeardSprite[] {
     out.length = 0
+    kinds?.clear()
     const n = Math.min(frame.count, frame.sprites.length)
     const m = f.matrix
     const units = frame.drawn ?? frame.units
     const rl = Math.hypot(right[0], right[1], right[2]) || 1
     const g = [0, 0, 0]
     for (let i = 0; i < n; i++) {
-      if (frame.show && frame.show[i] === 0) continue
       const i3 = i * 3
       g[0] = frame.centre[i3] - me.x; g[1] = frame.centre[i3 + 1] - me.y; g[2] = frame.centre[i3 + 2] - me.z
       const dc = Math.hypot(g[0], g[1], g[2])
@@ -74,6 +76,8 @@ export class SpriteHearing {
       const d = Math.max(0, dc - rho)
       if (!(d < TRACK_GIBSONS)) continue
       const s = frame.sprites[i]
+      if (kinds && s.kindId !== undefined) kinds.add(s.kindId)
+      if (frame.show && frame.show[i] === 0) continue
       const v = this.track(s.id, units[i3] / UNITS, units[i3 + 1] / UNITS, units[i3 + 2] / UNITS, t)
       const r = hearRadius(rho, v)
       if (!(d < r)) continue

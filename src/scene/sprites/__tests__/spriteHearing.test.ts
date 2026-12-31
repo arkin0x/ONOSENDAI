@@ -5,7 +5,7 @@
  */
 import { describe, expect, it } from 'vitest'
 import { Matrix4, Vector3 } from 'three'
-import { avatarInFrame, SpriteHearing } from '../spriteHearing'
+import { avatarInFrame, SpriteHearing, TRACK_GIBSONS } from '../spriteHearing'
 import type { FieldFrame, FieldSprite } from '../spriteField'
 import { HEAR_GIBSONS, HEAR_MAX, LEAD_S, hearRadius, type HeardSprite } from '../../../lib/sprites/spriteSound'
 
@@ -93,6 +93,17 @@ describe('hearing the sprites near you', () => {
       expect(firstLeft, `${speed} g/s`).toBeGreaterThanOrEqual(LEAD_S - 0.15)
       expect(firstLeft * speed).toBeLessThanOrEqual(HEAR_MAX)
     }
+  })
+
+  it('every kind near enough to follow is named, heard or not, so its file can come first', () => {
+    const kinds = new Set<string>(['stale'])
+    const out: HeardSprite[] = []
+    // One 100 gibsons off (followed, not heard), one going out, one past TRACK_GIBSONS.
+    new SpriteHearing().hear(frame([[110, 10, 10], [13, 10, 10], [10 + TRACK_GIBSONS + 5, 10, 10]], [0, 0, 0], [1, 0, 1]), f, me, [1, 0, 0], out, 0, kinds)
+    expect(out).toHaveLength(0)
+    expect([...kinds]).toEqual(['gyre'])
+    new SpriteHearing().hear(frame([[10 + TRACK_GIBSONS + 5, 10, 10]], [0]), f, me, [1, 0, 0], out, 0, kinds)
+    expect(kinds.size).toBe(0)
   })
 
   it('the view moving does not make a still sprite fast: speed is read from its units, not where it is drawn', () => {

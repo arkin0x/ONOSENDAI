@@ -8,7 +8,7 @@
  * |---|---|---|
  * | pull | the wells' own field (lib/gravityWell/wellField.ts pullOf: the walker's falloff and ramps), a share of WALK's g, less in bigger wells | more than PULL_MOST from all wells together |
  * | turn | the pull across the nose swings the nose (and the view with it) toward the well, as a free fall at this speed would bend | faster than TURN_MAX; the nose past PITCH_MOST from level; a nose pointed straight away is never turned, so steering out always works |
- * | slingshot (`lent`) | the pull along the way you fly adds speed on top of the throttle's while you fall in | taken back climbing out; more than SLING_SHARE of the afterburner's speed |
+ * | slingshot (`lent`) | the pull along the way you fly adds speed on top of the throttle's while you fall in; climbing out takes nothing back | more than SLING_SHARE of the afterburner's speed |
  * | ease back | once nothing feeds it, it is held SLING_HOLD_S, then eased to nothing over SLING_EASE_S (half a cosine) | lingering: SLING_HOLD_S + SLING_EASE_S after the last feed the ship is back at its own speed exactly |
  * | throttle at zero, back thrust | nothing turns or feeds it, and what was lent goes on the ship's own brakes | drift: a parked ship never moves |
  * | a core | close to one the swing lets go and the nose turns along its surface (skim), so a dive at the middle goes round it; what still comes at it is braked and kept HULL above its surface | through it; a dead stop |

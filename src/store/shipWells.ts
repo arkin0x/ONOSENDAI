@@ -53,6 +53,13 @@ let plane = 0
 let asked = 0
 /** A well reaches the ship and the throttle asks for speed: what the warning and the streaks say. */
 let acting = false
+/**
+ * The forward speed the throttle gets while a sling lasts, gibsons a second. A tank that runs dry mid-sling (the crawl,
+ * shipDrive.cap) waits for the ease back to end before it takes the ship down to its crawl, so the ease is never fought
+ * by the empty tank's brake (coordinator, review of #1686: gravity is free, but it never looks or sounds like braking).
+ * Lowering the throttle lowers it at once. With nothing lent, the throttle's own, capped as ever.
+ */
+let hold = 0
 
 const nose = new Float64Array(3)
 const up = new Float64Array(3)
@@ -75,12 +82,24 @@ export function endShipWells(): void {
   endRide(ride)
   count = 0
   acting = false
+  asked = 0
+  hold = 0
   turn.fill(0)
   showPull(false, 0)
 }
 
 /** The speed the wells lend now, gibsons a second (0 switched off). */
 export const lentNow = (): number => ride.lent
+
+/**
+ * What the ship asks for as the cockpit and the voice read it (store/useShip.ts writeFlight), from what the throttle
+ * asks, `capped`: with a sling on, what the throttle gets meanwhile plus what is lent, so falling past a well and easing
+ * back never reads as braking. With nothing lent (always, switched off), `capped` as it is.
+ */
+export const slingAsked = (capped: number): number => (ride.lent > 0 ? Math.max(capped, asked) + ride.lent : capped)
+
+/** The walk stopped being fluid while seated (store/walkFluid.ts): nothing lent is kept for later. Nothing at all with nothing lent. */
+export function shipWellsOff(): void { if (ride.lent > 0 || wellHold.ship) endShipWells() }
 
 /** Say that the wells pull the ship, as hard as they did in its last step, or that none does. */
 function showPull(on: boolean, dt: number): void {
@@ -101,7 +120,7 @@ const set = (to: Float64Array, x: number, y: number, z: number): void => { to[0]
 
 /**
  * A frame of the ship's flight from `anchor`, `frac` steps of `step` gibsons off its middle, in `pl`, the walk asking for
- * `speed` gibsons a second all told (its wish): whether wells have anything to do with it this frame.
+ * `speed` gibsons a second all told (its wish, under shipDrive.cap): whether wells have anything to do with it this frame.
  */
 export function shipWellsFrame(anchor: Position, frac: Vec, step: number, pl: number, speed: number): boolean {
   if (!shipWellsOn() || !kind || !shipDrive.seated) { if (wellHold.ship || ride.lent > 0) endShipWells(); return false }
@@ -120,7 +139,9 @@ export function shipWellsFrame(anchor: Position, frac: Vec, step: number, pl: nu
       count++
     }
   }
-  asked = speed > 0 && shipDrive.cruise > 0 ? Math.min(shipDrive.cruise, shipDrive.cap) : 0
+  const capped = shipDrive.cruise > 0 ? Math.min(shipDrive.cruise, shipDrive.cap) : 0
+  hold = ride.lent > 0 && shipDrive.cruise > 0 ? Math.min(shipDrive.cruise, Math.max(capped, hold)) : capped
+  asked = speed > 0 && shipDrive.cruise > 0 ? hold : 0
   acting = asked > 0 && count > 0
   if (count === 0 && !(ride.lent > 0)) { endRide(ride); showPull(false, 0); return false }
   const f = walkFacing.forward
@@ -134,15 +155,18 @@ export function shipWellsFrame(anchor: Position, frac: Vec, step: number, pl: nu
   return true
 }
 
-/** How fast the push may pick up in the last shipWellsBefore, steps a second per second: the ship's own, plus what the wells lent in that step. */
-export const shipWellsPush = { accel: 0 }
+/**
+ * How fast the push may pick up and slow in the last shipWellsBefore, steps a second per second: the ship's own, plus how
+ * fast what the wells lend rose or eased back in that step, so the speed follows the sling and never lags it as braking.
+ */
+export const shipWellsPush = { accel: 0, decel: 0 }
 
 /**
  * Before a substep's push, `dt` seconds, at `frac` steps off `anchor`'s middle going `vel` (steps a second), the walk
  * asking for `wish` (a unit vector, or none) at `speed` gibsons a second: into `aim` the way to push (a unit vector), and
  * returns how fast to go that way, steps a second; shipWellsPush.accel how fast it may pick up.
  */
-export function shipWellsBefore(anchor: Position, frac: Vec, vel: Vec, wish: Vec, speed: number, step: number, dt: number, aim: Vec): number {
+export function shipWellsBefore(anchor: Position, frac: Vec, vel: Vec, wish: Vec, speed: number, raw: number, step: number, dt: number, aim: Vec): number {
   const k = kind as ShipKind
   set(p, frac.x * step, frac.y * step, frac.z * step)
   set(v, vel.x * step, vel.y * step, vel.z * step)
@@ -170,7 +194,12 @@ export function shipWellsBefore(anchor: Position, frac: Vec, vel: Vec, wish: Vec
   // Along the way it goes; from rest, the nose.
   const along = s > 1e-6 ? (G[0] * v[0] + G[1] * v[1] + G[2] * v[2]) / s : G[0] * nz[0] + G[1] * nz[1] + G[2] * nz[2]
   const low = k.steps[1] ?? 1
+  const before = ride.lent
   const rise = lend(ride, acting ? along : 0, fwd / low, asked, k.burn, shipDrive.decel, dt)
+  // Easing back (the throttle still asking): as fast as the ease, on top of its own brakes.
+  const ease = asked > 0 && dt > 0 ? Math.max(0, (before - ride.lent) / dt) : 0
+  // A tank run dry mid-sling: the throttle's speed (`raw`, before the crawl) held until the ease back is over.
+  const push = speed > 0 && hold > speed ? Math.min(raw, hold) : speed
   if (acting) {
     // Near a core the swing lets go, and the nose turns along its surface: a dive at the middle goes round it.
     dturn.fill(0)
@@ -187,16 +216,19 @@ export function shipWellsBefore(anchor: Position, frac: Vec, vel: Vec, wish: Vec
     vel.x = v[0] / step; vel.y = v[1] / step; vel.z = v[2] / step
   }
   const lent = ride.lent
-  const x = wz[0] * speed + nz[0] * lent, y = wz[1] * speed + nz[1] * lent, z = wz[2] * speed + nz[2] * lent
+  const x = wz[0] * push + nz[0] * lent, y = wz[1] * push + nz[1] * lent, z = wz[2] * push + nz[2] * lent
   const n = Math.hypot(x, y, z)
   aim.x = n > 1e-9 ? x / n : 0; aim.y = n > 1e-9 ? y / n : 0; aim.z = n > 1e-9 ? z / n : 0
   shipWellsPush.accel = (shipDrive.accel + rise) / step
+  shipWellsPush.decel = (shipDrive.decel + ease) / step
   return n / step
 }
 
 /** After it moved, before the walls: kept off the cores. `frac` and `vel` written in place. */
 export function shipWellsAfter(anchor: Position, frac: Vec, vel: Vec, step: number): void {
-  if (count === 0) return
+  // Throttle at zero, a parked ship never moves: no core pushes it, even one that moves over it (a wild well's), which
+  // is then as it is with the switch off.
+  if (count === 0 || !(asked > 0)) return
   set(p, frac.x * step, frac.y * step, frac.z * step)
   set(v, vel.x * step, vel.y * step, vel.z * step)
   const x = p[0], y = p[1], z = p[2]

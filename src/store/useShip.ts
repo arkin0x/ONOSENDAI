@@ -62,7 +62,7 @@ import { crossingNow, onCrossed } from './followView'
 import { walkInputOpen } from './walkInput'
 import { fuelEnter, fuelExit, fuelFrame, fuelNews, fuelStop, shipFuel } from './shipFuel'
 import { BRIEF_TOAST_MS, useToast } from './useToast'
-import { endShipWells, lentNow, shipForgotten, shipTouched, shipWellsSeat } from './shipWells'
+import { endShipWells, shipForgotten, shipTouched, shipWellsSeat, slingAsked } from './shipWells'
 import { wellHold } from './wellHold'
 import { useFluidWalk } from './fluidSwitch'
 import { saveGravity } from './walkGravity'
@@ -572,8 +572,9 @@ function writeFlight(dt: number): void {
   f.kind = k.id
   f.step = s.step
   f.speed = Math.hypot(m.velocity.x, m.velocity.y, m.velocity.z) * m.stepGibsons
-  // What a gravity well lends counts as asked for (0 with none, or switched off): falling past one must not look or sound like braking.
-  f.asked = Math.min(shipDrive.cap, s.reverse ? 0 : s.burn ? k.burn : askedSpeed(k.steps, s.step, s.ease, !!k.analog)) + lentNow()
+  // What a gravity well lends counts as asked for (none, or switched off: as it is): falling past one and easing back
+  // must not look or sound like braking (store/shipWells.ts slingAsked).
+  f.asked = slingAsked(Math.min(shipDrive.cap, s.reverse ? 0 : s.burn ? k.burn : askedSpeed(k.steps, s.step, s.ease, !!k.analog)))
   f.ease = k.analog && s.step === 0 ? s.ease : 0
   f.top = k.burn
   const toward = s.burn ? 1 : 0

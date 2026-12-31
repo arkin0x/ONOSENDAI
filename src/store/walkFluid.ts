@@ -53,7 +53,7 @@ import { STEP_DOWN_MAX, STEP_UP_MAX, standing, stepUpMax, walkStep } from './wal
 import { walkerBody } from './walkBody'
 import { DOUBLE_JUMP_SPEED, JUMP_SPEED, WALK_GRAVITY } from './walkGravity'
 import { shipDrive } from '../lib/ships/drive'
-import { shipWellsAfter, shipWellsBefore, shipWellsDone, shipWellsFrame, shipWellsPush, shipWellsWall } from './shipWells'
+import { shipWellsAfter, shipWellsBefore, shipWellsDone, shipWellsFrame, shipWellsOff, shipWellsPush, shipWellsWall } from './shipWells'
 import { rollOver } from '../lib/materials/mossCorner'
 import { mossUnderfoot } from '../lib/materials/mossSteps'
 import { WILD_GAP_MS } from '../lib/gravityWell/wellField'
@@ -287,7 +287,8 @@ export function tickFluid(now: number = walkNow()): boolean {
     // Out of fluid WALK the wells hold nothing, and an up they turned eases home.
     wellHold.active = false
     wellHold.stand = null
-    wellHold.ship = false
+    // Seated: what a well lent is let go too, never kept for when the walk is fluid again (store/shipWells.ts).
+    shipWellsOff()
     noPull()
     wellHome(walkDown(), dt)
     decay(dt)
@@ -1005,8 +1006,8 @@ function substep(dt: number, now: number, wish: Vec, gravity: boolean, g: AxisDi
   // lend, and may pick up as fast as they lend it; then the ship is kept off their cores.
   const pulled = shipPull && dt > 0 && st.anchor !== null
   if (pulled) {
-    const most = shipWellsBefore(st.anchor!, st.frac, st.v, wish, shipAsk.speed, Number(length), dt, shipAim)
-    accelerate(st.v, shipAim, most, shipWellsPush.accel, shipDrive.decel / Number(length), dt)
+    const most = shipWellsBefore(st.anchor!, st.frac, st.v, wish, shipAsk.speed, shipAsk.raw, Number(length), dt, shipAim)
+    accelerate(st.v, shipAim, most, shipWellsPush.accel, shipWellsPush.decel, dt)
   } else if (ship) accelerate(st.v, wish, max, shipDrive.accel / Number(length), shipDrive.decel / Number(length), dt)
   else if (falling) accelerate(st.v, wish, max, FLUID_AIR_ACCEL, FLUID_AIR_DECEL, dt)
   else accelerate(st.v, wish, max, FLUID_ACCEL, FLUID_DECEL, dt)
@@ -1140,7 +1141,7 @@ function wishNow(now: number, gravity: boolean, g: AxisDirection): Vec {
 const sgn = (n: number): -1 | 0 | 1 => (n > 0 ? 1 : n < 0 ? -1 : 0)
 
 /** What a ship asks of this frame (shipWish): how fast, gibsons a second, along the way wishNow returned. */
-const shipAsk = { speed: 0 }
+const shipAsk = { speed: 0, raw: 0 }
 
 /** Whether gravity wells act on the ship this frame (store/shipWells.ts), and where its push aims under them. */
 let shipPull = false
@@ -1169,6 +1170,8 @@ function shipWish(): Vec {
   t[up.axis] += up.dir * lift
   const n = len(t)
   shipAsk.speed = Math.min(n, shipDrive.cap)
+  // Before the cap: a sling under way holds the throttle's speed through a tank that runs dry (store/shipWells.ts).
+  shipAsk.raw = n
   shipDrive.asking = shipAsk.speed
   return n > 1e-9 ? { x: t.x / n, y: t.y / n, z: t.z / n } : zero()
 }

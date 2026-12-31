@@ -45,12 +45,28 @@ function onFace(v: Vec3, up: Vec3): V3 | null {
   return l > 0.2 ? [w[0] / l, w[1] / l, w[2] / l] : null
 }
 
-/** The way along the face an arrow means at cell `c`: right or forward as the camera sees it, signed. */
+const cross = (a: Vec3, b: Vec3): V3 => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
+
+/**
+ * The way along the face an arrow means at cell `c`: right or forward as the camera sees it, signed. Forward is the
+ * camera's forward on the face, or its up there when it looks straight at the face. Right is the camera's right on the
+ * face; when that points out of the well (a VIEW looking along the face from beside it), the right of forward on the
+ * face, turned the way the camera's own right is turned from its forward and up.
+ */
 function faceWay(g: WellGrid, c: Cell, move: 'left' | 'right' | 'away' | 'toward', look: WellLook): V3 | null {
   const { up } = cellAxes(g, c)
   const s = move === 'left' || move === 'toward' ? -1 : 1
-  // Forward on the face; looking straight at the face (forward along up), the screen's up is forward on it.
-  const way = move === 'left' || move === 'right' ? onFace(look.right, up) : onFace(look.forward, up) ?? onFace(look.up, up)
+  const forward = onFace(look.forward, up) ?? onFace(look.up, up)
+  let way: V3 | null
+  if (move === 'away' || move === 'toward') way = forward
+  else {
+    way = onFace(look.right, up)
+    if (!way && forward) {
+      const hand = dot(cross(look.forward, look.up), look.right) < 0 ? -1 : 1
+      const r = cross(forward, up)
+      way = unit([r[0] * hand, r[1] * hand, r[2] * hand])
+    }
+  }
   return way ? [way[0] * s, way[1] * s, way[2] * s] : null
 }
 

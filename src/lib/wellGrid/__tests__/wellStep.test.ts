@@ -108,6 +108,29 @@ describe('the placing cursor’s arrows on a well', () => {
     expect(away).toEqual({ ...c, j: c.j - 1 })
   })
 
+  it('a VIEW looking along a side face from beside the well (its right out of the well): right and left go along the face, square to forward', () => {
+    const c = PLACES[1][1]
+    const ax = cellAxes(g, c)
+    // The camera's right along the well's up there; forward along the face; its up the rest of a frame like the camera's.
+    const right = ax.up
+    const forward = ax.down
+    const up = cross(right, forward)
+    const look: WellLook = { forward, right, up }
+    for (const [mv, sign] of [['right', 1], ['left', -1]] as const) {
+      const n = stepCell(g, c, mv, look)
+      expect(n.k).toBe(c.k)
+      expect(sameCell(n, c)).toBe(false)
+      const d = unit(sub(cellCentre(g, n), cellCentre(g, c)))
+      expect(Math.abs(dot(d, ax.up))).toBeLessThan(0.1)
+      expect(Math.abs(dot(d, forward))).toBeLessThan(0.2)
+      // Turned as the camera's own right is from its forward and up: toward its screen-up's side as the camera's frame has it.
+      const want = unit(cross(forward, ax.up)).map((v) => v * (dot(cross(forward, up), right) < 0 ? -1 : 1))
+      expect(sign * dot(d, want)).toBeGreaterThan(0.6)
+    }
+    expect(stepCell(g, stepCell(g, c, 'right', look), 'left', look)).toEqual(c)
+    expect(stepCell(g, c, 'away', look)).not.toEqual(c)
+  })
+
   it('MAIN’s offset over the cross: up first, then right, then away, each a step of the cell it starts from', () => {
     const c = PLACES[1][1]
     const look = lookAt(c, 'down')

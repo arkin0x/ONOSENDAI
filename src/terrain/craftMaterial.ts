@@ -398,7 +398,13 @@ vec3 lattice(vec3 d, float soft) {
 }
 void cube() {
   vec3 cell = floor(vC.rgb * 255.0 + 0.5) - 16.0;
-  vec3 P = clamp(vLocal - (cell + vec3(0.5, CUBE_H, 0.5)), vec3(-CUBE_H), vec3(CUBE_H));
+  // Blocks look (forms.ts glassCube): a face that meets a block (a bit each, +x -x +y -y +z -z) runs out to the cell's own
+  // face; the bit above them says the block has no cut corner.
+  float jm = floor(clamp(vF.z, 0.0, 1.0) * 255.0 + 0.5);
+  vec3 jp = vec3(mod(jm, 2.0), mod(floor(jm / 4.0), 2.0), mod(floor(jm / 16.0), 2.0)), jn = vec3(mod(floor(jm / 2.0), 2.0), mod(floor(jm / 8.0), 2.0), mod(floor(jm / 32.0), 2.0));
+  float hasCut = 1.0 - mod(floor(jm / 64.0), 2.0);
+  vec3 bhi = mix(vec3(CUBE_H), vec3(0.5, 1.0 - CUBE_H, 0.5), jp), blo = mix(vec3(-CUBE_H), vec3(-0.5, -CUBE_H, -0.5), jn);
+  vec3 P = clamp(vLocal - (cell + vec3(0.5, CUBE_H, 0.5)), blo, bhi);
   vec3 d = dirOf(vP), n = dirOf(vN);
   // Front faces alone: the far ones are worked out, not drawn.
   if (dot(n, d) > 0.0) discard;
@@ -413,15 +419,16 @@ void cube() {
   vec3 di = refract(d, n, 1.0 / 1.47);
   if (dot(di, di) < 0.5) di = d;
   vec3 sd = vec3(di.x < 0.0 ? -1.0 : 1.0, di.y < 0.0 ? -1.0 : 1.0, di.z < 0.0 ? -1.0 : 1.0);
-  vec3 tb = max(vec3(CUBE_H) - sd * P, 0.0) / max(abs(di), 1e-5);
+  vec3 tb = max(mix(-blo, bhi, step(0.0, sd)) - sd * P, 0.0) / max(abs(di), 1e-5);
   float t = tb.x; vec3 ne = vec3(sd.x, 0.0, 0.0); float idx = sd.x < 0.0 ? 1.0 : 0.0;
   if (tb.y < t) { t = tb.y; ne = vec3(0.0, sd.y, 0.0); idx = sd.y < 0.0 ? 3.0 : 2.0; }
   if (tb.z < t) { t = tb.z; ne = vec3(0.0, 0.0, sd.z); idx = sd.z < 0.0 ? 5.0 : 4.0; }
   // A face that stands on rock is open: seen straight through.
-  float through = mod(floor(vC.a * 255.0 / exp2(idx) + 0.001), 2.0), cutOut = 0.0;
-  vec4 cut = vec4(0.57735, 0.57735, 0.57735, ${((CUBE_SIDE * 1.5 - CUBE_CUT) / Math.sqrt(3)).toFixed(5)});
+  // A face that meets a block is seen straight through too: what is behind it is that block's own.
+  float through = max(mod(floor(vC.a * 255.0 / exp2(idx) + 0.001), 2.0), mod(floor(jm / exp2(idx) + 0.001), 2.0)), cutOut = 0.0;
+  vec4 cut = vec4(0.57735, 0.57735, 0.57735, (bhi.x + bhi.y + bhi.z - ${CUBE_CUT.toFixed(4)}) * 0.57735);
   float dc = dot(cut.xyz, di);
-  if (dc > 1e-4) { float tc = (cut.w - dot(cut.xyz, P)) / dc; if (tc < t) { t = max(tc, 0.0); ne = cut.xyz; through = 0.0; cutOut = 1.0; } }
+  if (dc > 1e-4 && hasCut > 0.5) { float tc = (cut.w - dot(cut.xyz, P)) / dc; if (tc < t) { t = max(tc, 0.0); ne = cut.xyz; through = 0.0; cutOut = 1.0; } }
   t = clamp(t, 0.0, 2.0);
   // Leaving too flat, the face is a perfect mirror from inside; otherwise a weak one.
   float ce = clamp(dot(di, ne), 0.0, 1.0);

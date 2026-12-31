@@ -15,6 +15,17 @@ const ON = materialsOn()
 /** Whether a block has a crafted shape of its own. Never, where materials are off (lib/materials/released.ts). */
 export const crafted = (id: number): boolean => ON && id >= HULL && id <= MOSS
 
+/**
+ * Whether placed materials take shapes from what is round them (owner, 2026-12-31: "having blocks be blocks helps with
+ * spatial awareness"). Off: every material reads as a block in its own cell whatever its neighbours are (build.ts
+ * blockCell), only its hidden faces, joins and the way it turns following them. On: the shapes that change with the
+ * arrangement (rows, plates, panes, needles, the lone Mossweave pad), kept whole in case he wants them back.
+ * A field you can set only so tests of the old shapes can turn it on; nothing in the app changes it.
+ */
+export const CONNECT = { on: false }
+/** Full blocks of the blocks look that hide what is behind them: no face is drawn against one. */
+export const opaqueId = (v: number): boolean => v === HULL || v === CHROME || v === MOSS
+
 /** Cells read round the chunk (or the one cell) being built. */
 export const PAD = 8
 /** How far along a row its ends are looked for. A row reaching further is long enough that nothing depends on where it ends. */
@@ -217,9 +228,12 @@ export class Cells {
 
   /** A Mossweave with none of its own beside it: a low pad on what it leans on (the way to that, down where there is nothing). The rest of it fills its cell. */
   mossAlone(p: V): V | null {
+    if (!CONNECT.on) return null
     if (this.sameAxes(p, MOSS).length) return null
     return [DIRS[3], DIRS[0], DIRS[1], DIRS[4], DIRS[5], DIRS[2]].find((d) => this.solid(add(p, d))) ?? [0, -1, 0]
   }
   /** Whether a cell hides the face of a Mossweave beside it: more of it, or rock. */
-  mossHid(q: V): boolean { return this.rock(q) || (this.id(q) === MOSS && !this.mossAlone(q)) }
+  mossHid(q: V): boolean { return this.rock(q) || (CONNECT.on ? this.id(q) === MOSS && !this.mossAlone(q) : opaqueId(this.id(q))) }
+  /** A block of the blocks look that fills its cell and hides what is behind it: rock, Hullplate, Chromeblade, Mossweave. */
+  opaque(q: V): boolean { return this.rock(q) || opaqueId(this.id(q)) }
 }

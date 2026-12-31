@@ -186,39 +186,82 @@ interface Plane { n: V; c: number; draw: boolean; polish: number }
 const FACES: V[] = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]]
 const lerp = (a: V, b: V, t: number): V => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t]
 
+/** How far each face of a Darkglass block stands from its middle (FACES order), the middle half the cube's side above the cell's floor: a face against a block runs out to the cell's own face (blocks look), any other is the lone cube's. */
+export function glassReach(join: readonly boolean[]): number[] {
+  const h = CUBE_SIDE / 2
+  return [join[0] ? 0.5 : h, join[1] ? 0.5 : h, join[2] ? 1 - h : h, h, join[4] ? 0.5 : h, join[5] ? 0.5 : h]
+}
+/** The bit in a cube facet's spare byte (sat) that says the block has no cut corner: all three faces round it are against blocks. The six below it say which faces are (FACES order). */
+export const CUBE_NO_CUT = 64
+
+/**
+ * The blocks look of a Darkglass block (placed materials read as blocks, 2026-12-31): which faces meet a block, so run
+ * out to the cell's own face and are not drawn (`join`); whether it keeps its cut corner (`cut`); and, for each face
+ * that meets more Darkglass, how far that block's own faces reach and whether it has its cut (`glass`, null where the
+ * face meets no Darkglass). Where two joined blocks do not cover each other (one is taller, or the other's cut corner is
+ * there) this block draws the part of its face that shows.
+ */
+export interface GlassJoin { join: readonly boolean[]; cut: boolean; glass: ReadonlyArray<{ reach: readonly number[]; cut: boolean } | null> }
+
+type Poly = V[]
+/** What of a flat polygon lies where dot(n, q) <= c. */
+function clipTo(poly: Poly, n: V, c: number): Poly {
+  const next: Poly = []
+  for (let e = 0; e < poly.length; e++) {
+    const a = poly[e], b = poly[(e + 1) % poly.length], da = dot(n, a) - c, db = dot(n, b) - c
+    if (da <= 1e-9) next.push(a)
+    if ((da < -1e-9 && db > 1e-9) || (da > 1e-9 && db < -1e-9)) next.push(lerp(a, b, da / (da - db)))
+  }
+  return next
+}
+
 /**
  * The cube in cell p, standing on the cell's floor: its faces into the glass. The face on rock is not drawn and is seen
  * straight through. Each facet says which cell it is of in its colour bytes, which faces are open in its roughness and
  * how polished it is in its light, so the shader can follow a ray through the whole body from any one face.
- * `dusk` lays the one flat quad of shade on the rock under it.
+ * `dusk` lays the one flat quad of shade on the rock under it. With `blocks`, the blocks look (GlassJoin): touching
+ * blocks join into one body, and every block keeps its cut corner unless it is closed in on all three sides of it.
  */
-export function glassCube(gk: Kit, p: V, onRock: boolean, dusk: boolean): void {
+export function glassCube(gk: Kit, p: V, onRock: boolean, dusk: boolean, blocks?: GlassJoin): void {
   const h = CUBE_SIDE / 2, o: V = [p[0] + 0.5, p[1] + h, p[2] + 0.5], open = [false, false, false, onRock, false, false]
-  const planes: Plane[] = FACES.map((n, i) => ({ n, c: h, draw: !open[i], polish: 0 }))
+  const join = blocks?.join ?? [false, false, false, false, false, false], off = (i: number): boolean => open[i] || join[i]
+  const cs = glassReach(join)
+  const planes: Plane[] = FACES.map((n, i) => ({ n, c: cs[i], draw: !off(i), polish: 0 }))
   for (let i = 0; i < 6; i++) for (let j = i + 1; j < 6; j++) {
-    if (i >> 1 === j >> 1 || open[i] || open[j]) continue
-    planes.push({ n: norm(add(FACES[i], FACES[j])), c: (2 * h - CUBE_BEVEL) / Math.SQRT2, draw: true, polish: 0.4 })
+    if (i >> 1 === j >> 1 || off(i) || off(j)) continue
+    planes.push({ n: norm(add(FACES[i], FACES[j])), c: (cs[i] + cs[j] - CUBE_BEVEL) / Math.SQRT2, draw: true, polish: 0.4 })
   }
-  const cn = norm([1, 1, 1])
-  planes.push({ n: cn, c: dot(cn, [h - CUBE_CUT, h, h]), draw: true, polish: 1 })
+  const cn = norm([1, 1, 1]), cut = blocks ? blocks.cut : true
+  if (cut) planes.push({ n: cn, c: dot(cn, [cs[0] - CUBE_CUT, cs[2], cs[4]]), draw: true, polish: 1 })
   const cell: V = [(p[0] + 16) / 255, (p[1] + 16) / 255, (p[2] + 16) / 255], mask = onRock ? 8 : 0
-  planes.forEach((pl, i) => {
-    if (!pl.draw) return
-    // The plane as a wide square, cut back by every other plane: what is left is the face.
-    const n = pl.n, u = norm(cross(Math.abs(n[1]) < 0.9 ? [0, 1, 0] : [1, 0, 0], n)), v = cross(n, u), c = mul(n, pl.c)
-    let poly: V[] = [[-2, -2], [2, -2], [2, 2], [-2, 2]].map(([a, b]) => add(c, add(mul(u, a), mul(v, b))))
-    planes.forEach((q, j) => {
-      if (j === i || poly.length < 3) return
-      const next: V[] = []
-      for (let e = 0; e < poly.length; e++) {
-        const a = poly[e], b = poly[(e + 1) % poly.length], da = dot(q.n, a) - q.c, db = dot(q.n, b) - q.c
-        if (da <= 1e-9) next.push(a)
-        if ((da < -1e-9 && db > 1e-9) || (da > 1e-9 && db < -1e-9)) next.push(lerp(a, b, da / (da - db)))
-      }
-      poly = next
-    })
-    if (poly.length >= 3) gk.fan(poly.map((q) => add(o, q)), { c: cell, rough: mask / 255, emit: pl.polish, mode: CUBE })
-  })
+  const bits = join.reduce((s, q, i) => s + (q ? 1 << i : 0), 0) + (cut ? 0 : CUBE_NO_CUT)
+  const face = (poly: Poly, polish: number): void => { if (poly.length >= 3) gk.fan(poly.map((q) => add(o, q)), { c: cell, rough: mask / 255, emit: polish, mode: CUBE, sat: bits / 255 }) }
+  /** A plane as a wide square, cut back by every other plane: what is left is its face. */
+  const faceOf = (i: number): Poly => {
+    const pl = planes[i], n = pl.n, u = norm(cross(Math.abs(n[1]) < 0.9 ? [0, 1, 0] : [1, 0, 0], n)), v = cross(n, u), c = mul(n, pl.c)
+    let poly: Poly = [[-2, -2], [2, -2], [2, 2], [-2, 2]].map(([a, b]) => add(c, add(mul(u, a), mul(v, b))))
+    planes.forEach((q, j) => { if (j !== i && poly.length >= 3) poly = clipTo(poly, q.n, q.c) })
+    return poly
+  }
+  planes.forEach((pl, i) => { if (pl.draw) face(faceOf(i), pl.polish) })
+  // Where a joined block of Darkglass does not cover this one's face: past the edge of its face, and in its cut corner.
+  if (blocks) for (let i = 0; i < 6; i++) {
+    const nb = blocks.glass[i]
+    if (!join[i] || !nb) continue
+    const whole = faceOf(i), r = nb.reach, a = i >> 1, [u, w] = [0, 1, 2].filter((q) => q !== a), ax = (q: number, s: number): V => { const e: V = [0, 0, 0]; e[q] = s; return e }
+    // Its face on this plane, in this block's frame: the same reach across (only the plane's own axis is moved).
+    let rest = whole
+    for (const [q, s] of [[u, 1], [u, -1], [w, 1], [w, -1]] as const) {
+      const lim = r[2 * q + (s > 0 ? 0 : 1)]
+      face(clipTo(rest, mul(ax(q, s), -1), -lim), 0)
+      rest = clipTo(rest, ax(q, s), lim)
+    }
+    if (nb.cut) {
+      // Its cut corner, moved into this block's frame by the step between the two.
+      const step = FACES[i], cA = dot(cn, [r[0] - CUBE_CUT, r[2], r[4]]) + dot(cn, step)
+      face(clipTo(rest, neg(cn), -cA), 0)
+    }
+  }
   if (dusk) {
     const y = p[1] + 0.004, a = 0.5 - h - CUBE_DUSK, b = 0.5 + h + CUBE_DUSK
     gk.fan([[p[0] + a, y, p[2] + a], [p[0] + a, y, p[2] + b], [p[0] + b, y, p[2] + b], [p[0] + b, y, p[2] + a]], { c: cell, rough: 0, mode: SHADE })

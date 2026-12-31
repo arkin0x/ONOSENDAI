@@ -8,7 +8,7 @@
  * Pure: runs in the blocks worker, and on the page for WALK.
  */
 
-import { CHROME, COIL, crafted, fieldSide, GLASS, HULL, LENS, MOSS, PAD, STRUT, THRUSTER, type CraftField } from './cells'
+import { CHROME, COIL, CONNECT, crafted, fieldSide, GLASS, HULL, LENS, MOSS, PAD, STRUT, THRUSTER, type CraftField } from './cells'
 import type { Kit, Mat, V } from './kit'
 import { BLACK, GUN, MIRROR, PANELS, STEEL, VELVET, mul } from './kit'
 
@@ -29,6 +29,7 @@ export const cubeAt = (x: number, y: number, z: number): number => (x >> 3) + 4 
 
 /** About how many corners the cell at index `i` of a field asks for, from its own block and the six beside it. */
 function price(b: Uint8Array, i: number, n: number): number {
+  if (!CONNECT.on) return blockPrice(b, i, n)
   const v = b[i], x0 = b[i - 1], x1 = b[i + 1], z0 = b[i - n], z1 = b[i + n], y0 = b[i - n * n], y1 = b[i + n * n]
   const sx = x0 === v || x1 === v ? 1 : 0, sy = y0 === v || y1 === v ? 1 : 0, sz = z0 === v || z1 === v ? 1 : 0, same = sx + sy + sz
   switch (v) {
@@ -58,6 +59,52 @@ function price(b: Uint8Array, i: number, n: number): number {
         for (let e = 0; e < 6; e++) if (e >> 1 !== f >> 1 && side[e] !== MOSS) n += 28
       }
       return n
+    }
+  }
+  return 0
+}
+
+/** Whether an id glows (build.ts GLOW): a Lens beside one is lit, and its lenses draw more. */
+const glows = (q: number): boolean => q === 8 || q === 12 || q === 13 || q === 42 || q === 43 || (q >= 192 && q <= 197)
+/** A neighbour a block of the blocks look draws no face against: rock (any block not crafted, near enough), Hullplate, Chromeblade, Mossweave. */
+const closes = (q: number): boolean => q !== 0 && (!crafted(q) || q === HULL || q === CHROME || q === MOSS)
+
+/** About how many corners a cell of the blocks look asks for (build.ts blockCell), never less than it makes: from its open faces. */
+function blockPrice(b: Uint8Array, i: number, n: number): number {
+  const v = b[i], side = [b[i + 1], b[i - 1], b[i + n * n], b[i - n * n], b[i + n], b[i - n]]
+  let air = 0, lit = false, ends = 0
+  for (const q of side) { if (q === 0) air++; if (glows(q)) lit = true; if (q === COIL || closes(q)) ends++ }
+  switch (v) {
+    case HULL: case CHROME: {
+      // Each face that shows: its panel, a chamfer at each edge where the next cell does not close it, and at a corner
+      // where two meet, a cut point (and on Hullplate a boss).
+      let c = 0
+      for (let f = 0; f < 6; f++) {
+        if (closes(side[f])) continue
+        const free = [0, 1, 2, 3, 4, 5].filter((e) => e >> 1 !== f >> 1).map((e) => !closes(side[e]))
+        c += 4 + 4 * free.filter(Boolean).length
+        // The four corners of the face, each two edges across from each other's axis.
+        for (const [p0, q0] of [[0, 2], [0, 3], [1, 2], [1, 3]]) if (free[p0] && free[q0]) c += v === HULL ? 18 : 6
+      }
+      return c
+    }
+    // The cube's faces, its bevels between free faces and its cut corner, and the faces it shows where a joined block does not cover it.
+    case GLASS: return 24 + 14 * side.filter((q) => !closes(q) && q !== GLASS).length
+    case STRUT: return 220
+    // Its plates, drum and rails; an end against the next Coil or a block shows no face, rim or tip.
+    case COIL: return 500 - 55 * Math.min(2, ends)
+    case THRUSTER: return 340
+    // The cut stone and its heart, and a lens in each face open to the air; lit, each lens's floor of light is rings.
+    case LENS: return 170 + air * (lit ? 220 : 120)
+    // A panel for each face that shows, and a narrow lit bevel at each of its edges where the sheet ends.
+    case MOSS: {
+      let c = 0
+      for (let f = 0; f < 6; f++) {
+        if (closes(side[f])) continue
+        c += 4
+        for (let e = 0; e < 6; e++) if (e >> 1 !== f >> 1 && side[e] !== MOSS) c += 4
+      }
+      return c
     }
   }
   return 0

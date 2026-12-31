@@ -173,11 +173,13 @@ async function fly(size) {
   check(`${size}: a steep pass is not held`, !(await state()).held)
   await run(3000)
 
-  // B. Straight down the line of a fresh well's tube from further out than it shows: seen far out, near, held (the
+  // B. Straight down the line of a fresh well's tube from where it starts to show: seen far out, near, held (the
   //    chip's orbit mark), a drag left while held, then a gear up and away.
   await view(false)
   await run(400)
-  await place(showAt + 40, ring, 'shots-b')
+  // From just inside where it shows: further out the well's own pull bends the line (as it always has) before its tube
+  // is there to aim along.
+  await place(showAt - 4, ring, 'shots-b')
   // Until it is this well's tube that shows (the last one's fades as it goes).
   for (let i = 0; i < 400; i++) { await run(50); const s = await state(); if (s.fade >= 0.9 && s.d <= showAt + 1) break }
   const far = await shot('03-far-seat', 'the tube faded in, far out, from the seat')

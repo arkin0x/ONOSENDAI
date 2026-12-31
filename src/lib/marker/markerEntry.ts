@@ -40,6 +40,13 @@ export const MARKER_HEIGHT = 12
 export const MARKER_VERSION = '1'
 /** The tier this writes, and the only one it reads (§8.19.4: other heights are reserved for later revisions). */
 export const MARKER_TIER = String(MARKER_HEIGHT)
+/**
+ * Each tier's name, by the height of the region it names (owner, 2026-12-30). Only the Grid (h12) is read and
+ * written; the rest are ruled names for later tiers.
+ */
+export const MARKER_TIER_NAMES: Readonly<Record<number, string>> = { 5: 'Chunk', 8: 'Quarter', 12: 'Grid', 16: 'Strata', 20: 'Lattice', 24: 'Nexus', 30: 'Sector' }
+/** A tier's name, or its height as hN for a height with no name. */
+export const markerTierName = (height: number): string => MARKER_TIER_NAMES[height] ?? `h${height}`
 /** The most Marker entries a reader checks in one room and its twin, the viewer's own aside (§8.19.8). */
 export const MARKER_CHECKS = 64
 /** The mute list's tag for one owner's Marker in one room (§8.19.8): ["marker", <owner pubkey>, <lookup id>], private only. */

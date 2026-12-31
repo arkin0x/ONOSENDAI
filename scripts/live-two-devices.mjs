@@ -10,7 +10,7 @@
  * | settings | the row in Settings at 390x844 and 1440x900, and the panel without it (hidden on the page) |
  *
  *   node scripts/live-two-devices.mjs http://localhost:5317 /path/to/out
- * | ships | one sits in the Sailfin, the Skiff and the Brawler, climbs, opens VIEW behind and lets go of it; the other sees the same ship, angle, throttle and parking; then the Cyber Hornet and a painted one on a rock floor, seen as that bike in its color, laid flat on the floor whatever its rider looks at; then what is in their hand on foot. KINDS=sailfin,hornet runs some |
+ * | ships | one sits in the Sailfin, the Skiff and the Brawler, climbs, opens VIEW behind and lets go of it; the other sees the same ship, angle, throttle and parking; then the Cyber Hornet on a rock floor (KINDS=hornet-painted also a colorway, when the grant puts one on the bar), seen as that bike in its color, laid flat on the floor whatever its rider looks at; then what is in their hand on foot. KINDS=sailfin,hornet runs some |
  * | quiet | one walks, the other is carried along; both draw under a frame a second until each has forgotten the other; the first frames in time bring them back, in the same room, and asking costs nothing before that. NOASK=1 does it without asking again |
  *
  * | wall | one walks into a Mossweave wall and up it; the other draws them live with the wall's up, where their own screen has them |
@@ -389,7 +389,7 @@ async function ships() {
     }
   }
   const pilotDo = (f, a) => pilot.page.evaluate(f, a)
-  const kinds = (process.env.KINDS ?? 'sailfin,skiff,brawler,hornet,hornet-painted').split(',')
+  const kinds = (process.env.KINDS ?? 'sailfin,skiff,brawler,hornet').split(',')
   /** Sit `id` in its ship: put on the bar first when the grant has not put it there. The painted Hornet is the first colorway. */
   const board = (id) => pilotDo(async (id) => {
     const D = await import('/src/lib/ships/shipDef.ts'), kind = id === 'hornet-painted' ? D.HORNET_KINDS[1] : D.shipKind(id)

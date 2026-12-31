@@ -812,14 +812,15 @@ function wellCore(p: V, s: number, k: Kit, fine: boolean): void {
 export const WELL_HOUSING = 0.19
 const WELL_CUT = 0.075
 const WELL_BLADES = [2, 4, 6, 8, 10, 12]
-/** The plates: bright steel. The frame at the cut corners: Cobaltine, its faint blue lit. */
-const PLATE: Mat = { c: [0.86, 0.88, 0.92], rough: 0.24 }
-const FRAME: Mat = { c: [0.11, 0.2, 0.34], rough: 0.32, emit: 0.22, sat: 1 }
-/** A vent's Coil bezel, the core's violet glow seen through it, and the black heart in the middle of the glow. */
-const BEZEL: Mat = { c: [0.12, 0.2, 0.52], rough: 0.3, emit: 0.18, sat: 1 }
-const VENT_GLOW: Mat = { c: [0.62, 0.32, 1.0], rough: 0.4, emit: 1.35, sat: 1 }
-/** A blade's facets: mirror and steel in turn, so a blade reads as a blade at any angle. */
-const bladeMat = (_ring: number, side: number): Mat => (side % 2 === 0 ? MIRROR : STEEL)
+/** The frame under the plates and at the cut corners: Cobaltine, its faint blue lit. The plates: mirror, as Chromeblade's. */
+const FRAME: Mat = { c: [0.1, 0.2, 0.38], rough: 0.32, emit: 0.1, sat: 1 }
+/** A vent's Coil bezel, the core's violet glow seen through it, and the black heart in the middle of the glow (its light kept violet, never white). */
+const BEZEL: Mat = { c: [0.14, 0.24, 0.62], rough: 0.3, emit: 0.08, sat: 1 }
+const VENT_GLOW: Mat = { c: [0.6, 0.3, 1.0], rough: 0.4, emit: 0.34, sat: 1 }
+const WELL_RING: Mat = { c: [0.62, 0.38, 1.0], rough: 0.4, emit: 0.3, sat: 1 }
+/** A blade's facets: mirror and bright steel in turn, so a blade reads silver at any angle. */
+const BLADE_STEEL: Mat = { c: [0.86, 0.9, 1.0], rough: 0.35, emit: 0.1, sat: 0.3 }
+const bladeMat = (_ring: number, side: number): Mat => (side % 2 === 0 ? MIRROR : BLADE_STEEL)
 
 /** A flat polygon facing `out` (its corners in either order). */
 function fanOut(k: Kit, pts: V[], out: V, m: Mat): void {
@@ -836,7 +837,7 @@ function bandOut(k: Kit, a: V[], b: V[], out: V, m: Mat): void {
   }
 }
 
-/** One chrome blade from inside the housing out along d, its tip `L` from the middle: a thin diamond, flat across `flat`. */
+/** One chrome blade from inside the housing out along d, its tip `L` from the middle: a thin diamond. */
 function wellBlade(k: Kit, c: V, d: V, root: number, L: number, w: number): void {
   const [x, y] = perp([0, 0, 0], d), base = add(c, mul(d, root)), mid = add(c, mul(d, root + (L - root) * 0.25))
   const diamond = (o: V, s: number): V[] => [add(o, mul(x, s)), add(o, mul(y, s * 0.34)), add(o, mul(x, -s)), add(o, mul(y, -s * 0.34))]
@@ -846,19 +847,25 @@ function wellBlade(k: Kit, c: V, d: V, root: number, L: number, w: number): void
 /** A Well alone in its cell. */
 function wellItem(p: V, s: number, k: Kit, fine: boolean): void {
   const c = centre(p), h = WELL_HOUSING, t = WELL_CUT, segs = fine ? 20 : 10
-  // The housing: six plates, each a square with its corners cut, and a Cobaltine facet at each of the eight corners.
+  // The housing: a Cobaltine frame, a cube with its corners cut; on each of its faces four mirror plates with a seam
+  // between them and round the edge, and a vent in the middle.
+  const inset = 0.016, gap = 0.007, hi = h - inset, tc = t - inset * 0.6
   for (let a = 0; a < 3; a++) for (const sg of [1, -1]) {
     const b = (a + 1) % 3, e = (a + 2) % 3, out: V = [0, 0, 0]
     out[a] = sg
     const at = (u: number, v: number, lift = 0): V => { const q: V = [0, 0, 0]; q[a] = sg * (h + lift); q[b] = u; q[e] = v; return add(c, q) }
-    fanOut(k, [at(h, -h + t), at(h, h - t), at(h - t, h), at(-h + t, h), at(-h, h - t), at(-h, -h + t), at(-h + t, -h), at(h - t, -h)], out, PLATE)
-    // The vent: a Coil bezel standing a little proud, the core's violet glow in it, and its black heart; bigger as x grows.
+    fanOut(k, [at(h, -h + t), at(h, h - t), at(h - t, h), at(-h + t, h), at(-h, h - t), at(-h, -h + t), at(-h + t, -h), at(h - t, -h)], out, FRAME)
+    for (const su of [1, -1]) for (const sv of [1, -1]) {
+      const q = (u: number, v: number): V => at(su * u, sv * v, 0.004)
+      fanOut(k, [q(gap, gap), q(hi, gap), q(hi, hi - tc), q(hi - tc, hi), q(gap, hi)], out, MIRROR)
+    }
+    // The vent: a Coil bezel standing proud of the plates, the core's violet glow in it, and its black heart; bigger as x grows.
     const ro = 0.118, ri = 0.082 + 0.004 * s, loop = (r: number, lift: number): V[] => Array.from({ length: segs }, (_, i) => { const q = (i / segs) * Math.PI * 2; return at(Math.cos(q) * r, Math.sin(q) * r, lift) })
-    const outer = loop(ro, 0.002), crest = loop((ro + ri) / 2, 0.016), inner = loop(ri, 0.006)
+    const outer = loop(ro, 0.007), crest = loop((ro + ri) / 2, 0.021), inner = loop(ri, 0.011)
     bandOut(k, outer, crest, out, BEZEL)
     bandOut(k, crest, inner, out, BEZEL)
     fanOut(k, inner, out, VENT_GLOW)
-    fanOut(k, loop(ri * (0.5 + 0.03 * s), 0.008), out, HEART)
+    fanOut(k, loop(ri * (0.5 + 0.03 * s), 0.013), out, HEART)
   }
   for (const sx of [1, -1]) for (const sy of [1, -1]) for (const sz of [1, -1]) {
     const q = (x: number, y: number, z: number): V => add(c, [sx * x, sy * y, sz * z])
@@ -866,11 +873,11 @@ function wellItem(p: V, s: number, k: Kit, fine: boolean): void {
   }
   // The rings round it, tipped as the Well Core's are: one, and a second from 8 up.
   const tip = (deg: number, turn: number): V => { const a = (deg * Math.PI) / 180, u = (turn * Math.PI) / 180; return [Math.sin(a) * Math.cos(u), Math.cos(a), Math.sin(a) * Math.sin(u)] }
-  wellRing(k, c, tip(18, 200), 0.335 + 0.006 * s, 0.008 + 0.001 * s, RING_LIGHT, fine ? 32 : 16)
-  if (WELL_RINGS[s] > 1) wellRing(k, c, tip(30, 110), 0.385 + 0.006 * s, 0.007 + 0.001 * s, RING_LIGHT, fine ? 32 : 16)
+  wellRing(k, c, tip(18, 200), 0.335 + 0.006 * s, 0.009 + 0.001 * s, WELL_RING, fine ? 32 : 16)
+  if (WELL_RINGS[s] > 1) wellRing(k, c, tip(30, 110), 0.385 + 0.006 * s, 0.008 + 0.001 * s, WELL_RING, fine ? 32 : 16)
   // The blades: the long pair straight up and down out of the top and bottom vents, then the rest round the waist, tipped
-  // up and down in turn and long and short in turn, each out of the housing between two plates.
-  const w = 0.03 + 0.002 * s
+  // up and down in turn and long and short in turn, each out of the housing.
+  const w = 0.032 + 0.002 * s
   wellBlade(k, c, [0, 1, 0], h * 0.7, 0.49, w)
   wellBlade(k, c, [0, -1, 0], h * 0.7, 0.49, w)
   const rest = WELL_BLADES[s] - 2

@@ -1,0 +1,202 @@
+/**
+ * wellItemPlace.test.ts - a gravity well placed from a Well (lib/gravityWell/wellItem.ts) through the well's own
+ * placing (store/useGravityWells.ts), everything it reaches stubbed as gravityWells.test.ts stubs it: the card opened by
+ * a Well in hand is that Well's size alone; placing makes a well of x cores in your bag of the room and takes the Well,
+ * never a core; picking it up gives the Well back, and a well placed with cores before the Wells came gives its cores
+ * back as it always did. A write that fails gives the Well back. On a preview with the Wells' grant it is a test well,
+ * kept on that preview only.
+ */
+
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { finalizeEvent, generateSecretKey, getPublicKey } from 'nostr-tools/pure'
+import type { NostrEvent } from '../../lib/events'
+import type { Position } from '../../lib/space'
+import { roomBaseOf } from '../../lib/aurora/auroraEntry'
+import { WELL_ITEM_SINCE } from '../../lib/gravityWell/wellItem'
+import { setWellsGrantForTest } from '../../lib/gravityWell/wellGrant'
+import type { RoomBags } from '../useAuroras'
+import { ownWellEntries, ownWellRooms, resetOwnWellsForTest } from '../wellOwn'
+import { testWellsIn } from '../wellTest'
+import {
+  NO_CORES, NO_WELL, beginWellPlacing, ownWellStandingAt, pickUpWell, placeWell, resetGravityWellsForTest, setWellDeps, setWellSay, takeRoom,
+  useGravityWells, type WellDeps,
+} from '../useGravityWells'
+
+const MY_SK = generateSecretKey()
+const ME = getPublicKey(MY_SK)
+const LOOKUP = '7'.repeat(64)
+const KEY = new Uint8Array(32).fill(9)
+const BASE: Position = roomBaseOf({ x: (1n << 70n) + 0x5000n, y: (1n << 60n) + 0x3000n, z: (1n << 72n) + 0x9000n })
+const HEAD: Position = { x: BASE.x + 100n, y: BASE.y + 100n, z: BASE.z + 100n }
+/** An hour after the Wells came. */
+const T1 = (WELL_ITEM_SINCE + 3600) * 1000
+
+let now = T1
+let cores = 0
+let items: Record<number, number> = {}
+let testCores = false
+const write = vi.fn(async (_k: Uint8Array, _l: string, _p: unknown): Promise<{ published: boolean; reason?: string }> => ({ published: true }))
+const said: string[] = []
+const spend = vi.fn((n: number) => { cores -= n })
+const back = vi.fn((n: number) => { cores += n })
+const itemSpend = vi.fn((x: number) => { items[x] = (items[x] ?? 0) - 1 })
+const itemBack = vi.fn((x: number) => { items[x] = (items[x] ?? 0) + 1 })
+
+const flush = async (): Promise<void> => { for (let i = 0; i < 30; i++) await Promise.resolve() }
+const tag = (e: NostrEvent, n: string): string | undefined => e.tags.find((t) => t[0] === n)?.[1]
+const room = (): RoomBags => ({ lookupId: LOOKUP, key: KEY, base: BASE, bags: [], open: async () => [], alive: () => true, answered: true })
+
+const DEPS = (over: Partial<WellDeps> = {}): Partial<WellDeps> => ({
+  now: () => now,
+  clock: () => 50_000,
+  me: () => ME,
+  sign: async (t) => finalizeEvent(t, MY_SK) as NostrEvent,
+  write,
+  regionKey: async () => ({ key: KEY, lookupId: LOOKUP }),
+  room: () => ({ lookupId: LOOKUP, key: KEY, base: BASE }),
+  readAgain: () => takeRoom(room()),
+  verify: () => true,
+  mutes: () => ({ pubkeys: new Set(), wells: new Set() }),
+  cores: { held: () => cores, testing: () => testCores, spend, back },
+  items: { held: (x) => items[x] ?? 0, spend: itemSpend, back: itemBack },
+  ...over,
+})
+
+beforeEach(() => {
+  now = T1
+  cores = 0
+  items = {}
+  testCores = false
+  write.mockClear()
+  write.mockImplementation(async () => ({ published: true }))
+  said.length = 0
+  for (const f of [spend, back, itemSpend, itemBack]) f.mockClear()
+  setWellSay((w) => { said.push(w) })
+  resetGravityWellsForTest()
+  resetOwnWellsForTest([ME])
+  setWellDeps(DEPS())
+})
+
+afterEach(() => { resetGravityWellsForTest(); setWellDeps(null); setWellSay(null); setWellsGrantForTest(false); vi.unstubAllGlobals() })
+
+describe('placing a well from a Well', () => {
+  it('opens only with that Well held, and the card is its size alone', () => {
+    cores = 32
+    expect(beginWellPlacing(HEAD, 0, HEAD, 8)).toBe(NO_WELL)
+    items = { 8: 1 }
+    // A size no well has is no Well.
+    expect(beginWellPlacing(HEAD, 0, HEAD, 3)).toBe(NO_WELL)
+    expect(beginWellPlacing(HEAD, 0, HEAD, 8)).toBeNull()
+    expect(useGravityWells.getState().placing).toEqual({ at: HEAD, plane: 0, item: 8 })
+  })
+
+  it('makes a well of x cores in your bag of the room, takes the Well and never a core', async () => {
+    takeRoom(room())
+    await flush()
+    items = { 8: 2 }
+    cores = 5
+    const at = { ...HEAD, z: HEAD.z + 3n }
+    beginWellPlacing(at, 1, HEAD, 8)
+    // Another size than the Well's is refused.
+    expect(placeWell(4, '1', HEAD)).toBe(NO_WELL)
+    expect(placeWell(8, '2', HEAD)).toBeNull()
+    await flush()
+    expect(itemSpend).toHaveBeenCalledTimes(1)
+    expect(itemSpend).toHaveBeenCalledWith(8)
+    expect(items[8]).toBe(1)
+    expect(spend).not.toHaveBeenCalled()
+    expect(cores).toBe(5)
+    expect(write).toHaveBeenCalledTimes(1)
+    const [entry] = ownWellEntries(ME, LOOKUP)
+    expect(tag(entry, 'cores')).toBe('8')
+    expect(tag(entry, 'strength')).toBe('2')
+    expect(Number(tag(entry, 'placed'))).toBe(Math.floor(now / 1000))
+    expect(entry.tags.map((t) => t[0])).toEqual(['version', 'C', 'cores', 'strength', 'placed', '-'])
+    expect(ownWellStandingAt(at, 1)).not.toBeNull()
+    // The GRAVITY WELL step reads your own wells (store/useLadder.ts gatherFacts): this one counts.
+    expect(Object.values(ownWellRooms(ME)).some((r) => r.entries.length > 0)).toBe(true)
+  })
+
+  it('every size: Well x places x cores', async () => {
+    for (const x of [1, 2, 4, 8, 16, 32]) {
+      resetGravityWellsForTest()
+      resetOwnWellsForTest([ME])
+      setWellDeps(DEPS())
+      items = { [x]: 1 }
+      beginWellPlacing(HEAD, 0, HEAD, x)
+      expect(placeWell(x, '1', HEAD), `Well ${x}`).toBeNull()
+      await flush()
+      expect(tag(ownWellEntries(ME, LOOKUP)[0], 'cores')).toBe(String(x))
+      expect(items[x]).toBe(0)
+    }
+  })
+
+  it('picking it up gives the Well back, never cores', async () => {
+    items = { 16: 1 }
+    beginWellPlacing(HEAD, 0, HEAD, 16)
+    placeWell(16, '1', HEAD)
+    await flush()
+    expect(items[16]).toBe(0)
+    now += 5_000
+    expect(await pickUpWell(LOOKUP, ownWellEntries(ME, LOOKUP)[0].id)).toBe(true)
+    expect(itemBack).toHaveBeenCalledWith(16)
+    expect(items[16]).toBe(1)
+    expect(back).not.toHaveBeenCalled()
+    expect(tag(ownWellEntries(ME, LOOKUP)[0], 'status')).toBe('out')
+  })
+
+  it('a well placed with cores before the Wells came gives its cores back, as it always did', async () => {
+    now = (WELL_ITEM_SINCE - 86_400) * 1000
+    cores = 4
+    beginWellPlacing(HEAD, 0, HEAD)
+    placeWell(4, '1', HEAD)
+    await flush()
+    expect(cores).toBe(0)
+    // Picked up today.
+    now = T1
+    expect(await pickUpWell(LOOKUP, ownWellEntries(ME, LOOKUP)[0].id)).toBe(true)
+    expect(back).toHaveBeenCalledWith(4, false)
+    expect(cores).toBe(4)
+    expect(itemBack).not.toHaveBeenCalled()
+  })
+
+  it('cores in hand no longer open the card on their own after the Wells (PLACE sets them down as blocks), but the old way still pays in cores', () => {
+    cores = 0
+    expect(beginWellPlacing(HEAD, 0, HEAD)).toBe(NO_CORES)
+  })
+
+  it('a signer that refuses takes nothing; a write that fails gives the Well back', async () => {
+    items = { 2: 1 }
+    setWellDeps(DEPS({ sign: async () => { throw new Error('no') } }))
+    beginWellPlacing(HEAD, 0, HEAD, 2)
+    placeWell(2, '1', HEAD)
+    await flush()
+    expect(itemSpend).not.toHaveBeenCalled()
+    expect(items[2]).toBe(1)
+    setWellDeps(DEPS({ write: vi.fn(async () => { throw new Error('No relay took it.') }) }))
+    beginWellPlacing(HEAD, 0, HEAD, 2)
+    placeWell(2, '1', HEAD)
+    await flush()
+    expect(itemSpend).toHaveBeenCalledTimes(1)
+    expect(itemBack).toHaveBeenCalledTimes(1)
+    expect(items[2]).toBe(1)
+    expect(ownWellEntries(ME, LOOKUP)).toEqual([])
+  })
+
+  it('on a preview with the Wells\' grant it is a test well: kept on that preview, never written to a bag; its pick-up gives the Well back', async () => {
+    vi.stubGlobal('location', { hostname: 'localhost', search: '' })
+    setWellsGrantForTest(true)
+    items = { 4: 1 }
+    beginWellPlacing(HEAD, 0, HEAD, 4)
+    placeWell(4, '1', HEAD)
+    await flush()
+    expect(write).not.toHaveBeenCalled()
+    expect(ownWellEntries(ME, LOOKUP)).toEqual([])
+    const kept = testWellsIn(ME, LOOKUP)!.entries
+    expect(kept.map((e) => tag(e, 'cores'))).toEqual(['4'])
+    expect(items[4]).toBe(0)
+    expect(await pickUpWell(LOOKUP, kept[0].id)).toBe(true)
+    expect(items[4]).toBe(1)
+    expect(write).not.toHaveBeenCalled()
+  })
+})

@@ -34,8 +34,11 @@ import { wellsGranted } from './wellGrant'
 
 /** The Wells: off for everyone until the owner has felt them on a preview. */
 export const WELL_ITEM_RELEASED: boolean = false
+let releasedForTest: boolean | null = null
 /** Whether the Wells' recipes, blueprints and placing work on this page: released, or a preview's grant. */
-export const wellItemsOpen = (): boolean => WELL_ITEM_RELEASED || wellsGranted()
+export const wellItemsOpen = (): boolean => (releasedForTest ?? WELL_ITEM_RELEASED) || wellsGranted()
+/** For tests: the Wells out as they will be once released (true), closed (false), or as written (no argument). */
+export function setWellItemsReleasedForTest(on?: boolean): void { releasedForTest = on ?? null }
 
 export const WELL_1 = 78
 export const WELL_2 = 79

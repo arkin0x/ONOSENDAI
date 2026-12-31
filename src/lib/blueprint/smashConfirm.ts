@@ -38,7 +38,7 @@ import { confirmWords, nearMiss, rareLost, tooBigBare, type NearMiss } from './n
 import { knownName, type KnownBuild } from './knownBuilds'
 import type { Cell } from './arrangement'
 import { sameArrangement } from './recipes'
-import { BLUEPRINT_SHIPS, type ShipKind } from '../ships/shipDef'
+import { BLUEPRINT_SHIPS, type ShipKind, shipBuildsOf, shipKind } from '../ships/shipDef'
 import { shipOpen, shipReleased } from '../ships/released'
 import { VOIDSIREN_NAME, VOIDSIREN_RECIPE } from '../voidsiren/recipe'
 
@@ -84,8 +84,9 @@ export function smashAsk(read: (x: number, y: number, z: number) => number, targ
   if (!g.smash.length) return null
   const compiled = compiles(g.arrangement)
   // A ship they already have, built again: it makes another one (owner, 2026-12-22), and is asked every time.
-  const again = shipsOwned && g.arrangement ? BLUEPRINT_SHIPS.find((k) => shipOpen(k.id) && sameArrangement(g.arrangement!, k.recipe) && shipsOwned(k.id) > 0) : undefined
-  if (again) return { words: againWords(again, shipsOwned!(again.id)), count: g.smash.length, rare: [], miss: null, always: true }
+  const made = shipsOwned && g.arrangement ? BLUEPRINT_SHIPS.filter((k) => shipOpen(k.id)).flatMap((k) => shipBuildsOf(k)).find((b) => sameArrangement(g.arrangement!, b.arrangement)) : undefined
+  const again = made ? shipKind(made.ship) : null
+  if (again && shipsOwned!(again.id) > 0) return { words: againWords(again, shipsOwned!(again.id)), count: g.smash.length, rare: [], miss: null, always: true }
   // A Voidsiren they already have, built again: it makes another one (owner, 2026-12-25), and is asked every time.
   if (sirensOwned && g.arrangement && sameArrangement(g.arrangement, VOIDSIREN_RECIPE) && sirensOwned() > 0) return { words: sirenAgain(sirensOwned()), count: g.smash.length, rare: [], miss: null, always: true }
   // A known build compiles into what it is: nothing to ask (review of #984).

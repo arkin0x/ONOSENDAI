@@ -137,7 +137,8 @@ describe('the tour\'s Space and Shift fly the view in VIEW; past it W A S D, Spa
     expect(src).not.toMatch(/sub: 'FAR'/)
     expect(src).not.toMatch(/sub: 'NEAR'/)
     expect(src).not.toMatch(/flyHold\('pad'/)
-    // A one-press key (DOWN's GRAVITY face, padTap) is the only other way; FAR and NEAR are neither single nor WALK's.
-    expect(src).toMatch(/\{\.\.\.\(b\.single \? padTap\(b\) : walking && b\.hold \? padHold\(b\) : bind\(b\.act\)\)\}/)
+    // A one-press key (DOWN's GRAVITY face, padTap) and a ground seat's ACCEL (padPress) are the only other ways; FAR and
+    // NEAR are neither pressed, single nor WALK's.
+    expect(src).toMatch(/\{\.\.\.\(b\.press \? padPress\(b\) : b\.single \? padTap\(b\) : walking && b\.hold \? padHold\(b\) : bind\(b\.act\)\)\}/)
   })
 })

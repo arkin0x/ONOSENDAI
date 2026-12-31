@@ -112,7 +112,11 @@ describe('the right thumb\'s column, left of JUMP and DOWN', () => {
   })
 
   it('JUMP, DOWN and the stick keep v2\'s places (owner, 2026-12-03): the PR moves none of them', () => {
-    const block = CSS.slice(CSS.indexOf("/* ---- MAIN's bottom, decluttered"))
+    // Save one: a ground vehicle's speed from behind on the hotbar's right end lifts them just clear of it (owner,
+    // 2026-12-31: "aligned to the right edge of the hotbar"; terrain/ShipSpeed.tsx liftPad), only while it shows.
+    const lift = '.app:has(.ship-speed--edge) .walkside { translate: 0 calc(-1 * var(--speed-lift, 0px)); }'
+    expect(CSS).toContain(lift)
+    const block = CSS.slice(CSS.indexOf("/* ---- MAIN's bottom, decluttered")).replace(lift, '')
     expect(block).not.toMatch(/--walkside-(bottom|lift|h)\s*:/)
     expect(block).not.toMatch(/--(gravity-h|arc-gap|jump-rise|jump-size|down-size)\s*:/)
     expect(block).not.toMatch(/\.touchpad \{ bottom/)

@@ -52,7 +52,8 @@ import { FOOT_SLOPE, REST_FLOOR, bodyWalls, clearShare, faceDistance, footGround
 import { STEP_DOWN_MAX, STEP_UP_MAX, standing, stepUpMax, walkStep } from './walkStep'
 import { walkerBody } from './walkBody'
 import { DOUBLE_JUMP_SPEED, JUMP_SPEED, WALK_GRAVITY } from './walkGravity'
-import { shipDrive } from '../lib/ships/drive'
+import { groundFacing, shipDrive } from '../lib/ships/drive'
+import { trackHold } from '../lib/track/hold'
 import { shipWellsAfter, shipWellsBefore, shipWellsDone, shipWellsFrame, shipWellsOff, shipWellsPush, shipWellsWall } from './shipWells'
 import { orbitEasesPull, orbitFrame, orbitOff, orbitSubstep } from './shipOrbit'
 import { rollOver } from '../lib/materials/mossCorner'
@@ -72,6 +73,19 @@ const MAX_DT = 0.25
 
 /** A frame is walked in steps of at most this, in seconds. */
 const SUB_DT = 1 / 60
+/** The longest substep fluid WALK takes, seconds (each checks at most four gibson crossings): for a ground vehicle's no-tunnel check (lib/ships/ground/ride.ts noTunnel). */
+export const FLUID_SUB_DT = SUB_DT
+/** Gibson crossings a substep may check (store/useWalk.ts fluidCross, a few at most), one kept for a diagonal's second step. */
+export const FLUID_CROSSINGS = 4
+/**
+ * The substep for a walk going `speed` gibsons a second: SUB_DT, or shorter, so a substep crosses at most three gibsons
+ * (lib/ships/ground/ride.ts noTunnel). Only a ground vehicle past 180 g/s (the Cyber Hornet's preview 256: shipDef.ts
+ * HORNET_TOP) is ever shorter.
+ */
+export function fluidSubDt(speed: number): number {
+  const v = Math.abs(Number.isFinite(speed) ? speed : 0)
+  return v > 0 ? Math.min(SUB_DT, (FLUID_CROSSINGS - 1.01) / v) : SUB_DT
+}
 
 /** In the air a held face is asked again this often, in ms: the arc's height changes under it (a held key pressed every 110 ms). */
 const AIR_RECHECK_MS = 100
@@ -325,11 +339,12 @@ export function tickFluid(now: number = walkNow()): boolean {
   st.anchor = { ...cs.cursor }
   st.scaleExp = cs.scaleExp
   // Gravity wells (DECK-0010 §8.12.7): where their field reaches the walker, under gravity, their own step moves it.
-  // Never a seated ship: its own hold is below (store/shipWells.ts), where the pull and all
-  // that tells of it (the streaks, the red triangle, the chip's pulse) go on together, never one without the other.
-  // With gravity off, walking, the triangle still says which wells would pull you if it were on (an outline,
-  // store/wellPull.ts), and nothing else.
-  if (wellFrame(gravity && !shipDrive.seated, !gravity && !shipDrive.seated, g, cs.plane, length, real, dt)) {
+  // Never a ship that flies: its own hold is below (store/shipWells.ts), where the pull and all that tells of it (the
+  // streaks, the red triangle, the chip's pulse) go on together, never one without the other. With gravity off, walking,
+  // the triangle still says which wells would pull you if it were on (an outline, store/wellPull.ts), and nothing else.
+  // A ground vehicle rides the wells as a walker does (lib/ships/ground/ride.ts).
+  const flies = shipDrive.seated && !shipDrive.ground
+  if (wellFrame(gravity && !flies, !gravity && !flies, g, cs.plane, length, real, dt)) {
     wellWalk(dt, now, length, cs.plane)
     decay(dt)
     st.wasFalling = false
@@ -354,10 +369,12 @@ export function tickFluid(now: number = walkNow()): boolean {
   const eased = !orbiting && orbitEasesPull()
   if (eased) shipWellsOff()
   // Gravity wells on a ship (store/shipWells.ts): switched off, or with none near and nothing lent, nothing here changes.
-  shipPull = !orbiting && !eased && shipDrive.seated && !gravity && shipWellsFrame(st.anchor, st.frac, Number(length), cs.plane, shipAsk.speed)
+  shipPull = !orbiting && !eased && shipDrive.seated && !shipDrive.ground && !gravity && shipWellsFrame(st.anchor, st.frac, Number(length), cs.plane, shipAsk.speed)
   // A crossing that pauses fluid (FLUID_PAUSE_AT) ends the frame's walking there: the next frame glides onto the anchor.
   // Over a Mossweave edge (rolledOver) down has turned: the rest of the frame's walking was asked of the old down, and is left.
-  for (let left = dt; left > 1e-9 && fluidOn() && !(gravity && !sameDir(walkDown(), g)); left -= SUB_DT) substep(Math.min(SUB_DT, left), now, wish, gravity, g, level, length)
+  // Shorter substeps while a ground vehicle goes past what one checks safely (fluidSubDt): never through a thin surface.
+  const sub = shipDrive.ground ? fluidSubDt(Math.max(shipDrive.cruise, shipAsk.speed)) : SUB_DT
+  for (let left = dt; left > 1e-9 && fluidOn() && !(gravity && !sameDir(walkDown(), g)); left -= sub) substep(Math.min(sub, left), now, wish, gravity, g, level, length)
   if (dt === 0) substep(0, now, wish, gravity, g, level, length)
   if (shipPull) { shipWellsDone(dt); shipPull = false }
   orbiting = false
@@ -1129,7 +1146,7 @@ function wishNow(now: number, gravity: boolean, g: AxisDirection): Vec {
   if (!walkInputOpen()) { shipAsk.speed = 0; shipAsk.side = 0; shipAsk.lift = 0; shipDrive.asking = 0; return zero() }
   // A ship whose WORK PAD is set down (store/workPadStore.ts): it asks for nothing until the pad is stowed.
   if (shipDrive.seated && shipDrive.frozen) { shipAsk.speed = 0; shipAsk.side = 0; shipAsk.lift = 0; shipDrive.asking = 0; return zero() }
-  if (shipDrive.seated) return shipWish()
+  if (shipDrive.seated) return shipWish(gravity, g)
   // The level push is analog (walkHold heldLevel): the keys as -1, 0 or 1, the phone's stick as far as it is pushed.
   const level = heldLevel()
   let d: { fwd: number; strafe: number; vert: number; view?: boolean } = { ...heldNow(), fwd: level.fwd, strafe: level.strafe }
@@ -1170,9 +1187,24 @@ const shipAim: Vec = zero()
  * and the throttle's side push. W and S never reach the holds in a ship (hooks/useKeyboard.ts): a forward or back
  * hold is not read here. The speed asked is kept in shipAsk for substep.
  */
-function shipWish(): Vec {
+function shipWish(gravity = false, g: AxisDirection | null = null): Vec {
   const cs = useCyberspace.getState()
   const axes = cs.screenAxes ?? cs.axes()
+  // A ground vehicle under GRAVITY (lib/ships/ground/ride.ts): forward along the look laid flat on the surface under
+  // it, at the throttle's speed, and nothing else: its sides steer (store/useShip.ts), JUMP is the walk's own.
+  // On the test course (lib/track/hold.ts, ?track=1): the course carries you; the walk asks for nothing of its own (the
+  // course sets the walker down where the bike is: scene/trackRide.ts followWalker).
+  if (shipDrive.ground && trackHold.on) { shipAsk.speed = 0; shipDrive.asking = 0; return zero() }
+  if (shipDrive.ground && gravity && g) {
+    // The way it faces; for a frame the scene has not yet read a wrap's new view in, the way it faced, turned with the wrap (store/groundGrip.ts).
+    const look: Vec = walkFacing.valid ? walkFacing.forward : groundFacing.valid ? groundFacing : axisVec(moveDirection(axes, 'away'))
+    const flat = unitOf({ x: look.x, y: look.y, z: look.z, [g.axis]: 0 })
+    const speed = Math.max(0, shipDrive.cruise)
+    // Held short of ground still on its way (store/groundAhead.ts).
+    shipAsk.speed = Math.min(speed, shipDrive.cap, shipDrive.ahead)
+    shipDrive.asking = shipAsk.speed
+    return shipAsk.speed > 1e-9 && len(flat) > 1e-9 ? flat : zero()
+  }
   const up = axes.up
   const held = heldNow()
   const level = heldLevel(stickShipShare)
@@ -1418,11 +1450,12 @@ function stopSpeed(a: AxisName, dir: 1 | -1, now: number): void {
  * speed it stopped a moment ago carries on the way `to`, where the turn takes the way you were going, so meeting the
  * wall is no stop (the owner, 2026-12-26: "walking face first into a mossweave isn't smooth").
  */
-export function fluidCarry(into: Readonly<AxisDirection>, to: Readonly<AxisDirection>, now: number = walkNow()): void {
+export function fluidCarry(into: Readonly<AxisDirection>, to: Readonly<AxisDirection>, now: number = walkNow(), most: number = MOSS_WALK_SPEED): void {
   if (stopped.axis !== into.axis || stopped.dir !== into.dir || now - stopped.at > CARRY_MS || stopped.speed <= 0) return
-  // Onto Mossweave: no faster than you walk on it, from the first frame.
-  st.v[to.axis] = to.dir * Math.min(stopped.speed, MOSS_WALK_SPEED)
-  st.moss = 1
+  // Onto Mossweave: no faster than you walk on it, from the first frame. A ground vehicle's seat (store/groundGrip.ts)
+  // asks for all of it (`most`), and is no walker on Mossweave.
+  st.v[to.axis] = to.dir * Math.min(stopped.speed, most)
+  if (most === MOSS_WALK_SPEED) st.moss = 1
   stopped.speed = 0
 }
 
@@ -1607,11 +1640,13 @@ function wellWalk(dt: number, now: number, length: bigint, plane: number): void 
   env.plane = plane
   const factor = walkSpeedFactor(eventsAhead())
   if (b.grounded) st.run = easeRun(st.run, runHeld(), dt)
-  env.accel = FLUID_ACCEL * k
-  env.decel = FLUID_DECEL * k
+  // A ground vehicle's seat: its own speed and brakes, gibsons a second (lib/ships/drive.ts).
+  const ride = shipDrive.seated && shipDrive.ground !== null
+  env.accel = ride ? shipDrive.accel : FLUID_ACCEL * k
+  env.decel = ride ? shipDrive.decel : FLUID_DECEL * k
   env.airAccel = FLUID_AIR_ACCEL * k
   env.airDecel = FLUID_AIR_DECEL * k
-  wellWishNow(now, capFor(st.run) * factor * k)
+  wellWishNow(now, ride ? Math.min(Math.max(0, shipDrive.cruise), shipDrive.cap, shipDrive.ahead) : capFor(st.run) * factor * k)
   // The substep's numbers go in subIo, not as arguments: a double handed to a call is a number boxed on the heap.
   subIo[SUB_NOW] = now
   subIo[SUB_K] = k
@@ -1688,7 +1723,11 @@ function wellWishNow(now: number, speed: number): void {
   w.fwd = 0
   w.strafe = 0
   w.speed = speed
-  if (walkInputOpen()) {
+  if (shipDrive.seated && shipDrive.ground) {
+    // A ground vehicle: forward at its throttle's speed (`speed`), steered by the look; nothing held walks it.
+    w.fwd = walkInputOpen() && !shipDrive.frozen && !trackHold.on && speed > 1e-9 ? 1 : 0
+    shipDrive.asking = w.fwd ? speed : 0
+  } else if (walkInputOpen()) {
     const level = heldLevel()
     w.fwd = level.fwd
     w.strafe = level.strafe

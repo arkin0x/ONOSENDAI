@@ -10,7 +10,7 @@
  * Pure: runs in the blocks worker.
  */
 
-import { Cells, CHROME, COIL, crafted, GLASS, HULL, LENS, MOSS, RUN_REACH, STRUT, THRUSTER, type CraftField, type Shape } from './cells'
+import { Cells, CHROME, COIL, crafted, GLASS, HULL, isWellCell, LENS, MOSS, RUN_REACH, STRUT, THRUSTER, WELL_LO, type CraftField, type Shape } from './cells'
 import { CORNERS_HARD, cubeAt, planOf, sealed } from './limit'
 import {
   add, along, AMBER, AX, axisOf, bead, BLACK, cross, DIRS, DULL, FACETS, FIRE, GLASSM, GUN, H, Kit, LAMP_REACH, light, MIRROR, mul, neg, ngon, norm, PANELS, perp, SMOOTH,
@@ -68,8 +68,10 @@ function padVines(k: Kit, at: V, seed: number): void {
   }
 }
 
+/** A Well Core's light: the violet of its points. */
+const WELL_VIOLET: V = [0.62, 0.32, 1.0]
 /** The light glowing blocks throw on the pieces beside them. */
-const GLOW: Readonly<Record<number, V>> = { 8: [0.64, 0.3, 1.0], 12: [1.0, 0.35, 0.0], 13: [0.49, 1.0, 0.81], 42: [0.0, 0.9, 1.0], 43: [1.0, 0.0, 1.0], 192: [1.0, 0.23, 0.42], 193: [0.62, 0.3, 1.0], 194: [0.43, 1.0, 0.85], 195: [1.0, 0.88, 0.54], 196: [1, 1, 1], 197: [1.0, 0.76, 0.23] }
+const GLOW: Readonly<Record<number, V>> = { 8: [0.64, 0.3, 1.0], 12: [1.0, 0.35, 0.0], 13: [0.49, 1.0, 0.81], 42: [0.0, 0.9, 1.0], 43: [1.0, 0.0, 1.0], 192: [1.0, 0.23, 0.42], 193: [0.62, 0.3, 1.0], 194: [0.43, 1.0, 0.85], 195: [1.0, 0.88, 0.54], 196: [1, 1, 1], 197: [1.0, 0.76, 0.23], 72: WELL_VIOLET, 73: WELL_VIOLET, 74: WELL_VIOLET, 75: WELL_VIOLET, 76: WELL_VIOLET, 77: WELL_VIOLET }
 const marked = (test: (id: number) => boolean): Uint8Array => Uint8Array.from({ length: 256 }, (_, id) => Number(test(id)))
 const CRAFTED = marked(crafted), LIGHTS = marked((id) => !!GLOW[id] || id === THRUSTER || id === LENS || id === STRUT)
 /** Lamps are looked for this far past the field's own cells. */
@@ -186,6 +188,7 @@ function cellOf(g: Cells, p: V, k: Kit, gk: Kit | null, fine: boolean): void {
     case THRUSTER: thruster(g, p, k, fine); break
     case LENS: lens(g, p, k, gk, fine); break
     case MOSS: moss(g, p, k, fine); break
+    default: if (isWellCell(g.id(p))) wellCore(p, g.id(p) - WELL_LO, k, fine)
   }
 }
 
@@ -736,4 +739,65 @@ function chromeRow(g: Cells, c: V, a: number, k: Kit): void {
     else if (fb) k.loft([at(0, 1), at(0.5, 0.66)], MIRROR, null, tip(0.98))
     else k.loft([at(0, 1), at(1, 1)], MIRROR)
   })
+}
+
+// ---- The Well Cores (owner's design, 2026-12-31: onosendai/well-blueprint-2026-12-31/items.png) ----
+// "A dense, glowing singularity seed: a black heart with a bright rim that bends the light round it, in a crown of dark
+// violet shards. It grows in presence with x." Each size its own count of points (2, 4, 6, then 8, 10, 12) and rings (one
+// for 1, 2 and 4, two from 8 up, as the far-off well sign has them: lib/gravityWell/farSize.ts). Always a piece alone.
+
+/** The heart's radius for the Well Core `s` steps up from Well Core 1 (0 to 5). */
+export const wellHeart = (s: number): number => 0.085 + 0.014 * s
+const WELL_POINTS = [2, 4, 6, 8, 10, 12], WELL_RINGS = [1, 1, 1, 2, 2, 2]
+/** The heart: black glass that mirrors next to nothing. */
+const HEART: Mat = { c: [0.012, 0.01, 0.018], rough: 0.015, sat: 0.3 }
+/** The bright rim round it, and its ring. */
+const RIM_LIGHT: Mat = { c: [1.0, 0.94, 1.0], rough: 0.4, emit: 1.55, sat: 1 }
+const RING_LIGHT: Mat = { c: [0.86, 0.72, 1.0], rough: 0.4, emit: 1.3, sat: 1 }
+/** A point's facets, dark violet at the root and lit toward the tip, every other facet the brighter. */
+const pointMat = (ring: number, side: number): Mat => {
+  const lit = side % 2 === 0 ? 1 : 0.7
+  if (ring <= 0) return { c: [0.3 * lit, 0.1 * lit, 0.72 * lit], rough: 0.25, emit: 0.45, sat: 1 }
+  return { c: [0.5 * lit, 0.26 * lit, 1.0 * lit], rough: 0.25, emit: 0.85, sat: 1 }
+}
+
+/** A ring about c, `R` across, `w` thick, its plane square to `n`. */
+function wellRing(k: Kit, c: V, n: V, R: number, w: number, m: Mat, segs: number): void {
+  const [a, b] = perp([0, 0, 0], n), rings: V[][] = []
+  for (let i = 0; i <= segs; i++) {
+    const t = (i / segs) * Math.PI * 2, out = add(mul(a, Math.cos(t)), mul(b, Math.sin(t))), at = add(c, mul(out, R))
+    rings.push([0, 1, 2, 3].map((j) => { const q = (j / 4) * Math.PI * 2 + Math.PI / 4; return add(at, add(mul(out, Math.cos(q) * w), mul(n, Math.sin(q) * w))) }))
+  }
+  k.loft(rings, m)
+}
+
+/** One violet point from the heart's skin out along d, `L` from the middle. */
+function wellPoint(k: Kit, c: V, d: V, r: number, L: number, w: number): void {
+  const [x, y] = perp([0, 0, 0], d), root = add(c, mul(d, r * 0.9)), mid = add(c, mul(d, r + (L - r) * 0.3))
+  const sq4 = (o: V, s: number): V[] => [add(o, mul(x, s)), add(o, mul(y, s)), add(o, mul(x, -s)), add(o, mul(y, -s))]
+  k.loft([sq4(root, w), sq4(mid, w * 0.62)], pointMat, null, add(c, mul(d, L)))
+}
+
+/** A Well Core alone in its cell. */
+function wellCore(p: V, s: number, k: Kit, fine: boolean): void {
+  const c = centre(p), r = wellHeart(s), points = WELL_POINTS[s], lat = fine ? 7 : 4, lon = fine ? 14 : 8
+  // The heart: a ball of rings, closed at the poles.
+  const rings: V[][] = []
+  for (let i = 1; i < lat; i++) { const v = (i / lat) * Math.PI, y = Math.cos(v) * r, q = Math.sin(v) * r; rings.push(Array.from({ length: lon }, (_, j) => { const u = (j / lon) * Math.PI * 2; return add(c, [Math.cos(u) * q, y, Math.sin(u) * q]) })) }
+  k.loft(rings, HEART, add(c, [0, r, 0]), add(c, [0, -r, 0]))
+  // The rim that bends the light round it, a little tipped; and the ring (two from 8 up) farther out.
+  const tip = (deg: number, turn: number): V => { const a = (deg * Math.PI) / 180, t = (turn * Math.PI) / 180; return [Math.sin(a) * Math.cos(t), Math.cos(a), Math.sin(a) * Math.sin(t)] }
+  wellRing(k, c, tip(16, 20), r * 1.1, 0.014, RIM_LIGHT, fine ? 24 : 12)
+  wellRing(k, c, tip(22, 200), r * 1.9, 0.007 + 0.001 * s, RING_LIGHT, fine ? 28 : 14)
+  if (WELL_RINGS[s] > 1) wellRing(k, c, tip(34, 110), r * 2.3, 0.006 + 0.001 * s, RING_LIGHT, fine ? 28 : 14)
+  // The crown: the long pair up and down, then the rest round it, tipped up and down in turn, long and short in turn.
+  const w = 0.024 + 0.002 * s
+  wellPoint(k, c, [0, 1, 0], r, 0.49, w)
+  wellPoint(k, c, [0, -1, 0], r, 0.49, w)
+  const rest = points - 2
+  for (let i = 0; i < rest; i++) {
+    const u = (i / rest) * Math.PI * 2 + 0.35, up = rest <= 2 ? 0 : (i % 2 === 0 ? 0.38 : -0.38)
+    const d = norm([Math.cos(u) * Math.cos(up), Math.sin(up), Math.sin(u) * Math.cos(up)])
+    wellPoint(k, c, d, r, (i % 2 === 0 ? 0.43 : 0.34) + 0.008 * s, w * 0.85)
+  }
 }

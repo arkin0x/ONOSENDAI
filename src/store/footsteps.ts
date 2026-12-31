@@ -30,6 +30,7 @@
  * effect does. Module state, read every frame; nothing re-renders for it.
  */
 
+import { shipDrive } from '../lib/ships/drive'
 import { type Position } from '../lib/space'
 import { preloadSfx, sfx } from '../lib/sfx'
 import { useCyberspace } from './useCyberspace'
@@ -157,6 +158,8 @@ export function readFootstepFrame(now: number): FootstepFrame {
   lastZoom = cs.scaleExp
   // atHead: no history, no spectating, no free view of someone else's, no transit.
   if (!cs.walking || !cs.atHead() || !w.gravity || w.falling || w.riding || fallState() !== null) return OFF
+  // In a seat (a ground vehicle rides with GRAVITY on: lib/ships/ground/ride.ts) nothing walks: no footsteps.
+  if (shipDrive.seated) return OFF
   // Held by gravity wells: on foot only standing (on a core, or a face the pull presses it against), never floating in
   // the field; the walk measured across the walker's own up, away from the pull (owner, 2026-12-18: "footsteps play
   // while moving in the air").

@@ -14,8 +14,9 @@
 
 import { useEffect, useMemo, useRef, useState, type MouseEvent } from 'react'
 import { useReducedMotion } from '../../hooks/useReducedMotion'
-import { ANY_CYCLE_MS, CYCLING_TILES, TILE_IMAGES, blockCount, drawIso, hiddenCount, isoHit } from '../../lib/blueprint/draw'
+import { ANY_CYCLE_MS, CYCLING_TILES, TILE_IMAGES, WELL_CORE_TILES, blockCount, drawIso, hiddenCount, isoHit } from '../../lib/blueprint/draw'
 import { isFlareGuideView } from '../../lib/flare/flareRecipe'
+import { isWellGuideView } from '../../lib/gravityWell/wellItem'
 import type { FinderView } from '../../lib/blueprint/format'
 
 interface Props {
@@ -42,8 +43,9 @@ export function BlueprintModel({ view, size, onCellTap, className, label, still 
   const hidden = useMemo(() => hiddenCount(view), [view])
   const total = useMemo(() => blockCount(view), [view])
   const dpr = typeof window === 'undefined' ? 1 : Math.min(2, window.devicePixelRatio || 1)
-  // The beacon flare's guide: its centre cycles through the blocks (lib/blueprint/draw.ts CYCLING_TILES).
-  const guide = useMemo(() => isFlareGuideView(view), [view])
+  // The beacon flare's guide: its centre cycles through the blocks (lib/blueprint/draw.ts CYCLING_TILES). The Gravity
+  // Well's: its middle through the six Well Cores (WELL_CORE_TILES).
+  const guide = useMemo(() => (isFlareGuideView(view) ? CYCLING_TILES : isWellGuideView(view) ? WELL_CORE_TILES : null), [view])
 
   const paint = (phase: number): void => {
     const cv = ref.current
@@ -53,7 +55,7 @@ export function BlueprintModel({ view, size, onCellTap, className, label, still 
     if (!cv || !ctx) return
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
     ctx.clearRect(0, 0, size, size)
-    drawIso(ctx, view, { x: 0, y: 0, size, smokePhase: phase, ...(guide ? { tiles: CYCLING_TILES } : {}) })
+    drawIso(ctx, view, { x: 0, y: 0, size, smokePhase: phase, ...(guide ? { tiles: guide } : {}) })
   }
   const paintRef = useRef(paint)
   paintRef.current = paint

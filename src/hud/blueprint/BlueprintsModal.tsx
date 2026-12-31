@@ -54,6 +54,7 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from 'react'
 import { Archive, ArchiveRestore, Hammer, PackageCheck, PackagePlus, Pin, PinOff, Rocket, DraftingCompass, ScanSearch, Sparkles, Trash2, Undo2 } from 'lucide-react'
 import { isShipPrize } from '../../lib/ships/shipDef'
+import { isRetiredWellCard } from '../../lib/gravityWell/wellItem'
 import { fromPayload } from 'sno-core/shards'
 import { useProfile } from '../../hooks/useProfile'
 import { keepOwnTable } from '../../lib/carried'
@@ -427,6 +428,8 @@ export function useListedCards(order: 'tools' | 'newest' = 'tools'): Listed[] {
   return useMemo(() => {
     const out: Listed[] = []
     for (const card of [...cards].sort((a, b) => (order === 'tools' ? toolsFirst(a, b) : 0) || b.at - a.at)) {
+      // The six Well cards a preview gave before the Gravity Well was one blueprint (lib/gravityWell/wellItem.ts).
+      if (card.source === 'game' && isRetiredWellCard(card.record.id)) continue
       const views = cardViews(card)
       if (views) out.push({ card, views })
     }

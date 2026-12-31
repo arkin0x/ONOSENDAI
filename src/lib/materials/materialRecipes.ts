@@ -12,7 +12,7 @@
 import { arrangementFrom } from '../blueprint/arrangement'
 import type { Arrangement } from '../blueprint/format'
 import { WELL_CORES, coreBox, wellCoreAbout, wellCoresOpen } from '../gravityWell/wellCore'
-import { WELL_ITEMS, WELL_RECIPES, wellItemAbout, wellItemsOpen } from '../gravityWell/wellItem'
+import { wellItemAbout, wellItemById } from '../gravityWell/wellItem'
 import { CINDERROCK, COBALTINE, FERROVEIN, FROSTSHALE, GLOWCORE, GRIDSTONE, MOSSVEIL, PRISMITE, UMBERSLATE, sameArrangement } from '../blueprint/recipes'
 
 export const HULLPLATE = 64
@@ -96,19 +96,12 @@ export const WELL_CORE_MATERIALS: readonly MaterialRecipe[] = WELL_CORES.map((w)
   cardId: w.cardId, title: w.name, recipe: coreBox(w.box), id: w.id, count: 1, about: wellCoreAbout(w), keyHex: w.keyHex, lookup: w.lookup,
 }))
 
-/**
- * The Wells (lib/gravityWell/wellItem.ts), each a made block with a blueprint of its own, round the Well Core of its size:
- * listed with the materials, compiled from their own copy (smash.ts compile, wellItemOf), and only where they are open
- * (wellItemsOpen). Each is the same from every side.
- */
-export const WELL_ITEM_MATERIALS: readonly MaterialRecipe[] = WELL_ITEMS.map((w) => ({
-  cardId: w.cardId, title: w.name, recipe: WELL_RECIPES.get(w.x)!, id: w.id, count: 1, about: wellItemAbout(w), keyHex: w.keyHex, lookup: w.lookup,
-}))
-
 /** The recipe an arrangement is, exactly, or null. */
 export const materialRecipeOf = (a: Arrangement): MaterialRecipe | null => MATERIAL_RECIPES.find((r) => sameArrangement(a, r.recipe)) ?? null
 export const materialByCard = (cardId: string | undefined): MaterialRecipe | null =>
-  MATERIAL_RECIPES.find((r) => r.cardId === cardId) ?? (wellCoresOpen() ? WELL_CORE_MATERIALS.find((r) => r.cardId === cardId) : undefined) ??
-  (wellItemsOpen() ? WELL_ITEM_MATERIALS.find((r) => r.cardId === cardId) : undefined) ?? null
-/** What a made block does, from its blueprint: a material's, a Well Core's or a Well's. */
-export const madeAbout = (id: number): string | undefined => (MATERIAL_RECIPES.find((m) => m.id === id) ?? WELL_CORE_MATERIALS.find((m) => m.id === id) ?? WELL_ITEM_MATERIALS.find((m) => m.id === id))?.about
+  MATERIAL_RECIPES.find((r) => r.cardId === cardId) ?? (wellCoresOpen() ? WELL_CORE_MATERIALS.find((r) => r.cardId === cardId) : undefined) ?? null
+/** What a made block does: a material's or a Well Core's, from its blueprint, or a Well's (lib/gravityWell/wellItem.ts: one blueprint for the six). */
+export const madeAbout = (id: number): string | undefined => {
+  const w = wellItemById(id)
+  return w ? wellItemAbout(w) : (MATERIAL_RECIPES.find((m) => m.id === id) ?? WELL_CORE_MATERIALS.find((m) => m.id === id))?.about
+}

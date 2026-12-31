@@ -2,8 +2,8 @@
  * wellItem.test.ts - the Wells (owner's design, 2026-12-31: onosendai/well-blueprint-2026-12-31/DESIGN.md, step 2):
  * each a Well Core in a Coil on every face, Cobaltine in the other 20 inner cells and a Chromeblade shell without its
  * corners, the same from every side, compiling into one block-sized Well of its own, its own stack; a sculpted piece
- * with a picture, never a cube; its blueprint taught by compiling the Well Core of its size; behind the preview's grant
- * until released, and nothing of it anywhere while closed.
+ * with a picture, never a cube; ONE Gravity Well blueprint for the six, its middle any Well Core, taught by compiling any
+ * Well Core; behind the preview's grant until released, and nothing of it anywhere while closed.
  */
 
 import '../../../test/materialsOn'
@@ -30,9 +30,12 @@ import { CORE_BLOCK, fieldsOf, pickUpFields, placedFromWell, placingFields, stre
 import { WELL_CORES } from '../wellCore'
 import { setWellsGrantForTest } from '../wellGrant'
 import {
-  WELL_ITEMS, WELL_ITEM_RELEASED, WELL_RECIPES, WELL_SHELL, isWellItem, setWellItemsReleasedForTest,
-  wellBuild, wellItemOf, wellItemsOpen,
+  WELL_ANY_CORE, WELL_CARD_ID, WELL_CARD_KEY_HEX, WELL_CARD_LOOKUP, WELL_GUIDE, WELL_ITEMS, WELL_ITEM_RELEASED, WELL_RECIPES, WELL_SHELL,
+  isRetiredWellCard, isWellCard, isWellGuideView, isWellItem, setWellItemsReleasedForTest, wellBuild, wellItemOf, wellItemsOpen,
 } from '../wellItem'
+import { WELL_CORE_IDS } from '../../blueprint/draw'
+import { nearMiss, nearMissLine } from '../../blueprint/nearMiss'
+import { cellIndex } from '../../blueprint/format'
 
 const COBALTINE = 41, CHROMEBLADE = 65, COIL = 68
 
@@ -166,10 +169,10 @@ describe('compiling one, and its blueprint', () => {
       const { found } = await compile(WELL_RECIPES.get(w.x)!, deps())
       expect(found.some((f) => f.prize.type === 'block' && f.prize.block === w.id), w.name).toBe(false)
       expect(knownName(WELL_RECIPES.get(w.x)!)).toBeNull()
-      expect(materialByCard(w.cardId)).toBeNull()
     }
-    expect(gameGifts().some((g) => /^game:well-\d/.test(g.cardId))).toBe(false)
-    const held = WELL_ITEMS.map((w) => ({ source: 'game', record: { id: w.cardId } }) as unknown as BlueprintCard)
+    expect(materialByCard(WELL_CARD_ID)).toBeNull()
+    expect(gameGifts().some((g) => g.cardId === WELL_CARD_ID || /^game:well-\d/.test(g.cardId))).toBe(false)
+    const held = [{ source: 'game', record: { id: WELL_CARD_ID } }] as unknown as BlueprintCard[]
     expect(cardBuildsOf(held)).toEqual([])
     expect(grantAsked('all')!.some(isWellItem)).toBe(false)
   }, 60_000)
@@ -196,28 +199,52 @@ describe('compiling one, and its blueprint', () => {
     expect(WELL_RECIPES.get(1)!.size[0]).toBeGreaterThan(BARE_REACH)
   }, 60_000)
 
-  it('its blueprint is taught by the Well Core of its size: due once that Well Core was ever collected, and only then', () => {
+  it('ONE blueprint for the six, its middle any Well Core, taught by compiling any Well Core and only then', () => {
     setWellItemsReleasedForTest(true)
-    const gifts = gameGifts().filter((g) => /^game:well-\d/.test(g.cardId))
-    expect(gifts.map((g) => g.title)).toEqual(WELL_ITEMS.map((w) => w.name))
-    for (const [i, g] of gifts.entries()) {
-      const w = WELL_ITEMS[i]
-      expect(g.prize).toEqual({ type: 'block', block: w.id, count: 1 })
-      expect(g.unlock).toEqual({ kind: 'crafted', blocks: [w.core.id] })
-      expect(g.found).toBe(`You found the ${w.name} blueprint`)
-      // Holding the Well Core of its size teaches it, on this device or (collected) on another; the others' do not.
-      expect(giftDue(g, 'a'.repeat(64), { [w.core.id]: 1 }), w.name).toBe(true)
-      expect(giftDue(g, 'a'.repeat(64), {}), w.name).toBe(false)
-      expect(giftDue(g, 'a'.repeat(64), { [CORE_BLOCK]: 32, [COIL]: 6, [COBALTINE]: 20, [CHROMEBLADE]: 90 }), w.name).toBe(false)
-      for (const other of WELL_ITEMS) if (other !== w) expect(unlocked(g.unlock!, { collected: { [other.core.id]: 1 }, holdsCard: () => false, counted: () => 0 })).toBe(false)
-      expect(gamePrizeName(g.cardId)).toBe(w.name)
-      expect(gameNoDeploy({ record: { id: g.cardId } })).toMatch(/gravity well of \d+ Singularity core/)
-      expect(gameNoDeploy({ record: { id: g.cardId } })).not.toMatch(/Everyone gets this one/)
-      expect(makesOf({ source: 'game', rowKey: `game/${g.cardId}`, record: { id: g.cardId } })).toBe('tools')
-      // An object you place, as the Aurora is: the ITEM mark, never MATERIAL.
-      expect(blueprintMark({ source: 'game', prizeKind: 'block', record: { id: g.cardId } })).toBe('tool')
-      expect(madeAbout(w.id)).toMatch(/ready to place/)
-    }
+    const gifts = gameGifts().filter((g) => g.cardId === WELL_CARD_ID || /^game:well-\d/.test(g.cardId))
+    expect(gifts.map((g) => [g.cardId, g.title])).toEqual([[WELL_CARD_ID, 'Gravity Well']])
+    const g = gifts[0]
+    expect(g.recipe).toBe(WELL_GUIDE)
+    expect(g.recipe.cells[2 + 5 * (2 + 5 * 2)]).toBe(WELL_ANY_CORE)
+    for (const w of WELL_ITEMS) expect([...WELL_GUIDE.cells].map((v) => (v === WELL_ANY_CORE ? w.core.id : v))).toEqual([...WELL_RECIPES.get(w.x)!.cells])
+    // Its stand-in key and lookup: the SHA-256 of "CYBERSPACE_GRAVITY_WELL" and of that.
+    expect(g.keyHex).toBe(WELL_CARD_KEY_HEX)
+    expect(g.lookup).toBe(WELL_CARD_LOOKUP)
+    expect(g.unlock).toEqual({ kind: 'crafted', blocks: WELL_CORES.map((c) => c.id) })
+    expect(g.found).toBe('You found the Gravity Well blueprint')
+    // Any Well Core collected teaches it, on this device or (collected) on another; the shell's blocks and cores do not.
+    for (const w of WELL_ITEMS) expect(giftDue(g, 'a'.repeat(64), { [w.core.id]: 1 }), w.name).toBe(true)
+    expect(giftDue(g, 'a'.repeat(64), {})).toBe(false)
+    expect(giftDue(g, 'a'.repeat(64), { [CORE_BLOCK]: 32, [COIL]: 6, [COBALTINE]: 20, [CHROMEBLADE]: 90 })).toBe(false)
+    expect(unlocked(g.unlock!, { collected: { [WELL_ITEMS[0].id]: 1 }, holdsCard: () => false, counted: () => 0 })).toBe(false)
+    expect(gamePrizeName(g.cardId)).toBe('A Well')
+    expect(gameNoDeploy({ record: { id: g.cardId } })).toMatch(/its size is the Well Core you set in the middle/)
+    expect(gameNoDeploy({ record: { id: g.cardId } })).not.toMatch(/Everyone gets this one/)
+    expect(makesOf({ source: 'game', rowKey: `game/${g.cardId}`, record: { id: g.cardId } })).toBe('tools')
+    // An object you place, as the Aurora is: the ITEM mark, never MATERIAL.
+    expect(blueprintMark({ source: 'game', prizeKind: 'block', record: { id: g.cardId } })).toBe('tool')
+    for (const w of WELL_ITEMS) expect(madeAbout(w.id), w.name).toMatch(new RegExp(`gravity well of ${w.x} Singularity core.*ready to place`))
+  })
+
+  it('is the spec\'s Gravity Well family: its slot, the cores it takes, the shell, and each fill\'s key and yield (DECK-0010 §8.21)', async () => {
+    const V = (await import('../../blueprint/__tests__/fixtures/blueprints-vectors.json')).default as unknown as { families: { gravity_well: { slot: number[]; slot_takes: number[]; shell: number[][]; fills: Array<{ slot: number; key: string; lookup: string; yields: unknown }>; no_fill: Array<{ slot: number; recipe: null }> } } }
+    const f = V.families.gravity_well
+    expect(f.slot).toEqual([2, 2, 2])
+    expect(f.slot_takes).toEqual(WELL_ITEMS.map((w) => w.core.id))
+    expect(arrangementFrom(f.shell.map(([x, y, z, id]) => ({ at: [x, y, z] as [number, number, number], id: id === undefined ? 0 : id })))).toEqual(arrangementFrom(blocksOf(WELL_GUIDE).filter((b) => b.id !== WELL_ANY_CORE)))
+    for (const [i, w] of WELL_ITEMS.entries()) expect([f.fills[i].slot, f.fills[i].key, f.fills[i].lookup, f.fills[i].yields]).toEqual([w.core.id, w.keyHex, w.lookup, { type: 'block', block: w.id, count: 1 }])
+    for (const n of f.no_fill) expect(wellItemOf(n.slot ? withCell(WELL_GUIDE, [2, 2, 2], n.slot) : arrangementFrom(blocksOf(WELL_GUIDE).filter((b) => b.id !== WELL_ANY_CORE))), String(n.slot)).toBeNull()
+  })
+
+  it('its guide is told by its picture alone; the six cards it replaced are retired', () => {
+    const viewOf = (a: Arrangement) => ({ size: a.size, revealed: new Map([...a.cells].flatMap((v, i): Array<[number, number]> => (v ? [[i, v]] : []))) })
+    expect(isWellGuideView(viewOf(WELL_GUIDE))).toBe(true)
+    expect(isWellGuideView(viewOf(WELL_RECIPES.get(8)!))).toBe(false)
+    expect(isWellCard(WELL_CARD_ID)).toBe(true)
+    expect(WELL_CORE_IDS).toEqual(WELL_CORES.map((c) => c.id))
+    for (const w of WELL_ITEMS) expect(isRetiredWellCard(`game:well-${w.x}`)).toBe(true)
+    expect(isRetiredWellCard(WELL_CARD_ID)).toBe(false)
+    expect(isRetiredWellCard('game:well-core-8')).toBe(false)
   })
 
   it('named and warned about only once its card is held, as a later recipe is', () => {
@@ -225,11 +252,21 @@ describe('compiling one, and its blueprint', () => {
     const eight = WELL_RECIPES.get(8)!
     expect(gameBuilds().some((b) => /^Well \d/.test(b.name))).toBe(false)
     expect(knownName(eight)).toBeNull()
-    const card = { source: 'game', record: { id: 'game:well-8' } } as unknown as BlueprintCard
+    const card = { source: 'game', record: { id: WELL_CARD_ID } } as unknown as BlueprintCard
     const known = cardBuildsOf([card])
-    expect(known.map((k) => k.name)).toEqual(['Well 8'])
-    expect(knownName(eight, known)).toBe('Well 8')
+    // The one card names all six, each by the core in its middle: the cross says COMPILES Well 2, Well 16 ...
+    expect(known.map((k) => k.name)).toEqual(WELL_ITEMS.map((w) => w.name))
+    for (const w of WELL_ITEMS) expect(knownName(WELL_RECIPES.get(w.x)!, known)).toBe(w.name)
+    expect(knownName(wellBuild(CORE_BLOCK), known)).toBeNull()
     expect(toldRecipes(known).some((r) => r.name === 'Well 8')).toBe(true)
     expect(toldRecipes([]).some((r) => /^Well \d/.test(r.name))).toBe(false)
+    // A near miss is "a Well" and its middle "a Well Core", never one size.
+    const wrong = wellBuild(CORE_BLOCK)
+    const read = (x: number, y: number, z: number): number => (x < 0 || y < 0 || z < 0 || x > 4 || y > 4 || z > 4 ? 0 : wrong.cells[cellIndex(wrong.size, x, y, z)])
+    const m = nearMiss(read, [0, 2, 2], undefined, known)
+    expect(m && nearMissLine(m)).toBe('No Well: a Singularity core where a Well Core goes.')
+        // The card a preview gave for one size alone names nothing now.
+    expect(cardBuildsOf([{ source: 'game', record: { id: 'game:well-8' } } as unknown as BlueprintCard])).toEqual([])
+    void eight
   })
 })

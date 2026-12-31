@@ -34,6 +34,7 @@ import { GRIDSTONE, MISSILE_RECIPE, SWARM_POD_RECIPE, sameArrangement } from '..
 import { FLARE_RECIPE, flareRecipeOf } from '../../flare/flareRecipe'
 import { AURORA_RECIPE } from '../../aurora/auroraRecipe'
 import { HORNET_BUILD } from '../../ships/hornetRecipe'
+import { WELL_GUIDE } from '../../gravityWell/wellItem'
 import * as keyClient from '../keyClient'
 
 type B = readonly [number, number, number, number]
@@ -488,8 +489,8 @@ describe('no key is made', () => {
 })
 
 describe('a recipe added later is covered', () => {
-  // The flare's and the Cyber Hornet's guides hold the unknown block where a block of your choice goes.
-  const covered = (a: Arrangement): boolean => sameArrangement(a, FLARE_RECIPE) || sameArrangement(a, HORNET_BUILD) || knownName(a) !== null || CARD_BUILDS.some((b) => sameArrangement(a, b.arrangement))
+  // The flare's, the Cyber Hornet's and the Gravity Well's guides hold the unknown block where a block of your choice goes.
+  const covered = (a: Arrangement): boolean => sameArrangement(a, FLARE_RECIPE) || sameArrangement(a, HORNET_BUILD) || sameArrangement(a, WELL_GUIDE) || knownName(a) !== null || CARD_BUILDS.some((b) => sameArrangement(a, b.arrangement))
 
   it("every gift's recipe is in the game's list", () => {
     for (const g of gameGifts()) expect(covered(g.recipe), g.title).toBe(true)

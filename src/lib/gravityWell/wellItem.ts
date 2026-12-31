@@ -17,9 +17,12 @@
  * well of x cores (store/useGravityWells.ts, DECK-0010 §8.12), taking the Well; picking that well up gives the Well
  * back, by the entry's own `["from", "well"]` (lib/gravityWell/wellRules.ts placedFromWell, DECK-0010 §8.12.4).
  *
- * Compiling a Well Core x teaches the blueprint of the Well of the same size (owner, 2026-12-31: "When you build a Well
- * Core x, you should get the recipe for Well x"): its card is due once a Well Core x was ever collected, on any device
- * (lib/blueprint/unlockRules.ts 'crafted').
+ * ONE BLUEPRINT for all six (owner, 2026-12-31: "there's only one gravity well recipe and you can just swap in any well
+ * core size you want"): the Gravity Well, its middle a Well Core slot (WELL_GUIDE: the unknown block, 255, reads "Any
+ * Well Core" and cycles through the six), as the beacon flare's guide has one cell of your choice. As there, nothing in
+ * the matcher takes "any": the six builds stay six exact recipes with their own keys (wellItemOf), and the Well made is
+ * the one of the core in the middle. Compiling any Well Core teaches it: its card is due once any Well Core was ever
+ * collected, on any device (lib/blueprint/unlockRules.ts 'crafted').
  *
  * Off until WELL_ITEM_RELEASED: until then only a preview's `?wells=1` (wellGrant.ts) compiles them or shows their
  * blueprints, and nothing else on the page says they exist. The block kinds themselves are always known, so one made on
@@ -27,7 +30,7 @@
  */
 
 import { arrangementFrom } from '../blueprint/arrangement'
-import type { Arrangement } from '../blueprint/format'
+import type { Arrangement, FinderView } from '../blueprint/format'
 import { WELL_CORES, type WellCoreDef } from './wellCore'
 import { radiusOf } from './wellRules'
 import { wellsGranted } from './wellGrant'
@@ -57,8 +60,6 @@ export interface WellItemDef {
   id: number
   /** What it is called. */
   name: string
-  /** Its blueprint's card id. */
-  cardId: string
   /** The Well Core at its heart. */
   core: WellCoreDef
   /** Its look (items.png): chrome blades and rings, as many as the far-off well sign has (lib/gravityWell/farSize.ts). */
@@ -79,7 +80,7 @@ const KEYS: Readonly<Record<number, readonly [string, string]>> = {
 }
 
 export const WELL_ITEMS: readonly WellItemDef[] = WELL_CORES.map((core, i) => ({
-  x: core.x, id: WELL_1 + i, name: `Well ${core.x}`, cardId: `game:well-${core.x}`, core,
+  x: core.x, id: WELL_1 + i, name: `Well ${core.x}`, core,
   blades: [2, 4, 6, 8, 10, 12][i], rings: core.rings, keyHex: KEYS[core.x][0], lookup: KEYS[core.x][1],
 }))
 
@@ -90,8 +91,24 @@ export const WELL_SHELL: Readonly<Record<number, number>> = { [COIL]: 6, [COBALT
 export const isWellItem = (id: number): boolean => id >= WELL_1 && id <= WELL_32
 /** The Well of a block id, or null. */
 export const wellItemById = (id: number): WellItemDef | null => WELL_ITEMS.find((w) => w.id === id) ?? null
-/** The Well whose blueprint is `cardId`, or null. */
-export const wellItemByCard = (cardId: string | undefined): WellItemDef | null => WELL_ITEMS.find((w) => w.cardId === cardId) ?? null
+/** The one blueprint's card id in BLUEPRINTS, and what it is called. */
+export const WELL_CARD_ID = 'game:gravity-well'
+export const WELL_BLUEPRINT_NAME = 'Gravity Well'
+/**
+ * The card's own key and lookup: its middle takes any Well Core, so it has no derived key (as the beacon flare's guide:
+ * lib/blueprint/gameCard.ts FLARE_KEY_HEX). These stand in for the built-in card only, the SHA-256 of
+ * "CYBERSPACE_GRAVITY_WELL" and the SHA-256 of that; a smash never reads records under them (smash.ts compile: each
+ * Well compiles under its own lookup).
+ */
+export const WELL_CARD_KEY_HEX = '1309ca6cd1cba834086ee143c7ad8d9448ba345f3fb74210c59e5719bd12adcb'
+export const WELL_CARD_LOOKUP = '871f12459215bace16dc717ae1af049229d445a02ae998c06a4eee6d69c53bd0'
+/** Whether `cardId` is the Gravity Well's blueprint. */
+export const isWellCard = (cardId: string | undefined): boolean => cardId === WELL_CARD_ID
+/**
+ * The six cards the Wells had before they were one (2026-12-31, previews only): never given again, and not listed where
+ * a preview gave one (hud/blueprint/BlueprintsModal.tsx useListedCards).
+ */
+export const isRetiredWellCard = (cardId: string | undefined): boolean => !!cardId && /^game:well-(1|2|4|8|16|32)$/.test(cardId)
 /** The Well of `cores` (a step: 1, 2, 4 ... 32), or null. */
 export const wellItemOfCores = (cores: number): WellItemDef | null => WELL_ITEMS.find((w) => w.x === cores) ?? null
 
@@ -117,6 +134,25 @@ export function wellBuild(core: number): Arrangement {
   return arrangementFrom(blocks)!
 }
 
+/** The guide's middle: the unknown block, never placed, standing for "a Well Core of your choice" (flareRecipe.ts ANY_BLOCK). */
+export const WELL_ANY_CORE = 255
+/** The middle cell's index in scan order, (2, 2, 2): x first, then z, then y (lib/blueprint/format.ts cellIndex). */
+export const WELL_ANY_INDEX = 2 + 5 * (2 + 5 * 2)
+/** The one blueprint's guide: the Well build with the unknown block in the middle. Never matched against. */
+export const WELL_GUIDE: Arrangement = wellBuild(WELL_ANY_CORE)
+
+/**
+ * Whether a picture is of the Gravity Well's guide: its size, its middle the unknown block, and every cell it shows the
+ * guide's own. Only there does the unknown block read "Any Well Core" and cycle through the six (lib/blueprint/draw.ts
+ * WELL_CORE_TILES).
+ */
+export function isWellGuideView(view: Pick<FinderView, 'size' | 'revealed'>): boolean {
+  const [sx, sy, sz] = view.size
+  if (sx !== 5 || sy !== 5 || sz !== 5 || view.revealed.get(WELL_ANY_INDEX) !== WELL_ANY_CORE) return false
+  for (const [i, id] of view.revealed) if (WELL_GUIDE.cells[i] !== id) return false
+  return true
+}
+
 /** Each Well's recipe, by its x. */
 export const WELL_RECIPES: ReadonlyMap<number, Arrangement> = new Map(WELL_ITEMS.map((w) => [w.x, wellBuild(w.core.id)]))
 
@@ -126,8 +162,7 @@ export const WELL_RECIPES: ReadonlyMap<number, Arrangement> = new Map(WELL_ITEMS
  */
 export function wellItemOf(a: Arrangement | null): WellItemDef | null {
   if (!a || a.size[0] !== 5 || a.size[1] !== 5 || a.size[2] !== 5) return null
-  // The heart's cell, (2, 2, 2): x first, then z, then y (lib/blueprint/format.ts cellIndex).
-  const w = WELL_ITEMS.find((d) => d.core.id === a.cells[2 + 5 * (2 + 5 * 2)])
+  const w = WELL_ITEMS.find((d) => d.core.id === a.cells[WELL_ANY_INDEX])
   if (!w) return null
   const r = WELL_RECIPES.get(w.x)!
   for (let i = 0; i < r.cells.length; i++) if (a.cells[i] !== r.cells[i]) return null
@@ -137,3 +172,6 @@ export function wellItemOf(a: Arrangement | null): WellItemDef | null {
 /** What a Well is, on its card. */
 export const wellItemAbout = (w: Pick<WellItemDef, 'x'>): string =>
   `A gravity well of ${w.x} Singularity core${w.x === 1 ? '' : 's'}, ready to place. Set it down near you and pick its strength: it pulls from ${radiusOf(w.x)} gibsons away. Pick it up again to carry it.`
+
+/** What the Gravity Well's blueprint says: the Well's size is the core's in the middle. */
+export const WELL_BLUEPRINT_ABOUT = 'A gravity well, ready to place: its size is the Well Core you set in the middle, from 1 to 32 Singularity cores. Set it down near you and pick its strength. Pick it up again to carry it.'

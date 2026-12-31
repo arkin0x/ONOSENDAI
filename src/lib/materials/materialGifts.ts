@@ -6,8 +6,8 @@
 import type { GameGift } from '../blueprint/gameBlueprint'
 import { obtainAny, type UnlockRule } from '../blueprint/unlockRules'
 import { blockName } from '../terrain/blocks'
-import { MATERIAL_RECIPES, WELL_CORE_MATERIALS, WELL_ITEM_MATERIALS, type MaterialRecipe } from './materialRecipes'
-import { WELL_ITEMS } from '../gravityWell/wellItem'
+import { MATERIAL_RECIPES, WELL_CORE_MATERIALS, type MaterialRecipe } from './materialRecipes'
+import { WELL_8, WELL_BLUEPRINT_ABOUT, WELL_BLUEPRINT_NAME, WELL_CARD_ID, WELL_CARD_KEY_HEX, WELL_CARD_LOOKUP, WELL_GUIDE, WELL_ITEMS } from '../gravityWell/wellItem'
 import { materialShape } from './materialShape'
 
 const giftOf = (m: MaterialRecipe, unlock: UnlockRule = obtainAny(m.recipe)): GameGift => {
@@ -31,9 +31,17 @@ export const MATERIAL_GIFTS: readonly GameGift[] = MATERIAL_RECIPES.map((m) => g
 /** The Well Cores' blueprints (lib/gravityWell/wellCore.ts), each shown once you hold a Singularity core; listed only where they are open (gameBlueprint.ts gameGifts). */
 export const WELL_CORE_GIFTS: readonly GameGift[] = WELL_CORE_MATERIALS.map((m) => giftOf(m))
 /**
- * The Wells' blueprints (lib/gravityWell/wellItem.ts), each taught by compiling the Well Core of its size (owner,
- * 2026-12-31: "When you build a Well Core x, you should get the recipe for Well x"): due once that Well Core was ever
- * collected, on any device, so it follows you as your collected blocks do. Listed only where they are open
+ * The Gravity Well's blueprint (lib/gravityWell/wellItem.ts): ONE for the six Wells (owner, 2026-12-31: "there's only one
+ * gravity well recipe and you can just swap in any well core size you want"), its middle "Any Well Core" (WELL_GUIDE).
+ * Taught by compiling any Well Core: due once any Well Core was ever collected, on any device, so it follows you as your
+ * collected blocks do. Its prize is drawn as a Well 8 (the size the owner first placed); the Well a smash makes is the
+ * core's in the middle (smash.ts compile, wellItemOf), never this card's sealed prize. Listed only where they are open
  * (gameBlueprint.ts gameGifts).
  */
-export const WELL_ITEM_GIFTS: readonly GameGift[] = WELL_ITEM_MATERIALS.map((m, i) => giftOf(m, { kind: 'crafted', blocks: [WELL_ITEMS[i].core.id] }))
+export const WELL_GIFT: GameGift = {
+  cardId: WELL_CARD_ID, title: WELL_BLUEPRINT_NAME, text: WELL_BLUEPRINT_ABOUT,
+  recipe: WELL_GUIDE, keyHex: WELL_CARD_KEY_HEX, lookup: WELL_CARD_LOOKUP, prize: { type: 'block', block: WELL_8, count: 1 },
+  types: [], unlock: { kind: 'crafted', blocks: WELL_ITEMS.map((w) => w.core.id) }, found: `You found the ${WELL_BLUEPRINT_NAME} blueprint`,
+  lookAt: 1_797_900_002,
+  draw: async () => (await import('./prizePictures')).materialPrizeViews(WELL_8),
+}

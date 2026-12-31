@@ -34,7 +34,7 @@ import { AURORA_RECIPE } from '../aurora/auroraRecipe'
 import { VOIDSIREN_LOOKUP, VOIDSIREN_NAME, VOIDSIREN_RECIPE } from '../voidsiren/recipe'
 import { MATERIAL_RECIPES } from '../materials/materialRecipes'
 import { WELL_CORES, coreBox, wellCoreTurns, wellCoresOpen } from '../gravityWell/wellCore'
-import { WELL_ITEMS, WELL_RECIPES, wellItemsOpen } from '../gravityWell/wellItem'
+import { WELL_CARD_ID, WELL_ITEMS, WELL_RECIPES, wellItemsOpen } from '../gravityWell/wellItem'
 import { materialsOn } from '../materials/released'
 import { isMade } from '../terrain/blocks'
 import { hiddenRecipeOf } from './hiddenRecipes'
@@ -123,18 +123,21 @@ export const CARD_BUILDS: ReadonlyArray<GameBuild & { cardId: string; lookup: st
   { name: AMMO_CAN_NAME, makes: 'an Ammo Can', one: AMMO_CAN_NAME, cardId: AMMO_CAN_CARD_ID, arrangement: AMMO_CAN_RECIPE, lookup: AMMO_CAN_LOOKUP, prize: { type: 'tool', tool: 'ammo-can', count: AMMO_CAN_COUNT } },
 ]
 
+/** The six Wells' one id as a recipe (nearMiss.ts RecipeId). */
+export const WELL_BUILD_ID = 'well'
 /**
- * The Wells' (lib/gravityWell/wellItem.ts), told like CARD_BUILDS: each is taught by compiling the Well Core of its
- * size, so nothing names one or warns about one until its card is held. Only where they are open: the smash compiles
- * them there for anyone (smash.ts), and nowhere else.
+ * The Wells' (lib/gravityWell/wellItem.ts), told like CARD_BUILDS: all six under the one Gravity Well blueprint, taught
+ * by compiling any Well Core, so nothing names one or warns about one until that card is held; then each is named by
+ * the core in its middle ("Well 8"). One id for the six, so a near miss says "a Well" and not one size (nearMiss.ts).
+ * Only where they are open: the smash compiles them there for anyone (smash.ts), and nowhere else.
  */
 export const wellItemBuilds = (): ReadonlyArray<GameBuild & { cardId: string }> => (materialsOn() && wellItemsOpen() ? WELL_ITEM_BUILDS : [])
-const WELL_ITEM_BUILDS: ReadonlyArray<GameBuild & { cardId: string }> = WELL_ITEMS.map((w) => ({ name: w.name, makes: `a ${w.name}`, one: w.name, cardId: w.cardId, arrangement: WELL_RECIPES.get(w.x)! }))
+const WELL_ITEM_BUILDS: ReadonlyArray<GameBuild & { cardId: string }> = WELL_ITEMS.map((w) => ({ id: WELL_BUILD_ID, name: w.name, makes: 'a Well', one: 'Well', cardId: WELL_CARD_ID, arrangement: WELL_RECIPES.get(w.x)! }))
 
 /** The ones of CARD_BUILDS (and of the Wells', where they are open) whose card the player holds, as builds they know. */
 export function cardBuildsOf(cards: ReadonlyArray<BlueprintCard>): GameBuild[] {
   const held = new Set(cards.filter((c) => c.source === 'game').map((c) => c.record.id))
-  return [...CARD_BUILDS, ...wellItemBuilds()].filter((b) => held.has(b.cardId)).map(({ name, makes, one, arrangement }) => ({ name, makes, one, arrangement, hidden: true as const }))
+  return [...CARD_BUILDS, ...wellItemBuilds()].filter((b) => held.has(b.cardId)).map(({ id, name, makes, one, arrangement }) => ({ ...(id ? { id } : {}), name, makes, one, arrangement, hidden: true as const }))
 }
 
 /**

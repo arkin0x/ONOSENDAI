@@ -1,8 +1,8 @@
 /**
  * well-item-shots.mjs: the Wells (owner's design, 2026-12-31, step 2), end to end in a page at `?ship=1&materials=1&wells=1`
  * (preview grants only):
- *   well8-taught       eight Singularity cores compiled into Well Core 8, which teaches the Well 8 blueprint
- *   well8-card         the Well 8 blueprint in BLUEPRINTS, EXAMINE: its recipe
+ *   well8-taught       eight Singularity cores compiled into Well Core 8, which teaches the Gravity Well blueprint
+ *   well8-card         the Gravity Well blueprint in BLUEPRINTS, EXAMINE: its recipe, its middle any Well Core
  *   well8-build        the 117 blocks of Well 8 standing, the cross on them saying Well 8
  *   well8-prize        the Well 8 they make
  *   well8-bar          the six Wells on the bar, Well 8 in hand
@@ -123,8 +123,8 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name ==
   for (let i = 0; i < 20 && (await count(WELL_CORE_8)) <= before8; i++) await page.waitForTimeout(500)
   check(name, 'eight cores made Well Core 8, taken', (await count(WELL_CORE_8)) === before8 + 1, `${await count(WELL_CORE_8)}`)
   let taught = false
-  for (let i = 0; i < 30 && !taught; i++) { await page.waitForTimeout(1000); taught = (await queue()).some((k) => k.endsWith('/game:well-8')) }
-  check(name, 'compiling Well Core 8 taught the Well 8 blueprint', taught, JSON.stringify(await queue()))
+  for (let i = 0; i < 30 && !taught; i++) { await page.waitForTimeout(1000); taught = (await queue()).some((k) => k.endsWith('/game:gravity-well')) }
+  check(name, 'compiling Well Core 8 taught the Gravity Well blueprint', taught, JSON.stringify(await queue()))
   await page.waitForTimeout(1500)
   await shot('well8-taught')
   await dismiss()
@@ -132,7 +132,7 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name ==
   await page.keyboard.press('Escape'); await page.waitForTimeout(1000)
 
   // 2. Its blueprint in BLUEPRINTS, EXAMINE.
-  const rowKey = await page.evaluate(async () => (await import('/src/store/useBlueprints.ts')).useBlueprints.getState().cards.find((c) => c.rowKey.endsWith('/game:well-8'))?.rowKey ?? null)
+  const rowKey = await page.evaluate(async () => (await import('/src/store/useBlueprints.ts')).useBlueprints.getState().cards.find((c) => c.rowKey.endsWith('/game:gravity-well'))?.rowKey ?? null)
   await page.evaluate(async (rowKey) => { (await import('/src/terrain/openBag.ts')).openBagOn('blueprints', { focus: rowKey }) }, rowKey)
   await page.waitForTimeout(1500)
   const examined = await page.evaluate(async (rowKey) => {
@@ -151,7 +151,7 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name ==
     ex?.click()
     return [true, !!ex]
   }, rowKey)
-  check(name, 'the Well 8 blueprint is in the bag, with EXAMINE', examined[0] && examined[1], `${rowKey} ${JSON.stringify(examined)}`)
+  check(name, 'the Gravity Well blueprint is in the bag, with EXAMINE', examined[0] && examined[1], `${rowKey} ${JSON.stringify(examined)}`)
   await page.waitForTimeout(5000)
   await shot('well8-card')
   await page.keyboard.press('Escape'); await page.waitForTimeout(800)

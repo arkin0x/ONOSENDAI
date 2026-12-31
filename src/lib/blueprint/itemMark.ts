@@ -14,7 +14,7 @@
 
 import { Hammer, Layers, type LucideIcon } from 'lucide-react'
 import type { BlueprintCard } from './blueprintDb'
-import { wellItemByCard } from '../gravityWell/wellItem'
+import { isWellCard } from '../gravityWell/wellItem'
 
 /** The Compiler's orange: its ring glows (compilerBreaker.sno.json, built-in palette 117), Rustband's edge too. */
 export const ITEM_ORANGE = '#f47000'
@@ -33,7 +33,7 @@ export const BLUEPRINT_MARKS: Readonly<Record<BlueprintMark, { color: string; Ic
  * to 83), but it is an object you place, as the Aurora is, so the game's Well cards are items too (lib/gravityWell/wellItem.ts).
  */
 export function isItemBlueprint(card: Pick<BlueprintCard, 'prizeKind' | 'source'> & { record?: { id?: string } }): boolean {
-  if (card.source === 'game' && wellItemByCard(card.record?.id)) return true
+  if (card.source === 'game' && isWellCard(card.record?.id)) return true
   return card.prizeKind === 'tool' || card.prizeKind === 'item' || (card.source === 'game' && card.prizeKind !== 'block')
 }
 

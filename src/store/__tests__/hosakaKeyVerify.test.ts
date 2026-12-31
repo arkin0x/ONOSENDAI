@@ -240,8 +240,11 @@ describe('a region key is bought at the price approved, never more (M-12)', () =
 
   it('HOSAKA asking more (its 409, or an invoice over the price) is never shown nor paid: the purchase says the new price', async () => {
     const { HosakaError } = await import('../../lib/hosaka')
+    hosaka.fake.provider.mockClear()
     hosaka.fake.submitRegionKey.mockRejectedValueOnce(new HosakaError(409, 'price_above_approved', 'x', { error: 'price_above_approved', cost_msats: 9_000, max_cost_msats: 2_000 }))
     expect(await C().buyRegionKey(AT, 0, HEIGHT, undefined, 2)).toEqual({ ok: false, error: 'HOSAKA now asks 9 sats, more than the 2 sats you approved.', repricedSats: 9 })
+    // The region key ladder is asked for again at once, so the next AUTO key is priced at HOSAKA's price.
+    expect(hosaka.fake.provider).toHaveBeenCalledTimes(1)
     hosaka.fake.submitRegionKey.mockResolvedValueOnce({
       id: 'job2', status: 'pending', cost_msats: 7_000, poll_token: 'tok', result: null, error: null, payment_required: true, amount_due_msats: 7_000,
       deposit: { deposit_id: 'dep', status: 'pending', amount_msats: 7_000, bolt11: fakeBolt11(7_000), payment_hash: 'h', created_at: 1, expires_at: Math.floor(Date.now() / 1000) + 3600, settled_at: null, settled_msats: null, preimage: null },

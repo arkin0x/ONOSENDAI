@@ -339,6 +339,8 @@ export const useScan = create<ScanState>((set, get) => ({
 
   start: async (shown) => {
     if (!get().active || get().job) return
+    // HOSAKA's price list, asked for again when it is old: this press is priced from the list there is, the next from it.
+    void useCyberspace.getState().refreshCloudPrices?.()
     // A fly since SCAN came on: the cursor comes to the view before the cube is read, as on entering (enter).
     bringCursorOnce()
     const range = currentScanRange()

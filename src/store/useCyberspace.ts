@@ -1701,6 +1701,12 @@ export interface CyberspaceState {
   resumeCloudJob: (pressed?: boolean) => Promise<void>
   /** HOSAKA's caps and provider (its price ladders), fetched if not known, and nothing else: no kept job resumed, no deposit claimed. SCAN's stepper asks this. */
   fetchCloudLimits: () => Promise<void>
+  /**
+   * HOSAKA's price list (GET /provider), asked for again when it is older than PROVIDER_FRESH_MS, or at once when
+   * `force` (HOSAKA asked more than a price from it). AUTO region keys and SCAN are priced from it. A failed ask keeps
+   * the list there was.
+   */
+  refreshCloudPrices: (force?: boolean) => Promise<void>
   /** Collect the destination cubes of a staged hop whose move has already landed. */
   collectCloudKeys: () => Promise<void>
   /** Forget a kept job without finishing it. */
@@ -5527,6 +5533,11 @@ let cloudWaker: Waker | null = null
 let hosaka: { url: string; client: HosakaClient } | null = null
 /** The caps request out right now, and the API URL it was sent to. */
 let limitsInFlight: { url: string; promise: Promise<HosakaLimits | null> } | null = null
+/** How long HOSAKA's price list (GET /provider) is used before it is asked for again. */
+export const PROVIDER_FRESH_MS = 5 * 60_000
+/** When the price list of an API URL was last asked for, and the ask still out. */
+let providerAskedAt: { url: string; at: number } | null = null
+let providerInFlight: { url: string; promise: Promise<void> } | null = null
 
 /** One client per API URL. It signs through `signEvent`, so it follows identity switches. */
 export function cloudClient(apiUrl: string): HosakaClient {
@@ -5895,7 +5906,7 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
    */
   const ensureCloudLimits = (): Promise<HosakaLimits | null> => {
     const cached = get().cloud.limits
-    if (cached && !cached.hop_paused) return Promise.resolve(cached)
+    if (cached && !cached.hop_paused) { void refreshCloudPrices(); return Promise.resolve(cached) }
     const url = get().cloudPrefs.apiUrl
     // A request out for another URL is not this one: its answer would be
     // dropped as stale below, and the caller would plan without caps (#69).
@@ -5905,15 +5916,32 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
       .then((limits) => {
         // The URL may have changed while this was out; a stale answer is dropped.
         if (get().cloudPrefs.apiUrl === url) set({ cloud: { ...get().cloud, limits } })
-        // The provider's own presentation rides along, and is never required.
-        void cloudClient(url).provider?.()
-          .then((provider) => { if (get().cloudPrefs.apiUrl === url) set({ cloud: { ...get().cloud, provider } }) })
-          .catch(() => { if (get().cloudPrefs.apiUrl === url) set({ cloud: { ...get().cloud, provider: null } }) })
+        // The provider's own presentation and price list ride along, and are never required.
+        void refreshCloudPrices(true)
         return limits
       })
       .catch(() => null)
       .finally(() => { if (limitsInFlight?.promise === promise) limitsInFlight = null })
     limitsInFlight = { url, promise }
+    return promise
+  }
+
+  /** See CyberspaceState.refreshCloudPrices. */
+  const refreshCloudPrices = (force = false): Promise<void> => {
+    const url = get().cloudPrefs.apiUrl
+    if (providerInFlight && providerInFlight.url === url) return providerInFlight.promise
+    if (!force && providerAskedAt && providerAskedAt.url === url && Date.now() - providerAskedAt.at < PROVIDER_FRESH_MS) return Promise.resolve()
+    const client = cloudClient(url)
+    if (!client.provider) return Promise.resolve()
+    providerAskedAt = { url, at: Date.now() }
+    const ask = client.provider.bind(client)
+    // Never a throw into the caller: a reprice must still ask, whatever the price list does.
+    const promise: Promise<void> = Promise.resolve()
+      .then(() => ask())
+      .then((provider) => { if (provider && get().cloudPrefs.apiUrl === url) set({ cloud: { ...get().cloud, provider } }) })
+      .catch(() => {})
+      .finally(() => { if (providerInFlight?.promise === promise) providerInFlight = null })
+    providerInFlight = { url, promise }
     return promise
   }
 
@@ -5961,7 +5989,7 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
    * `repriced`: HOSAKA asked more than was approved, so PAY is asked for on
    * the new price whatever the budget says.
    */
-  const quoteRoute = async (id: number, repriced = false): Promise<void> => {
+  const quoteRoute = async (id: number, repriced = false, floors?: Record<string, number>): Promise<void> => {
     const { position, cloudPrefs, plan } = get()
     if (!plan) return
     // The route's own plane (MovePlan.plane), not the lined-up one.
@@ -6018,8 +6046,9 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
           routeFail(q.hint ?? `HOSAKA does not sell an h${q.max_height} ${step.kind}.`)
           return
         }
-        total += q.cost_msats
-        approved[approvalKey(step)] = q.cost_msats
+        const cost = Math.max(q.cost_msats, floors?.[approvalKey(step)] ?? 0)
+        total += cost
+        approved[approvalKey(step)] = cost
         if (typeof q.est_seconds === 'number') seconds += q.est_seconds
         else secondsKnown = false
         if (q.max_height > tallest) { tallest = q.max_height; estTime = q.est_time }
@@ -6082,16 +6111,20 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
    * price. The route asks for a fresh quote and for PAY on it, never an
    * automatic yes; whatever was paid is on the balance, and pays toward it.
    */
-  const routeReprice = (repriced: boolean): void => {
+  const routeReprice = (repriced: boolean, asked?: { key: string; msats: number | null }): void => {
     const { plan } = get()
     if (!plan) return
+    // HOSAKA asked more than its list said: the list is asked for again now, not in up to five minutes.
+    if (repriced) void refreshCloudPrices(true)
     set({
       pendingTarget: null,
       proof: IDLE_PROOF,
       plan: { ...plan, status: 'funding', message: null, awaiting: null, approved: {} },
       cloud: { ...get().cloud, invoice: null, invoiceOpen: false, job: null, progress: null },
     })
-    void quoteRoute(++requestId, repriced)
+    // The price HOSAKA asked for the step is the least the fresh quote is approved at, so that a quote a moment behind
+    // HOSAKA's price does not ask for a second PAY.
+    void quoteRoute(++requestId, repriced, asked && asked.msats !== null ? { [asked.key]: asked.msats } : undefined)
   }
 
   /** The most deposits asked about at a time: each is a signature, and a remote signer asks the person for every one. */
@@ -6288,7 +6321,10 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
   }
 
   /** A ride refused for HOSAKA asking more than the price pressed: the new price, and what to do. */
-  const repricedRideWords = (over: PriceAboveApproved): string => `${over.message} Nothing was charged. Check the new price and ride again.`
+  const repricedRideWords = (over: PriceAboveApproved): string => {
+    void refreshCloudPrices(true)
+    return `${over.message} Nothing was charged. Check the new price and ride again.`
+  }
 
   /** The route cannot be bought: the plan ends with the reason, nothing is signed. */
   const routeFail = (message: string): void => {
@@ -6479,7 +6515,8 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
       // Paused: nothing was charged, and RESUME submits the same step again.
       if (err instanceof HosakaError && err.hopPaused) { routePause(describeCloudError(err), false, false); return }
       // Above the approved price, by HOSAKA's own word: nothing was charged, and the new price is asked about.
-      if (priceRefusalOf(err, approvedMsats)) { routeReprice(true); return }
+      const refused = priceRefusalOf(err, approvedMsats)
+      if (refused) { routeReprice(true, { key: approvalKey(step), msats: refused.costMsats }); return }
       noteRefusalBalance(err, identity.pubkey)
       routeFail(describeCloudError(err))
       const money = moneyAfterSubmit(err)
@@ -6492,7 +6529,7 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
     const over = overApproved(job, approvedMsats)
     if (over && job.payment_required === true) {
       // Not paid for: its invoice is never shown, and the new price is asked about.
-      routeReprice(true)
+      routeReprice(true, { key: approvalKey(step), msats: over.costMsats })
       return
     }
     if (over) {
@@ -6587,7 +6624,12 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
       // invoices brought in is on the balance. Within a route, the new price is asked about.
       if (err instanceof PriceAboveApproved) {
         clearCloudJob(record.pubkey, record.jobId)
-        if (get().plan) { routeReprice(true); return }
+        if (get().plan) {
+          if (record.action === 'hop' || record.action === 'sidestep') {
+            routeReprice(true, { key: approvalKey({ kind: record.action, from: positionFromWire(record.from), to: positionFromWire(record.to) }), msats: err.costMsats })
+          } else routeReprice(true)
+          return
+        }
         cloudFail(describeCloudError(err), false)
         sayUnfinished('MOVE', err, moneyAfter(err, at, false), record.pubkey)
         return
@@ -10051,8 +10093,11 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
     // Never a key bought at a price nobody said yes to.
     if (typeof approvedSats !== 'number' || !Number.isFinite(approvedSats) || approvedSats < 0) return { ok: false, error: 'No price from HOSAKA yet. Try again in a moment.' }
     const approvedMsats = Math.ceil(approvedSats) * 1000
-    const repriced = (over: PriceAboveApproved): { ok: false; error: string; repricedSats: number | null } =>
-      ({ ok: false, error: over.message, repricedSats: over.costMsats === null ? null : satsOf(over.costMsats) })
+    const repriced = (over: PriceAboveApproved): { ok: false; error: string; repricedSats: number | null } => {
+      // The region key ladder said less than HOSAKA asks: asked for again now, so the next AUTO key is priced right.
+      void refreshCloudPrices(true)
+      return { ok: false, error: over.message, repricedSats: over.costMsats === null ? null : satsOf(over.costMsats) }
+    }
     const client = cloudClient(cloudPrefs.apiUrl)
     stopCloud()
     const id = ++requestId
@@ -10430,6 +10475,8 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
     if (get().cloudPrefs.mode === 'off') return
     await ensureCloudLimits()
   },
+
+  refreshCloudPrices: (force = false) => (get().cloudPrefs.mode === 'off' ? Promise.resolve() : refreshCloudPrices(force)),
 
   resumeCloudJob: async (pressed = false) => {
     const { cloudPrefs, identity } = get()

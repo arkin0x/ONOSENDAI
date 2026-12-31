@@ -5968,6 +5968,8 @@ export const useShards = create<ShardsState>((set, get) => {
           set({ deployStatus: 'error', deployError: `Height ${deployHeight} is past what this machine computes, and cloud compute is off.` })
           return
         }
+        // HOSAKA's price list, asked for again when it is old: this hide is priced from the list there is, the next from it.
+        void cs.refreshCloudPrices?.()
         const quote = regionKeyQuote(deployHeight, cs.cloud.provider)
         if (confirmed === false && needsAsk(cs.cloudPrefs.mode, quote?.sats ?? null, cs.cloudPrefs.autoMaxSats)) {
           set({ deployAsk: { sats: quote?.sats ?? null, seconds: quote?.seconds ?? null }, deployError: null })

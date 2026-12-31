@@ -31,7 +31,7 @@ const { fake, storage } = vi.hoisted(() => {
   const fake = {
     apiUrl: 'http://fake',
     limits: vi.fn(), quote: vi.fn(), submitHop: vi.fn(), submitSidestep: vi.fn(), getJob: vi.fn(), startJob: vi.fn(),
-    claimDeposit: vi.fn(), balance: vi.fn(), deposit: vi.fn(), waitForDeposit: vi.fn(), waitForJob: vi.fn(),
+    claimDeposit: vi.fn(), balance: vi.fn(), deposit: vi.fn(), waitForDeposit: vi.fn(), waitForJob: vi.fn(), provider: vi.fn(),
   }
   return { fake, storage }
 })
@@ -55,7 +55,7 @@ import { hopTemplate, parseAction } from '../../lib/events'
 import { HosakaError, idempotencyKeyFor, moveIdentity, type HosakaDeposit, type HosakaJob, type HosakaLimits } from '../../lib/hosaka'
 import type { Position } from '../../lib/space'
 import { postProof } from '../../lib/workers'
-import { useCyberspace } from '../useCyberspace'
+import { PROVIDER_FRESH_MS, useCyberspace } from '../useCyberspace'
 import { placeSpawn } from '../fixtures/placeSpawn'
 import { switchMode } from '../padMode'
 import { useToast } from '../useToast'
@@ -480,6 +480,29 @@ describe('cloud routes', () => {
       expect(fake.submitHop).toHaveBeenCalledTimes(1)
     })
 
+    it('a fresh quote a moment behind HOSAKA\'s 409 is approved at HOSAKA\'s price: one PAY, not two', async () => {
+      const to = await lineUpH13()
+      const head = S().prevEventId
+      const from = S().position
+      fake.quote.mockResolvedValueOnce(quote('hop', 1000)).mockResolvedValueOnce(quote('hop', 3000))
+      fake.submitHop
+        .mockRejectedValueOnce(new HosakaError(409, 'price_above_approved', 'price_above_approved', { error: 'price_above_approved', cost_msats: 4000, max_cost_msats: 1000 }))
+        .mockResolvedValueOnce({ ...funded('job-2'), cost_msats: 4000 })
+      fake.waitForJob.mockResolvedValue(completed(hopResult(from, to, S().plane, head), 'job-2'))
+      let asked = 0
+      const off = useCyberspace.subscribe((st, was) => { if (st.cloud.status === 'confirm' && was.cloud.status !== 'confirm') asked++ })
+      await S().commit()
+      await vi.waitFor(() => expect(S().cloud.status).toBe('confirm'))
+      expect(S().cloud.quote).toMatchObject({ costMsats: 4000, repriced: true })
+      S().approveCloud()
+      await idle()
+      off()
+      expect(asked).toBe(1)
+      expect(fake.submitHop).toHaveBeenCalledTimes(2)
+      expect(fake.submitHop.mock.calls[1][5]).toBe(4000)
+      expect(S().position).toEqual(to)
+    })
+
     it('taken from the balance above the approval (a HOSAKA that ignores the cap): the paid step lands, it is said, and nothing further is bought without a yes', async () => {
       const to = await lineUpH13()
       const head = S().prevEventId
@@ -494,6 +517,53 @@ describe('cloud routes', () => {
       off()
       expect(S().position).toEqual(to)
       expect(shown).toContain('HOSAKA CHARGED MORE: HOSAKA now asks 5 sats, more than the 1 sat you approved. The rest of the route waits for your yes.')
+    })
+  })
+
+  describe('HOSAKA\'s price list (GET /provider) stays fresh', () => {
+    const LIST = (sats: number) => ({ version: 1, name: 'HOSAKA', pricing: { hop: [], region_key: [{ max_height: 24, sats, est_time: 'about 1 min', est_seconds: 60 }] } })
+    afterEach(() => { vi.restoreAllMocks() })
+
+    it('is asked for again once five minutes have passed, and not more often', async () => {
+      let now = Date.now() + 365 * 24 * 3600_000
+      vi.spyOn(Date, 'now').mockImplementation(() => now)
+      fake.provider.mockResolvedValue(LIST(21))
+      await S().refreshCloudPrices(true)
+      expect(fake.provider).toHaveBeenCalledTimes(1)
+      expect(S().cloud.provider).toEqual(LIST(21))
+      fake.provider.mockResolvedValue(LIST(30))
+      await S().refreshCloudPrices()
+      now += PROVIDER_FRESH_MS - 1000
+      await S().refreshCloudPrices()
+      await S().fetchCloudLimits()
+      expect(fake.provider).toHaveBeenCalledTimes(1)
+      expect(S().cloud.provider).toEqual(LIST(21))
+      now += 2000
+      await S().refreshCloudPrices()
+      expect(fake.provider).toHaveBeenCalledTimes(2)
+      expect(S().cloud.provider).toEqual(LIST(30))
+      // A failed ask keeps the list there was.
+      now += PROVIDER_FRESH_MS + 1000
+      fake.provider.mockRejectedValueOnce(new Error('offline'))
+      await S().refreshCloudPrices()
+      expect(fake.provider).toHaveBeenCalledTimes(3)
+      expect(S().cloud.provider).toEqual(LIST(30))
+    })
+
+    it('is asked for again at once after a 409 price_above_approved, though it is fresh', async () => {
+      vi.spyOn(Date, 'now').mockImplementation(() => 2 * 365 * 24 * 3600_000 + 1_000_000_000_000)
+      fake.provider.mockResolvedValue(LIST(21))
+      await S().refreshCloudPrices(true)
+      expect(fake.provider).toHaveBeenCalledTimes(1)
+      fake.provider.mockResolvedValue(LIST(40))
+      await lineUpH13()
+      fake.quote.mockResolvedValueOnce(quote('hop', 1000)).mockResolvedValueOnce(quote('hop', 4000))
+      fake.submitHop.mockRejectedValueOnce(new HosakaError(409, 'price_above_approved', 'price_above_approved', { error: 'price_above_approved', cost_msats: 4000, max_cost_msats: 1000 }))
+      await S().commit()
+      await vi.waitFor(() => expect(S().cloud.status).toBe('confirm'))
+      await vi.waitFor(() => expect(S().cloud.provider).toEqual(LIST(40)))
+      expect(fake.provider).toHaveBeenCalledTimes(2)
+      S().declineCloud()
     })
   })
 

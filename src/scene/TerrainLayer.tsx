@@ -84,7 +84,7 @@ import { ahead, beside, chunkMode, chunkRank, drawnFull, fullEnd, meshWanted, no
 import { dropFaces, faceTo, keepFaces, type Faces } from './chunkFaces'
 import { headlampUniforms } from './headlamp'
 import { NO_BLOOM_BLEND } from './shardFaces'
-import { mineOnWell, placeOnWell, wellAim, wellCellAt, wellCursor, wellPending, wellShardAim, wellAirRefusal, wellPlaceAim, type WellAim } from '../store/wellBuilds'
+import { mineOnWell, placeOnWell, resetWellNudge, wellAim, wellCellAt, wellCursor, wellLook, wellPending, wellShardAim, wellAirRefusal, wellPlaceAim, type WellAim } from '../store/wellBuilds'
 import { alignedOrigin } from '../store/useCyberspace'
 import type { Position, ViewAxes } from '../lib/space'
 import { committedAnchor, committedScale } from '../lib/renderFrame'
@@ -1139,6 +1139,12 @@ const followCell: Cell = [0, 0, 0]
 const cursorAt = { x: 0, y: 0, z: 0 }
 const camAt = new Vector3()
 const cursorM = new Matrix4()
+const lookV = new Vector3()
+/** The camera's own axis (x, y, z) in the field's frame (cursorM, the field matrix inverted), a unit vector into `out`. */
+function lookInto(out: [number, number, number], x: number, y: number, z: number, camera: Matrix4): void {
+  lookV.set(x, y, z).transformDirection(camera).transformDirection(cursorM)
+  out[0] = lookV.x; out[1] = lookV.y; out[2] = lookV.z
+}
 
 function wellTarget(s: TerrainSession, hit: RayHit | null, airDistance: number): WellAim | null {
   return wellPlaceAim(s.world.origin, s.plane, from, toward, hit ? hit.distance : null, airDistance, airPlacing())
@@ -1230,8 +1236,13 @@ export function Marks({ axes }: { axes: ViewAxes }): JSX.Element {
       camAt.copy(state.camera.position).applyMatrix4(cursorM)
       const dx = cursorAt.x - camAt.x, dy = cursorAt.y - camAt.y, dz = cursorAt.z - camAt.z
       const dl = Math.hypot(dx, dy, dz) || 1
-      wellCursor.now = wellCellAt(o, s.plane, cursorAt, [dx / dl, dy / dl, dz / dl])
-    } else wellCursor.now = null
+      // The camera's way in the wells' axes: what the placing cursor's arrows step by on a well (lib/wellGrid/wellStep.ts).
+      lookInto(wellLook.forward, 0, 0, -1, state.camera.matrixWorld)
+      lookInto(wellLook.right, 1, 0, 0, state.camera.matrixWorld)
+      lookInto(wellLook.up, 0, 1, 0, state.camera.matrixWorld)
+      // Over the well's height or in its core, near it: held to the layer under or over, on the well's own up.
+      wellCursor.now = wellCellAt(o, s.plane, cursorAt, [dx / dl, dy / dl, dz / dl], true)
+    } else { wellCursor.now = null; if (!wellPending.shard()) resetWellNudge() }
     // Looking back along your chain from MAIN (store/mainHistory.ts), the eye is out of your head: no outline, no ghost,
     // and a press that reached here is dropped, never made from the past position or later at your head.
     // VIEW behind you (store/followView.ts) the same: the tools are first person's, so nothing is outlined or aimed at, until the camera is back in your eye.
@@ -1320,7 +1331,8 @@ export function Marks({ axes }: { axes: ViewAxes }): JSX.Element {
       let hit = act.at ? aim(act.at) : terrainCursor.hit
       let air = act.at ? airAimInto(pressAir, hit, from, toward, airDistance) : terrainCursor.air
       // On a well's surface (`?wellbuild=1`): the well takes the press, kept on this device (store/wellBuilds.ts).
-      const pressWell = act.at ? wellTarget(s, hit, airDistance) : wellAim.now
+      // A shard lined up goes where its ghost stands (the arrows' steps on the well included); MINE takes what the cross meets.
+      const pressWell = act.at ? wellTarget(s, hit, airDistance) : act.kind !== 'mine' && wellPending.shard() ? wellShardAim() ?? wellAim.now : wellAim.now
       if (pressWell) {
         if (act.kind === 'mine') mineOnWell(pressWell)
         // A shard lined up (from the hand, the bag, the workshop or the shard feed) goes in; else one in hand is lined up first, as anywhere (store/wellShardTurn.ts).

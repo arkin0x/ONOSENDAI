@@ -493,7 +493,7 @@ for (const S of SIZES.length ? SIZES : ['1440x900']) {
     if (ONLY.includes('persist')) {
       // Item 2: placed shards are there after placing, after walking away and back, and after a reload.
       await setUpHand()
-      await standAt('top')
+      await standAt(process.env.PERSIST_WHERE ?? 'top')
       await clearWell()
       await pressPlaceTwice(); await place(); await page.waitForTimeout(1500)
       await cancelAll()
@@ -530,6 +530,67 @@ for (const S of SIZES.length ? SIZES : ['1440x900']) {
       await toView('3p')
       await frame('persist', 'after-reload-3p')
       await report('persist', 'after-reload-3p')
+    }
+
+    /**
+     * The aim's cell now and how it moved from `prev`, in the well face's frame where it was: along the camera's right
+     * and forward as they lie on the face, and along the well's own up there (lib/wellGrid/wellStep.ts).
+     */
+    const aimMove = (prev) => page.evaluate(async (prev) => {
+      const wb = await window.__imp('/src/store/wellBuilds.ts')
+      const gm = await window.__imp('/src/lib/wellGrid/wellGrid.ts')
+      const ws = await window.__imp('/src/lib/wellGrid/wellStep.ts')
+      const a = wb.wellShardAim()
+      if (!a?.target) return { cell: null }
+      const t = a.target
+      const cell = `${t.f}:${t.i}:${t.j}:${t.k}`
+      if (!prev) return { cell }
+      const [f, i, j, k] = prev.split(':').map(Number)
+      const from = { f, i, j, k }
+      const g = a.well.grid
+      const p0 = gm.cellCentre(g, from), p1 = gm.cellCentre(g, t)
+      const d = [p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]]
+      const { up } = ws.cellAxes(g, from)
+      const flat = (v) => { const q = v[0] * up[0] + v[1] * up[1] + v[2] * up[2]; const w = [v[0] - q * up[0], v[1] - q * up[1], v[2] - q * up[2]]; const l = Math.hypot(...w) || 1; return w.map((x) => x / l) }
+      const dot = (u, v) => +(u[0] * v[0] + u[1] * v[1] + u[2] * v[2]).toFixed(2)
+      const L = wb.wellLook
+      return { cell, right: dot(d, flat(L.right)), forward: dot(d, flat(L.forward)), up: dot(d, up), worldY: +d[1].toFixed(2) }
+    }, prev)
+
+    if (ONLY.includes('nudge')) {
+      // The placing cursor's arrows on a well's side (the NUDGE pad's six, real taps or clicks): one cell each, in the well
+      // face's own frame (right and forward as you see them on the face, up out of the well), never the world's Y.
+      await setUpHand()
+      for (const where of (process.env.NUDGE_WHERE ?? 'side').split(',')) {
+        for (const view of (process.env.NUDGE_VIEWS ?? '1p,free').split(',')) {
+          const scene = `nudge-${where}-${view}`
+          await standAt(where)
+          await clearWell()
+          await toView(view === 'free' ? '3p' : '1p')
+          await pressPlaceTwice()
+          if (view === 'free') await toView('free')
+          await frame(scene, 'ghost')
+          if (!(await tapSel('.nudgebtn', 'NUDGE'))) console.log('  touch ui:', await ui())
+          let prev = (await aimMove(null)).cell
+          for (const m of ['away', 'right', 'up', 'toward', 'left', 'down']) {
+            await tapSel(`.touchpad--nudge .touchpad__key--${m}, .touchpad.is-open .touchpad__key--${m}`, `nudge ${m}`)
+            await page.waitForTimeout(900)
+            const mv = await aimMove(prev)
+            console.log(`${S}-${scene} arrow ${m}`, JSON.stringify(mv))
+            await frame(scene, `after-${m}`)
+            prev = mv.cell
+          }
+          await tapSel('.touchpad--nudge .touchpad__key--up, .touchpad.is-open .touchpad__key--up', 'nudge up')
+          await page.waitForTimeout(900)
+          console.log(`${S}-${scene} arrow up (to place)`, JSON.stringify(await aimMove(prev)))
+          await hide()
+          await page.waitForTimeout(2000)
+          await frame(scene, 'placed')
+          await report(scene, 'drawn')
+          await cancelAll()
+          await toView('1p')
+        }
+      }
     }
 
     /** Every drawn shard's size along its own three axes, in the scene's units: on a well or in the world. */

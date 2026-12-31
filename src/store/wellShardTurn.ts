@@ -22,7 +22,11 @@ import { useWorkshop } from './useWorkshop'
 import { useTerrain, headNow } from './useTerrain'
 import { busy, startHeld } from './hotbarPlace'
 import { endMainPlacing, mainPlacing, placeMainAt } from './mainPlace'
-import { buildsOf, placeShardOnWell, wellPending, wellShardAim, type WellAim } from './wellBuilds'
+import { buildsOf, centreInField, placeShardOnWell, wellAim, wellCursor, wellLook, wellNudge, wellPending, wellShardAim, type WellAim } from './wellBuilds'
+import { wellNudgeHook } from './wellNudgeHook'
+import { moveNameOf, stepCell } from '../lib/wellGrid/wellStep'
+import { cellCentre } from '../lib/wellGrid/wellGrid'
+import type { AxisDirection, Position } from '../lib/space'
 
 /**
  * The shard lined up now, from wherever it came, with the id it stands under and its model: null for none, a LIVE
@@ -112,3 +116,50 @@ export function lineUpOnWell(): boolean {
   }
   return true
 }
+
+/** Whether the placing cursor's arrows step on a well now: a shard lined up that a well takes. */
+export function wellTakesArrows(): boolean {
+  return wellBuildOn() && pendingWellShard() !== null && !!wellShardAim()?.target
+}
+
+/**
+ * One of the placing cursor's arrows while a well takes the shard (store/wellNudgeHook.ts): a step in the well face's
+ * own frame where the cursor is (lib/wellGrid/wellStep.ts), never along the world's X, Y and Z. Over MAIN (`cursor`
+ * null) it adds to the offset held over the cross; in VIEW it moves the cell, and VIEW's cursor to that cell's middle,
+ * so the view goes with it.
+ */
+export function wellStepHook(dir: AxisDirection, cursor: Position | null): Position | boolean {
+  if (!wellTakesArrows()) return false
+  const aim = wellShardAim()!
+  const cs = useCyberspace.getState()
+  const name = moveNameOf(dir, cs.screenAxes ?? cs.axes())
+  if (!name) return false
+  if (cursor === null) {
+    if (cs.placeAim === null) return false
+    const o = wellNudge.off
+    if (name === 'up' || name === 'down') o.up += name === 'up' ? 1 : -1
+    else if (name === 'right' || name === 'left') o.right += name === 'right' ? 1 : -1
+    else o.away += name === 'away' ? 1 : -1
+    // Held to what the layers allow from the cross's own cell, so a press past the top or the ground is not banked.
+    const base = wellAim.now?.target ? wellAim.now : wellCursor.now
+    if (base?.target) o.up = Math.max(-base.target.k, Math.min(base.well.grid.layers - 1 - base.target.k, o.up))
+    wellNudge.mode = 'main'
+    wellNudge.version++
+    return true
+  }
+  const w = aim.well
+  const next = stepCell(w.grid, aim.target!, name, wellLook)
+  // VIEW's cursor to the middle of that cell (the gibson holding it), so the view follows the shard.
+  const origin = w.wild ? { x: w.wild.bx, y: w.wild.by, z: w.wild.bz } : w.at
+  const c: [number, number, number] = [0, 0, 0]
+  centreInField(w, origin, c)
+  const m = cellCentre(w.grid, next)
+  const to: Position = { x: origin.x + BigInt(Math.floor(c[0] + m[0])), y: origin.y + BigInt(Math.floor(c[1] + m[1])), z: origin.z + BigInt(Math.floor(c[2] + m[2])) }
+  wellNudge.held = { key: w.key, cell: next, cursor: to }
+  wellNudge.mode = 'view'
+  wellNudge.version++
+  return to
+}
+
+wellNudgeHook.step = wellStepHook
+wellNudgeHook.takes = wellTakesArrows

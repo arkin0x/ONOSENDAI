@@ -24,6 +24,7 @@ import { moveDirection, type MoveName } from '../lib/moves'
 import { clampAxis, stepFor, type AxisDirection, type Position } from '../lib/space'
 import { moveStepOf } from '../lib/buildCursor'
 import { walkFacing, walkFallUp } from '../lib/walkEye'
+import { wellNudgeHook } from './wellNudgeHook'
 
 /**
  * Whether a cell may take MAIN's placement: the crosshair's own checks (store/mainPlace.ts registers them: never a cell
@@ -180,6 +181,8 @@ function nextAim(aim: Position, dir: AxisDirection, exp: number): Position | nul
 
 /** Whether a step along `dir` moves anything: always for VIEW's cursor (moveCursor knows its own edges); over MAIN, nextAim. */
 export function canStepDir(dir: AxisDirection, s = useCyberspace.getState()): boolean {
+  // On a gravity well (`?wellbuild=1`) its own steps, which stay on the well's grid (store/wellNudgeHook.ts).
+  if (wellNudgeHook.takes?.()) return true
   return s.placeAim === null || nextAim(s.placeAim, dir, moveStepOf(s)) !== null
 }
 
@@ -197,6 +200,8 @@ export function stepBuildCursor(dir: AxisDirection): void {
   const s = useCyberspace.getState()
   const aim = s.placeAim
   if (aim === null) { s.moveCursor(dir); return }
+  // On a gravity well (`?wellbuild=1`): the well face's own step, held over the cross (store/wellNudgeHook.ts).
+  if (wellNudgeHook.step?.(dir, null) === true) return
   const next = nextAim(aim, dir, moveStepOf(s))
   if (next === null) return
   anchor = null

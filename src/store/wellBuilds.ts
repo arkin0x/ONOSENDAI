@@ -25,6 +25,7 @@ import { positionHex } from '../lib/events'
 import { cellOf, gridOf, inLayers, rayWalk, sameCell, type Cell, type RayHit, type WellGrid } from '../lib/wellGrid/wellGrid'
 import { snapToBuild, sweepBuilds } from '../lib/wellGrid/collide'
 import { facingSpin, shardSpin } from '../lib/wellGrid/shardPose'
+import { offsetCell, type WellLook, type WellOffset } from '../lib/wellGrid/wellStep'
 import { placedWellId, wildWellId } from '../lib/wellGrid/wellKey'
 import { wellBuildOn } from '../lib/wellGrid/switch'
 import type { AppliedWell, V3, WellField } from '../lib/gravityWell/wellField'
@@ -275,6 +276,8 @@ export function resetWellBuildForTest(): void {
   plantedRoom = ''
   built.clear()
   models = null
+  shardMemo = null
+  resetWellNudge()
   solidFor.clear()
   wellHold.builds = null
   wellField.setSandbox([], performance.now())
@@ -355,9 +358,63 @@ export const wellAim: { now: WellAim | null } = { now: null }
  * cross meets no cell): written each frame by scene/TerrainLayer.tsx, null when it is not inside a well's height.
  */
 export const wellCursor: { now: WellAim | null } = { now: null }
-/** Where a lined-up shard goes on a well now: the cross's cell in MAIN, else the build cursor's (wellCursor), or null. */
+/**
+ * The camera's way in the field's axes (the wells' own), written each frame by scene/TerrainLayer.tsx while a shard is
+ * lined up: what the placing cursor's arrows step by on a well (lib/wellGrid/wellStep.ts).
+ */
+export const wellLook: WellLook & { forward: [number, number, number]; right: [number, number, number]; up: [number, number, number] } = { forward: [0, 0, -1], right: [1, 0, 0], up: [0, 1, 0] }
+
+/**
+ * The placing cursor's arrows on a well (store/wellShardTurn.ts wellStepHook), in the well face's own frame:
+ *
+ * | Where | What an arrow does |
+ * |---|---|
+ * | MAIN (the cards over GO) | adds a step to `off`, held over the cross's cell as the world's MAIN holds its own over the cross (store/cursorStep.ts): it follows the look at that offset until the cards close |
+ * | VIEW | moves `held`, the cell itself, as VIEW's cursor stays where it is put |
+ *
+ * `mode` names which; a switch between them, or the cards closing, starts again from the cross or the cursor.
+ */
+export const wellNudge: { off: WellOffset; held: { key: string; cell: Cell; cursor: Position } | null; mode: 'main' | 'view' | null; version: number } = {
+  off: { away: 0, right: 0, up: 0 }, held: null, mode: null, version: 0,
+}
+/** The arrows' steps on wells forgotten (the cards closed, or opened anew). */
+export function resetWellNudge(): void {
+  if (wellNudge.mode === null && wellNudge.held === null && !wellNudge.off.away && !wellNudge.off.right && !wellNudge.off.up) return
+  wellNudge.off = { away: 0, right: 0, up: 0 }
+  wellNudge.held = null
+  wellNudge.mode = null
+  wellNudge.version++
+}
+
+const samePos = (a: Position, b: Position): boolean => a.x === b.x && a.y === b.y && a.z === b.z
+
+/** An aim at cell `c` of well `w` placed by the arrows: a cell of the well's height, met by nothing (as the air's). */
+const steppedAim = (w: SandboxWell, c: Cell, look: readonly [number, number, number] | undefined): WellAim =>
+  ({ well: w, hit: { cell: c, prev: null, t: 0, normal: [0, 0, 0], through: 'start', core: false }, target: c, air: true, look: look ?? [wellLook.forward[0], wellLook.forward[1], wellLook.forward[2]] })
+
+let shardMemo: { a: WellAim | null; c: WellAim | null; v: number; out: WellAim | null } | null = null
+
+/**
+ * Where a lined-up shard goes on a well now: the cross's cell in MAIN, else the build cursor's (wellCursor), with the
+ * arrows' steps on top (wellNudge), or null.
+ */
 export function wellShardAim(): WellAim | null {
-  return wellAim.now && wellAim.now.target ? wellAim.now : wellCursor.now
+  const a = wellAim.now, c = wellCursor.now
+  if (shardMemo && shardMemo.a === a && shardMemo.c === c && shardMemo.v === wellNudge.version) return shardMemo.out
+  const base = a && a.target ? a : c
+  let out = base
+  const cs = useCyberspace.getState()
+  const mode = cs.placeAim !== null ? 'main' : 'view'
+  // Steps made in the other mode are not this one's.
+  if (wellNudge.mode !== null && wellNudge.mode !== mode) resetWellNudge()
+  const h = wellNudge.held
+  // VIEW's held cell, while the cursor is where its last step put it; moved by anything else, the cursor's cell again.
+  if (h && !samePos(h.cursor, cs.cursor)) resetWellNudge()
+  const w = wellNudge.held ? useWellBuilds.getState().wells.find((x) => x.key === wellNudge.held!.key) : undefined
+  if (wellNudge.held && w) out = steppedAim(w, wellNudge.held.cell, base?.look)
+  else if (base && base.target && (wellNudge.off.away || wellNudge.off.right || wellNudge.off.up)) out = steppedAim(base.well, offsetCell(base.well.grid, base.target, wellNudge.off, wellLook), base.look)
+  shardMemo = { a, c, v: wellNudge.version, out }
+  return out
 }
 
 /** A sandbox well's centre, in the field's frame (a cell d spans d to d + 1 from `origin`), into `out`. */
@@ -471,11 +528,15 @@ const airPoint: [number, number, number] = [0, 0, 0]
  * The well cell holding the point `p` (the field's frame), when it is inside a sandbox well's height (layers 0 to
  * layers - 1), as an open-air aim, `look` (a unit vector) the way the player sees it from: else null.
  */
-export function wellCellAt(origin: Position, plane: number, p: { x: number; y: number; z: number }, look: readonly [number, number, number]): WellAim | null {
+export function wellCellAt(origin: Position, plane: number, p: { x: number; y: number; z: number }, look: readonly [number, number, number], near = false): WellAim | null {
   if (!wellBuildOn()) return null
   for (const w of wellsInPlane(plane)) {
     centreInField(w, origin, cScratch)
-    const c = cellOf(w.grid, p.x - cScratch[0], p.y - cScratch[1], p.z - cScratch[2])
+    const x = p.x - cScratch[0], y = p.y - cScratch[1], z = p.z - cScratch[2]
+    const c = cellOf(w.grid, x, y, z)
+    // `near`: a point over the well's height, or in its core, within reach of it, is held to the nearest layer straight
+    // under or over it, along the well's own up there: nothing beside a well is placed in the world's frame.
+    if (!inLayers(w.grid, c) && near && Math.hypot(x, y, z) < w.grid.top + CURSOR_REACH + 1) c.k = Math.max(0, Math.min(w.grid.layers - 1, c.k))
     if (!inLayers(w.grid, c)) continue
     return { well: w, hit: { cell: c, prev: null, t: 0, normal: [0, 0, 0], through: 'start', core: false }, target: c, air: true, look }
   }

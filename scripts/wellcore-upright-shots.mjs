@@ -116,9 +116,10 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name ==
 
   // 1. Upright, four columns of four (2 x 4 x 2): Well Core 16, smashed (so it is gone after).
   const wc0 = await count(76)
-  console.log(`[${name}] upright ${await place(box(2, 4, 2, [-1, -2, 8]))}`)
-  await aim(-0.05); await compiler(); await page.waitForTimeout(3500)
-  const up = await label()
+  console.log(`[${name}] upright ${await place(box(2, 4, 2, [-1, -1, 6]))}`)
+  await aim(-0.1); await compiler()
+  let up = ''
+  for (let i = 0; i < 20 && !/Well Core 16/.test(up); i++) { await page.waitForTimeout(500); up = String(await label()) }
   check(name, 'the cross on sixteen cores standing upright says Well Core 16', /Well Core 16/.test(String(up)), String(up))
   await shot('wc16-upright-build')
   await page.evaluate(async () => (await import('/src/lib/blueprint/smashRun.ts')).holdSmash())
@@ -130,16 +131,18 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name ==
   await page.keyboard.press('Escape'); await page.waitForTimeout(1500)
 
   // 2. The same sixteen lying on a side (4 x 2 x 2), in the same spot: no Well Core, TURNED.
-  console.log(`[${name}] lying ${await place(box(4, 2, 2, [-2, -2, 8]))}`)
-  await aim(-0.12); await compiler(); await page.waitForTimeout(3500)
-  const lying = await label()
-  check(name, 'sixteen cores lying on a side compile no Well Core', !/COMPILES/.test(String(lying)), String(lying))
+  console.log(`[${name}] lying ${await place(box(4, 2, 2, [-2, -1, 6]))}`)
+  await aim(-0.1); await compiler()
+  let lying = ''
+  for (let i = 0; i < 20 && !lying; i++) { await page.waitForTimeout(500); lying = String(await label()) }
+  check(name, 'all sixteen lying cores placed (the upright ones gone into the Well Core)', (await count(196)) === cores - 32, `${await count(196)} left of ${cores}`)
+  check(name, 'sixteen cores lying on a side compile no Well Core: TURNED', lying === 'TURNED', String(lying))
   await shot('wc16-lying-build')
 
   // 3. The six Well Cores in a row above, and on the bar.
   await page.evaluate(async () => { const t = (await import('/src/store/useTerrain.ts')).useTerrain.getState(); for (let id = 72; id <= 77; id++) t.carry(id, 2) })
-  console.log(`[${name}] row ${await place([72, 73, 74, 75, 76, 77].map((id, i) => [2 * i - 5, 2, 6, id]))}`)
-  await aim(0.25)
+  console.log(`[${name}] row ${await place([72, 73, 74, 75, 76, 77].map((id, i) => [2 * i - 5, 4, 6, id]))}`)
+  await aim(0.35)
   await page.evaluate(async () => { const t = (await import('/src/store/useTerrain.ts')).useTerrain.getState(); for (let id = 72; id <= 77; id++) if (!t.inventory.hotbar.includes(id)) t.assignSlot(id, id - 70); t.selectSlot(t.inventory.hotbar.indexOf(76)) })
   await page.waitForTimeout(6000)
   await shot('wellcores-row')

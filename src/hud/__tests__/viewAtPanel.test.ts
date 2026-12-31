@@ -55,7 +55,9 @@ vi.mock('../../lib/geocode', async (importOriginal) => ({ ...(await importOrigin
 
 import { Hud, PositionPanel, ViewAtPanel, useViewDraft, viewedPlace } from '../Hud'
 import { geocode } from '../../lib/geocode'
-import { useCoordRoute } from '../../store/useCoordRoute'
+import { startCoordRoute, useCoordRoute } from '../../store/useCoordRoute'
+import { viewStation, viewStop } from '../HyperspacePanel'
+import { mount, settled, textOf } from '../../test/elementRoot'
 import { PanelSlot } from '../PanelSlot'
 import { FREE_VIEW_LABEL, viewingLabel } from '../FocusBar'
 import { viewStarred } from '../StarredPlaceCard'
@@ -351,11 +353,11 @@ describe("View's box takes a /C/ region (arkinox, 2026-11-12)", () => {
   })
 
   /** Type into the box and press VIEW. */
-  async function submit(text: string): Promise<void> {
+  async function submit(text: string, props?: Record<string, unknown>): Promise<void> {
     useViewDraft.getState().setText(text)
-    const form = findAll(tree(ViewAtPanel), (p) => typeof p.onSubmit === 'function')[0]
+    const form = props ?? findAll(tree(ViewAtPanel), (p) => typeof p.onSubmit === 'function')[0]?.props
     expect(form).toBeDefined()
-    ;(form.props.onSubmit as (e: { preventDefault: () => void }) => void)({ preventDefault: () => {} })
+    ;(form.onSubmit as (e: { preventDefault: () => void }) => void)({ preventDefault: () => {} })
     await new Promise((r) => setTimeout(r, 0))
   }
 
@@ -441,10 +443,60 @@ describe("View's box takes a /C/ region (arkinox, 2026-11-12)", () => {
       expect(geocode).toHaveBeenCalledWith('Cyber City Gurugram')
     })
 
-    it('goes nowhere for a block past the newest', async () => {
-      await submit('930001')
-      expect(cs().focus).toBeNull()
-      expect(geocode).not.toHaveBeenCalled()
+    it('goes nowhere for a block it cannot show, and says why', async () => {
+      const sync = useHyperspace.getState().sync
+      Object.assign(window, { addEventListener: () => {}, removeEventListener: () => {} })
+      const says = async (typed: string, status: 'syncing' | 'ready' | 'error'): Promise<string> => {
+        useHyperspace.setState({ sync: { ...sync, status } })
+        // Mounted with the text in the box: the stores tell nothing here (zustand, above), only the panel's own state does.
+        useViewDraft.getState().setText(typed)
+        const m = await mount(createElement(ViewAtPanel))
+        await submit(typed, m.all().find((h) => h.type === 'form')!.props)
+        await settled()
+        const words = m.all().filter((h) => h.type === 'p' && h.props.className === 'notice').map(textOf).join()
+        await m.unmount()
+        return words
+      }
+      try {
+        expect(await says('930001', 'ready')).toBe('The newest block is 930000.')
+        expect(await says('812344', 'syncing')).toBe('Blocks are still loading.')
+        expect(await says('812344', 'error')).toBe('Blocks did not load.')
+        expect(await says('812344', 'ready')).toBe('That block did not load.')
+        expect(cs().focus).toBeNull()
+        expect(geocode).not.toHaveBeenCalled()
+      } finally { useHyperspace.setState({ sync }) }
+    })
+
+    it("the city's LINK opens the city again, from every way to it; a cursor moved away links its own place", async () => {
+      const city = { height: 500_000, kind: 'port', merkleRoot: CITY_COORD, blockHash: null, coordExact: BigInt('0x' + CITY_COORD), coordApprox: BigInt('0x' + CITY_COORD) } as Stop
+      const visit = (hex: string): (() => void) => startCoordRoute({ pathname: `/C/${hex}`, search: '', hash: '' }, { replaceState: vi.fn() })
+      const ways: Array<[string, () => unknown]> = [
+        ['the View box', () => submit('500000')],
+        ['a list or the scrubber', () => viewStop(city)],
+        ['VIEW STATION', () => viewStation(city)],
+        ['a link', () => visit(CITY_COORD)],
+      ]
+      for (const [way, open] of ways) {
+        cs().clearFocus()
+        useCyberspace.setState({ scaleExp: 0 })
+        await open()
+        const copied = linkOf(ViewAtPanel)
+        expect(copied, way).toBe(CITY_COORD)
+        cs().clearFocus()
+        useCyberspace.setState({ scaleExp: 0 })
+        const stop = visit(copied)
+        expect(cs().scaleExp, way).toBe(CITY_SCALE_EXP)
+        expect(cs().focus?.position, way).toEqual(cityPlace().position)
+        const at = { ...cs().cursor, x: cs().cursor.x + 8n }
+        useCyberspace.setState({ cursor: at })
+        expect(linkOf(ViewAtPanel), way).toBe(placeHex(at, 1))
+        stop()
+      }
+      // The COORD beside it, pasted into the box, is the city too.
+      cs().clearFocus()
+      useCyberspace.setState({ scaleExp: 0 })
+      await submit(placeHex(cityPlace().position, 1))
+      expect(cs().scaleExp).toBe(CITY_SCALE_EXP)
     })
   })
 })

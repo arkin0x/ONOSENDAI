@@ -36,7 +36,7 @@ import { create } from 'zustand'
 import { coordToXyz, type Plane } from 'cyberspace-core'
 import { coordPlace, frameScale, parseCoordRoute, prefixRegion, type PrefixRegion } from '../lib/coordRoute'
 import { rowByLandfallCoord, rowByRootOrHash, stopAt } from '../lib/hyperspace/compactIndex'
-import { CITY_HEIGHT, CITY_LABEL, isCityPort } from '../lib/hyperspace/city'
+import { CITY_COORD, CITY_HEIGHT, CITY_LABEL, isCityLook, isCityPort } from '../lib/hyperspace/city'
 import { stopCoordExact, type Stop } from '../lib/hyperspace/stops'
 import { hexToBytes } from '../lib/events'
 import { MAX_SCALE_EXP, type Position } from '../lib/space'
@@ -146,13 +146,13 @@ export function startCoordRoute(loc: Pick<Location, 'pathname' | 'search' | 'has
   } else {
     const { position, plane } = coordPlace(route.hex)
     // The Cyber City's own link: the city, whole, at once. Its place is known, so it never waits for the block list, and
-    // the list coming in only brings the block's toast (landOnStop).
-    const city = !keepZoom && isCityPort(position, plane)
+    // the list coming in only brings the block's toast (landOnCity). The spot its view looks at, copied off it, is the city too.
+    const city = !keepZoom && (isCityPort(position, plane) || isCityLook(position, plane))
     const label = city ? CITY_LABEL : `C/${route.hex.slice(0, 8)}…${route.hex.slice(-4)}`
     useCoordRoute.setState({ region: null, label })
     if (city) viewCity()
     else cs.viewAt(position, plane, label)
-    stops.push(watchForBlock(route.hex, keepZoom, useCyberspace.getState().scaleExp))
+    stops.push(watchForBlock(city ? CITY_COORD : route.hex, keepZoom, useCyberspace.getState().scaleExp))
   }
 
   // The link's view ended: anything that replaced its focus, or cleared it.

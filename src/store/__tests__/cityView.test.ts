@@ -26,6 +26,7 @@ vi.mock('../../lib/hyperspace/compactIndex', async (orig) => ({
 
 import { selectStopInScene, viewStation, viewStop } from '../../hud/HyperspacePanel'
 import { CITY_COORD, CITY_FROM, CITY_HEIGHT, CITY_LABEL, CITY_SCALE_EXP, cityPlace, isCityPort } from '../../lib/hyperspace/city'
+import { placeHex } from '../../lib/coordRoute'
 import { insertStop } from '../../lib/hyperspace/station'
 import type { Stop } from '../../lib/hyperspace/stops'
 import { cityDistance, cityViewUp, viewCity } from '../cityView'
@@ -82,6 +83,21 @@ describe('a /C/ link to the city', () => {
       stop()
       look.row = -1
     }
+  })
+
+  it('from the spot the view looks at, as a link copied off it once was, shows the city and gets its toast', async () => {
+    const { position, plane } = cityPlace()
+    const stop = visit(placeHex(position, plane))
+    showsCity()
+    await listIn(CITY)
+    showsCity()
+    expect(useToast.getState().toast?.label).toBe('Block 500,000 · port')
+    stop()
+    // One gibson off it is its own place.
+    cs().clearFocus()
+    look.row = -1
+    visit(placeHex({ ...position, x: position.x + 1n }, plane))()
+    expect(cityViewUp()).toBe(false)
   })
 
   it('keeps a zoom made by hand before the list came in', async () => {

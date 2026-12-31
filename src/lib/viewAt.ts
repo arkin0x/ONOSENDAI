@@ -64,10 +64,16 @@ export function namesCity(text: string): boolean {
   return /^(?:the\s+)?cyber\s*city$/i.test(text.trim())
 }
 
-/** Why a block's number cannot be viewed: past the newest block `tip` (null until the list says), or not `known` yet. Null when it can. */
-export function whyNoBlock(height: number, tip: number | null, known: boolean): string | null {
+/**
+ * Why a block's number cannot be viewed, or null when it can: not `known`, and the list (`status`, useHyperspace's sync)
+ * failed, is still coming, or is in without it. Past the newest block `tip` is said unless the list failed: `tip` is
+ * then only the last one heard of.
+ */
+export function whyNoBlock(height: number, tip: number | null, known: boolean, status: string): string | null {
+  if (known) return null
+  if (status === 'error') return 'Blocks did not load.'
   if (tip !== null && height > tip) return `The newest block is ${tip}.`
-  return known ? null : 'Blocks are still loading.'
+  return status === 'ready' ? 'That block did not load.' : 'Blocks are still loading.'
 }
 
 /** Why text with no letters in it, so never a place's name, is nothing the View box can show: a few words for the player. */

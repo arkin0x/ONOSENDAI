@@ -303,7 +303,10 @@ export function LineScrubber(): JSX.Element {
   const typedOk = typedHeight !== null && typedHeight <= tip
   const goTyped = (): void => {
     if (!typedOk || typedHeight === null) return
-    useHyperspace.getState().setScrubHeight(typedHeight)
+    // The mark is on it already, so nothing moves to bring the view there: viewed now.
+    const parked = typedHeight === scrubHeight ? getStopByHeight(typedHeight) : undefined
+    if (parked) viewStop(parked)
+    else useHyperspace.getState().setScrubHeight(typedHeight)
     setTyping(null)
   }
   const fraction = tip <= 0 ? 0 : (scrubHeight ?? tip) / tip

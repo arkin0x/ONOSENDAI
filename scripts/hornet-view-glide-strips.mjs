@@ -166,7 +166,8 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name ==
   /** VIEW pressed with the clock paused, then FRAMES pictures 50 ms apart; `step` before each 50 ms (the Bore's roll). */
   const strip = async (label, step) => {
     const shots = [], seen = []
-    label = `${label}-${name}`
+    // Named by the way it goes, as the view is when VIEW is pressed.
+    label = `${label}-${(await info()).outside ? 'to-1p' : 'to-3p'}-${name}`
     const now = await page.evaluate(() => Date.now())
     // A little ahead of the clock as the page reads it (the clock may be a step on already): then held.
     await page.clock.pauseAt(now + 500)
@@ -197,22 +198,24 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name ==
     console.log(`[${name}] stopped: ${JSON.stringify(p)}`)
     await behind()
     await page.waitForTimeout(3000)
-    await strip('stopped-to-1p')
+    await strip('stopped')
     await page.waitForTimeout(1500)
-    await strip('stopped-to-3p')
+    await strip('stopped')
   }
   if (STRIPS.includes('at128')) {
     const p = await put({ course: 'meridian', id: 'ST-512', s: 10, v: 128 })
     console.log(`[${name}] at128: ${JSON.stringify(p)}`)
     await page.keyboard.down('ShiftLeft')
     await behind()
-    await page.waitForTimeout(1200)
-    // A turn held through the way to the saddle: steering works on the way.
-    await page.keyboard.down('ArrowLeft')
-    await strip('at128-to-1p')
-    await page.keyboard.up('ArrowLeft')
+    // ACCEL held until the top (the ride eases what put gave it down to what is asked first).
+    const top = await until((x) => x.v >= 126, 15000)
+    check(name, 'at 128 for the strips', top.v >= 126, JSON.stringify(top))
+    // A turn held through the way to the saddle (STEER: A): steering works on the way.
+    await page.keyboard.down('KeyA')
+    await strip('at128')
+    await page.keyboard.up('KeyA')
     await page.waitForTimeout(600)
-    await strip('at128-to-3p')
+    await strip('at128')
     await page.keyboard.up('ShiftLeft')
   }
   if (STRIPS.includes('bore')) {
@@ -221,9 +224,9 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name ==
     await roll(30)
     await behind()
     await page.waitForTimeout(2500)
-    await strip('bore-to-1p', () => roll(3))
+    await strip('bore', () => roll(3))
     await page.waitForTimeout(800)
-    await strip('bore-to-3p', () => roll(3))
+    await strip('bore', () => roll(3))
   }
   await ctx.close()
 }

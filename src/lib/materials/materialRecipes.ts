@@ -11,6 +11,7 @@
 
 import { arrangementFrom } from '../blueprint/arrangement'
 import type { Arrangement } from '../blueprint/format'
+import { WELL_CORES, coreBox, wellCoreAbout, wellCoresOpen } from '../gravityWell/wellCore'
 import { CINDERROCK, COBALTINE, FERROVEIN, FROSTSHALE, GLOWCORE, GRIDSTONE, MOSSVEIL, PRISMITE, UMBERSLATE, sameArrangement } from '../blueprint/recipes'
 
 export const HULLPLATE = 64
@@ -85,6 +86,18 @@ export const MATERIAL_RECIPES: readonly MaterialRecipe[] = [
     keyHex: 'ebb6096bf49c5ba0ad49b364626d3fcab64b31956547572a1c81de799724d2ea', lookup: 'd9f4ff75a3390ef56af903b1b93f548e8542f62f7209dcb10f93f0f77b4890e0' },
 ]
 
+/**
+ * The Well Cores (lib/gravityWell/wellCore.ts) as made blocks with blueprints of their own, one way round each as their
+ * cards show them: listed with the materials, but compiled upright, turned about +Y any way (smash.ts compile, wellCoreOf), and only where
+ * they are open (wellCoresOpen).
+ */
+export const WELL_CORE_MATERIALS: readonly MaterialRecipe[] = WELL_CORES.map((w) => ({
+  cardId: w.cardId, title: w.name, recipe: coreBox(w.box), id: w.id, count: 1, about: wellCoreAbout(w), keyHex: w.keyHex, lookup: w.lookup,
+}))
+
 /** The recipe an arrangement is, exactly, or null. */
 export const materialRecipeOf = (a: Arrangement): MaterialRecipe | null => MATERIAL_RECIPES.find((r) => sameArrangement(a, r.recipe)) ?? null
-export const materialByCard = (cardId: string | undefined): MaterialRecipe | null => MATERIAL_RECIPES.find((r) => r.cardId === cardId) ?? null
+export const materialByCard = (cardId: string | undefined): MaterialRecipe | null =>
+  MATERIAL_RECIPES.find((r) => r.cardId === cardId) ?? (wellCoresOpen() ? WELL_CORE_MATERIALS.find((r) => r.cardId === cardId) : undefined) ?? null
+/** What a made block does, from its blueprint: a material's or a Well Core's. */
+export const madeAbout = (id: number): string | undefined => (MATERIAL_RECIPES.find((m) => m.id === id) ?? WELL_CORE_MATERIALS.find((m) => m.id === id))?.about

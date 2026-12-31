@@ -93,7 +93,7 @@
  */
 
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
-import { ArrowBigDownDash, ArrowBigUpDash, ArrowDownToLine, Box, Eye, Fingerprint, Globe, Move, Octagon, RotateCcw, Route, Scan, ScanSearch, Star, Undo2 } from 'lucide-react'
+import { ArrowBigDownDash, ArrowBigUpDash, ArrowDownToLine, Box, ChevronsUp, Eye, Fingerprint, Globe, Move, Octagon, RotateCcw, Route, Scan, ScanSearch, Star, Undo2 } from 'lucide-react'
 import { Key } from '../terrain/TerrainKey'
 import { holdLook, holdLookHeld } from '../terrain/holdLook'
 import { toggleSavedChunks, useSavedChunksUi } from '../terrain/savedChunksUi'
@@ -138,7 +138,8 @@ import { pressNearestKey } from './padGap'
 import { WalkStickHome, WalkStickZone } from './WalkStick'
 import { ShipThrottle } from './ShipThrottle'
 import { ShipRefuel } from './ShipRefuel'
-import { useShip } from '../store/useShip'
+import { holdAccel, useShip, useShipAccel } from '../store/useShip'
+import { padKeyStyle } from '../lib/ships/padKeys'
 import { useFingerInput } from '../hooks/useFingerInput'
 import { regionAtOriginalSize, toggleRegion, useRegion } from '../store/useRegion'
 import { holdEnd, holdEndAll, holdStart } from '../store/walkHold'
@@ -227,6 +228,8 @@ export interface PadKey {
   single?: boolean
   /** aria-pressed, for a key that is a switch (DOWN's GRAVITY face: true, gravity is on). */
   pressed?: boolean
+  /** Held for as long as the finger is down, wherever it slides, and nothing else (a ground vehicle's ACCEL, padPress). */
+  press?: { down: () => void; up: () => void }
 }
 
 /**
@@ -254,7 +257,7 @@ export interface PadKey {
  *
  * Each key holds its direction while pressed (store/walkHold.ts).
  */
-export function walkPad(gravity: boolean, move: (name: MoveName) => () => void, cTwice: boolean = customModesApply(), caught = false): PadKey[] {
+export function walkPad(gravity: boolean, move: (name: MoveName) => () => void, cTwice: boolean = customModesApply(), caught = false, ground = false): PadKey[] {
   // The keyboard's C twice switches gravity past the tour only (hooks/useKeyboard.ts walkKeyDown): on the teaching list C
   // is a plain step, so the hint names Z alone there.
   const keys = cTwice ? '(Z, or C twice)' : '(Z)'
@@ -266,12 +269,38 @@ export function walkPad(gravity: boolean, move: (name: MoveName) => () => void, 
     // DOWN doubles as GRAVITY (store/downGravity.ts, owner 2026-12-03): GRAVITY while gravity is on, a tap turns it
     // off; DOWN while it is off, a quick double press turns it on.
     // Caught by Mossweave (owner, 2026-12-25): the same button reads CAUGHT, and a tap lets go; gravity stays on.
-    downFace(gravity, caught) === 'caught'
+    // In a ground vehicle's seat (lib/ships/ground/ride.ts) DOWN is ACCEL: held, the speed climbs (Shift on the keyboard).
+    ground
+      ? { cell: 'down', tone: 'accel', glyph: <ChevronsUp size={22} strokeWidth={2} aria-hidden />, sub: 'ACCEL', title: 'Accelerate while held (Shift)', label: 'Accelerate while held', keyHint: 'SHIFT', act: () => { holdAccel(true) }, press: { down: () => holdAccel(true), up: () => holdAccel(false) } }
+      : downFace(gravity, caught) === 'caught'
       ? { cell: 'down', tone: 'gravity', glyph: <ArrowDownToLine size={20} strokeWidth={2} aria-hidden />, sub: 'CAUGHT', title: `Mossweave has you. Tap to let go ${keys}`, label: 'Mossweave has you. Tap to let go', keyHint: 'Z', act: () => { pressGravityOff() }, single: true, pressed: true, caught: true }
       : downFace(gravity) === 'gravity'
       ? { cell: 'down', tone: 'gravity', glyph: <ArrowDownToLine size={20} strokeWidth={2} aria-hidden />, sub: 'GRAVITY', title: `Gravity is on. Tap to turn it off ${keys}`, label: 'Gravity is on. Tap to turn it off', keyHint: 'Z', act: () => { pressGravityOff() }, single: true, pressed: true }
       : { cell: 'down', glyph: <ArrowBigDownDash size={20} strokeWidth={2} aria-hidden />, sub: 'DOWN', title: `Down one cell (C). Double press to turn gravity on ${keys}`, label: 'Down. Double press to turn gravity on', keyHint: 'C', onPress: () => pressDown() === 'gravity', ...key('down', true) },
   ]
+}
+
+/** A held key's handlers (PadKey.press): down on pointerdown, up on its lift or a cancel; sliding off it is no let-go. */
+export function padPress(b: PadKey): {
+  onPointerDown: (e: React.PointerEvent) => void
+  onPointerUp: () => void
+  onPointerCancel: () => void
+  onLostPointerCapture: () => void
+  onContextMenu: (e: React.MouseEvent) => void
+} {
+  const up = (): void => b.press?.up()
+  return {
+    onPointerDown: (e) => {
+      e.preventDefault()
+      e.stopPropagation()
+      try { e.currentTarget.setPointerCapture(e.pointerId) } catch { /* not every pointer can be held */ }
+      b.press?.down()
+    },
+    onPointerUp: up,
+    onPointerCancel: up,
+    onLostPointerCapture: up,
+    ...noCallout,
+  }
 }
 
 /**
@@ -444,6 +473,12 @@ export function TouchControls(): JSX.Element {
   const [stickHeld, setStickHeld] = useState(false)
   // In a ship the throttle stands where the stick does (hud/ShipThrottle.tsx).
   const seated = useShip((st) => st.seated !== null)
+  // A ground vehicle's seat: DOWN is ACCEL (walkPad), lit while held.
+  const groundSeat = useShip((st) => !!st.seated?.ground)
+  const accelOn = useShipAccel((st) => st.on)
+  // The seat's own colours on JUMP and ACCEL (lib/ships/padKeys.ts), asked as the seat changes; on foot, the controls' own.
+  const shipKeys = useShip((st) => st.seated?.padKeys)
+  const keyStyle = padKeyStyle(shipKeys?.())
   const building = useBuilder((s) => s.active)
   // A placing session past the tour (store/placeSession.ts): the Builder works under the cards, but the pad is VIEW's.
   const placing = useBuilder((s) => s.active && s.quiet)
@@ -586,7 +621,7 @@ export function TouchControls(): JSX.Element {
   const padHint = (letter: string, arrow: string): string => (arrowKeys ? arrow : letter)
   // The six arrows are the MOVE card's too (hud/cursorMoves.tsx): one list, one step (store/cursorStep.ts stepCursor).
   const six = Object.fromEntries(cursorMoveKeys(padHint, arrowKeys ? VIEW_PAD_KEYS : {}).map((k) => [k.cell, { ...k, act: move(k.cell) }])) as Record<MoveName, PadKey>
-  const pad: PadKey[] = walking ? walkPad(gravity, move, customModesApply(), caught) : [
+  const pad: PadKey[] = walking ? walkPad(gravity, move, customModesApply(), caught, groundSeat) : [
     six.away,
     six.up,
     six.toward,
@@ -613,7 +648,7 @@ export function TouchControls(): JSX.Element {
     <button
       key={b.cell}
       className={
-        `touchpad__key touchpad__key--${b.cell}${b.hint ? ' is-zoomhint' : ''}${b.tone ? ` is-${b.tone}` : ''}${plated && !walking ? ' chamfered' : ''}` +
+        `touchpad__key touchpad__key--${b.cell}${b.hint ? ' is-zoomhint' : ''}${b.tone ? ` is-${b.tone}` : ''}${b.press && accelOn ? ' is-held' : ''}${plated && !walking ? ' chamfered' : ''}` +
         // Mossweave's vines round DOWN (hud/MossVines.tsx), with walls and ceilings on.
         padVinesClass(b, walking) +
         // Emptied rather than removed: the cell keeps its place in the
@@ -624,8 +659,8 @@ export function TouchControls(): JSX.Element {
       title={b.title}
       aria-label={b.label ?? b.title}
       disabled={b.disabled}
-      aria-pressed={b.pressed}
-      {...(b.single ? padTap(b) : walking && b.hold ? padHold(b) : bind(b.act))}
+      aria-pressed={b.press ? (b.cell === 'down' && accelOn) : b.pressed}
+      {...(b.press ? padPress(b) : b.single ? padTap(b) : walking && b.hold ? padHold(b) : bind(b.act))}
     >
       <PadVines b={b} walking={walking} />
       {b.glyph}
@@ -972,7 +1007,7 @@ export function TouchControls(): JSX.Element {
           DOWN's other face now (owner, 2026-12-03: store/downGravity.ts), so the chip that stood under them is gone and
           they keep their places. */}
       {walking && (
-        <div ref={sideGuard} className="walkside" role="group" aria-label="Jump and down">
+        <div ref={sideGuard} className="walkside" data-ship-keys={keyStyle ? '' : undefined} style={keyStyle as CSSProperties | undefined} role="group" aria-label="Jump and down">
           {sideKeys.map(padKey)}
         </div>
       )}

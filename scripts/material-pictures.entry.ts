@@ -140,7 +140,11 @@ async function main(): Promise<void> {
     let bright = 0, dark = 0, all = 0
     for (let i = 0; i < image.data.length; i += 4) { if (image.data[i + 3] < 128) continue; all++; const l = (image.data[i] * 0.2126 + image.data[i + 1] * 0.7152 + image.data[i + 2] * 0.0722) / 255; if (l > 0.62) bright++; else if (l < 0.16) dark++ }
     tones = all ? [bright / all, dark / all] : [0, 0]
-    return small.toDataURL(FORMAT, quality)
+    // Kept well within a record's limit for a picture (lib/blueprint/format.ts VIEW_MAX_CHARS, half of it): a busy piece is
+    // encoded a little softer until it fits.
+    let url = small.toDataURL(FORMAT, quality)
+    for (let q2 = quality - 0.06; url.length > 8192 && q2 > 0.2; q2 -= 0.06) url = small.toDataURL(FORMAT, q2)
+    return url
   }
   for (const kind of KINDS) {
     if (!crafted(kind.id)) continue

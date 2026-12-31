@@ -17,8 +17,8 @@ vi.hoisted(() => {
   }
 })
 
-import { BLOCK_RUN, buildCraft, type CraftPiece } from '../build'
-import { Cells, CHROME, COIL, CONNECT, crafted, fieldOf, GLASS, HULL, LENS, MOSS, STRUT, THRUSTER, type CraftField } from '../cells'
+import { BLOCK_RUN, buildCraft, wellHeart, type CraftPiece } from '../build'
+import { Cells, CHROME, COIL, CONNECT, crafted, fieldOf, GLASS, HULL, LENS, MOSS, STRUT, THRUSTER, WELL_HI, WELL_LO, type CraftField } from '../cells'
 import { BYTES, CUBE, EMIT_SCALE, FLOATS, Kit, SHADE, SIGNED, STEEL, type CraftFacets } from '../kit'
 import { askOf, CORNERS_CHUNK, CORNERS_VIEW, planOf } from '../limit'
 import { solidBoxes } from '../solid'
@@ -303,12 +303,12 @@ describe('the ships built of them', () => {
 
 describe('facing out (the field draws the solid pieces front faces only)', () => {
   /** Each triangle's normal as stored, and as its corners wind. */
-  const tris = (f: CraftFacets): { stored: number[]; wound: number[]; mid: number[] }[] => {
+  const tris = (f: CraftFacets): { stored: number[]; wound: number[]; mid: number[]; pts: number[][] }[] => {
     const out = []
     for (let t = 0; t < f.indices.length; t += 3) {
       const [a, b, c] = [0, 1, 2].map((i) => [0, 1, 2].map((k) => f.floats[f.indices[t + i] * FLOATS + k]))
       const u = [0, 1, 2].map((k) => b[k] - a[k]), v = [0, 1, 2].map((k) => c[k] - a[k])
-      out.push({ stored: [0, 1, 2].map((k) => f.signed[f.indices[t] * SIGNED + k]), wound: [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]], mid: [0, 1, 2].map((k) => (a[k] + b[k] + c[k]) / 3) })
+      out.push({ stored: [0, 1, 2].map((k) => f.signed[f.indices[t] * SIGNED + k]), wound: [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]], mid: [0, 1, 2].map((k) => (a[k] + b[k] + c[k]) / 3), pts: [a, b, c] })
     }
     return out
   }
@@ -359,6 +359,19 @@ describe('facing out (the field draws the solid pieces front faces only)', () =>
         // Out at its faces, and not edge on to the middle.
         if (far < 0.46 || Math.abs(dot(q.stored, w)) < 0.05 * Math.hypot(...q.stored) * Math.hypot(...w)) continue
         expect(dot(q.stored, w), `${id} at ${q.mid.map((v) => v.toFixed(3))}`).toBeGreaterThan(0)
+      }
+    }
+  })
+  it('a Well Core in the blocks look is drawn, wound the way its normals point, its heart facing out', () => {
+    for (let id = WELL_LO; id <= WELL_HI; id++) {
+      const pc = built(buildCraft(fieldOf(32, [0, 0, 0], (x, y, z) => (x === 5 && y === 5 && z === 5 ? id : x === 20 && y === 20 && z === 20 ? 1 : 0)), see))
+      const all = tris(pc.solid), r = wellHeart(id - WELL_LO)
+      expect(all.length).toBeGreaterThan(50)
+      for (const q of all) {
+        expect(dot(q.stored, q.wound)).toBeGreaterThan(0)
+        // The heart's facets: all three corners on its ball.
+        const w = q.mid.map((v) => v - 5.5)
+        if (q.pts.every((t) => Math.abs(Math.hypot(...t.map((v) => v - 5.5)) - r) < 2e-4)) expect(dot(q.stored, w)).toBeGreaterThan(0)
       }
     }
   })

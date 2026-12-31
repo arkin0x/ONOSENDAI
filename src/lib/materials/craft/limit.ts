@@ -8,7 +8,7 @@
  * Pure: runs in the blocks worker, and on the page for WALK.
  */
 
-import { CHROME, COIL, CONNECT, crafted, fieldSide, GLASS, HULL, LENS, MOSS, PAD, STRUT, THRUSTER, thrusterOpen, type CraftField } from './cells'
+import { CHROME, COIL, CONNECT, crafted, fieldSide, GLASS, HULL, isWellCell, LENS, MOSS, PAD, STRUT, THRUSTER, thrusterOpen, WELL_LO, type CraftField } from './cells'
 import type { Kit, Mat, V } from './kit'
 import { BLACK, GUN, MIRROR, PANELS, STEEL, VELVET, mul } from './kit'
 
@@ -29,6 +29,8 @@ export const cubeAt = (x: number, y: number, z: number): number => (x >> 3) + 4 
 
 /** About how many corners the cell at index `i` of a field asks for, from its own block and the six beside it. */
 function price(b: Uint8Array, i: number, n: number): number {
+  // A Well Core: its heart, its rings and its points (build.ts wellCore), more of each as it grows; in either look.
+  if (isWellCell(b[i])) return 760 + 110 * (b[i] - WELL_LO)
   if (!CONNECT.on) return blockPrice(b, i, n)
   const v = b[i], x0 = b[i - 1], x1 = b[i + 1], z0 = b[i - n], z1 = b[i + n], y0 = b[i - n * n], y1 = b[i + n * n]
   const sx = x0 === v || x1 === v ? 1 : 0, sy = y0 === v || y1 === v ? 1 : 0, sz = z0 === v || z1 === v ? 1 : 0, same = sx + sy + sz
@@ -161,6 +163,7 @@ const SEALED: Readonly<Record<number, Mat>> = {
   [HULL]: { ...BLACK, mode: PANELS }, [CHROME]: MIRROR, [GLASS]: { c: [0.05, 0.08, 0.15], rough: 0.06, sat: 0.6 },
   [STRUT]: { ...BLACK, c: mul(BLACK.c, 0.75), rough: 0.2 }, [COIL]: { ...STEEL, c: mul(STEEL.c, 0.55) }, [THRUSTER]: GUN, [LENS]: { c: [0.05, 0.08, 0.15], rough: 0.06, sat: 0.6 },
   [MOSS]: { c: [0.02, 0.3, 0.17], rough: 0.92, mode: VELVET, sat: 1 },
+  ...Object.fromEntries([72, 73, 74, 75, 76, 77].map((id) => [id, { c: [0.04, 0.03, 0.07], rough: 0.06, sat: 0.6 }])),
 }
 
 /**

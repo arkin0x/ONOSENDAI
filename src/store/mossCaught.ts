@@ -23,6 +23,7 @@ import { walkNow } from '../lib/stallDt'
 import { walkFacing, walkFall } from '../lib/walkEye'
 import { sfx } from '../lib/sfx'
 import { shipDrive } from '../lib/ships/drive'
+import { GROUND_LIFT, groundCorner, groundSeat } from './groundGrip'
 import { useCyberspace } from './useCyberspace'
 import { headNow, offsetOf, terrainSession } from './useTerrain'
 import { fallState, setCornerHook, useWalk, walkDown } from './useWalk'
@@ -203,6 +204,8 @@ function onto(face: AxisDirection): void {
  * ordinary ground: you walk on, and it lets go as it always has.
  */
 setCornerHook((from, to, g, floored, main) => {
+  // A ground vehicle's seat has a rule of its own, for every wall, blocks and shards alike (store/groundGrip.ts).
+  if (groundSeat()) return groundCorner(from, to, g, floored, main)
   const s = terrainSession
   // Asked again before the frame after a turn has run (a lone block, a slow frame: the next edge is one gibson on): the
   // face just taken has you already, and its edge is an edge all the same.
@@ -238,6 +241,7 @@ setCornerHook((from, to, g, floored, main) => {
  */
 let can = false
 setLiftCap((at, axis, dir, down) => {
+  if (groundSeat()) return GROUND_LIFT
   const s = terrainSession
   if (!s || !can || !mossWallsOn()) return null
   const c = offsetOf(s, at)

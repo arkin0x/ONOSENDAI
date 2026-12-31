@@ -25,8 +25,11 @@ export const HEAR_GIBSONS = 5
 export const SIZE_SHARE = 0.5
 /** A moving sprite is heard this many seconds before it reaches you: its radius is at least its speed times this. */
 export const LEAD_S = 2
-/** The most any radius grows to, gibsons: room for the fast travellers' LEAD_S. */
-export const HEAR_MAX = 64
+/**
+ * The most any radius grows to, gibsons: room for the fastest traveller's LEAD_S (a Seraph's fastest glides, about 74
+ * gibsons a second, 148 gibsons). Only MAX_VOICES sound at once however many are in range.
+ */
+export const HEAR_MAX = 160
 
 /**
  * A sprite's hearing radius, gibsons: the size rule (HEAR_GIBSONS, grown by its body radius `rho`) or how far it goes
@@ -44,13 +47,14 @@ export const MAX_VOICES = 3
 
 /**
  * How loud a sprite is at `d` gibsons from its body, 0 to 1: 0 at its radius `r` (hearRadius) and beyond, 1 touching
- * it, a smoothstep between (no edge to hear coming in, and it settles as you reach it). Not a number: 0.
+ * it, an equal-power curve between (a quarter sine): silent at the edge and rising from it at once, so the warning
+ * of one coming is heard from its start, and settling as you reach it. Never above 1. Not a number: 0.
  */
 export function hearGain(d: number, r: number = HEAR_GIBSONS): number {
   const R = r > HEAR_GIBSONS ? Math.min(r, HEAR_MAX) : HEAR_GIBSONS
   if (!(d < R)) return 0
   const s = 1 - Math.max(0, d) / R
-  return s * s * (3 - 2 * s)
+  return Math.min(1, Math.sin(s * Math.PI / 2))
 }
 
 /** Each kind's sound, by kind id: one each, never shared. The sound's own id, never shown, says what it is. */

@@ -77,14 +77,14 @@ describe('hearing the sprites near you', () => {
   })
 
   it('a fast traveller coming straight at you is heard about LEAD_S before it reaches you, its speed read as it comes', () => {
-    for (const speed of [9, 20, HEAR_MAX / LEAD_S]) {
+    for (const speed of [9, 20, 74]) {
       const ears = new SpriteHearing()
       const out: HeardSprite[] = []
       let firstLeft = -1
-      // From 90 gibsons off (inside the frame's reach), a look every tenth of a second, as scene/Sprites.tsx hears.
-      for (let k = 0; k <= 200; k++) {
+      // From 190 gibsons off (inside a traveller's reach), a look every tenth of a second, as scene/Sprites.tsx hears.
+      for (let k = 0; k <= 300; k++) {
         const t = k * 0.1
-        const x = 90 - speed * t
+        const x = 190 - speed * t
         if (x < 0) break
         ears.hear(frame([[x + 10, 10, 10]], [0], undefined, [[x, 0, 0]]), f, me, [1, 0, 0], out, t)
         if (out.length > 0 && firstLeft < 0) firstLeft = x / speed

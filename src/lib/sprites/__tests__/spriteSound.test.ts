@@ -144,8 +144,9 @@ describe('how loud, by how near', () => {
     }
     expect(hearGain(0)).toBe(1)
     expect(hearGain(-1)).toBe(1)
-    // No edge: barely there just inside the range.
-    expect(hearGain(4.9)).toBeLessThan(0.002)
+    // Quiet at the edge: only a little just inside the range, and never more than touching it.
+    expect(hearGain(4.9)).toBeLessThan(0.05)
+    for (let d = 0; d < 5; d += 0.05) expect(hearGain(d)).toBeLessThanOrEqual(1)
   })
 
   it("never loud: next to it, every loop peaks at SPRITE_PEAK at most (#1624's level), well below the message chime", () => {
@@ -177,19 +178,19 @@ describe('a bigger or faster sprite is heard from further', () => {
     expect(hearRadius(0, 2)).toBe(HEAR_GIBSONS)
   })
 
-  it('a moving one is heard LEAD_S (2 s) before it reaches you, up to HEAR_MAX (64) gibsons', () => {
+  it('a moving one is heard LEAD_S (2 s) before it reaches you, up to HEAR_MAX (160) gibsons', () => {
     expect(LEAD_S).toBe(2)
-    expect(HEAR_MAX).toBe(64)
+    expect(HEAR_MAX).toBe(160)
     for (const speed of [3, 8, 16, 31.9]) expect(hearRadius(0, speed) / speed).toBeCloseTo(LEAD_S, 9)
   })
 
   it('at each kind\'s top speed it is audible for the whole of the last 2 s, quiet at the edge, within the cap', () => {
     // Each kind's top drawn speed, gibsons a second (lib/sprites: the herd's HERD_SPEED 6 for residents and the wall's,
     // a Stirring's 0.35 a tick, the visitors' and the Dart's glides, the Ray's and the Seraph's fast glides held to
-    // the cap's HEAR_MAX / LEAD_S).
+    // the Ray's and the Seraph's fastest glides, one in a hundred).
     const top: Record<string, number> = {
       'wire-jelly': 6, 'glyph-moth': 6, fold: 6, 'shard-school': 6, 'eel-of-light': 6, branch: 6, lights: 6, lattice: 6, gyre: 6,
-      'lamp-grid': 6, dart: 9, ray: HEAR_MAX / LEAD_S, seraph: HEAR_MAX / LEAD_S, 'paper-crane': 6, knot: 6, corona: 0, tessel: 6, lifeship: 2.1,
+      'lamp-grid': 6, dart: 9, ray: 37, seraph: 74, 'paper-crane': 6, knot: 6, corona: 0, tessel: 6, lifeship: 2.1,
     }
     expect(Object.keys(top).sort()).toEqual([...KIND_IDS].sort())
     for (const [kind, speed] of Object.entries(top)) {
@@ -199,21 +200,23 @@ describe('a bigger or faster sprite is heard from further', () => {
       for (let left = LEAD_S - 0.01; left > 0; left -= 0.1) expect(hearGain(speed * left, r), `${kind} at ${speed} g/s, ${left.toFixed(2)} s out`).toBeGreaterThan(0)
       if (speed * LEAD_S >= HEAR_GIBSONS + 0.25) {
         expect(hearGain(speed * LEAD_S + 0.01, r), kind).toBe(0)
-        // Gentle: the first quarter second barely there.
-        expect(hearGain(speed * (LEAD_S - 0.25), r), kind).toBeLessThan(0.05)
+        // Heard from the start of the warning: a quarter second in, already a fifth of its level beside you, and
+        // quiet at the edge (a twentieth of a second in, under a twentieth).
+        expect(hearGain(speed * (LEAD_S - 0.25), r), kind).toBeGreaterThan(0.18)
+        expect(hearGain(speed * (LEAD_S - 0.05), r), kind).toBeLessThan(0.05)
       }
     }
-    // The fastest the cap gives its full 2 s: HEAR_MAX / LEAD_S, 32 gibsons a second.
+    // The fastest the cap gives its full 2 s: HEAR_MAX / LEAD_S, 80 gibsons a second, past the Seraph's 74.
     expect(hearRadius(0, HEAR_MAX / LEAD_S)).toBe(HEAR_MAX)
   })
 
   it('never past HEAR_MAX, however big or fast', () => {
     expect(hearRadius(1000, 0)).toBe(HEAR_MAX)
     expect(hearRadius(0, 400)).toBe(HEAR_MAX)
-    expect(hearRadius(4, 38)).toBe(HEAR_MAX)
     expect(hearRadius(4, HEAR_MAX / LEAD_S + 0.5)).toBe(HEAR_MAX)
-    // The fastest kind, the Seraph in a fast glide (74 gibsons a second): held to the cap.
-    expect(hearRadius(1, 74)).toBe(HEAR_MAX)
+    // The fastest kind, the Seraph in its fastest glides (74 gibsons a second): within the cap, its full 2 s.
+    expect(hearRadius(1, 74)).toBeCloseTo(148, 9)
+    expect(hearRadius(1, 74)).toBeLessThanOrEqual(HEAR_MAX)
     expect(hearRadius(Infinity, 0)).toBe(HEAR_GIBSONS)
   })
 

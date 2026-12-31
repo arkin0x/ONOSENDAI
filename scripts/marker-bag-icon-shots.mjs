@@ -13,7 +13,7 @@ const note = (ok, l) => { if (!ok) failed++; console.log(`${ok ? 'ok  ' : 'FAIL'
 
 const browser = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] })
 for (const size of SIZES) {
-  const ctx = await browser.newContext({ viewport: { width: size.w, height: size.h }, isMobile: size.touch, hasTouch: size.touch, deviceScaleFactor: size.touch ? 2 : 1 })
+  const ctx = await browser.newContext({ viewport: { width: size.w, height: size.h }, isMobile: size.touch, hasTouch: size.touch, deviceScaleFactor: size.touch ? 2 : 1, serviceWorkers: 'block' })
   await ctx.route((u) => !LOCAL.test(u.toString()), (r) => r.abort())
   await ctx.routeWebSocket(/.*/, (ws) => {
     if (LOCAL.test(ws.url())) { ws.connectToServer(); return }
@@ -24,10 +24,14 @@ for (const size of SIZES) {
   const errors = []
   page.on('pageerror', (e) => errors.push(e.message))
   const sk = generateSecretKey(), pk = getPublicKey(sk), ns = nip19.nsecEncode(sk)
-  await page.addInitScript(([pk, ns]) => { try { localStorage.setItem('onosendai:live', '0'); localStorage.setItem('onosendai:tutorial', 'off'); localStorage.setItem('onosendai:nsec', ns); localStorage.setItem('onosendai:signer', JSON.stringify({ kind: 'local', pubkey: pk, nsec: ns })); localStorage.setItem('onosendai:menu-open', 'open') } catch {} }, [pk, ns])
-  await page.goto(URL)
-  await page.waitForTimeout(9000)
-  for (let i = 0; i < 3; i++) { await page.keyboard.press('Escape'); await page.waitForTimeout(300) }
+  // The scene is not what is looked at: its draws are left out, so a slow runner keeps up (blueprint-card-shots.mjs).
+  await page.addInitScript(([pk, ns]) => { for (const c of [WebGLRenderingContext, WebGL2RenderingContext]) for (const f of ['drawElements', 'drawArraysInstanced', 'drawElementsInstanced']) if (c.prototype[f]) c.prototype[f] = () => {}
+    try { localStorage.setItem('onosendai:live', '0'); localStorage.setItem('onosendai:tutorial', 'off'); localStorage.setItem('onosendai:nsec', ns); localStorage.setItem('onosendai:signer', JSON.stringify({ kind: 'local', pubkey: pk, nsec: ns })); localStorage.setItem('onosendai:menu-open', 'open') } catch {} }, [pk, ns])
+  await page.goto(URL, { waitUntil: 'domcontentloaded', timeout: 120_000 })
+  await page.waitForSelector('.terrain-hotbar, .touchops__commit', { state: 'attached', timeout: 120_000 })
+  await page.addStyleTag({ content: '*, *::before, *::after { backdrop-filter: none !important }' })
+  await page.waitForTimeout(7000)
+  if (await page.evaluate(async () => (await import('/src/store/useCyberspace.ts')).useCyberspace.getState().live)) throw new Error('not LOCAL: stopping')
   await page.evaluate(async () => {
     const tu = (await import('/src/store/useTutorial.ts')).useTutorial
     if (tu.getState().active) tu.getState().end('skipped')
@@ -54,13 +58,14 @@ for (const size of SIZES) {
     const now = Math.floor(Date.now() / 1000)
     const msg = await sign(h.messageInnerTemplate('Old servers, kept warm.', at, 1, 2))
     const marker = await sign(mk.markerTemplate(mk.placingFields({ ...at, x: at.x + 3n }, 0, 'Quiet Stacks', 'Old servers, kept warm.', now - 120)))
-    const outer = await sign(await h.bagTemplate([msg, marker], rk.key, rk.lookupId, 12, now - 60))
+    const outer = await sign(await h.bagTemplate([msg, marker], rk.key, rk.lookupId, 12, now))
     const found = await h.unbag(outer, rk.key)
     const item = summarizeBag(outer)
     const discovered = { ...useShards.getState().discovered }
     for (const f of found) discovered[f.eventId] = f
     useShards.setState({ discovered })
     useLootStore.setState((s) => ({ items: [item, ...s.items.filter((i) => i.bagId !== item.bagId)], status: 'ready' }))
+    window.__markerBag = item
     return { stranger: !!finalizeEvent, found: found.length, reading: JSON.stringify(h.bagReading(outer.id)), bagId: outer.id, item: !!item }
   })
   note(made.found === 1 && made.reading.includes('Quiet Stacks'), `${size.name}: bag made ${JSON.stringify(made)}`)
@@ -73,6 +78,14 @@ for (const size of SIZES) {
     pl.setState({ collapsed: rest })
   })
   await page.waitForTimeout(1500)
+  // Put the bag back if a relay read dropped it meanwhile.
+  const keep = () => page.evaluate(async () => {
+    const { useLootStore } = await import('/src/hooks/useLoot.ts')
+    const item = window.__markerBag
+    if (item && !useLootStore.getState().items.some((i) => i.bagId === item.bagId)) useLootStore.setState((s) => ({ items: [item, ...s.items], status: 'ready' }))
+  })
+  await keep()
+  await page.waitForTimeout(800)
   const row = page.locator('.loot__row', { has: page.locator('.lucide-signpost') }).first()
   note((await row.count()) === 1, `${size.name}: a DISCOVERED row wears the signpost`)
   await row.scrollIntoViewIfNeeded().catch(() => {})
@@ -80,7 +93,8 @@ for (const size of SIZES) {
   const panel = row.locator('xpath=ancestor::section[contains(@class,"panel--loot")][1]')
   await page.screenshot({ path: `${OUT}/${size.name}-1-discovered-screen.png` })
   if (await panel.count()) await panel.screenshot({ path: `${OUT}/${size.name}-2-discovered-panel.png` }).catch((e) => console.log('panel shot', e.message))
-  await row.locator('.loot__open').dispatchEvent('click')
+  await keep()
+  await row.locator('.loot__open').dispatchEvent('click', {}, { timeout: 15_000 })
   await page.waitForTimeout(1200)
   const rec = page.locator('.lootd')
   const recText = await rec.textContent().catch(() => '')

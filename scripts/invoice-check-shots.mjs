@@ -44,6 +44,17 @@ function fakeBolt11(msats, expiresAt, expiry = 3600) {
 }
 
 const browser = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] })
+{
+  // The dev server compiles on the first visit: done once here, so every screen below starts warm.
+  const ctx = await browser.newContext()
+  await ctx.route((u) => !/^(https?:\/\/(localhost|127\.0\.0\.1)|data:|blob:)/.test(u.toString()), (r) => r.abort())
+  await ctx.routeWebSocket(/.*/, (ws) => { if (/^wss?:\/\/(localhost|127\.0\.0\.1)(:\d+)?\//.test(ws.url())) ws.connectToServer(); else ws.onMessage(() => {}) })
+  const page = await ctx.newPage()
+  await page.addInitScript(() => { try { localStorage.setItem('onosendai:live', '0') } catch { /* no storage */ } })
+  await page.goto(URL).catch(() => {})
+  await page.waitForTimeout(25000)
+  await ctx.close()
+}
 for (const { name, ...opts } of SCREENS) {
   for (const mode of ['honest', 'lying']) {
     const say = (ok, what) => { if (!ok) bad++; console.log(`[${name} ${mode}] ${ok ? 'ok  ' : 'BAD '} ${what}`) }
@@ -103,6 +114,7 @@ for (const { name, ...opts } of SCREENS) {
       M.cs.setState({ events: [...M.cs.getState().events, ev], prevEventId: ev.id, published: { ...M.cs.getState().published, [ev.id]: 'ok' }, position: from, cursor: { ...from, x: from.x ^ (1n << 12n) }, plane: s.headPlane })
     })
     await page.waitForTimeout(4000)
+    await page.waitForFunction(() => window.__m.cs.getState().cloud.limits !== null, null, { timeout: 30000 }).catch(() => say(false, 'HOSAKA limits never arrived'))
     await page.evaluate(() => { window.__m.cal.setState({ status: 'measured', hopHeight: 12, sidestepHeight: 12 }); void window.__m.cs.getState().commit() })
     await page.waitForFunction(() => { const c = window.__m.cs.getState().cloud; return c.invoice !== null || c.status === 'error' }, null, { timeout: 45000 }).catch(() => {})
     await page.waitForTimeout(4000)
@@ -116,6 +128,8 @@ for (const { name, ...opts } of SCREENS) {
         modal: modal ? modal.querySelector('.modal__title')?.textContent : null,
         amount: modal ? modal.querySelector('.invoice__amount')?.textContent : null,
         card: card ? card.innerText.replace(/\s+/g, ' ') : null,
+        plan: window.__m.cs.getState().plan?.status ?? null,
+        proof: window.__m.cs.getState().proof.status,
       }
     })
     console.log(`[${name} ${mode}] ${JSON.stringify(seen)}`)

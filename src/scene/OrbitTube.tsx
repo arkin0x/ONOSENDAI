@@ -196,7 +196,8 @@ export function OrbitTube({ axes }: { axes: ViewAxes }): JSX.Element {
     const span = Math.max(0.05, Math.min(0.9, (6 * 2 * Math.PI) / Math.max(24, t.count)))
     u.uSpan.value = span
     u.uShip.value = t.ship
-    u.uFade.value = t.fade
+    // Eased, so it comes and goes softly, never a pop.
+    u.uFade.value = t.fade * t.fade * (3 - 2 * t.fade)
     // At twice your speed round the ring, as an angle; still under reduced motion.
     if (!reducedMotionNow()) kit.phase = (kit.phase + Math.min(0.1, delta) * 2 * (Math.max(0.5, t.speed) / t.R)) % (2 * Math.PI * 1000)
     u.uPhase.value = kit.phase % (span * 2 * Math.PI / 1.6)

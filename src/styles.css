@@ -21809,6 +21809,11 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 @keyframes pullmark-would { 0%, 100% { opacity: 0.45; } 50% { opacity: 0.8; } }
 @media (prefers-reduced-motion: reduce) { .pullmark.is-would { opacity: 0.8; } }
 .statchip--aurora { position: relative; }
+/* Docked in a parking orbit (AuroraChip.tsx; owner, 2026-12-31): in the triangle's own place and size, lucide's orbit in
+   the HUD's cyan, breathing slowly (its opacity alone, so the browser never paints it again). */
+.orbitmark { color: var(--accent); filter: drop-shadow(0 0 5px rgba(0, 229, 255, 0.85)); animation: orbitmark 3.2s ease-in-out infinite; }
+@keyframes orbitmark { 0%, 100% { opacity: 0.5; } 50% { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .orbitmark { animation: none; } }
 /* The chip grows to hold it (owner, 2026-12-27: "sized appropriately"), after the marks and the count: the row's last
    chip, so nothing else moves. Whether the chip fits the row is measured with its room in (statchip-wrap--measure), so
    it never leaves the row as a well starts to pull. */

@@ -5,8 +5,9 @@
  *
  * | When | What |
  * |---|---|
- * | lowest gear, moving, near a well | the tube (orbitTube) fades in round the well whose ring you are nearest, in the plane of your path and its centre; while it shows no well pulls the ship (orbitEasesPull), so flying down its line is never bent across it |
- * | inside the tube, the nose within 35 degrees of the lane | held: eased onto the exact circle, the nose onto the lane, the belly to the core; the pace eases in over 2 s |
+ * | lowest gear, near a well | the tube (orbitTube) fades in (1 s, eased) round the well whose ring you are nearest, from lib/ships/orbit.ts tubeShowAt of its centre, and fades out (1.5 s) only past tubeHideAt, a quarter further; in the plane of your path and its centre; near the well (its old reach) no well pulls the ship (orbitEasesPull), so flying down its line is never bent across it |
+ * | showing, not held | a soft beep, slow far out, quicker as you close on the tube's edge (store/orbitSounds.ts) |
+ * | inside the tube, the nose within 35 degrees of the lane | held, docked (useOrbitDocked: the well chip's mark), the beeping stops and the lock sounds: eased onto the exact circle, the nose onto the lane, the belly to the core; the pace eases in over 2 s |
  * | held | a perfect circle in fixed steps (WALK's own moves carry it: nothing here is published); no other well pulls you; no fuel burns; the 10-minute untouched stop leaves it be (parking is for leaving alone) |
  * | dragging the view while held | turns the ship, which stays turned; 5 minutes with no turn and it goes home over 10 (ruling 3) |
  * | a gear up, the afterburner | out along where the nose points, at that gear's speed; the scene rolls it level over a second |
@@ -20,15 +21,15 @@
  */
 
 import { Quaternion } from 'three'
-import { WellsSeen } from '../lib/gravityWell/wellField'
+import { create } from 'zustand'
 import type { Vec } from '../lib/fluidWalk'
 import { shipDrive } from '../lib/ships/drive'
 import type { ShipKind } from '../lib/ships/shipDef'
 import { orbitsOn, setOrbitsSwitchForTest } from '../lib/ships/orbitSwitch'
 import {
-  ORBIT_CATCH, ORBIT_FADE_S, ORBIT_PLANE_TAU_S, ORBIT_SLIP, advanceHold, angleIn, attitudeCaught, attitudeFrom, attitudeStep, attitudeTurn, attitudeWorld,
+  ORBIT_CATCH, ORBIT_FADE_IN_S, ORBIT_FADE_OUT_S, ORBIT_PLANE_TAU_S, ORBIT_SLIP, advanceHold, angleIn, attitudeCaught, attitudeFrom, attitudeStep, attitudeTurn, attitudeWorld,
   buildTop, catches, distanceToRing, easeNormal, holdLane, holdOut, holdPoint, holdSpeed, newAttitude, newHold, orbitPace, planeNormal, pushAcross,
-  ringFrame, ringInRoom, ringRadius, startHold, triangleCount, tubeHalfWidth, tubeReach,
+  ringFrame, ringInRoom, ringRadius, startHold, triangleCount, tubeHalfWidth, tubeHideAt, tubeReach, tubeShowAt,
 } from '../lib/ships/orbit'
 import type { Position } from '../lib/space'
 import { upOf } from '../lib/walkDown'
@@ -36,10 +37,11 @@ import { walkFacing } from '../lib/walkEye'
 import { faceWalkToward } from '../lib/walkLook'
 import { walkDown } from './useWalk'
 import { wellField } from './wellHold'
+import { hearLock, hearNear, quietOrbit } from './orbitSounds'
 
 /** The tube as the scene draws it (scene/OrbitTube.tsx): written once a frame, read once a frame. */
 export const orbitTube = {
-  /** How much of it shows, 0 to 1 (its fade over ORBIT_FADE_S). */
+  /** How much of it shows, 0 to 1 (its fade in over ORBIT_FADE_IN_S, out over ORBIT_FADE_OUT_S). */
   fade: 0,
   /** The well it is round (its field key), '' for none. */
   key: '',
@@ -59,13 +61,23 @@ export const orbitTube = {
   /** Held now, and for how long (the lock's flash). */
   held: false,
   heldFor: 0,
+  /** How far outside the tube's edge the ship is, gibsons (0 at it or inside), and the well's core radius: the beep's pace. */
+  edge: 0,
+  cores: 0,
 }
+
+/** Docked in an orbit, for the HUD (hud/AuroraChip.tsx: the well chip's triangle becomes the orbit mark). Written only as it changes. */
+export const useOrbitDocked = create<{ docked: boolean }>(() => ({ docked: false }))
+function dockedNow(on: boolean): void { if (useOrbitDocked.getState().docked !== on) useOrbitDocked.setState({ docked: on }) }
 
 /** The ship's turn while held, for the camera (scene/orbitRoll.ts): its nose and up, cyberspace axes. */
 export const orbitShip = { held: false, nose: Float64Array.of(0, 0, -1), up: Float64Array.of(0, 1, 0) }
 
-const MOST = 64
-const seen = new WellsSeen(MOST)
+/** A tube showing is kept over another well's unless that one's ring is this much nearer, gibsons. */
+const STICK = 8
+/** Heading away from the well, outside its ring: the tube hides past 135 degrees off it and shows again inside 110. */
+const AWAY_HIDE = Math.cos((135 * Math.PI) / 180)
+const AWAY_SHOW = Math.cos((110 * Math.PI) / 180)
 const coreAt = new Float64Array(4)
 const other = new Float64Array(4)
 const hold = newHold()
@@ -76,6 +88,8 @@ let held = false
 let needOut = false
 /** The tube shows this frame (not yet held): the wells' pull on the ship is set aside. */
 let easing = false
+/** The tube showed last frame (not held): its own hide distance and turn-away angle hold it (hysteresis). */
+let showing = false
 
 const p = new Float64Array(3)
 const v = new Float64Array(3)
@@ -111,6 +125,9 @@ export function endOrbit(): void {
   held = false
   needOut = false
   easing = false
+  showing = false
+  dockedNow(false)
+  quietOrbit()
   orbitTube.fade = 0
   orbitTube.key = ''
   orbitTube.held = false
@@ -141,7 +158,9 @@ function shipFrame(): void {
   holdLane(hold, lane)
   holdOut(hold, out)
   attitudeWorld(att.q, lane, out, nose, up)
-  crossInto(nose, up, right)
+  // Cyberspace is LEFT-handed (lib/space.ts flipHandedness): the screen's right is up x nose. (nose x up, the
+  // right-handed habit, is the screen's LEFT: drags and the side thrusters came out mirrored while held.)
+  crossInto(up, nose, right)
   orbitShip.nose.set(nose)
   orbitShip.up.set(up)
   // The walk and the rig go by where the ship points (lib/walkEye.ts walkFacing, lib/walkLook.ts faceWalkToward), so the
@@ -168,6 +187,7 @@ function release(vel: Vec, stop: boolean, wall: boolean): void {
   orbitTube.held = false
   orbitTube.heldFor = 0
   orbitShip.held = false
+  dockedNow(false)
   if (wall) needOut = true
   if (stop) { vel.x = 0; vel.y = 0; vel.z = 0 }
 }
@@ -199,7 +219,6 @@ export function orbitFrame(anchor: Position, frac: Vec, vel: Vec, step: number, 
   wellField.setAnchor(anchor)
   set(p, frac.x * step, frac.y * step, frac.z * step)
   set(v, vel.x * step, vel.y * step, vel.z * step)
-  const n = wellField.reachingWells(p, pl, seen)
   const low = kind.steps[1] ?? 1
   easing = false
   if (held) {
@@ -219,23 +238,27 @@ export function orbitFrame(anchor: Position, frac: Vec, vel: Vec, step: number, 
     orbitTube.ship = angleIn(q, orbitTube.e1, orbitTube.e2)
     orbitTube.speed = holdSpeed(hold)
     orbitTube.heldFor += dt
-    orbitTube.fade = Math.min(1, orbitTube.fade + dt / ORBIT_FADE_S)
+    orbitTube.fade = Math.min(1, orbitTube.fade + dt / ORBIT_FADE_IN_S)
     return true
   }
-  // The nearest ring among the wells that reach you.
-  let best = -1, bestGap = Infinity, bestR = 0
-  for (let i = 0; i < n; i++) {
-    const r = wellField.coreFrom(seen.slot[i], anchor, pl, coreAt) ? coreAt[3] : 0
+  // The nearest ring among the wells near you: every well in the field (in your room, or a wild one near), not only those
+  // whose pull reaches you, so a small well's tube is seen from well outside its pull. The one showing is kept until it
+  // is a little further than it shows (tubeHideAt), and kept over another unless that one's ring is clearly nearer.
+  let best = -1, bestGap = Infinity, bestR = 0, bestD = 0
+  for (let i = 0; i < wellField.n; i++) {
+    if (!wellField.coreFrom(i, anchor, pl, coreAt)) continue
+    const r = coreAt[3]
     if (!(r > 0)) continue
-    const R = ringRadius(r)
-    if (seen.dist[i] > tubeReach(r)) continue
-    const gap = Math.abs(seen.dist[i] - R)
-    if (gap < bestGap) { best = i; bestGap = gap; bestR = r }
+    const d = Math.hypot(p[0] - coreAt[0], p[1] - coreAt[1], p[2] - coreAt[2])
+    const mine = orbitTube.key !== '' && wellField.keyOf(i) === orbitTube.key && showing
+    if (d > (mine ? tubeHideAt(r) : tubeShowAt(r))) continue
+    const gap = Math.abs(d - ringRadius(r)) - (mine ? STICK : 0)
+    if (gap < bestGap) { best = i; bestGap = gap; bestR = r; bestD = d }
   }
   const lowest = shipDrive.gear === 1 && shipDrive.cruise > 0
   let show = false
-  if (best >= 0 && wellField.coreFrom(seen.slot[best], anchor, pl, coreAt)) {
-    const slot = seen.slot[best]
+  if (best >= 0 && wellField.coreFrom(best, anchor, pl, coreAt)) {
+    const slot = best
     const key = wellField.keyOf(slot)
     const R = ringRadius(bestR), w = tubeHalfWidth(R)
     set(rel, p[0] - coreAt[0], p[1] - coreAt[1], p[2] - coreAt[2])
@@ -245,6 +268,7 @@ export function orbitFrame(anchor: Position, frac: Vec, vel: Vec, step: number, 
     if (s > 0.5 || !f) way.set(v)
     else set(way, f.x, f.y, f.z)
     const fresh = key !== orbitTube.key
+    if (fresh) showing = false
     if (planeNormal(rel, way, want)) {
       if (fresh) orbitTube.n.set(want)
       else easeNormal(orbitTube.n, want, dt, ORBIT_PLANE_TAU_S)
@@ -258,11 +282,15 @@ export function orbitFrame(anchor: Position, frac: Vec, vel: Vec, step: number, 
     orbitTube.count = triangleCount(R)
     orbitTube.ship = angleIn(rel, orbitTube.e1, orbitTube.e2)
     orbitTube.speed = s
-    const d = Math.hypot(rel[0], rel[1], rel[2])
+    const d = bestD
+    const toRing = distanceToRing(rel, orbitTube.n, R)
+    orbitTube.edge = Math.max(0, toRing - w)
+    orbitTube.cores = bestR
     // Let go by a wall or the thrusters: held again only once clear of the tube by half its width again.
-    if (distanceToRing(rel, orbitTube.n, R) > w * 1.5 + 1) needOut = false
-    // Turned away from the well (outside its ring, heading more than 120 degrees off it): it fades.
-    const facing = d <= R + w || s <= 0.5 || -(v[0] * rel[0] + v[1] * rel[1] + v[2] * rel[2]) / (s * d) >= -0.5
+    if (toRing > w * 1.5 + 1) needOut = false
+    // Turned away from the well (outside its ring): it fades past 135 degrees off it, and shows again inside 110.
+    const toward = s <= 0.5 ? 1 : -(v[0] * rel[0] + v[1] * rel[1] + v[2] * rel[2]) / (s * Math.max(d, 1e-9))
+    const facing = d <= R + w || toward >= (showing ? AWAY_HIDE : AWAY_SHOW)
     show = lowest && facing && offered(slot, anchor, pl, coreAt, orbitTube.n, R, w)
     if (show && !needOut) {
       if (f) set(nose, f.x, f.y, f.z)
@@ -285,11 +313,16 @@ export function orbitFrame(anchor: Position, frac: Vec, vel: Vec, step: number, 
         orbitTube.heldFor = 0
         orbitShip.held = true
         shipFrame()
+        dockedNow(true)
+        hearLock()
       }
     }
+    // The pull set aside only near the well (its old reach), so a slingshot past it in the lowest gear is as it was.
+    easing = show && !held && d <= tubeReach(bestR)
   }
-  easing = show && !held
-  orbitTube.fade = show || held ? Math.min(1, orbitTube.fade + dt / ORBIT_FADE_S) : Math.max(0, orbitTube.fade - dt / ORBIT_FADE_S)
+  showing = show && !held
+  orbitTube.fade = show || held ? Math.min(1, orbitTube.fade + dt / ORBIT_FADE_IN_S) : Math.max(0, orbitTube.fade - dt / ORBIT_FADE_OUT_S)
+  if (!held) hearNear(showing && orbitTube.fade > 0.3 && !needOut, orbitTube.edge, orbitTube.cores, dt)
   return held
 }
 

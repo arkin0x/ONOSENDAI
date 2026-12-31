@@ -8,7 +8,7 @@
  * |---|---|
  * | ring radius | the top of the most build layers that size can ever hold (DECK-0014 without its one-shell cut) + ORBIT_CLEAR, rounded up (ruling 1) |
  * | the tube | half-width an eighth of the ring, 3 to 16; one triangle every tube-width round it, at least 24 |
- * | when it shows | lowest gear, moving, within the nearer of ORBIT_SHOW_RINGS ring radii or the well's reach; one tube, the ring you are nearest |
+ * | when it shows | lowest gear, within tubeShowAt of the centre (R + the larger of 3R and ORBIT_SEEN_MIN), kept until tubeHideAt (a quarter further); one tube, the ring you are nearest |
  * | its plane | through the core's centre and your velocity, eased; within ORBIT_ALIGN of dead centre it stays as it was |
  * | held | inside the tube with the nose within ORBIT_NOSE of the lane: eased onto the exact circle over ORBIT_SETTLE_S |
  * | pace | at most ORBIT_TURN_MAX (3 degrees a second, a lap of 2 minutes or more), never faster than the lowest gear (ruling 2) |
@@ -36,7 +36,11 @@ export type V3 = Float64Array
  * | ORBIT_SETTLE_MOST | 4 gibsons a second | the fastest the ease onto the circle moves the ship across the tube: caught at a wide tube's edge, it takes longer |
  * | ORBIT_PACE_S | 2 | the ease from the speed you came in at to the pace |
  * | ORBIT_PLANE_TAU_S | 0.35 | how quickly the plane follows your heading before you are held |
- * | ORBIT_FADE_S | 0.5 | the tube's fade in and out |
+ * | ORBIT_FADE_S | 0.5 | how fast a held tube's flash and an old fade run (kept for the lock) |
+ * | ORBIT_FADE_IN_S, ORBIT_FADE_OUT_S | 1, 1.5 | the tube's fade in and out (drawn eased: never a pop) |
+ * | ORBIT_SEEN_MIN | 64 gibsons | the least the tube shows beyond its ring, so a small well's is seen from well out |
+ * | ORBIT_HIDE_MUL | 1.25 | it hides only this much further out than it shows (no flicker at the edge) |
+ * | ORBIT_BEEP_SLOW_S, ORBIT_BEEP_FAST_S | 1.6, 0.2 | the guidance beep's gap: slowest where the tube first shows, fastest at the tube's edge and inside it |
  * | ORBIT_IDLE_S | 300 | a ship turned by the player stays turned this long after the last turn (ruling 3) |
  * | ORBIT_HOME_S | 600 | then goes back to belly down, nose along the lane over this long, a straight lerp (ruling 3) |
  * | ORBIT_STEP_S | 1/120 | the circle's fixed step |
@@ -55,6 +59,12 @@ export const ORBIT_SETTLE_MOST = 4
 export const ORBIT_PACE_S = 2
 export const ORBIT_PLANE_TAU_S = 0.35
 export const ORBIT_FADE_S = 0.5
+export const ORBIT_FADE_IN_S = 1
+export const ORBIT_FADE_OUT_S = 1.5
+export const ORBIT_SEEN_MIN = 64
+export const ORBIT_HIDE_MUL = 1.25
+export const ORBIT_BEEP_SLOW_S = 1.6
+export const ORBIT_BEEP_FAST_S = 0.2
 export const ORBIT_IDLE_S = 300
 export const ORBIT_HOME_S = 600
 export const ORBIT_STEP_S = 1 / 120
@@ -97,9 +107,36 @@ export function triangleCount(R: number): number {
   return Math.max(24, Math.round((2 * Math.PI * R) / (2 * tubeHalfWidth(R))))
 }
 
-/** How far from a well of core radius `r` its tube shows: the nearer of ORBIT_SHOW_RINGS ring radii and its reach. */
+/**
+ * How far from a well of core radius `r` its pull is set aside for a ship whose tube shows (store/shipOrbit.ts
+ * orbitEasesPull): the nearer of ORBIT_SHOW_RINGS ring radii and its reach.
+ */
 export function tubeReach(r: number): number {
   return Math.min(ORBIT_SHOW_RINGS * ringRadius(r), radiusOf(r))
+}
+
+/**
+ * How far from the centre of a well of core radius `r` its tube starts to show: its ring and then the larger of three
+ * ring radii and ORBIT_SEEN_MIN (owner, 2026-12-31: "we need a wider area where it's visible"). 1 core: 79; 8: 108;
+ * 64: 372; 256: 1344.
+ */
+export function tubeShowAt(r: number): number {
+  const R = ringRadius(r)
+  return R + Math.max(3 * R, ORBIT_SEEN_MIN)
+}
+
+/** How far out a tube that shows keeps showing: ORBIT_HIDE_MUL times tubeShowAt, so its edge never flickers. */
+export const tubeHideAt = (r: number): number => ORBIT_HIDE_MUL * tubeShowAt(r)
+
+/**
+ * The guidance beep's gap, seconds, `edge` gibsons outside the tube's edge (0 at it or inside) for a well of core radius
+ * `r`: ORBIT_BEEP_SLOW_S where the tube first shows, quickening to ORBIT_BEEP_FAST_S at the edge.
+ */
+export function beepGap(edge: number, r: number): number {
+  const R = ringRadius(r)
+  const far = Math.max(1, tubeShowAt(r) - R - tubeHalfWidth(R))
+  const near = 1 - Math.min(1, Math.max(0, edge) / far)
+  return ORBIT_BEEP_SLOW_S + (ORBIT_BEEP_FAST_S - ORBIT_BEEP_SLOW_S) * near * Math.sqrt(near)
 }
 
 /** The pace round a ring of radius `R` for a ship whose lowest gear is `low`: never faster than 3 degrees a second. */
@@ -396,8 +433,9 @@ const basis = new Matrix4()
  * from the core is `out` (both unit): into `nose` and `up`.
  */
 export function attitudeWorld(q: Quaternion, lane: ArrayLike<number>, out: ArrayLike<number>, nose: V3, up: V3): void {
-  // The frame's right: lane x out (a camera's x from its forward and up).
-  cross(lane, out, tmp)
+  // The frame's right, as the screen has it: cyberspace is LEFT-handed (lib/space.ts flipHandedness), so right is
+  // up x forward = out x lane (canonical: +Y x +Z = +X, screen-right), never lane x out, which is the screen's left.
+  cross(out, lane, tmp)
   const toWorld = (v: Vector3, o: V3): void => {
     for (let i = 0; i < 3; i++) o[i] = v.x * tmp[i] + v.y * out[i] - v.z * lane[i]
   }
@@ -410,7 +448,8 @@ export function attitudeWorld(q: Quaternion, lane: ArrayLike<number>, out: Array
  * into `q`. Where it is as it is caught.
  */
 export function attitudeFrom(nose: ArrayLike<number>, up: ArrayLike<number>, lane: ArrayLike<number>, out: ArrayLike<number>, q: Quaternion): Quaternion {
-  cross(lane, out, tmp)
+  // Right as in attitudeWorld: out x lane (cyberspace is left-handed).
+  cross(out, lane, tmp)
   // Each world vector in the lane frame's axes (x right, y out, z back).
   const f = vf.set(dot(nose, tmp), dot(nose, out), -dot(nose, lane))
   const u = vu.set(dot(up, tmp), dot(up, out), -dot(up, lane))

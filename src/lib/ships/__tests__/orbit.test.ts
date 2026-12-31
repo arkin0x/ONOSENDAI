@@ -222,8 +222,9 @@ describe('the ship\'s turn while held (ruling 3)', () => {
     const nose = V(0, 0, 0), up = V(0, 0, 0)
     attitudeTurn(a, 0.1, 0)
     attitudeWorld(a.q, lane, out, nose, up)
-    // The lane frame's right is lane x out = +x here.
-    expect(nose[0]).toBeGreaterThan(0)
+    // Cyberspace is left-handed: facing -Z with +Y up, the screen's right is up x nose = -X (facing +Z it is +X, the
+    // canonical view: lib/space.ts canonicalQuaternion).
+    expect(nose[0]).toBeLessThan(0)
     const b = newAttitude()
     attitudeTurn(b, 0, 0.1)
     attitudeWorld(b.q, lane, out, nose, up)

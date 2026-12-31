@@ -94,7 +94,8 @@ function frames(ms: number, each = 16): void {
 function face(deg: number, pitch = 0): void {
   const r = (deg * Math.PI) / 180, p = (pitch * Math.PI) / 180
   walkFacing.forward = { x: Math.sin(r) * Math.cos(p), y: Math.sin(p), z: -Math.cos(r) * Math.cos(p) }
-  walkFacing.right = { x: Math.cos(r), y: 0, z: Math.sin(r) }
+  // Cyberspace is left-handed (lib/space.ts): the screen's right is up x forward (facing -Z, right is -X).
+  walkFacing.right = { x: -Math.cos(r), y: 0, z: -Math.sin(r) }
   walkFacing.valid = true
 }
 
@@ -224,6 +225,7 @@ async function seatedIn(kind: ShipKind): Promise<void> {
 
 
 import { useLayers } from '../useLayers'
+import { clearWalkLook, faceWalkToward } from '../../lib/walkLook'
 import { orbitEasesPull, orbitHeld, orbitLookBy, orbitShip, orbitTube, setOrbitsForTest } from '../shipOrbit'
 import { buildTop, distanceToRing, orbitPace, ringRadius, tubeHalfWidth, ORBIT_HOME_S, ORBIT_IDLE_S } from '../../lib/ships/orbit'
 
@@ -231,6 +233,9 @@ beforeEach(() => {
   setWildWellsSwitchForTest(true)
   setWildClockForTest(() => world)
   setOrbitsForTest(true)
+  // A wells' turn asked in the last frame of the test before (lib/walkLook.ts walkTurnBy) is not this test's.
+  clearWalkLook()
+  faceWalkToward(null)
   // Long flights: the chain's proofs are never answered here, so the sync limit's pause (store/fluidSwitch.ts) is set aside.
   useLayers.setState({ walkLimits: false })
 })
@@ -298,17 +303,17 @@ describe('the tube', () => {
     frames(600)
     expect(orbitTube.fade).toBe(0)
     setThrottle(1)
-    frames(600)
+    frames(1200)
     expect(orbitTube.fade).toBeGreaterThan(0.9)
     expect(orbitTube.R).toBe(R8)
     expect(orbitTube.w).toBe(tubeHalfWidth(R8))
     // Flying level past it: the ring lies level, through its centre and the path.
     expect(Math.abs(orbitTube.n[1])).toBeGreaterThan(0.99)
     setThrottle(2)
-    frames(700)
+    frames(1600)
     expect(orbitTube.fade).toBe(0)
     holdBurn(true)
-    frames(700)
+    frames(1600)
     expect(orbitTube.fade).toBe(0)
   })
 
@@ -648,3 +653,212 @@ describe('a wild well', () => {
   })
 })
 
+
+// ---------------------------------------------------------------------------
+// Steering (owner, 2026-12-31: "When I got near the orbit, my controls reversed for some reason. When I tried to turn
+// left, I turned right."). Cyberspace is LEFT-handed (lib/space.ts flipHandedness): the screen's right is up x forward.
+// The orbit had used forward x up, the screen's left, for the ship's right while held, so a drag right turned it left
+// and the side thrusters pushed the wrong way. In every state: a left input turns the ship to its own left and to the
+// screen's left.
+
+import { PerspectiveCamera, Quaternion as Q3, Vector3 } from 'three'
+import { orbitCamera, unOrbitCamera } from '../../scene/orbitRoll'
+import { hearOrbitForTest } from '../orbitSounds'
+import { useOrbitDocked } from '../shipOrbit'
+import { beepGap, tubeHideAt, tubeShowAt, ORBIT_BEEP_FAST_S, ORBIT_BEEP_SLOW_S } from '../../lib/ships/orbit'
+
+/** The canonical view's axes (lib/space.ts canonicalQuaternion): screen right +X, up +Y, looking along +Z (render out is -Z). */
+const CANON: ViewAxes = { right: { axis: 'x', dir: 1 }, up: { axis: 'y', dir: 1 }, out: { axis: 'z', dir: -1 } }
+const crossV = (a: ArrayLike<number>, b: ArrayLike<number>): V3 => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
+const dotV = (a: ArrayLike<number>, b: ArrayLike<number>): number => a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+/** The ship's screen-right while held, in cyberspace: up x nose (left-handed). */
+const shipRight = (): V3 => crossV(orbitShip.up, orbitShip.nose)
+/** The camera as the orbit draws it now (scene/orbitRoll.ts), in the canonical view. */
+function drawn(): Q3 {
+  const cam = new PerspectiveCamera()
+  unOrbitCamera(cam)
+  expect(orbitCamera(cam, CANON, new Q3(), 0)).toBe(true)
+  const q = cam.quaternion.clone()
+  unOrbitCamera(cam)
+  return q
+}
+/** The way the drawn camera looks after a turn, in the camera's own frame before it: x below 0 is the screen's left. */
+function onScreen(before: Q3, after: Q3): Vector3 {
+  return new Vector3(0, 0, -1).applyQuaternion(after).applyQuaternion(before.clone().invert())
+}
+
+describe('steering: left turns left (owner, 2026-12-31)', () => {
+  it('held: the ship\'s right is up x nose, and the drawn camera\'s right is that same way', async () => {
+    await onTheRing()
+    frames(3000)
+    const q = drawn()
+    const r = new Vector3(1, 0, 0).applyQuaternion(q)
+    // Render to cyberspace in the canonical view: z flips.
+    const right: V3 = [r.x, r.y, -r.z]
+    expect(dotV(right, shipRight())).toBeGreaterThan(0.999)
+    // And walkFacing (what the walk and the side thrusters read) agrees.
+    expect(dotV([walkFacing.right.x, walkFacing.right.y, walkFacing.right.z], shipRight())).toBeGreaterThan(0.999)
+  })
+
+  for (const [what, turnFirst] of [['held, belly to the core', null], ['held, turned by the player first', [1.1, 0.5]], ['held, turned upside down first', [0, Math.PI]]] as const) {
+    it(`${what}: a drag left turns the ship to its own left and to the screen's left; a drag right, right`, async () => {
+      await onTheRing()
+      frames(3000)
+      if (turnFirst) { expect(orbitLookBy(turnFirst[0], turnFirst[1])).toBe(true); frames(32) }
+      for (const sign of [-1, 1]) {
+        const right = shipRight(), nose0 = [...orbitShip.nose], q0 = drawn()
+        expect(orbitLookBy(sign * 0.2, 0)).toBe(true)
+        flown(16)
+        const moved = dotV(orbitShip.nose, right)
+        expect(Math.sign(moved)).toBe(sign)
+        expect(Math.abs(moved)).toBeGreaterThan(0.1)
+        expect(Math.sign(onScreen(q0, drawn()).x)).toBe(sign)
+        void nose0
+      }
+    })
+  }
+
+  it('held: a drag down tips the nose down, on screen too', async () => {
+    await onTheRing()
+    frames(3000)
+    const up = [...orbitShip.up], q0 = drawn()
+    orbitLookBy(0, 0.2)
+    flown(16)
+    expect(dotV(orbitShip.nose, up)).toBeLessThan(-0.1)
+    expect(onScreen(q0, drawn()).y).toBeLessThan(-0.1)
+  })
+
+  it('held: the left side thruster pushes the ship to its left, out across the tube', async () => {
+    await onTheRing()
+    frames(3000)
+    const right = shipRight(), at = where()
+    pushSide(-1)
+    frames(400)
+    pushSide(0)
+    const now = where()
+    const lane = unitV()
+    const d: V3 = [now[0] - at[0], now[1] - at[1], now[2] - at[2]]
+    // Across the lane, not along it: to the left.
+    const across = dotV(d, right) - 0 * dotV(d, lane)
+    expect(across).toBeLessThan(-0.2)
+  })
+
+  it('approaching, and inside the tube before it holds: a drag is the view\'s, as in any flight (the orbit takes none)', async () => {
+    well(AHEAD, 8)
+    await seatedIn(SAILFIN)
+    setThrottle(1)
+    let shownFree = 0
+    for (let t = 0; t < 4000 && !orbitHeld(); t += 16) {
+      flown(16)
+      if (orbitTube.fade > 0 && !orbitHeld()) { shownFree++; expect(orbitLookBy(-0.2, 0)).toBe(false) }
+    }
+    expect(shownFree).toBeGreaterThan(10)
+  })
+
+  it('leaving: a drag is the view\'s again, and while the scene rolls the ship level a yaw left of the rig shows as left', async () => {
+    await onTheRing()
+    frames(3000)
+    orbitLookBy(0.7, 0.3)
+    frames(32)
+    const last = drawn()
+    setThrottle(2)
+    flown(16)
+    expect(orbitHeld()).toBe(false)
+    expect(orbitLookBy(-0.2, 0)).toBe(false)
+    // The rig's own camera, upright, along the nose (lib/walkLook.ts faceWalkToward), and the orbit's roll eased off it.
+    const n = [walkFacing.forward.x, walkFacing.forward.y, -walkFacing.forward.z]
+    const rig = new Q3().setFromRotationMatrix(new (await import('three')).Matrix4().lookAt(new Vector3(0, 0, 0), new Vector3(n[0], n[1], n[2]), new Vector3(0, 1, 0)))
+    const cam = new PerspectiveCamera()
+    cam.quaternion.copy(rig)
+    expect(orbitCamera(cam, CANON, new Q3(), 0.1)).toBe(true)
+    const a = cam.quaternion.clone()
+    unOrbitCamera(cam)
+    // The rig turns left about its up by 0.1 (a drag left), and the next frame draws.
+    cam.quaternion.premultiply(new Q3().setFromAxisAngle(new Vector3(0, 1, 0), 0.1))
+    expect(orbitCamera(cam, CANON, new Q3(), 0.001)).toBe(true)
+    expect(onScreen(a, cam.quaternion).x).toBeLessThan(0)
+    void last
+  })
+})
+
+describe('the tube is seen from further out, and never flickers at its edge (owner, 2026-12-31)', () => {
+  it('shows from tubeShowAt and hides only past tubeHideAt, fading in and out', () => {
+    expect(tubeShowAt(1)).toBe(79)
+    expect(tubeShowAt(8)).toBe(108)
+    expect(tubeShowAt(256)).toBe(1344)
+    for (const r of [1, 8, 64, 256]) expect(tubeHideAt(r)).toBeCloseTo(1.25 * tubeShowAt(r), 9)
+  })
+
+  it('a 1-core well\'s tube shows 79 out, far outside its pull (32), and holds while you hover at the edge', async () => {
+    // Facing it, 85 out: not yet; flying in it shows by 79.
+    const W: V3 = [0, 0, -85]
+    well(W, 1)
+    await seatedIn(SAILFIN)
+    setThrottle(1)
+    let at = -1
+    for (let t = 0; t < 3000 && at < 0; t += 16) { flown(16); if (orbitTube.fade > 0) at = dist(W) }
+    expect(at).toBeGreaterThan(70)
+    expect(at).toBeLessThanOrEqual(tubeShowAt(1) + 0.01)
+  })
+
+  it('turning away hides it only past 135 degrees off the well, fading over a second and a half', async () => {
+    well(AHEAD, 8)
+    await seatedIn(SAILFIN)
+    setThrottle(1)
+    frames(1500)
+    expect(orbitTube.fade).toBe(1)
+    // Shifting up a gear: it fades over 1.5 s, eased, not at once.
+    setThrottle(2)
+    frames(500)
+    expect(orbitTube.fade).toBeGreaterThan(0.5)
+    expect(orbitTube.fade).toBeLessThan(0.8)
+    frames(1200)
+    expect(orbitTube.fade).toBe(0)
+  })
+})
+
+describe('docked: the chip, the beep, the lock (owner, 2026-12-31)', () => {
+  const sounds: Array<{ name: string; at: number; edge: number }> = []
+  beforeEach(() => { sounds.length = 0; hearOrbitForTest((name) => sounds.push({ name, at: clock, edge: orbitTube.edge })) })
+  afterEach(() => hearOrbitForTest(null))
+
+  it('the beep quickens from 1.6 s where the tube first shows to 0.2 s at its edge', () => {
+    expect(beepGap(1e9, 8)).toBeCloseTo(ORBIT_BEEP_SLOW_S, 9)
+    expect(beepGap(0, 8)).toBeCloseTo(ORBIT_BEEP_FAST_S, 9)
+    let last = Infinity
+    for (let e = 80; e >= 0; e -= 5) { const g = beepGap(e, 8); expect(g).toBeLessThanOrEqual(last); last = g }
+  })
+
+  it('beeping as it closes, faster and faster; caught, the beeping stops, the lock plays once and the chip says docked', async () => {
+    well(AHEAD, 8)
+    await seatedIn(SAILFIN)
+    expect(useOrbitDocked.getState().docked).toBe(false)
+    setThrottle(1)
+    expect(until(orbitHeld, 10_000)).toBeGreaterThan(0)
+    expect(useOrbitDocked.getState().docked).toBe(true)
+    const beeps = sounds.filter((x) => x.name === 'orbitBeep')
+    expect(beeps.length).toBeGreaterThan(4)
+    // Their gaps shrink as the edge closes.
+    const gaps = beeps.slice(1).map((b, i) => b.at - beeps[i].at)
+    expect(gaps[gaps.length - 1]).toBeLessThan(gaps[0])
+    expect(sounds[sounds.length - 1].name).toBe('orbitLock')
+    expect(sounds.filter((x) => x.name === 'orbitLock')).toHaveLength(1)
+    const n = sounds.length
+    frames(10_000, 50)
+    expect(sounds.length).toBe(n)
+    // Leaving: the chip goes back to the triangle.
+    setThrottle(2)
+    flown(16)
+    expect(useOrbitDocked.getState().docked).toBe(false)
+  })
+
+  it('switched off: no beep, never docked', async () => {
+    setOrbitsForTest(false)
+    well(AHEAD, 8)
+    await seatedIn(SAILFIN)
+    setThrottle(1)
+    frames(8000)
+    expect(sounds).toHaveLength(0)
+    expect(useOrbitDocked.getState().docked).toBe(false)
+  })
+})

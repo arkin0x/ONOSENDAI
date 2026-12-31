@@ -2,23 +2,24 @@
  * orbit-shots.mjs: parking a Sailfin round a gravity well with `?orbits=1` (store/shipOrbit.ts, scene/OrbitTube.tsx),
  * at a desktop's 1440x900 and a phone's 412x915. For each size, in one flight:
  *
- * The ship flies straight, in its lowest gear, down the line the tube shows: the well's centre RIGHT (its ring's radius,
- * by default) to the right of the line ahead, AHEAD on (three ring radii), so the line meets the ring along its lane.
+ * For each size, in one flight, in the lowest gear (the drag checks read the drawn camera and the walk's facing):
  *
- *   01-approach-seat     lowest gear toward a well: the tube of blue triangles, from the seat
- *   02-approach-behind   the same moment from behind the ship
- *   03-caught-behind     just held: belly rolling to the core, the nearest triangles flashing
- *   04-orbit-behind      held and circling, from behind
- *   05-orbit-seat        held and circling, from the seat: the triangles point down at the core
- *   06-leave-seat        a gear up: away along the nose, rolling level
- *   07-leave-behind      the same a moment later, from behind
+ *   01-inside-behind-before     a steep pass through a tube: inside it, not held (crossing at over 50 degrees)
+ *   02-inside-behind-after-left a drag left there: the ship turns left, on screen and for itself
+ *   03-far-seat                 straight down a fresh tube's line: the tube faded in, far out, from the seat
+ *   04-near-behind-before       near the tube, from behind
+ *   05-near-behind-after-left   a drag left: turns left
+ *   06-docked-behind            held: the well chip's triangle has become the cyan orbit mark
+ *   07-docked-seat              held, from the seat
+ *   08-docked-seat-after-left   a drag left while held: turns left
+ *   09-left-seat                a gear up: away, the chip's triangle back
  *
  * The page's clock is this script's. LOCAL only: a throwaway identity, every other host refused, every socket answered
  * here, nothing published. The well is this page's own (in the field and the drawing here), in no bag. It fails when the
  * ship is never held, drifts off its ring while held, or does not leave.
  *
  *   node scripts/orbit-shots.mjs http://localhost:5300/ <out dir>
- *   SIZES=desktop,phone  CORES=1  AHEAD=<3 rings>  RIGHT=<1 ring>
+ *   SIZES=desktop,phone  CORES=8
  */
 import { chromium } from 'playwright'
 import { mkdirSync, writeFileSync } from 'node:fs'
@@ -26,9 +27,7 @@ import { generateSecretKey, getPublicKey, nip19 } from 'nostr-tools'
 
 const URL = (process.argv[2] ?? 'http://localhost:5300/').replace(/\/?$/, '/'), OUT = process.argv[3] ?? 'orbit-shots'
 const SIZES = (process.env.SIZES ?? 'desktop,phone').split(',')
-const CORES = Number(process.env.CORES ?? 1)
-// The ring's radius for the size (lib/ships/orbit.ts ringRadius), asked of the page below when not given.
-let RIGHT = process.env.RIGHT ? Number(process.env.RIGHT) : null, AHEAD = process.env.AHEAD ? Number(process.env.AHEAD) : null
+const CORES = Number(process.env.CORES ?? 8)
 mkdirSync(OUT, { recursive: true })
 let bad = 0
 const check = (what, ok, extra = '') => { if (!ok) bad++; console.log(`${ok ? 'ok  ' : 'FAIL'} ${what} ${extra}`) }
@@ -89,9 +88,10 @@ async function fly(size) {
   const run = async (ms) => { for (let left = ms; left > 0; left -= 50) { await page.clock.fastForward(Math.min(50, left)); await rest(4) } }
   await run(2000)
   const ring = await page.evaluate(async (c) => (await import('/src/lib/ships/orbit.ts')).ringRadius(c), CORES)
-  RIGHT ??= ring; AHEAD ??= 3 * ring
-  // The well, ahead and to the right of where the ship looks, this page's own.
-  await page.evaluate(async ([CORES, AHEAD, RIGHT]) => {
+  const showAt = await page.evaluate(async (c) => (await import('/src/lib/ships/orbit.ts')).tubeShowAt(c), CORES)
+  // A well, `ahead` on and `right` of where the ship looks, this page's own (in the field, the HUD chip's list): the last
+  // one placed takes the place of the one before.
+  const place = (ahead, right, id) => page.evaluate(async ([CORES, AHEAD, RIGHT, id]) => {
     const { walkLookDirection } = await import('/src/store/walkFluid.ts')
     const { placementKey } = await import('/src/lib/gravityWell/wellRules.ts')
     const { wellField } = await import('/src/store/wellHold.ts')
@@ -100,20 +100,21 @@ async function fly(size) {
     const d = walkLookDirection(), f = d.forward, r = d.right
     const c = (k) => BigInt(Math.round(f[k] * AHEAD + r[k] * RIGHT))
     const at = { x: cs.cursor.x + c('x'), y: cs.cursor.y + c('y'), z: cs.cursor.z + c('z') }
-    const w = { at, plane: cs.plane, cores: CORES, strength: '1', placed: 1, createdAt: 1, out: false, owner: 'shots', id: 'shots' }
+    const w = { at, plane: cs.plane, cores: CORES, strength: '1', placed: 1, createdAt: 1, out: false, owner: 'shots', id }
     const keep = () => {
       wellField.set([{ key: `${placementKey(w)}|1`, at, plane: cs.plane, cores: CORES, strength: 1, instant: true }], performance.now())
       if (G.getState().owners[0]?.wells[0] !== w) G.setState((s) => ({ owners: [{ owner: 'shots', wells: [w] }], version: s.version + 1 }))
     }
+    clearInterval(window.__keep)
     keep(); window.__keep = setInterval(keep, 50)
     window.__well = at
-  }, [CORES, AHEAD, RIGHT])
-  log(`${size}: a ${CORES}-core well, ring ${ring}, ${RIGHT} right of the line, ${AHEAD} ahead`)
+  }, [CORES, ahead, right, id])
   const state = () => page.evaluate(async () => {
     const o = await import('/src/store/shipOrbit.ts')
     const w = (await import('/src/store/walkFluid.ts')).fluidMotion(), a = window.__well
     const off = ['x', 'y', 'z'].map((k) => Number(w.anchor[k] - a[k]) + w.offset[k] * w.stepGibsons)
-    return { held: o.orbitHeld(), fade: o.orbitTube.fade, R: o.orbitTube.R, d: Math.hypot(...off), speed: Math.hypot(w.velocity.x, w.velocity.y, w.velocity.z) * w.stepGibsons }
+    const chip = document.querySelector('.statchip--aurora .orbitmark') !== null
+    return { held: o.orbitHeld(), fade: o.orbitTube.fade, edge: o.orbitTube.edge, R: o.orbitTube.R, d: Math.hypot(...off), speed: Math.hypot(w.velocity.x, w.velocity.y, w.velocity.z) * w.stepGibsons, chip, docked: o.useOrbitDocked.getState().docked }
   })
   const view = async (behind) => page.evaluate(async (behind) => {
     const fv = await import('/src/store/followView.ts'), vt = await import('/src/store/viewToggle.ts')
@@ -121,40 +122,79 @@ async function fly(size) {
   }, behind)
   const shot = async (name, what) => {
     const s = await state()
-    log(`${size} ${name}: ${what} (held ${s.held}, tube ${s.fade.toFixed(2)}, ${s.d.toFixed(2)} from the middle, ring ${s.R}, ${s.speed.toFixed(2)} g/s)`)
+    log(`${size} ${name}: ${what} (held ${s.held}, tube ${s.fade.toFixed(2)}, edge ${s.edge.toFixed(1)}, ${s.d.toFixed(1)} from the middle, ring ${s.R}, ${s.speed.toFixed(1)} g/s, chip orbit ${s.chip})`)
     await page.screenshot({ path: `${OUT}/${size}-${name}.png`, timeout: 180_000 })
     return s
   }
+  // The drawn camera (the dev page's own handle on it) and the walk's facing: a turn's way on screen and for the ship.
+  const pose = () => page.evaluate(async () => {
+    const c = window.__camera, f = (await import('/src/lib/walkEye.ts')).walkFacing
+    return { q: [c.quaternion.x, c.quaternion.y, c.quaternion.z, c.quaternion.w], fwd: [f.forward.x, f.forward.y, f.forward.z], right: [f.right.x, f.right.y, f.right.z] }
+  })
+  // The forward of camera `b` in camera `a`'s own frame: x below 0 is the screen's left.
+  const onScreen = (a, b) => {
+    const rot = ([x, y, z, w], v) => { const ix = w * v[0] + y * v[2] - z * v[1], iy = w * v[1] + z * v[0] - x * v[2], iz = w * v[2] + x * v[1] - y * v[0], iw = -x * v[0] - y * v[1] - z * v[2]; return [ix * w + iw * -x + iy * -z - iz * -y, iy * w + iw * -y + iz * -x - ix * -z, iz * w + iw * -z + ix * -y - iy * -x] }
+    const inv = ([x, y, z, w]) => [-x, -y, -z, w]
+    return rot(inv(a.q), rot(b.q, [0, 0, -1]))
+  }
+  const steer = async (label, name) => {
+    const a = await pose()
+    // A drag to the left (the mouse, or a finger on LOOK, feeds the same: lib/walkLook.ts).
+    for (let i = 0; i < 6; i++) { await page.evaluate(async () => (await import('/src/lib/walkLook.ts')).walkLookBy(-30, 0)); await run(50) }
+    await run(100)
+    const b = await pose()
+    const x = onScreen(a, b)[0]
+    const ship = b.fwd[0] * a.right[0] + b.fwd[1] * a.right[1] + b.fwd[2] * a.right[2]
+    await shot(name, `${label}: after a drag left`)
+    check(`${size}: ${label}: a drag left turns left on screen and for the ship`, x < -0.02 && ship < -0.02, `screen x ${x.toFixed(3)}, ship ${ship.toFixed(3)}`)
+    // Back as it was.
+    for (let i = 0; i < 6; i++) { await page.evaluate(async () => (await import('/src/lib/walkLook.ts')).walkLookBy(30, 0)); await run(50) }
+  }
   await page.evaluate(async () => (await import('/src/store/useShip.ts')).setThrottle(1))
-  // Until the tube has faded in (a small well's shows only once you are inside its reach), the page's clock held while it draws.
-  for (let i = 0; i < 300 && (await state()).fade < 0.9; i++) await run(50)
-  const a = await shot('01-approach-seat', 'lowest gear toward the well, from the seat')
-  check(`${size}: the tube shows in the lowest gear before it is held`, a.fade >= 0.9 && !a.held)
+  await view(true)
+  await run(600)
+
+  // A. A steep pass through a tube (aimed at 0.6 of its ring: it crosses the tube at over 50 degrees, so it is not held):
+  //    inside the tube, not held, and a drag left there.
+  await place(showAt + 20, 0.6 * ring, 'shots-a')
+  let inside = false
+  for (let i = 0; i < 400 && !inside; i++) { await run(50); const s = await state(); inside = s.edge === 0 && !s.held && s.fade > 0.5 }
+  check(`${size}: inside the tube before it holds`, inside)
+  await shot('01-inside-behind-before', 'inside the tube, not held, before a drag left')
+  await steer('inside the tube', '02-inside-behind-after-left')
+  check(`${size}: a steep pass is not held`, !(await state()).held)
+  await run(3000)
+
+  // B. Straight down the line of a fresh well's tube from further out than it shows: seen far out, a drag left near it,
+  //    then held: the chip's orbit mark.
+  await view(false)
+  await run(400)
+  await place(showAt + 40, ring, 'shots-b')
+  for (let i = 0; i < 400 && (await state()).fade < 0.9; i++) await run(50)
+  const far = await shot('03-far-seat', 'the tube faded in, far out, from the seat')
+  check(`${size}: the tube shows far out (${showAt} from the middle at most)`, far.fade >= 0.9 && !far.held && far.d > ring + 40, `${far.d.toFixed(1)} from the middle`)
   await view(true)
   await run(400)
-  await shot('02-approach-behind', 'the same from behind')
-  let held = (await state()).held
-  for (let i = 0; i < 300 && !held; i++) { await run(50); held = (await state()).held }
+  await shot('04-near-behind-before', 'near the tube, before a drag left')
+  await steer('near the tube', '05-near-behind-after-left')
+  let held = false
+  for (let i = 0; i < 400 && !held; i++) { await run(50); held = (await state()).held }
   check(`${size}: held`, held)
-  await run(250)
-  await shot('03-caught-behind', 'just held')
-  await run(6000)
-  const o = await shot('04-orbit-behind', 'circling, from behind')
-  const rows = []
-  for (let i = 0; i < 20; i++) { await run(250); rows.push(await state()) }
-  const worst = Math.max(...rows.map((r) => Math.abs(r.d - r.R)))
-  check(`${size}: on its ring while held`, held && rows.every((r) => r.held) && worst < 0.05, `worst ${worst.toFixed(4)}`)
-  void o
+  await run(2500)
+  const dock = await shot('06-docked-behind', 'docked: the chip\'s cyan orbit mark')
+  check(`${size}: the chip shows the orbit mark while docked`, dock.held && dock.docked && dock.chip)
   await view(false)
   await run(1500)
-  await shot('05-orbit-seat', 'circling, from the seat')
+  await shot('07-docked-seat', 'docked, from the seat')
+  const rows = []
+  for (let i = 0; i < 12; i++) { await run(250); rows.push(await state()) }
+  const worst = Math.max(...rows.map((r) => Math.abs(r.d - r.R)))
+  check(`${size}: on its ring while held`, rows.every((r) => r.held) && worst < 0.05, `worst ${worst.toFixed(4)}`)
+  await steer('docked', '08-docked-seat-after-left')
   await page.evaluate(async () => (await import('/src/store/useShip.ts')).setThrottle(2))
-  await run(450)
-  const l = await shot('06-leave-seat', 'a gear up, rolling level')
-  check(`${size}: left`, !l.held)
-  await view(true)
   await run(1200)
-  await shot('07-leave-behind', 'away, from behind')
+  const l = await shot('09-left-seat', 'a gear up: away, the chip\'s triangle back')
+  check(`${size}: left, the orbit mark gone`, !l.held && !l.chip)
   writeFileSync(`${OUT}/${size}-orbit.json`, JSON.stringify(rows, null, 1))
   await ctx.close()
 }

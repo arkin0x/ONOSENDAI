@@ -410,7 +410,7 @@ export function World(): JSX.Element {
       {trackOn() && <TrackCourse />}
       {/* Wild gravity wells, moving through space (WildWells.tsx): for everyone unless turned off (lib/wildWells/switch.ts). */}
       {wildWellsOn() && <WildWells axes={axes} />}
-      {/* The parking tube round a gravity well, behind ?orbits=1 (OrbitTube.tsx; store/shipOrbit.ts). */}
+      {/* The parking tube round a gravity well, on unless the orbit switch says off (OrbitTube.tsx; store/shipOrbit.ts). */}
       {orbitsOn() && <OrbitTube axes={axes} />}
       {wildWellsOn() && <WildLens />}
       {/* A watched wild well's whole path, while its ORBIT is open (store/wildOrbit.ts). */}

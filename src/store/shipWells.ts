@@ -58,7 +58,7 @@ let asked = 0
 /** A well reaches the ship and the throttle asks for speed: what the warning and the streaks say. */
 let acting = false
 /**
- * Parked at zero throttle with parking orbits on (`?orbits=1`; owner, RULED 2026-12-31, ruling 6: "PULL IT"): the nearest
+ * Parked at zero throttle with parking orbits on (orbitSwitch.ts; owner, RULED 2026-12-31, ruling 6: "PULL IT"): the nearest
  * well draws the seated ship in, gently, past the orbit's layer, until it rests on its surface, following the well (lib/ships/orbit.ts settleAt).
  * Each move is WALK's, signed as any; the 10-minute untouched stop ends it; a WORK PAD set down, or a ship you stepped
  * out of, is never moved. Switched off, a parked ship never moves, as before.

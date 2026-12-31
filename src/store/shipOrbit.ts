@@ -1,6 +1,6 @@
 /**
  * shipOrbit.ts - parking a ship round a gravity well (owner, RULED 2026-12-31; onosendai/orbits-2026-12-31/RULES.md),
- * behind `?orbits=1` (lib/ships/orbitSwitch.ts). The rules are lib/ships/orbit.ts; this is where they meet fluid WALK
+ * on unless lib/ships/orbitSwitch.ts says off. The rules are lib/ships/orbit.ts; this is where they meet fluid WALK
  * (store/walkFluid.ts), the wells' field (store/wellHold.ts) and the scene (scene/OrbitTube.tsx, scene/orbitRoll.ts).
  *
  * | When | What |

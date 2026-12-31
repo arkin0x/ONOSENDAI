@@ -370,7 +370,7 @@ export function tickFluid(now: number = walkNow()): boolean {
   const wish = wishNow(now, gravity, g)
   fluidWish.x = wish.x; fluidWish.y = wish.y; fluidWish.z = wish.z
   const level = gravity ? LEVEL[g.axis] : AXES
-  // A parking orbit round a gravity well (store/shipOrbit.ts, `?orbits=1`): held, the orbit flies the ship, no other well
+  // A parking orbit round a gravity well (store/shipOrbit.ts, on unless orbitSwitch.ts says off): held, the orbit flies the ship, no other well
   // pulls it and it burns no fuel (ruling 4). Switched off, or with no tube, nothing here changes.
   orbiting = shipDrive.seated && !gravity && orbitFrame(st.anchor, st.frac, st.v, Number(length), cs.plane, dt)
   orbitPlane = cs.plane

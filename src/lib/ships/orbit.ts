@@ -1,7 +1,7 @@
 /**
  * orbit.ts - parking a ship round a gravity well (owner, RULED 2026-12-31; onosendai/orbits-2026-12-31/RULES.md, whose
  * "OWNER RULINGS" override its body). Plain numbers: gibsons, seconds, radians, vectors in one frame that does not move.
- * Wired into fluid WALK by store/shipOrbit.ts, behind `?orbits=1` (orbitSwitch.ts). Nothing here is protocol: an orbit
+ * Wired into fluid WALK by store/shipOrbit.ts, on for everyone since 2.71.0 (orbitSwitch.ts). Nothing here is protocol: an orbit
  * is WALK's moves, as any flight is.
  *
  * | What | Rule |

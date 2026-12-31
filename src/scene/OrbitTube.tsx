@@ -1,6 +1,6 @@
 /**
  * OrbitTube.tsx - the parking tube round a gravity well (owner, RULED 2026-12-31; onosendai/orbits-2026-12-31/RULES.md
- * section 3), behind `?orbits=1`: a ring of outlined equilateral triangles standing across the lane like gates, every one
+ * section 3), on unless orbitSwitch.ts says off: a ring of outlined equilateral triangles standing across the lane like gates, every one
  * pointing at the core, a small dot at each corner, three faint rails joining the corners into one tube. Thin glowing
  * lines in the wells' blue, never filled. Where it is, how big and whether you are held are store/shipOrbit.ts's.
  *

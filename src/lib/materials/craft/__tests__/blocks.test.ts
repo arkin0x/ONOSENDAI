@@ -19,7 +19,7 @@ vi.hoisted(() => {
 
 import { BLOCK_RUN, buildCraft, type CraftPiece } from '../build'
 import { Cells, CHROME, COIL, CONNECT, crafted, fieldOf, GLASS, HULL, LENS, MOSS, STRUT, THRUSTER, type CraftField } from '../cells'
-import { BYTES, CUBE, EMIT_SCALE, FLOATS, SHADE, type CraftFacets } from '../kit'
+import { BYTES, CUBE, EMIT_SCALE, FLOATS, Kit, SHADE, SIGNED, STEEL, type CraftFacets } from '../kit'
 import { askOf, CORNERS_CHUNK, CORNERS_VIEW, planOf } from '../limit'
 import { solidBoxes } from '../solid'
 import { chunksOf, HANGAR, readOf, TOWN } from './builds'
@@ -298,5 +298,68 @@ describe('the ships built of them', () => {
 
   it('the Brawler still compiles from its blocks, every one of them a block', () => {
     compiles(BRAWLER_BUILD)
+  })
+})
+
+describe('facing out (the field draws the solid pieces front faces only)', () => {
+  /** Each triangle's normal as stored, and as its corners wind. */
+  const tris = (f: CraftFacets): { stored: number[]; wound: number[]; mid: number[] }[] => {
+    const out = []
+    for (let t = 0; t < f.indices.length; t += 3) {
+      const [a, b, c] = [0, 1, 2].map((i) => [0, 1, 2].map((k) => f.floats[f.indices[t + i] * FLOATS + k]))
+      const u = [0, 1, 2].map((k) => b[k] - a[k]), v = [0, 1, 2].map((k) => c[k] - a[k])
+      out.push({ stored: [0, 1, 2].map((k) => f.signed[f.indices[t] * SIGNED + k]), wound: [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]], mid: [0, 1, 2].map((k) => (a[k] + b[k] + c[k]) / 3) })
+    }
+    return out
+  }
+  const dot = (p: number[], q: number[]): number => p[0] * q[0] + p[1] * q[1] + p[2] * q[2]
+
+  it('a facet is turned to face away from the point or line it is given, toward it when inward, and drawn twice when both', () => {
+    const k = new Kit()
+    // Wound to face -z, at z = 1: away from the origin it must face +z.
+    k.facing({ at: [0, 0, 0] }, () => k.quad([0, 0, 1], [0, 1, 1], [1, 1, 1], [1, 0, 1], STEEL))
+    // At x = 2, wound to face +x: into a line along z through x = 5, so turned to -x; inward, toward the line, +x.
+    k.facing({ line: [[5, 0, 0], [0, 0, 1]] }, () => k.quad([2, 0, 0], [2, 1, 0], [2, 1, 1], [2, 0, 1], STEEL))
+    k.facing({ line: [[5, 0, 0], [0, 0, 1]], inward: true }, () => k.quad([2, 0, 0], [2, 1, 0], [2, 1, 1], [2, 0, 1], STEEL))
+    k.facing({ both: true }, () => k.tri([0, 0, 3], [1, 0, 3], [0, 1, 3], STEEL))
+    // In a frame the facing is the frame's: the point (0, 0, 0) of a frame at z = 9 is below a facet at z = 10.
+    k.in({ o: [0, 0, 9], x: [1, 0, 0], y: [0, 1, 0], z: [0, 0, 1] }, () => k.facing({ at: [0, 0, 0] }, () => k.quad([0, 0, 1], [0, 1, 1], [1, 1, 1], [1, 0, 1], STEEL)))
+    const t = tris(k.done())
+    expect(t.length).toBe(2 + 2 + 2 + 2 + 2)
+    for (const q of t) expect(dot(q.stored, q.wound)).toBeGreaterThan(0)
+    expect(Math.sign(t[0].stored[2])).toBe(1)
+    expect(Math.sign(t[2].stored[0])).toBe(-1)
+    expect(Math.sign(t[4].stored[0])).toBe(1)
+    expect([Math.sign(t[6].stored[2]), Math.sign(t[7].stored[2])].sort()).toEqual([-1, 1])
+    expect(Math.sign(t[8].stored[2])).toBe(1)
+  })
+
+  it('every solid facet of every material, in every arrangement, winds the way its normal points', () => {
+    for (const id of [HULL, CHROME, STRUT, COIL, THRUSTER, LENS, MOSS]) {
+      const pc = built(buildCraft(fieldAt(readOf(arrangements(id))), see))
+      for (const q of tris(pc.solid)) expect(dot(q.stored, q.wound)).toBeGreaterThan(0)
+    }
+  })
+
+  it('a lone block in the open faces out of its cell: no solid facet of its outside looks into it', () => {
+    // Its outermost facets (those out at its cell's faces) face out; inner ones are judged by the pictures (design/sheet.entry.ts
+    // front=1). Not the Thruster: its bell's inside, out to the lip, faces in.
+    for (const id of [HULL, CHROME, STRUT, COIL, LENS, MOSS]) {
+      const pc = built(buildCraft(fieldOf(32, [0, 0, 0], (x, y, z) => (x === 5 && y === 5 && z === 5 ? id : x === 20 && y === 20 && z === 20 ? 1 : 0)), see))
+      // Drawn both sides (a Lens's bezel, seen through its glass from across): its plane faces both ways.
+      const all = tris(pc.solid), ways = new Map<string, Set<number>>()
+      const plane = (q: { stored: number[]; mid: number[] }): [string, number] => {
+        const l = Math.hypot(...q.stored), n = q.stored.map((v) => v / l), s = Math.sign(n.find((v) => Math.abs(v) > 0.01) ?? 1)
+        return [`${n.map((v) => (v * s).toFixed(2))} ${(dot(n, q.mid) * s).toFixed(3)}`, s]
+      }
+      for (const q of all) { const [k, s] = plane(q); ways.set(k, (ways.get(k) ?? new Set()).add(s)) }
+      for (const q of all) {
+        if (ways.get(plane(q)[0])!.size > 1) continue
+        const w = q.mid.map((v) => v - 5.5), far = Math.max(...w.map(Math.abs))
+        // Out at its faces, and not edge on to the middle.
+        if (far < 0.46 || Math.abs(dot(q.stored, w)) < 0.05 * Math.hypot(...q.stored) * Math.hypot(...w)) continue
+        expect(dot(q.stored, w), `${id} at ${q.mid.map((v) => v.toFixed(3))}`).toBeGreaterThan(0)
+      }
+    }
   })
 })

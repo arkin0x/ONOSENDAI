@@ -6,7 +6,7 @@
  *
  * Pure: runs in the blocks worker.
  */
-import { add, AMBER, BLACK, cross, CUBE, FIRE, type Kit, len, light, type Mat, MIRROR, mul, neg, norm, PANELS, SHADE, SMOOTH, STEEL, sub, type V, WINDING, type Frame } from './kit'
+import { add, AMBER, BLACK, cross, CUBE, FIRE, type Facing, type Kit, len, light, type Mat, MIRROR, mul, neg, norm, PANELS, SHADE, SMOOTH, STEEL, sub, type V, WINDING, type Frame } from './kit'
 
 const dot = (a: V, b: V): number => a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 export const W = (f: Frame, p: V): V => [f.o[0] + f.x[0] * p[0] + f.y[0] * p[1] + f.z[0] * p[2], f.o[1] + f.x[1] * p[0] + f.y[1] * p[1] + f.z[1] * p[2], f.o[2] + f.x[2] * p[0] + f.y[2] * p[1] + f.z[2] * p[2]]
@@ -73,6 +73,8 @@ function stamp(key: string, k: Kit, f: Frame, make: (k: Kit, f: Frame) => void):
       quad: (a: V, b: V, c: V, d: V, m: Mat, uv?: [number, number][]) => { made.push((kk, g) => kk.quad(W(g, a), W(g, b), W(g, c), W(g, d), m, uv)) },
       fan: (q: V[], m: Mat, uv?: [number, number][]) => { made.push((kk, g) => kk.fan(at(g, q), m, uv)) },
       loft: (rings: V[][], m: Mats, capA?: V | null, capB?: V | null, closed = true) => { made.push((kk, g) => kk.loft(rings.map((r) => at(g, r)), m, capA ? W(g, capA) : capA, capB ? W(g, capB) : capB, closed)) },
+      face: (fc: Facing | null) => { made.push((kk, g) => kk.face(fc && { ...fc, at: fc.at && W(g, fc.at), line: fc.line && [W(g, fc.line[0]), Dr(g, fc.line[1])] })) },
+      unface: () => { made.push((kk) => kk.unface()) },
     } as unknown as Kit, HOME)
     if (STAMPS.size > 600) STAMPS.clear()
     STAMPS.set(key, list = made)
@@ -155,19 +157,34 @@ function skirtFar(k: Kit, f: Frame): void {
   const yT = 0.48, r0 = SKIRT_HOLE, r1 = 0.487, pw = 1.9, wall = 0.013
   const Rr = (t: number): number => r0 + (r1 - r0) * Math.pow(t, pw), S = (t: number): number => ((r1 - r0) * pw * Math.pow(Math.max(t, 1e-4), pw - 1)) / (yT - Y1), Y = (t: number): number => Y1 + (yT - Y1) * t
   const band: Mat = { ...STEEL, c: mul(STEEL.c, 0.6), rough: 0.2 }
+  // Facing (Kit.face): the shell out from the axis, the mouth up out of the housing.
+  k.face(OUT)
   shell(k, f, [0, 0.3, 0.36, 0.64, 0.7, 1].map((t) => square(Y(t), Rr(t), S(t))), (s) => (s === 1 || s === 3 ? band : shine(0.34, 0.04)))
+  k.unface()
   const y = yT - 0.004
+  k.face({ at: [0, 0, 0] })
   k.loft([pts(f, square(yT, r1, 0)), pts(f, square(yT, r1 - wall, 0)), pts(f, square(y, 0.36, 0)), pts(f, square(y, 0.2, 0)), pts(f, square(y, 0.09, 0))], (r) => (r === 0 ? RIM : r === 1 ? shine(0.25, 0.25) : hot([0.05, 0.3][r - 2])))
   k.fan(pts(f, square(y, 0.09, 0)), hot(1.3, 0.6))
+  k.unface()
 }
+/** A skirt's facing, in its frame (HOME while it is stamped): out from its axis, or into it. */
+const OUT: Facing = { line: [[0, 0, 0], [0, 1, 0]] }, IN: Facing = { ...OUT, inward: true }
 function skirt(k: Kit, f: Frame): void {
   const yT = 0.48, r0 = SKIRT_HOLE, r1 = 0.487, pw = 1.9, wall = 0.013
   const Rr = (t: number): number => r0 + (r1 - r0) * Math.pow(t, pw), S = (t: number): number => ((r1 - r0) * pw * Math.pow(Math.max(t, 1e-4), pw - 1)) / (yT - Y1), Y = (t: number): number => Y1 + (yT - Y1) * t
   const band: Mat = { ...STEEL, c: mul(STEEL.c, 0.6), rough: 0.2 }
+  // Facing (Kit.face): the shell out from the axis, the lip up, the inside into the axis, the throat's floor up the throat.
+  k.face(OUT)
   shell(k, f, [0, 0.3, 0.36, 0.64, 0.7, 1].map((t) => square(Y(t), Rr(t), S(t))), (s) => (s === 1 || s === 3 ? band : shine(0.34, 0.04)))
+  k.unface(); k.face({ at: [0, yT - 0.1, 0] })
   k.loft([pts(f, square(yT, r1, 0)), pts(f, square(yT, r1 - wall, 0))], RIM)
-  shell(k, f, [square(yT, r1 - wall, S(1)), square(Y(0.64), Rr(0.64) - wall, S(0.64)), square(Y(0.3), Rr(0.3) - wall, S(0.3)), square(Y1, r0 - wall, 0.1), square(-0.17, 0.185, 0.4), square(-0.37, 0.1, 0.45)], (s) => (s === 0 ? shine(0.25, 0.25) : hot([0, 0.03, 0.09, 0.32, 1.0][s], s === 4 ? 0.3 : 0)))
+  const inner = [square(yT, r1 - wall, S(1)), square(Y(0.64), Rr(0.64) - wall, S(0.64)), square(Y(0.3), Rr(0.3) - wall, S(0.3)), square(Y1, r0 - wall, 0.1), square(-0.17, 0.185, 0.4), square(-0.37, 0.1, 0.45)]
+  const im = (s: number): Mat => (s === 0 ? shine(0.25, 0.25) : hot([0, 0.03, 0.09, 0.32, 1.0][s], s === 4 ? 0.3 : 0))
+  k.unface(); k.face(IN)
+  shell(k, f, inner, im)
+  k.unface(); k.face({ at: [0, -0.5, 0] })
   k.fan(pts(f, square(-0.368, 0.1, 0)), hot(1.55, 1))
+  k.unface()
 }
 
 /** Chromeblade alone: one swept fin of mirror. A fine point at the nose, a ridge that climbs in one sweep to a fine point high at the back. Six large faces. */

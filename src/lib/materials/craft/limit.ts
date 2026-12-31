@@ -8,7 +8,7 @@
  * Pure: runs in the blocks worker, and on the page for WALK.
  */
 
-import { CHROME, COIL, CONNECT, crafted, fieldSide, GLASS, HULL, LENS, MOSS, PAD, STRUT, THRUSTER, type CraftField } from './cells'
+import { CHROME, COIL, CONNECT, crafted, fieldSide, GLASS, HULL, LENS, MOSS, PAD, STRUT, THRUSTER, thrusterOpen, type CraftField } from './cells'
 import type { Kit, Mat, V } from './kit'
 import { BLACK, GUN, MIRROR, PANELS, STEEL, VELVET, mul } from './kit'
 
@@ -102,9 +102,10 @@ function blockPrice(b: Uint8Array, i: number, n: number): number {
     // Its plates, drum and rails; a side or end against a block draws less (an end 24 corners, a side 16), and so may one
     // against the next Coil, which way it lies being its row's.
     case COIL: return 304 - 16 * side.filter((q) => closes(q)).length
-    case THRUSTER: return 260
+    // Open at the back (cells.ts thrusterOpen), its housing has a floor: then its back and the way it fires are both open.
+    case THRUSTER: return 268 + (side.filter(thrusterOpen).length >= 2 ? 4 : 0)
     // The cut stone (144 corners whole), lit its heart, and a lens in each face open to the air: bezel, floor and dome; lit, the floor is rings of light.
-    case LENS: return 144 + (lit ? 24 : 0) + air * (lit ? 64 : 40)
+    case LENS: return 144 + (lit ? 24 : 0) + air * (lit ? 72 : 48)
     // A panel for each face that shows, and a narrow lit bevel at each of its edges where the sheet ends.
     case MOSS: {
       let c = 0

@@ -71,6 +71,14 @@ export const FLOATS = 5, SIGNED = 12, BYTES = 16
 export interface CraftFacets { floats: Float32Array<ArrayBuffer>; signed: Int8Array<ArrayBuffer>; bytes: Uint8Array<ArrayBuffer>; indices: Uint32Array<ArrayBuffer> }
 
 export interface Frame { o: V; x: V; y: V; z: V }
+
+/**
+ * Which way the facets drawn next face, so the field can draw front faces only (terrain/craftMaterial.ts). Away from a
+ * point inside the piece (`at`), or from the nearest point of a line through it (`line`, a point and its direction);
+ * `inward` turns toward it instead (the inside of a bell). `both`: a thin thing seen from either side, drawn twice.
+ * Winding does not change a pixel otherwise: the shader turns every normal to the eye.
+ */
+export interface Facing { at?: V; line?: [V, V]; inward?: boolean; both?: boolean }
 const WORLD: Frame = { o: [0, 0, 0], x: [1, 0, 0], y: [0, 1, 0], z: [0, 0, 1] }
 
 export class Kit {
@@ -84,6 +92,7 @@ export class Kit {
   private f: Frame = WORLD
   private group = 0
   private near: readonly Lamp[] = []
+  private faces: (Facing | null)[] = []
 
   /** `lampsNear` gives the lamps that light a cell (LampField). */
   constructor(private readonly lampsNear: (cell: V) => readonly Lamp[] = () => []) {}
@@ -99,13 +108,36 @@ export class Kit {
 
   in(f: Frame, fn: () => void): void { const was = this.f; this.f = f; fn(); this.f = was }
 
+  /** The facets `fn` draws face as `fc` says (in the frame they are drawn in); null leaves them as they are wound. */
+  facing(fc: Facing | null, fn: () => void): void { this.face(fc); fn(); this.unface() }
+  face(fc: Facing | null): void {
+    const f = this.f, r = (d: V): V => [f.x[0] * d[0] + f.y[0] * d[1] + f.z[0] * d[2], f.x[1] * d[0] + f.y[1] * d[1] + f.z[1] * d[2], f.x[2] * d[0] + f.y[2] * d[1] + f.z[2] * d[2]]
+    this.faces.push(fc && { ...fc, at: fc.at && this.w(fc.at), line: fc.line && [this.w(fc.line[0]), norm(r(fc.line[1]))] })
+  }
+  unface(): void { this.faces.pop() }
+
   private w(p: V): V {
     const f = this.f
     return f === WORLD ? p : [f.o[0] + f.x[0] * p[0] + f.y[0] * p[1] + f.z[0] * p[2], f.o[1] + f.x[1] * p[0] + f.y[1] * p[1] + f.z[1] * p[2], f.o[2] + f.x[2] * p[0] + f.y[2] * p[1] + f.z[2] * p[2]]
   }
 
-  /** A flat facet: its corners in order, one normal. */
+  /** A flat facet: its corners in order, one normal; turned the way the facing says. */
   private facet(P: V[], n: V, m: Mat, uvs?: [number, number][]): void {
+    const fc = this.faces.length ? this.faces[this.faces.length - 1] : null
+    if (fc) {
+      const flip = (): void => { P = [...P].reverse(); n = neg(n); if (uvs) uvs = [...uvs].reverse() }
+      if (fc.both) { this.put(P, n, m, uvs); flip(); this.put(P, n, m, uvs); return }
+      const k = P.length, mid: V = [0, 0, 0]
+      for (const p of P) for (let a = 0; a < 3; a++) mid[a] += p[a] / k
+      let ref = fc.at ?? mid
+      if (fc.line) { const [o, d] = fc.line, t = (mid[0] - o[0]) * d[0] + (mid[1] - o[1]) * d[1] + (mid[2] - o[2]) * d[2]; ref = add(o, mul(d, t)) }
+      const w = sub(mid, ref), s = n[0] * w[0] + n[1] * w[1] + n[2] * w[2]
+      if (fc.inward ? s > 0 : s < 0) flip()
+    }
+    this.put(P, n, m, uvs)
+  }
+
+  private put(P: V[], n: V, m: Mat, uvs?: [number, number][]): void {
     const k = P.length
     if (this.nv + k > this.room) {
       this.room *= 2

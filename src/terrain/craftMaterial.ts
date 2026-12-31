@@ -18,7 +18,7 @@
  * (ships/skiff/sound.ts: a phone's chip once made black squares of the ship).
  */
 
-import { AddEquation, BufferAttribute, BufferGeometry, CustomBlending, DoubleSide, InterleavedBuffer, InterleavedBufferAttribute, Matrix3, Matrix4, Mesh, NoBlending, OneFactor, OneMinusSrcAlphaFactor, ShaderMaterial, SrcAlphaFactor, Vector4, ZeroFactor, type CubeTexture, type IUniform, type Object3D, type Quaternion } from 'three'
+import { AddEquation, BufferAttribute, BufferGeometry, CustomBlending, DoubleSide, FrontSide, InterleavedBuffer, InterleavedBufferAttribute, Matrix3, Matrix4, Mesh, NoBlending, OneFactor, OneMinusSrcAlphaFactor, ShaderMaterial, SrcAlphaFactor, Vector4, ZeroFactor, type CubeTexture, type IUniform, type Object3D, type Quaternion } from 'three'
 import { STENCIL_MARK } from '../scene/shardFaces'
 import { BRIGHT_MAX, LIGHT_SIDE } from '../lib/terrain/light'
 import { HELD_SIDE } from '../lib/terrain/heldLight'
@@ -567,12 +567,17 @@ export interface CraftOptions {
   direct?: boolean
 }
 
-function pair(uniforms: Record<string, IUniform>, defines: Record<string, string>, edgeHash: string, blend: { ghost?: boolean; direct?: boolean }): CraftPair {
+/**
+ * `front`: the solid pieces' front faces only. Every facet of the field's pieces faces out of its piece (craft/kit.ts
+ * Kit.face), so their backs are never seen and cost nothing; glass, the placing ghost and the TV's cutaway (which opens a
+ * piece up) still draw both.
+ */
+function pair(uniforms: Record<string, IUniform>, defines: Record<string, string>, edgeHash: string, blend: { ghost?: boolean; direct?: boolean; front?: boolean }): CraftPair {
   const base = { vertexShader: vertex(edgeHash), uniforms, defines, side: DoubleSide }
   const over = { transparent: true, blending: CustomBlending, blendEquation: AddEquation, blendSrc: SrcAlphaFactor, blendDst: OneMinusSrcAlphaFactor }
   // Blended over what is behind; the bloom's tag is left as it was, as the rock's see-through pass does.
   const kept = { blendSrcAlpha: blend.direct ? OneFactor : ZeroFactor, blendDstAlpha: blend.direct ? OneMinusSrcAlphaFactor : OneFactor }
-  const solid = new ShaderMaterial({ ...base, fragmentShader: METAL, ...(blend.ghost ? { ...over, ...kept } : { blending: NoBlending }) })
+  const solid = new ShaderMaterial({ ...base, ...(blend.front && !blend.ghost ? { side: FrontSide } : {}), fragmentShader: METAL, ...(blend.ghost ? { ...over, ...kept } : { blending: NoBlending }) })
   if (!blend.ghost && !blend.direct) Object.assign(solid, STENCIL_MARK)
   const glass = new ShaderMaterial({ ...base, defines: { ...defines, GLASSY: '' }, fragmentShader: GLASS, ...over, ...kept, depthWrite: false })
   return { solid, glass }
@@ -615,7 +620,7 @@ export function craftMaterials(o: CraftOptions = {}): LooseCraft {
 export function fieldCraft(shared: Record<string, IUniform>, edgeHash: string, cutaway: boolean): { forChunk: (own: Record<string, IUniform>) => CraftPair; dispose: () => void } {
   takeSky()
   const look = lookUniforms(FIELD_LOOK)
-  const first = pair({ ...shared, ...look }, { FIELD: '', ...(cutaway ? { TV_CUTAWAY: '' } : {}) }, edgeHash, {})
+  const first = pair({ ...shared, ...look }, { FIELD: '', ...(cutaway ? { TV_CUTAWAY: '' } : {}) }, edgeHash, { front: !cutaway })
   return {
     // A clone shares the program; its uniforms are put back to the shared ones.
     forChunk: (own) => {

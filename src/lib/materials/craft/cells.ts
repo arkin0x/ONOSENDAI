@@ -23,6 +23,8 @@ export const crafted = (id: number): boolean => ON && id >= HULL && id <= MOSS
  * A field you can set only so tests of the old shapes can turn it on; nothing in the app changes it.
  */
 export const CONNECT = { on: false }
+/** Whether what is behind a Thruster of the blocks look leaves its housing seen into from behind (build.ts gives it a floor, limit.ts prices it so). */
+export const thrusterOpen = (behind: number): boolean => behind === 0 || behind === GLASS || behind === STRUT || behind === LENS
 /** Full blocks of the blocks look that hide what is behind them: no face is drawn against one. */
 export const opaqueId = (v: number): boolean => v === HULL || v === CHROME || v === MOSS
 

@@ -15,6 +15,9 @@ import type { Drawn } from '../../lib/live/viewer'
 import { facing, frontOf, topOf, type Quat, type Vec3 } from '../../lib/live/turn'
 import { CONTINUOUS_SCALE_MIN, alignTo, renderDirection, type Position, type ViewAxes } from '../../lib/space'
 
+/** The key under which `put` keeps the feet of what it placed, render space (Object3D userData). */
+export const LIVE_FEET = 'liveFeet'
+
 const basis = new Matrix4()
 const right = new Vector3(), top = new Vector3(), back = new Vector3()
 const front3: Vec3 = [0, 0, 1], top3: Vec3 = [0, 1, 0]
@@ -104,5 +107,9 @@ export class LivePlace {
     const [ux, uy, uz] = live.up, lift = at.lift
     toRenderVector((live.x + this.dx) / step + ux * lift, (live.y + this.dy) / step + uy * lift + rest, (live.z + this.dz) / step + uz * lift, axes, top)
     g.position.set(center[0] + top.x, center[1] + top.y, center[2] + top.z)
+    // Their feet, without the lift: where a ground vehicle's wheels stand (LiveScene.tsx Carried).
+    toRenderVector(ux * lift, uy * lift, uz * lift, axes, top)
+    const feet = (g.userData[LIVE_FEET] ??= new Vector3()) as Vector3
+    feet.copy(g.position).sub(top)
   }
 }

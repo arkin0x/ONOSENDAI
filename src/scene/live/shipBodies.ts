@@ -42,6 +42,11 @@ export interface ShipBodyLook {
   build?: (flight: () => ShipFlightNow) => BuiltShip
   steps?: readonly number[]
   /**
+   * Drawn at this scale, as your own is (lib/ships/outside.ts), rather than measured to `width`: for a body whose light
+   * build is narrower than its full span (the Hornet's has no fans).
+   */
+  scale?: number
+  /**
    * A ground vehicle (lib/ships/ground/ride.ts, the Cyber Hornet): its nose is laid along the surface under it, never
    * pitched with its rider's look, as your own is drawn (scene/ships/ShipOutside.tsx laidFlat).
    */
@@ -85,7 +90,7 @@ const BRAWLER_BODY: ShipBodyLook = {
  */
 const hornetBody = (k: ShipKind): ShipBodyLook => ({
   geometry: firstShipGeometry, width: HORNET_SPAN * HORNET_SCALE, engine: { at: [0, 0, 0.45], radius: 0.055 },
-  build: () => buildHornetOutside({ lite: true, colour: hornetColourOf(k.paint) }), steps: k.steps, rides: true,
+  build: () => buildHornetOutside({ lite: true, colour: hornetColourOf(k.paint) }), steps: k.steps, rides: true, scale: HORNET_SCALE,
 })
 
 /**

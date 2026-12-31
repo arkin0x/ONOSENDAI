@@ -52,7 +52,7 @@ function BuiltBody({ look, read }: { look: ShipBodyLook; read: () => ShipNow }):
   const built = useMemo(() => {
     const b = look.build!(() => flight.current)
     const box = new Box3().setFromObject(b.object)
-    const scale = look.width / Math.max(1e-6, box.max.x - box.min.x)
+    const scale = look.scale ?? look.width / Math.max(1e-6, box.max.x - box.min.x)
     b.object.scale.setScalar(scale)
     b.object.position.set(0, -box.min.y * scale, 0)
     // Its hull and its fire never move in it (its blade leans for its own pilot only): each keeps the place this once

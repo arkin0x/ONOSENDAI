@@ -104,6 +104,8 @@ export class LiveViewer {
   private readonly beforeTurn: Quat = [0, 0, 0, 1]
   private readonly raw = { x: 0, y: 0, z: 0, turn: [0, 0, 0, 1] as Quat, up: [0, 1, 0] as Vec3 }
   private readonly goneUp: Vec3 = [0, 1, 0]
+  /** The up drawn when a slide began: blended onto the source's over the slide, as the place is. */
+  private readonly slideUp: Vec3 = [0, 1, 0]
 
   // The chain.
   private stand: ChainStand
@@ -379,6 +381,7 @@ export class LiveViewer {
     this.feetFrom = d.live
     if (far > (hop ? HOP_GLIDE_MAX : SLIDE_MAX) || !this.clear(d.x, d.y, d.z, r.x, r.y, r.z)) { this.crossfade(now); return }
     this.slide[0] = dx; this.slide[1] = dy; this.slide[2] = dz
+    this.slideUp[0] = d.up[0]; this.slideUp[1] = d.up[1]; this.slideUp[2] = d.up[2]
     this.slideAt = now
     this.slideMs = hop ? HOP_GLIDE_MS : clamp((far / SLIDE_SPEED) * 1_000, SLIDE_MIN_MS, SLIDE_MAX_MS)
   }
@@ -439,6 +442,11 @@ export class LiveViewer {
     if (turning < 1) turned(slerp(this.turnOff, NO_TURN, smooth(turning), this.turnLeft), r.turn, d.turn)
     else copyQuat(r.turn, d.turn)
     d.up[0] = r.up[0]; d.up[1] = r.up[1]; d.up[2] = r.up[2]
+    if (this.slideMs > 0) {
+      const k = smooth((now - this.slideAt) / this.slideMs), u = this.slideUp
+      const x = u[0] + (d.up[0] - u[0]) * k, y = u[1] + (d.up[1] - u[1]) * k, z = u[2] + (d.up[2] - u[2]) * k, n = Math.hypot(x, y, z)
+      if (n > 1e-6) { d.up[0] = x / n; d.up[1] = y / n; d.up[2] = z / n }
+    }
 
     // Drawn off anybody's true path, by a blend or by the chain's own glide: never through a wall.
     if (!jumped && this.fade !== 'out' && (this.slideMs > 0 || this.source === 'chain') && (x !== lx || y !== ly || z !== lz) && !this.clear(lx, ly, lz, x, y, z)) { this.feetFrom = was; this.crossfade(now) }

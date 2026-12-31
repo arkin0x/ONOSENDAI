@@ -10,7 +10,7 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useFrame } from '@react-three/fiber'
-import { Quaternion, type Group } from 'three'
+import { Quaternion, type Group, type Vector3 } from 'three'
 import type { Drawn } from '../../lib/live/viewer'
 import { worldNow } from '../../lib/worldClock'
 import { drawnAvatars } from '../../lib/targets'
@@ -20,9 +20,9 @@ import { cardOpen } from '../../hooks/useMouseLock'
 import { BodyGuard, useBodyFrame } from './BodyGuard'
 import { HeldThings, drawsItem, type PutInHand } from './HeldThing'
 import { ShipBody } from './ShipBody'
-import { liveTurn, turnOfDrawn } from './livePlace'
+import { LIVE_FEET, liveTurn, turnOfDrawn } from './livePlace'
 import { forgetOwnBody, ownBody } from './ownBody'
-import { bodyKind, shipBodyOf } from './shipBodies'
+import { PLAIN, bodyKind, shipBodyOf } from './shipBodies'
 import '../../lib/ships/looks'
 import { shipLook } from '../../lib/ships/flight'
 import { prepareShip, useShipReady } from '../../lib/ships/ready'
@@ -61,6 +61,9 @@ export function LiveCarried(): JSX.Element | null {
   ) : null
 }
 
+/** How often a ship's model that could not be had is asked for again, ms. */
+const MODEL_AGAIN_MS = 15_000
+
 /** Whose hands are not looked at again: a fault in one takes nobody else's with it. */
 const dropped = new WeakSet<Drawn>()
 const turned = new Quaternion()
@@ -92,19 +95,26 @@ function Carried({ pubkey, live }: { pubkey: string; live: Drawn }): JSX.Element
     const body = drawnAvatars[pubkey]
     g.visible = !!body?.parent
     if (!g.visible) return
-    g.position.copy(body.parent!.position)
+    // A ground vehicle on its wheels where their feet are; a ship where their body is.
+    g.position.copy((rides ? (body.parent!.userData[LIVE_FEET] as Vector3 | undefined) : undefined) ?? body.parent!.position)
     // A ground vehicle (the Cyber Hornet) laid along the surface under it, its top their up, as your own is drawn.
     liveTurn(live.turn, useCyberspace.getState().axes(), rides ? 'upright' : 'path', g.quaternion, rides ? live.up : undefined)
   })
   const ship = useMemo(() => () => ({ ship: live.ship, size: live.shipSize, opacity: live.opacity }), [live])
   // A kind whose model comes in a chunk of its own (the Brawler, the Hornet) is fetched once somebody is seen in one, and
-  // drawn once it has come; until then they are drawn as on foot, never as an empty or stand-in ship.
+  // drawn once it has come; until then, or while it cannot be had, in the plain hull, asked for again now and then.
   const own = kind !== null && !!shipLook(kind).model
-  useEffect(() => { if (own) prepareShip(kind!) }, [own, kind])
   const ready = useShipReady(own ? kind : null, 'lite')
+  useEffect(() => {
+    if (!own || ready) return
+    prepareShip(kind!)
+    const again = setInterval(() => prepareShip(kind!), MODEL_AGAIN_MS)
+    return () => clearInterval(again)
+  }, [own, ready, kind])
+  const drawnAs = kind === null ? null : own && !ready ? PLAIN : kind
   return (
-    <group ref={group} visible={false} name="live-ship" userData={{ kind: kind !== null && (!own || ready) ? kind : null }}>
-      {kind !== null && (!own || ready) && <ShipBody key={kind} kind={kind} read={ship} />}
+    <group ref={group} visible={false} name="live-ship" userData={{ kind: drawnAs }}>
+      {drawnAs !== null && <ShipBody key={drawnAs} kind={drawnAs} read={ship} />}
     </group>
   )
 }

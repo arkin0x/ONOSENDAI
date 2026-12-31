@@ -288,7 +288,8 @@ export function OtherAvatar({ pubkey, color, center, position, movedAt = null, m
     aimed.current = { seen: seen.current, turn, face, view: useCyberspace.getState().view }
     unsettled.current = false
     lerp.current.clear()
-    dropNow.current = dropTo.current
+    // Stood on the surface under the chain's place at once, not eased there from where it last rested.
+    rest.current = new AvatarRest()
     if (fading) setFading(false)
   }
   // On every commit as well as every frame, so the group is never left at

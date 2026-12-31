@@ -1662,6 +1662,8 @@ export async function publishLight(event: NostrEvent): Promise<boolean> {
  * socket stays under the relay's 10.
  */
 export async function publishLive(event: NostrEvent): Promise<Told> {
+  // A sandbox sends nothing of any kind (lib/wildWells/switch.ts), live movement included.
+  if (wildSandbox()) return 'failed'
   const url = normalizeURL(CYBERSPACE_RELAY)
   if (event.kind !== LIVE_KIND || !pool?.listConnectionStatus().get(url) || authPending(url)) return 'failed'
   const [result] = await Promise.allSettled(getPool().publish([url], event, { maxWait: MAX_WAIT_MS }))

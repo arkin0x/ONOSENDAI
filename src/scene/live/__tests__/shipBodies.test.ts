@@ -50,7 +50,9 @@ describe("other people's ships, by kind", () => {
       const own = shipOutside(kind.id)!
       expect(!!look.rides, kind.id).toBe(!!own.rides)
       // The Skiff is drawn narrower than its full span on purpose (above).
-      if (kind !== SKIFF) expect(look.width, kind.id).toBeCloseTo(own.span! * own.scale, 5)
+      // The Hornet's light bike has no fans, so it is drawn at your own bike's scale rather than measured to its span.
+      if (own.rides) expect(look.scale, kind.id).toBe(own.scale)
+      else if (kind !== SKIFF) expect(look.width, kind.id).toBeCloseTo(own.span! * own.scale, 5)
     }
     // Each Hornet colorway its own body: the kind's id says its color, so nothing more is sent.
     expect(new Set(HORNET_KINDS.map((k) => shipBodyOf(k.id))).size).toBe(HORNET_KINDS.length)

@@ -12,7 +12,7 @@
  * The model must have come (data.ts loadHornet): until then it is empty.
  */
 
-import { AdditiveBlending, BufferAttribute, BufferGeometry, DoubleSide, Group, Mesh, MeshBasicMaterial, NormalBlending, Vector3, type Material, type Object3D } from 'three'
+import { AdditiveBlending, BufferAttribute, BufferGeometry, DoubleSide, Group, Mesh, MeshBasicMaterial, NormalBlending, Vector3, type CubeTexture, type Material, type Object3D, type Texture } from 'three'
 import { cellDelta, type Position, type ViewAxes } from '../../space'
 import { alignedOrigin, useCyberspace } from '../../../store/useCyberspace'
 import { committedAnchor } from '../../renderFrame'
@@ -183,6 +183,20 @@ function sceneFrame(): { origin: Position; scaleExp: number } {
   return { origin: alignedOrigin(committedAnchor() ?? s.anchor, s.scaleExp), scaleExp: s.scaleExp }
 }
 
+/** Free the geometries, materials and their own pictures of `meshes`; a cube picture (the shared studio light) is kept. */
+function freeMeshes(meshes: readonly Mesh[]): void {
+  const textures = new Set<Texture>()
+  for (const m of meshes) {
+    m.geometry.dispose()
+    for (const x of Array.isArray(m.material) ? m.material : [m.material]) {
+      for (const v of Object.values(x)) if (v && (v as Texture).isTexture && !(v as CubeTexture).isCubeTexture) textures.add(v as Texture)
+      for (const u of Object.values((x as { uniforms?: Record<string, { value: unknown }> }).uniforms ?? {})) if (u?.value && (u.value as Texture).isTexture && !(u.value as CubeTexture).isCubeTexture) textures.add(u.value as Texture)
+      x.dispose()
+    }
+  }
+  for (const t of textures) t.dispose()
+}
+
 /**
  * Coming and going: every material drawn see-through at `opacity` times its own, and whole again exactly as it was made
  * (the bike's glass and glows keep their own blending; look/outsideKit.ts shipFade would leave them opaque).
@@ -246,5 +260,9 @@ export function buildHornetOutside(opts: { lite?: boolean; colour?: HornetColour
   }
   // Coming and going, as another's bike is drawn live (scene/live/shipBodies.ts): each of its materials by its own opacity.
   const fade = materialsFade(() => body.materials)
-  return { object, fade, dispose: () => { trail?.dispose(); body.dispose() } }
+  // What it is made of, held now: one drawing it in pieces (scene/live/ShipBody.tsx) takes its meshes out of the group
+  // body.dispose walks, and they are freed all the same.
+  const meshes: Mesh[] = []
+  body.group.traverse((c) => { if ((c as Mesh).isMesh) meshes.push(c as Mesh) })
+  return { object, fade, dispose: () => { trail?.dispose(); body.dispose(); freeMeshes(meshes) } }
 }

@@ -20,7 +20,7 @@ import { finalizeEvent, generateSecretKey, getPublicKey, verifyEvent } from 'nos
 import { matchFilter } from 'nostr-tools/filter'
 import { v2 as nip44 } from 'nostr-tools/nip44'
 import { hexToBytes, type NostrEvent } from '../../lib/events'
-import { mergeWildWatch, withWildWatch, withoutWildWatch, NO_WILD_WATCH, type WildMark, type WildWatchRecord } from '../../lib/wildWells/watch'
+import { mergeWildWatch, readWildWatch, withWildWatch, withoutDraftWatches, withoutWildWatch, NO_WILD_WATCH, type WildMark, type WildWatchRecord } from '../../lib/wildWells/watch'
 import { decodeShard, mergeSelf, openShard, shardContent, standing, type SelfRecord } from '../../lib/selfRecord'
 import { FLOOR_REMOTE_MS, QUIET_MS, SOFT_MS, createSelfSync, setSelfDeps, type SelfDeps, type SelfSync } from '../selfRecordSync'
 import { PLAYER_RULES, tombstones, watches } from '../playerSync'
@@ -210,6 +210,34 @@ describe('the player record across devices', () => {
     later()
     await as(a).sync.sync()
     expect(a.wells.watched[W1]).toBeDefined()
+  })
+
+  it('a draft-era watch (from before 2.66.0, no name) taken off on one device is gone on both; a V1 watch beside it stays, its name kept', async () => {
+    const a = device()
+    const b = device()
+    // As a device from before 2.66.0 left it: a mark with no name.
+    const oldAt = clock - 86_400_000
+    a.wells = readWildWatch(JSON.stringify({ v: 1, watched: { [W1]: { at: oldAt, block: 930_000 } } }))
+    watch(a, W2)
+    await as(a).sync.sync()
+    later()
+    await as(b).sync.sync()
+    expect(b.wells.watched[W1]).toEqual({ at: oldAt, block: 930_000 })
+    expect(b.wells.watched[W2]?.name).toBe('v1')
+    // The CODEX on A shows it as moved and takes it off; B, offline, still holds the old mark.
+    a.wells = withoutDraftWatches(a.wells, [W1], clock)
+    later()
+    await as(a).sync.sync()
+    later()
+    await as(b).sync.sync()
+    later()
+    await as(a).sync.sync()
+    for (const d of [a, b]) {
+      expect(d.wells.watched[W1]).toBeUndefined()
+      expect(d.wells.watched[W2]?.name).toBe('v1')
+    }
+    expect(standing(onRelay().ww)[W1]).toBeUndefined()
+    expect(standing<WildMark>(onRelay().ww)[W2]?.name).toBe('v1')
   })
 
   it('UNWATCH sticks when it lands while the other device waits on its signer: that write is dropped and made again', async () => {

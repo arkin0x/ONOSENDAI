@@ -2,6 +2,8 @@
  * watch.ts - the wild wells you WATCH (owner, 2026-12-26: "wild wells should show the gravity chip. inside, the wild
  * well should have a watch button to put it in the codex"), and which of them are here.
  *
+ * A mark also says which name of the wells it was made under (WELL_NAME); a draft-era one (none) is never read as a well.
+ *
  * KEPT PER IDENTITY on the device, and on your other devices through your private player record (store/playerSync.ts:
  * sealed to you, nothing readable on the relay). A mark is the well's id, when WATCH was pressed and the block then.
  * UNWATCH leaves a tombstone (`off`): no later than when it was pressed and never before the mark it took off, so a
@@ -23,11 +25,43 @@ import { T0_MS, TIERS, stateAt, wellOf, wildKey, type Orbit, type WildWell } fro
 /** The record's prefix; the pubkey follows (lib/kvStore.ts MOVED_PREFIXES). */
 export const WILD_WATCH_PREFIX = 'onosendai:wildwatch:'
 
-/** A watch: when WATCH was pressed (Unix ms, the world clock), and the block then (-1 while not known). */
+/**
+ * The name the wild wells are worked out under now (wildWells.ts DOMAIN, CYBERSPACE_WILD_WELL_V1; owner, 2026-12-30:
+ * "ship wells v1"). Every watch made from 2.66.0 on carries it.
+ */
+export const WELL_NAME = 'v1'
+
+/**
+ * A watch: when WATCH was pressed (Unix ms, the world clock), the block then (-1 while not known), and the wells' name
+ * it was made under. A watch with no name is a draft-era one (CYBERSPACE_WILD_WELL_DRAFT, before 2.66.0): its id named
+ * a well that has moved, and the same region may hold another well now, so it is never read as a well. The CODEX shows
+ * it once as moved and takes it off, on every device (terrain/BagCodexWells.tsx, store/wildWatch.ts dropDraftWatches).
+ */
 export interface WildMark {
   at: number
   block: number
+  name?: typeof WELL_NAME
 }
+
+/** Whether `m` is a watch made under the wells' name now (not a draft-era one). */
+export const isCurrentMark = (m: WildMark | null | undefined): boolean => !!m && m.name === WELL_NAME
+
+/** The watches made under the wells' name now, by id: the wells you watch. */
+export function currentWatched(r: WildWatchRecord): Record<string, WildMark> {
+  const out: Record<string, WildMark> = {}
+  for (const [id, m] of Object.entries(r.watched)) if (isCurrentMark(m)) out[id] = m
+  return out
+}
+
+/** The draft-era watches, by id: wells that moved with the update, never read as wells. */
+export function draftWatched(r: WildWatchRecord): Record<string, WildMark> {
+  const out: Record<string, WildMark> = {}
+  for (const [id, m] of Object.entries(r.watched)) if (!isCurrentMark(m)) out[id] = m
+  return out
+}
+
+/** The watch of `id` made under the wells' name now, or null (none, or a draft-era one). */
+export const currentMark = (r: WildWatchRecord, id: string): WildMark | null => (isCurrentMark(r.watched[id]) ? r.watched[id] : null)
 
 export interface WildWatchRecord {
   v: 1
@@ -72,17 +106,24 @@ export function readWildMark(m: unknown): WildMark | null {
   const at = (m as { at?: unknown } | null)?.at
   const block = (m as { block?: unknown } | null)?.block
   if (typeof at !== 'number' || !Number.isFinite(at) || at < 0) return null
-  return { at, block: typeof block === 'number' && Number.isInteger(block) && block >= 0 ? block : -1 }
+  const name = (m as { name?: unknown } | null)?.name
+  return { at, block: typeof block === 'number' && Number.isInteger(block) && block >= 0 ? block : -1, ...(name === WELL_NAME ? { name: WELL_NAME } : {}) }
 }
 
 export const writeWildWatch = (r: WildWatchRecord): string => JSON.stringify(r)
 
-/** Watched from `mark`; one already watched keeps its first mark. Always later than the last UNWATCH of it, though a clock was set back. */
+/**
+ * Watched from `mark`, under the wells' name now; one already watched keeps its first mark. A draft-era watch of the
+ * same id is no watch of this well: the new mark takes its place, later than it, so a merge keeps the new one. Always
+ * later than the last UNWATCH of it, though a clock was set back.
+ */
 export function withWildWatch(r: WildWatchRecord, id: string, mark: WildMark): WildWatchRecord {
-  if (!isWildId(id) || r.watched[id] !== undefined) return r
+  if (!isWildId(id) || isCurrentMark(r.watched[id])) return r
   const gone = r.off?.[id]
-  const at = gone !== undefined && gone >= mark.at ? gone + 1 : mark.at
-  return { ...r, v: 1, watched: { ...r.watched, [id]: { ...mark, at } } }
+  const old = r.watched[id]
+  let at = gone !== undefined && gone >= mark.at ? gone + 1 : mark.at
+  if (old && old.at >= at) at = old.at + 1
+  return { ...r, v: 1, watched: { ...r.watched, [id]: { at, block: mark.block, name: WELL_NAME } } }
 }
 
 /** Watched no more, from `now` (Unix ms): a tombstone at least as late as the mark, so no copy of that mark comes back. */
@@ -92,6 +133,14 @@ export function withoutWildWatch(r: WildWatchRecord, id: string, now = 0): WildW
   const watched = { ...r.watched }
   delete watched[id]
   return { v: 1, watched, off: { ...r.off, [id]: Math.max(now, mark.at, r.off?.[id] ?? 0) } }
+}
+
+/**
+ * The draft-era watches among `ids` taken off from `now` (Unix ms), as UNWATCH takes one off: a tombstone each, so no
+ * copy of the old mark on another device brings it back. A watch of the same id made under the wells' name now stays.
+ */
+export function withoutDraftWatches(r: WildWatchRecord, ids: readonly string[], now = 0): WildWatchRecord {
+  return ids.reduce((acc, id) => (acc.watched[id] === undefined || isCurrentMark(acc.watched[id]) ? acc : withoutWildWatch(acc, id, now)), r)
 }
 
 /**
@@ -105,7 +154,9 @@ export function mergeWildWatch(a: WildWatchRecord, b: WildWatchRecord): WildWatc
   for (const id of new Set([...Object.keys(a.watched), ...Object.keys(b.watched)])) {
     const live = [a.watched[id], b.watched[id]].filter((m): m is WildMark => !!m && m.at > (off[id] ?? -1))
     if (live.length === 0) continue
-    watched[id] = live.length === 1 || live[0].at > live[1].at || (live[0].at === live[1].at && live[0].block >= live[1].block) ? live[0] : live[1]
+    // The later mark; on a tie, one made under the wells' name now, then the higher block.
+    const [x, y] = live
+    watched[id] = !y || x.at > y.at || (x.at === y.at && (isCurrentMark(x) !== isCurrentMark(y) ? isCurrentMark(x) : x.block >= y.block)) ? x : y
   }
   return Object.keys(off).length > 0 ? { v: 1, watched, off } : { v: 1, watched }
 }

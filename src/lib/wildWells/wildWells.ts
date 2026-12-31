@@ -1,5 +1,5 @@
 /**
- * wildWells.ts - wild gravity wells (DECK-0013, draft; onosendai/ideation/WILD-WELLS-PLAN.md, the owner's rulings of
+ * wildWells.ts - wild gravity wells (DECK-0013; onosendai/ideation/WILD-WELLS-PLAN.md, the owner's rulings of
  * 2026-12-25): wells nobody placed, which move through space on slow ellipses like celestial bodies.
  *
  * | Part | What |
@@ -24,8 +24,12 @@ import { fastCoordBytes } from '../terrain/coords'
 import { hardness as hardnessOf, kAt } from '../terrain/generate'
 
 const enc = new TextEncoder()
-/** The hash domain of a region's roll (draft: ratifying gives it a _V1 name and new vectors, and every wild well moves). */
-export const DOMAIN = enc.encode('CYBERSPACE_WILD_WELL_DRAFT')
+/**
+ * The hash domain of a region's roll: the V1 name (owner, 2026-12-30: "ship wells v1"; 2.66.0). Until then it was
+ * CYBERSPACE_WILD_WELL_DRAFT, and every wild well moved when it changed: a watch kept from before is a draft-era watch
+ * (lib/wildWells/watch.ts WELL_NAME), never read as a well of this name.
+ */
+export const DOMAIN = enc.encode('CYBERSPACE_WILD_WELL_V1')
 /** Time zero: the genesis block's header time, ms. Every wild well has turned since then. */
 export const T0_MS = 1231006505000
 /** Odds multiplier by hardness at the region's middle: the travellers' T_HABITAT (DECK-0011 §3.8). Never below 1. */

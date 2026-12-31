@@ -202,7 +202,7 @@ describe('DETAILS beside a wild well: the codex row\'s details, watched or not',
     await m.press('DETAILS'); await settle()
     await m.press(/^WATCH$/); await settle()
     expect(classed(m, 'welllist__details')).toHaveLength(1)
-    useWildWatch.setState({ owner: me(), record: { v: 1, watched: { [well.id]: { at: NOW - 60_000, block: 930_000 } } } }); await settle()
+    useWildWatch.setState({ owner: me(), record: { v: 1, watched: { [well.id]: { at: NOW - 60_000, block: 930_000, name: 'v1' as const } } } }); await settle()
     const values = classed(m, 'codexwatch__value').map(textOf)
     expect(values[4]).toBe('Block 930,000')
     expect(values[5]).toMatch(/gibson/)
@@ -516,7 +516,7 @@ describe('DETAILS: kept up to date while open, and only yours', () => {
     beside()
     const m = await mount(createElement(AuroraChip))
     setStatusPanel('auroras', true); await settle()
-    useWildWatch.setState({ owner: me(), record: { v: 1, watched: { [well.id]: { at: NOW - 60_000, block: 930_000 } } } }); await settle()
+    useWildWatch.setState({ owner: me(), record: { v: 1, watched: { [well.id]: { at: NOW - 60_000, block: 930_000, name: 'v1' as const } } } }); await settle()
     const made: unknown[] = [], cleared: unknown[] = []
     const set = globalThis.setInterval, clear = globalThis.clearInterval
     const s1 = vi.spyOn(globalThis, 'setInterval').mockImplementation(((fn: () => void, ms?: number) => { const id = set(fn, ms); made.push(id); return id }) as typeof setInterval)
@@ -542,7 +542,7 @@ describe('DETAILS: kept up to date while open, and only yours', () => {
 
   it('SPEED in the chip is how fast it goes now, read again a few times a second; the CODEX keeps its range', async () => {
     beside()
-    useWildWatch.setState({ owner: me(), record: { v: 1, watched: { [well.id]: { at: NOW - 60_000, block: 930_000 } } } })
+    useWildWatch.setState({ owner: me(), record: { v: 1, watched: { [well.id]: { at: NOW - 60_000, block: 930_000, name: 'v1' as const } } } })
     localStorage.setItem(WILD_WATCH_PREFIX + me(), JSON.stringify(useWildWatch.getState().record))
     const m = await mount(createElement(AuroraChip))
     setStatusPanel('auroras', true); await settle()
@@ -567,7 +567,7 @@ describe('DETAILS: kept up to date while open, and only yours', () => {
   it('another identity\'s watch is not shown in DETAILS: nothing to count from', async () => {
     beside()
     const other = 'e'.repeat(64)
-    const theirs = { v: 1 as const, watched: { [well.id]: { at: NOW - 60_000, block: 930_000 } } }
+    const theirs = { v: 1 as const, watched: { [well.id]: { at: NOW - 60_000, block: 930_000, name: 'v1' as const } } }
     const m = await mount(createElement(AuroraChip))
     setStatusPanel('auroras', true); await settle()
     await m.press('DETAILS'); await settle()
@@ -608,7 +608,7 @@ describe('the guards: the switch, the identity, the view', () => {
     beside()
     const other = 'f'.repeat(64)
     expect(other).not.toBe(me())
-    const theirs = { v: 1 as const, watched: { [well.id]: { at: NOW - 60_000, block: 930_000 } } }
+    const theirs = { v: 1 as const, watched: { [well.id]: { at: NOW - 60_000, block: 930_000, name: 'v1' as const } } }
     useWildWatch.setState({ owner: other, record: theirs })
     localStorage.setItem(WILD_WATCH_PREFIX + other, JSON.stringify(theirs))
     const chip = await mount(createElement(AuroraChip))
@@ -645,7 +645,7 @@ describe('a wild well\'s facts: EFFECT, its orbit, distances in gibsons and metr
   const facts = (m: { all: () => Host[] }): Record<string, string> => Object.fromEntries(classed(m, 'codexwatch__fact').map((f) => { const v = f.children[1] as Host; return [textOf(f.children[0] as Host), String(v.props['aria-label'] ?? textOf(v))] }))
   it('in the chip\'s DETAILS and in the CODEX row alike', async () => {
     beside()
-    useWildWatch.setState({ owner: me(), record: { v: 1, watched: { [well.id]: { at: NOW - 60_000, block: 930_000 } } } })
+    useWildWatch.setState({ owner: me(), record: { v: 1, watched: { [well.id]: { at: NOW - 60_000, block: 930_000, name: 'v1' as const } } } })
     localStorage.setItem(WILD_WATCH_PREFIX + me(), JSON.stringify(useWildWatch.getState().record))
     // You a few hundred gibsons off it, so the distance is a real one.
     const c = wildCentreAt(well, NOW)
@@ -714,7 +714,7 @@ describe('a wild well\'s facts: EFFECT, its orbit, distances in gibsons and metr
     at[axes.right.axis] = h[axes.right.axis] - 100n * BigInt(axes.right.dir)
     useCyberspace.setState({ cursor: at, plane: well.plane })
     checkWildHere()
-    useWildWatch.setState({ owner: me(), record: { v: 1, watched: { [well.id]: { at: NOW - 60_000, block: 930_000 } } } })
+    useWildWatch.setState({ owner: me(), record: { v: 1, watched: { [well.id]: { at: NOW - 60_000, block: 930_000, name: 'v1' as const } } } })
     localStorage.setItem(WILD_WATCH_PREFIX + me(), JSON.stringify(useWildWatch.getState().record))
     const codex = await mount(createElement(CodexWells)); await settle()
     const deg = (i: number): string => (classedIn(classed(codex, 'codexwatch__value')[i], 'saved-arrow')[0].props.style as Record<string, string>)['--deg']
@@ -737,7 +737,7 @@ describe('a wild well\'s facts: EFFECT, its orbit, distances in gibsons and metr
     at[axes.right.axis] = c[axes.right.axis] - 100n * BigInt(axes.right.dir)
     useCyberspace.setState({ cursor: at, plane: well.plane })
     checkWildHere()
-    useWildWatch.setState({ owner: me(), record: { v: 1, watched: { [well.id]: { at: NOW - 60_000, block: 930_000 } } } })
+    useWildWatch.setState({ owner: me(), record: { v: 1, watched: { [well.id]: { at: NOW - 60_000, block: 930_000, name: 'v1' as const } } } })
     localStorage.setItem(WILD_WATCH_PREFIX + me(), JSON.stringify(useWildWatch.getState().record))
     const chip = await mount(createElement(AuroraChip))
     setStatusPanel('auroras', true); await settle()
@@ -763,7 +763,7 @@ describe('a wild well\'s facts: EFFECT, its orbit, distances in gibsons and metr
   })
 
   it('in another plane, nothing to view: VIEW WELL, VIEW HOME, ORBIT and TARGET stand off, its distances say so', async () => {
-    useWildWatch.setState({ owner: me(), record: { v: 1, watched: { [well.id]: { at: NOW - 60_000, block: 930_000 } } } })
+    useWildWatch.setState({ owner: me(), record: { v: 1, watched: { [well.id]: { at: NOW - 60_000, block: 930_000, name: 'v1' as const } } } })
     localStorage.setItem(WILD_WATCH_PREFIX + me(), JSON.stringify(useWildWatch.getState().record))
     useCyberspace.setState({ cursor: wildCentreAt(well, NOW), plane: well.plane === 0 ? 1 : 0 })
     const codex = await mount(createElement(CodexWells)); await settle()
@@ -794,7 +794,7 @@ describe('a wild well\'s facts: EFFECT, its orbit, distances in gibsons and metr
 describe('the CODEX\'s WELLS section', () => {
   it('a row a watched well: size, pull, since, drifted, distance, home; VIEW WELL, ORBIT on and off, UNWATCH', async () => {
     beside()
-    useWildWatch.setState({ owner: me(), record: { v: 1, watched: { [well.id]: { at: NOW - 60_000, block: 930_000 } } } })
+    useWildWatch.setState({ owner: me(), record: { v: 1, watched: { [well.id]: { at: NOW - 60_000, block: 930_000, name: 'v1' as const } } } })
     localStorage.setItem(WILD_WATCH_PREFIX + me(), JSON.stringify(useWildWatch.getState().record))
     const m = await mount(createElement(CodexWells))
     const row = classed(m, 'codexwatch__row--well')[0]

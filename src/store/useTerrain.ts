@@ -95,7 +95,7 @@ import { flaresHeld } from '../lib/flare/flareGrant'
 import { lightFlare, ownFlareAt, putOutFlare, setFlareSay } from './useFlares'
 import { ownAuroraStandingAt, pickUpAurora, placeAurora, setAuroraSay } from './useAuroras'
 import { beginMarkerPlacing, ownMarkerStandingAt, pickUpMarker, setMarkerSay } from './useMarkers'
-import { beginWellPlacing, cancelWellPlacing, ownWellStandingAt, pickUpWell, setWellCores, setWellSay, useGravityWells } from './useGravityWells'
+import { cancelWellPlacing, ownWellStandingAt, pickUpWell, setWellCores, setWellSay, useGravityWells } from './useGravityWells'
 import { CORE_BLOCK } from '../lib/gravityWell/wellRules'
 import type { Plane } from 'cyberspace-core'
 import type { Position, ViewAxes } from '../lib/space'
@@ -120,7 +120,7 @@ import { flushInventorySoon, inventoryRecordFor, loadedInventory, noteDelta, hol
 import { LOOK_LINGER_MS, lookCentre, lookKeeps, lookRing, type LookHeld } from '../terrain/lookCentre'
 import { TOUR_BUILDS_NOTHING, tourBuildsNothing } from './tourBuilds'
 import { pulseSlot } from '../terrain/slotPulseState'
-import { ahead, beside, chunkRank, FOOT_LEAN, fullOffsets, fullRank, keptMax } from '../terrain/ahead'
+import { ahead, beside, chunkDist, chunkRank, fullMax, fullOffsets, meshWanted, setFullFit } from '../terrain/ahead'
 import { wallsNear, wallsStillHold, type WallsGiven } from '../terrain/wallsHold'
 import { fieldRing } from '../terrain/fieldRing'
 import { preloadSfx, preloadToolSfx, sfx } from '../lib/sfx'
@@ -1124,7 +1124,7 @@ export const useTerrain = create<TerrainState>((set, get) => ({
       // Your own gravity well's centre where PLACE aims, the same way: picked up, its cores back (DECK-0010 §8.12.9).
       const well = ownWellStandingAt(at, s.plane as Plane)
       if (well) {
-        if ((pickUpHand(inv, id) || id === CORE_BLOCK) && cellInReach(s, target.cell)) { void pickUpWell(well.lookupId, well.id); return true }
+        if (pickUpHand(inv, id) && cellInReach(s, target.cell)) { void pickUpWell(well.lookupId, well.id); return true }
         return false
       }
     }
@@ -1133,8 +1133,7 @@ export const useTerrain = create<TerrainState>((set, get) => ({
     // A ship in hand places nothing, and never changes the slot under you (store/useShip.ts: another slot is the way out).
     if (isShip(id)) return false
     if (isCompiler(id) || isHammer(id) || isPod(id)) {
-      // Never Singularity cores: they open the well's card, which only cores chosen in the hand do (DECK-0010 §8.12.3).
-      const at = inv.hotbar.findIndex((h, i) => i !== inv.slot && !!h && !isCompiler(h) && !isQuarry(h) && !isPod(h) && !isShip(h) && h !== CORE_BLOCK && (inv.counts[h] ?? 0) > 0)
+      const at = inv.hotbar.findIndex((h, i) => i !== inv.slot && !!h && !isCompiler(h) && !isQuarry(h) && !isPod(h) && !isShip(h) && (inv.counts[h] ?? 0) > 0)
       if (at < 0) { get().say('Nothing to place: mine a block.'); return false }
       inv = { ...inv, slot: at }
       id = inv.hotbar[at]
@@ -1150,7 +1149,7 @@ export const useTerrain = create<TerrainState>((set, get) => ({
     const rule = placeRule(s, cell, id, target.kind === 'air' ? air?.eye ?? null : undefined)
     if (rule.why !== null) { if (rule.why) get().say(rule.why); return false }
     // In a ship's WORK PAD (store/workPadStore.ts): a block placed there is the pad's own, kept with the ship in your bag,
-    // never the chunks', never published (owner, RULED 2026-12-29). Flares, cores, Auroras, Region Markers and charges stand as anywhere.
+    // never the chunks', never published (owner, RULED 2026-12-29). Flares, Auroras, Region Markers and charges stand as anywhere.
     {
       const pad = rule.pad
       if (pad) {
@@ -1175,15 +1174,6 @@ export const useTerrain = create<TerrainState>((set, get) => ({
       const o = s.world.origin
       const at = { x: o.x + BigInt(dx), y: o.y + BigInt(dy), z: o.z + BigInt(dz) }
       const why = lightFlare(flareBlockOfSlot(id), at, s.plane as Plane)
-      if (why) { get().say(why); return false }
-      return true
-    }
-    if (id === CORE_BLOCK) {
-      // Singularity cores are not set as a block: they pool into a gravity well, placed from the card that opens here
-      // (hud/WellPlaceCard.tsx), an entry in your bag of the room (store/useGravityWells.ts; DECK-0010 §8.12.3).
-      const o = s.world.origin
-      const at = { x: o.x + BigInt(dx), y: o.y + BigInt(dy), z: o.z + BigInt(dz) }
-      const why = beginWellPlacing(at, s.plane as Plane, headNow())
       if (why) { get().say(why); return false }
       return true
     }
@@ -1218,6 +1208,8 @@ export const useTerrain = create<TerrainState>((set, get) => ({
       return true
     }
     // Stored and shared as every placed block is: one change in your layer, whether or not it touches another block.
+    // Singularity cores too, one to a cell (owner, 2026-12-30: "just make singularity cores place like normal blocks"):
+    // PLACE never makes a gravity well; wells already standing are read, drawn, pull and are picked up as before.
     const change = s.world.setCs(dx, dy, dz, id)
     if (!change) return false
     const tied = record(s, change, [id, -1])
@@ -1726,7 +1718,7 @@ export function placeRule(s: TerrainSession, cell: readonly [number, number, num
   // Never where you stand: the walk's own gibson. Asked before the chunk's say, so a refused place never surveys it for you.
   if (walkerAt(s, cell)) return { why: STEP_BACK, pad: null }
   const pad = padAreaAt(s, x, y, z)
-  if (!pad || isFlareSlot(id) || id === CORE_BLOCK || isAurora(id) || isMarker(id) || isQuarry(id)) return { why: null, pad: null }
+  if (!pad || isFlareSlot(id) || isAurora(id) || isMarker(id) || isQuarry(id)) return { why: null, pad: null }
   const inv = useTerrain.getState().inventory
   if (layoutAt(inv.pads?.[pad.kind], pad.u, pad.h, pad.v)) return { why: '', pad: null }
   if (layoutCount(inv.pads?.[pad.kind]) >= PAD_MAX_BLOCKS) return { why: PAD_FULL, pad: null }
@@ -3105,12 +3097,33 @@ async function syncOnce(): Promise<TerrainSession | null> {
   }
   // The device's ring (terrain/fieldRing.ts): the chunks past DRAW_RING, the relay's, come from the device alone.
   const drawRing = fieldRing()
-  // While you walk or fly in first person: as many, leaning the way you go (terrain/ahead.ts).
+  // While you walk or fly in first person: every chunk with blocks within the radius, whichever way you look, as many
+  // as the budget allows, the first ranked first (terrain/ahead.ts).
   const leaning = ahead.on && useCyberspace.getState().walking
-  if (leaning) for (const off of fullOffsets()) {
-    const o = world.origin
-    const k = chunkKey({ x: o.x + BigInt(32 * off[0]), y: o.y + BigInt(32 * off[1]), z: o.z + BigInt(32 * off[2]), plane })
-    if (s.surveyedKeys.has(k) || shared.has(k)) want.add(world.slotAt(off[0], off[1], off[2], true)!)
+  if (leaning) {
+    const most = fullMax()
+    // The nearest first, every way round: if not all fit, the radius drawn in full stops short of the first left out,
+    // so no chunk inside it is ever coarse for where it lies on the screen (terrain/ahead.ts A BUDGET).
+    const near: Array<{ off: [number, number, number]; d: number }> = []
+    for (const off of fullOffsets()) {
+      const k = offsetKey(world, off, plane)
+      if (!s.surveyedKeys.has(k) && !shared.has(k)) continue
+      if (beside(off)) want.add(world.slotAt(off[0], off[1], off[2], true)!)
+      else near.push({ off, d: chunkDist(off) })
+    }
+    near.sort((a, b) => a.d - b.d)
+    let fit = Infinity
+    for (let i = 0; i < near.length; i++) {
+      if (want.size >= most) {
+        // Those as far as the first left out go too: the radius ends just short of them.
+        const out = near[i].d
+        for (let j = i - 1; j >= 0 && near[j].d >= out - 1e-6; j--) want.delete(world.slotAt(near[j].off[0], near[j].off[1], near[j].off[2], true)!)
+        fit = Math.max(0, out - 1e-3)
+        break
+      }
+      want.add(world.slotAt(near[i].off[0], near[i].off[1], near[i].off[2], true)!)
+    }
+    setFullFit(fit)
   }
   else for (let cy = -drawRing; cy <= drawRing; cy++) for (let cz = -drawRing; cz <= drawRing; cz++) for (let cx = -drawRing; cx <= drawRing; cx++) {
     const o = world.origin
@@ -3147,12 +3160,12 @@ async function syncOnce(): Promise<TerrainSession | null> {
   // Held for the look centre and not wanted now: kept a while (the give on the way out, terrain/lookCentre.ts).
   const keepLook = lookKeeps(lookHeld, wantedLook, lc, now, drawRing)
   if (keepLook.size && !lookLinger) lookLinger = setTimeout(() => { lookLinger = null; void syncTerrain() }, LOOK_LINGER_MS + 100)
-  // Leaning ahead: what is no longer drawn stays made, hidden (scene/TerrainLayer.tsx), the last wanted let go first past keptMax.
+  // Leaning ahead: what is made and no longer wanted stays made while it is still drawn in full (terrain/ahead.ts
+  // keepRank), the last ranked let go first past the budget: the farthest, never the near ones.
   const kept = new Set<ChunkSlot>()
   if (leaning) {
-    const spare = world.slots.filter((sl) => sl.blocks && !want.has(sl)).sort((a, b) => chunkRank(a.off, FOOT_LEAN) - chunkRank(b.off, FOOT_LEAN))
-    // Kept by a rounder measure than they are drawn by: a look aside or back finds them.
-    for (const sl of spare.slice(0, Math.max(0, keptMax() - want.size))) if (chunkRank(sl.off, FOOT_LEAN) <= KEPT_RANK * fullRank()) kept.add(sl)
+    const spare = world.slots.filter((sl) => sl.blocks && !want.has(sl)).sort((a, b) => chunkRank(a.off) - chunkRank(b.off))
+    for (const sl of spare.slice(0, Math.max(0, fullMax() - want.size))) if (meshWanted(sl.off)) kept.add(sl)
   }
   // Far chunks folded and let go; a chunk being built stays until it lands.
   for (const slot of world.slots) {
@@ -3205,8 +3218,24 @@ function lookChunkMoved(s: TerrainSession, plane: number, lc: readonly number[] 
   return now.some((v, i) => v !== lc[i])
 }
 
-/** Chunks made and no longer drawn are kept out to this many times the rank drawn in full. */
-const KEPT_RANK = 2.5
+/**
+ * The chunk key of a field offset, kept per field: the radius at the largest setting holds thousands of offsets, each
+ * a key of three big numbers, worked out again at every half chunk you travel.
+ */
+const offsetKeys = new WeakMap<object, Map<string, string>>()
+function offsetKey(world: TerrainWorld, off: readonly number[], plane: number): string {
+  let m = offsetKeys.get(world)
+  if (!m) { m = new Map(); offsetKeys.set(world, m) }
+  const id = `${off[0]},${off[1]},${off[2]},${plane}`
+  let k = m.get(id)
+  if (k === undefined) {
+    const o = world.origin
+    k = chunkKey({ x: o.x + BigInt(32 * off[0]), y: o.y + BigInt(32 * off[1]), z: o.z + BigInt(32 * off[2]), plane })
+    if (m.size > 20_000) m.clear()
+    m.set(id, k)
+  }
+  return k
+}
 
 const dist = (a: readonly number[], b: readonly number[]): number => Math.max(Math.abs(a[0] - b[0]), Math.abs(a[1] - b[1]), Math.abs(a[2] - b[2]))
 

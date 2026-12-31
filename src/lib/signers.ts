@@ -422,7 +422,7 @@ async function waitForPublicKey(bunker: nip46.BunkerSigner, signal?: AbortSignal
   const stopped = new Promise<never>((_, reject) => {
     timeout = setTimeout(() => reject(new Error('Signer connected but did not return its public key. Try the QR flow again.')), PUBLIC_KEY_WAIT_MS)
     if (signal) {
-      abort = (): void => reject(new DOMException('Nostr Connect login cancelled.', 'AbortError'))
+      abort = (): void => reject(new DOMException('Nostr Connect login canceled.', 'AbortError'))
       signal.addEventListener('abort', abort, { once: true })
     }
   })

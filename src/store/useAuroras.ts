@@ -563,7 +563,7 @@ export function recolourAurora(color: string): string | null {
   const own = ownHere()
   const c = current
   if (!me || !own || !c) return NOT_YOURS
-  if (!/^#[0-9a-f]{6}$/.test(color)) return 'That is not a colour.'
+  if (!/^#[0-9a-f]{6}$/.test(color)) return 'That is not a color.'
   if (writing) return BUSY
   const wait = colorWaitMs(c.lookupId)
   if (wait > 0) return nextChangeWords(wait)

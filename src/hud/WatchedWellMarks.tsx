@@ -16,6 +16,7 @@ import { useWildWells } from '../store/useWildWells'
 import { useWildWatch } from '../store/wildWatch'
 import { wildWellsOn } from '../lib/wildWells/switch'
 import { wildCode } from '../lib/wildWells/wellCode'
+import { currentMark } from '../lib/wildWells/watch'
 import { readWellMark, type WellMark } from '../scene/wellMarkRegistry'
 
 /** How far over the core's top edge the mark sits, CSS px. */
@@ -54,7 +55,7 @@ export function WatchedWellMarks(): JSX.Element | null {
   const ids = useMemo(() => {
     if (!on || !record) return []
     const out = new Set<string>()
-    for (const w of wells) { const id = realId(w.id); if (w.plane === plane && record.watched[id] !== undefined) out.add(id) }
+    for (const w of wells) { const id = realId(w.id); if (w.plane === plane && currentMark(record, id) !== null) out.add(id) }
     return [...out]
   }, [on, record, wells, plane])
   const host = useRef<HTMLDivElement | null>(null)

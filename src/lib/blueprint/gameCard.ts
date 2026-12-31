@@ -62,7 +62,7 @@ export const AURORA_CARD_ID = 'game:aurora'
 /** What its prize is called. */
 export const AURORA_NAME = 'The Aurora'
 /** What the Aurora's blueprint says where DEPLOY would be. */
-export const AURORA_NO_DEPLOY = 'Everyone gets this one. Place the Aurora and it colours the sky of the h12 region you are in.'
+export const AURORA_NO_DEPLOY = 'Everyone gets this one. Place the Aurora and it colors the sky of the h12 region you are in.'
 /** The Region Marker's card id in BLUEPRINTS: one per identity (DECK-0010 §8.19). Its recipe, key and lookup: lib/marker/markerRecipe.ts. */
 export const MARKER_CARD_ID = 'game:region-marker'
 /** The Region Marker's name. */
@@ -143,7 +143,7 @@ export const gameNoDeploy = (card: { record?: { id?: string } }): string => {
 /** What a ship's blueprint says there. */
 export const SHIP_NO_DEPLOY = 'Everyone gets this one. Tap its slot to get in, and again to get out.'
 /** What the beacon flare's blueprint says there. */
-export const FLARE_NO_DEPLOY = 'Everyone gets this one. The block in the bottom centre sets the colour of the flare.'
+export const FLARE_NO_DEPLOY = 'Everyone gets this one. The block in the bottom center sets the color of the flare.'
 /** Whether a prize is a beacon flare. */
 export const isFlarePrize = (p: { type: string; tool?: string }): p is { type: 'tool'; tool: 'beacon-flare'; block: number } => p.type === 'tool' && p.tool === 'beacon-flare'
 
@@ -183,10 +183,10 @@ export function toolWhat(p: { type: string; tool?: string; tier?: number; block?
   const ship = shipOfPrize(p)
   if (ship) return ship.about ?? `${ship.name}. It joins your hotbar: tap its slot to get in, and again to get out.`
   if (isBlockPrize(p)) return MATERIAL_RECIPES.find((m) => m.id === p.block)?.about ?? 'Blocks to build with.'
-  if (isFlarePrize(p)) return 'A beacon you set down and light from your hotbar. For a short time it can be seen in its own colour from anywhere in Cyberspace.'
+  if (isFlarePrize(p)) return 'A beacon you set down and light from your hotbar. For a short time it can be seen in its own color from anywhere in Cyberspace.'
   if (isSalvagePrize(p)) return `An upgrade you fit to your tools, so smashing gives blocks back. ${salvageWhat(p.tier)}`
   if (isPodPrize(p)) return 'A missile launcher for your back. It fires at whatever you aim at, and its missiles destroy only blocks.'
-  if (isAuroraPrize(p)) return 'A sky projector. Place it and it colours the sky of the h12 region you are in.'
+  if (isAuroraPrize(p)) return 'A sky projector. Place it and it colors the sky of the h12 region you are in.'
   if (isMarkerPrize(p)) return MARKER_WHAT
   if (isVoidsirenPrize(p)) return 'The Voidsiren, a kalimba grown in the void. Play it anywhere, or use it to open what a melody has locked.'
   if (isAmmoCanPrize(p)) return AMMO_CAN_WHAT

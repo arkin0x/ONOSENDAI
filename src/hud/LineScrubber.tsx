@@ -31,8 +31,10 @@ import { noCallout, useRepeatable } from '../hooks/useRepeatable'
 import { samePosition, useCyberspace, type CyberFocus } from '../store/useCyberspace'
 import type { Position } from '../lib/space'
 import { closeScrubber, getStopByHeight, getStopIndex, useHyperspace } from '../store/useHyperspace'
+import { CITY_HEIGHT } from '../lib/hyperspace/city'
+import { cityViewUp } from '../store/cityView'
 import { findStation } from '../lib/hyperspace/station'
-import { formatLatLon, lastTappedView, viewStop } from './HyperspacePanel'
+import { formatLatLon, lastTappedView, viewStation, viewStop } from './HyperspacePanel'
 import { useEscape } from '../hooks/useEscape'
 import { usePanelTop } from './statusPanels'
 import { clearRideDestination, setRideDestination } from '../store/destination'
@@ -203,7 +205,6 @@ export function LineScrubber(): JSX.Element {
     return findStation(index, here, tipHeight ?? Number.MAX_SAFE_INTEGER)?.stop
   }, [position, plane, indexVersion, tipHeight])
 
-  const viewStation = (): void => { if (station) viewStop(station, `STATION · BLOCK ${station.height}`, 34) }
 
   const ready = syncStatus === 'ready' && tipHeight !== null
   const open = scrubHeight !== null
@@ -247,6 +248,8 @@ export function LineScrubber(): JSX.Element {
     const hs = useHyperspace.getState()
     const cs = useCyberspace.getState()
     if (tappedViewHolds(scrubHeight, lastTappedView(), hs.viewOwned, hs.viewedStop, cs.focus, cs.cursor, cs.anchorPlane, cs.scaleExp)) return
+    // The Cyber City is in view already and only the line changed (a new block came in): the zoom is the player's now.
+    if (was === scrubHeight && scrubHeight === CITY_HEIGHT && cityViewUp()) return
     // A landfall is a place on Earth: the globe with the landfall's side
     // toward the camera instead of standing on the surface grid (stopScale).
     const stop = getStopByHeight(scrubHeight)
@@ -300,7 +303,10 @@ export function LineScrubber(): JSX.Element {
   const typedOk = typedHeight !== null && typedHeight <= tip
   const goTyped = (): void => {
     if (!typedOk || typedHeight === null) return
-    useHyperspace.getState().setScrubHeight(typedHeight)
+    // The mark is on it already, so nothing moves to bring the view there: viewed now.
+    const parked = typedHeight === scrubHeight ? getStopByHeight(typedHeight) : undefined
+    if (parked) viewStop(parked)
+    else useHyperspace.getState().setScrubHeight(typedHeight)
     setTyping(null)
   }
   const fraction = tip <= 0 ? 0 : (scrubHeight ?? tip) / tip
@@ -337,7 +343,7 @@ export function LineScrubber(): JSX.Element {
               className="linescrub__view"
               disabled={!station}
               {...noCallout}
-              onPointerDown={(e) => { e.preventDefault(); e.stopPropagation(); viewStation() }}
+              onPointerDown={(e) => { e.preventDefault(); e.stopPropagation(); if (station) viewStation(station) }}
             >VIEW</button>
             {/* Ride to where the spectated avatar boards: their station as your destination. */}
             {spectating && station && (

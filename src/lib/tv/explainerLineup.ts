@@ -66,4 +66,22 @@ export const EXPLAINERS: Explainer[] = [
     ],
     captions: '/explainers/your-key-is-your-identity.vtt',
   },
+  // The Compiler commercial (2026-12-02 final cut; owner rulings 2026-11-27:
+  // explainer rotation, TV music paused while it plays, synthetic announcer).
+  // DRAFT: the links are placeholders until arkinox uploads both files to
+  // Blossom himself; the hashes and length are the real files'. The spot
+  // carries its own jingle (holdMusic) and a tall cut for upright TV.
+  {
+    id: '3-compiler-commercial',
+    title: 'COMPILER!',
+    duration: 33.4,
+    holdMusic: true,
+    files: [
+      { url: 'https://blossom.invalid/19ea82d49711c39bff8a970136d02fcf214bd7d7e330dd1674411e4673ec2838.mp4', type: 'video/mp4; codecs="avc1.640028, mp4a.40.2"', sha256: '19ea82d49711c39bff8a970136d02fcf214bd7d7e330dd1674411e4673ec2838' },
+    ],
+    portraitFiles: [
+      { url: 'https://blossom.invalid/58da4f4cec2f87657a6a42a4eafa407c490825787cb65d56086113c86705bee6.mp4', type: 'video/mp4; codecs="avc1.640028, mp4a.40.2"', sha256: '58da4f4cec2f87657a6a42a4eafa407c490825787cb65d56086113c86705bee6' },
+    ],
+    captions: '/explainers/compiler-commercial.vtt',
+  },
 ]

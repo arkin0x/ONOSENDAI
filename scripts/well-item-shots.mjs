@@ -161,7 +161,7 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name ==
   const blocks = await page.evaluate(async () => {
     const { WELL_RECIPES } = await import('/src/lib/gravityWell/wellItem.ts')
     const a = WELL_RECIPES.get(8), [X, , Z] = a.size, out = []
-    a.cells.forEach((id, i) => { if (id) out.push([(i % X) - 2, Math.floor(i / (X * Z)) - 2, (Math.floor(i / X) % Z) + 6, id]) })
+    a.cells.forEach((id, i) => { if (id) out.push([(i % X) - 2, Math.floor(i / (X * Z)) - 2, (Math.floor(i / X) % Z) + 4, id]) })
     return out
   })
   await page.evaluate(async () => { (await import('/src/store/useTerrain.ts')).useTerrain.getState().carry(41, 20) })

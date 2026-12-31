@@ -19,6 +19,7 @@
  */
 
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { fakeBolt11 } from '../fixtures/fakeBolt11'
 
 const { fake, storage } = vi.hoisted(() => {
   const m = new Map<string, string>()
@@ -745,7 +746,7 @@ describe('two identities on one device, each buying a HOSAKA step (review of #58
   })
 
   const depositOf = (id: string, status: HosakaDeposit['status'] = 'pending'): HosakaDeposit => ({
-    deposit_id: id, status, amount_msats: 15_000, bolt11: `lnbc-${id}`, payment_hash: 'h', created_at: 1, expires_at: Math.floor(Date.now() / 1000) + 3600, settled_at: null, settled_msats: status === 'settled' ? 15_000 : null, preimage: null,
+    deposit_id: id, status, amount_msats: 15_000, bolt11: fakeBolt11(15_000), payment_hash: 'h', created_at: 1, expires_at: Math.floor(Date.now() / 1000) + 3600, settled_at: null, settled_msats: status === 'settled' ? 15_000 : null, preimage: null,
   })
 
   it('a deposit the first identity left unclaimed survives the second one buying; switched back, it is claimed (review of #597)', async () => {

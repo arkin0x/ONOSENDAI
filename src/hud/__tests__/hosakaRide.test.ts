@@ -12,6 +12,7 @@
  */
 
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { fakeBolt11 } from '../../store/fixtures/fakeBolt11'
 import { movedOn } from '../../test/movedOn'
 
 vi.hoisted(() => {
@@ -163,7 +164,7 @@ describe('RIDE VIA HOSAKA', () => {
 
   it('by invoice: the invoice modal opens, the job is on disk first, and it starts once the node says paid', async () => {
     const prev = await boarded()
-    const deposit: HosakaDeposit = { deposit_id: 'dep-1', status: 'pending', amount_msats: 6_000, bolt11: 'lnbc60n1fake', payment_hash: 'h', created_at: 1, expires_at: Math.floor(Date.now() / 1000) + 3600, settled_at: null, settled_msats: null, preimage: null }
+    const deposit: HosakaDeposit = { deposit_id: 'dep-1', status: 'pending', amount_msats: 6_000, bolt11: fakeBolt11(6_000), payment_hash: 'h', created_at: 1, expires_at: Math.floor(Date.now() / 1000) + 3600, settled_at: null, settled_msats: null, preimage: null }
     fake.submitRide.mockResolvedValue({ id: 'job-ride', status: 'pending', cost_msats: 6_000, poll_token: 'tok', result: null, error: null, payment_required: true, amount_due_msats: 6_000, deposit })
     const paid = deferred<HosakaDeposit>()
     fake.waitForDeposit.mockReturnValue(paid.promise)
@@ -174,7 +175,7 @@ describe('RIDE VIA HOSAKA', () => {
     await vi.waitFor(() => expect(useCyberspace.getState().cloud.status).toBe('awaiting_payment'))
     const c = useCyberspace.getState().cloud
     expect(c.invoiceOpen).toBe(true)
-    expect(c.invoice?.bolt11).toBe('lnbc60n1fake')
+    expect(c.invoice?.bolt11).toBe(deposit.bolt11)
     expect(loadCloudJob(useCyberspace.getState().identity.pubkey)?.stage).toBe('awaiting_payment')
     expect(loadCloudJob(useCyberspace.getState().identity.pubkey)?.ride).toEqual({ fromHeight: 100, toHeight: 105, asOf: 110, toCoordHex: expect.stringMatching(/^[0-9a-f]{64}$/) })
     // The head is held: a commit is refused while it computes.

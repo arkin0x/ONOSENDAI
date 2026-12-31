@@ -12,6 +12,7 @@
  */
 
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { fakeBolt11 } from '../fixtures/fakeBolt11'
 
 const { fake, storage } = vi.hoisted(() => {
   const m = new Map<string, string>()
@@ -54,7 +55,7 @@ function deferred<T>(): { promise: Promise<T>; resolve: (v: T) => void } {
 }
 
 const settledDeposit = (id: string, balance: number): HosakaDeposit => ({
-  deposit_id: id, status: 'settled', amount_msats: 15000, bolt11: `lnbc-${id}`, payment_hash: 'h', created_at: 1,
+  deposit_id: id, status: 'settled', amount_msats: 15000, bolt11: fakeBolt11(15000), payment_hash: 'h', created_at: 1,
   expires_at: Math.floor(Date.now() / 1000) + 3600, settled_at: 2, settled_msats: 15000, preimage: null, balance_msats: balance,
 } as HosakaDeposit)
 
@@ -96,7 +97,7 @@ describe('a switch of identity while HOSAKA answers a balance question', () => {
 
   it('a route deposit of A claimed at startup, answered after B signed in: B neither shows nor keeps A\'s figure', async () => {
     const a = S().identity.pubkey
-    saveCloudDeposit({ depositId: 'dep-a', pubkey: a, amountMsats: 15000, expiresAt: Math.floor(Date.now() / 1000) + 3600, bolt11: 'lnbc-dep-a' })
+    saveCloudDeposit({ depositId: 'dep-a', pubkey: a, amountMsats: 15000, expiresAt: Math.floor(Date.now() / 1000) + 3600, bolt11: fakeBolt11(15000) })
     const answer = deferred<HosakaDeposit>()
     fake.claimDeposit.mockReturnValueOnce(answer.promise)
     const resuming = S().resumeCloudJob()

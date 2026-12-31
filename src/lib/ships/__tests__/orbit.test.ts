@@ -10,7 +10,7 @@ import { Quaternion } from 'three'
 import {
   ORBIT_CLEAR, ORBIT_HOME_S, ORBIT_IDLE_S, ORBIT_NOSE, ORBIT_SETTLE_S, ORBIT_TURN_MAX, PARK_BRAKE, advanceHold, attitudeCaught, attitudeFrom, attitudeStep,
   attitudeTurn, attitudeWorld, buildTop, catches, distanceToRing, driftSpeed, holdLane, holdOut, holdPoint, holdSpeed, lapSeconds, layersEver, newAttitude,
-  newHold, orbitPace, planeNormal, pushAcross, ringFrame, ringInRoom, ringRadius, settleAt, startHold, triangleCount, tubeHalfWidth, tubeReach,
+  newHold, orbitPace, planeNormal, pushAcross, ringFrame, ringInRoom, ringRadius, settleAt, startHold, triangleCount, tubeHalfWidth, tubeShowAt,
 } from '../orbit'
 import { BRAWLER, SAILFIN, SKIFF } from '../shipDef'
 
@@ -37,9 +37,8 @@ describe('the ring: one height per size, always above any build (ruling 1)', () 
       expect(R - buildTop(r)).toBeLessThan(ORBIT_CLEAR + 1)
       // A parked ship rests in the tube's lower half only above the builds' top, else on the surface (ruling 6).
       for (const d of [R - tubeHalfWidth(R), R - 1]) { const at = settleAt(d, r, 2); expect(at === r + 2 || at >= buildTop(r)).toBe(true) }
-      // It shows inside the well's reach.
-      expect(tubeReach(r)).toBeLessThanOrEqual(32 * r)
-      expect(tubeReach(r)).toBeGreaterThan(R)
+      // It shows from well outside its ring.
+      expect(tubeShowAt(r)).toBeGreaterThanOrEqual(R + 64)
     }
   })
 

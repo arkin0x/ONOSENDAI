@@ -7,12 +7,13 @@
  *   01-inside-behind-before     a steep pass through a tube on the left: inside it, not held (crossing at over 50 degrees)
  *   02-inside-behind-after-left a drag left there: the ship turns left, on screen and for itself
  *   03-far-seat                 straight down a fresh tube's line: the tube faded in, far out, from the seat
- *   04-near-behind-before       near the tube, from behind
- *   05-near-behind-after-left   a drag left: turns left
- *   06-docked-behind            held: the well chip's triangle has become the cyan orbit mark
- *   07-docked-seat              held, from the seat
- *   08-docked-seat-after-left   a drag left while held: turns left
- *   09-left-seat                a gear up: away, the chip's triangle back
+ *   04-near-behind              close on the tube, just before it holds
+ *   05-docked-behind            held: the well chip's triangle has become the cyan orbit mark
+ *   06-docked-seat              held, from the seat
+ *   07-docked-seat-after-left   a drag left while held: turns left, still held
+ *   08-left-seat                a gear up: away, the chip's triangle back
+ *   09-near-behind-before       back in the lowest gear, near a fresh tube, outside it
+ *   10-near-behind-after-left   a drag left there: turns left
  *
  * The page's clock is this script's. LOCAL only: a throwaway identity, every other host refused, every socket answered
  * here, nothing published. The well is this page's own (in the field and the drawing here), in no bag. It fails when the
@@ -165,8 +166,8 @@ async function fly(size) {
   check(`${size}: a steep pass is not held`, !(await state()).held)
   await run(3000)
 
-  // B. Straight down the line of a fresh well's tube from further out than it shows: seen far out, a drag left near it,
-  //    then held: the chip's orbit mark.
+  // B. Straight down the line of a fresh well's tube from further out than it shows: seen far out, near, held (the
+  //    chip's orbit mark), a drag left while held, then a gear up and away.
   await view(false)
   await run(400)
   await place(showAt + 40, ring, 'shots-b')
@@ -175,29 +176,37 @@ async function fly(size) {
   const far = await shot('03-far-seat', 'the tube faded in, far out, from the seat')
   check(`${size}: the tube shows far out (from ${showAt} from the middle)`, far.fade >= 0.9 && !far.held && far.d > ring + 40 && far.d <= showAt + 1, `${far.d.toFixed(1)} from the middle`)
   await view(true)
-  await run(400)
-  await shot('04-near-behind-before', 'near the tube, before a drag left')
-  await steer('near the tube', '05-near-behind-after-left')
-  // The drag and its undoing moved the ship off the line: a well straight down the new line, a little nearer.
-  await place(showAt - 10, ring, 'shots-c')
+  for (let i = 0; i < 400; i++) { await run(50); const s = await state(); if (s.held || s.edge < 6) break }
+  await shot('04-near-behind', 'close on the tube, just before it holds')
   let held = false
   for (let i = 0; i < 400 && !held; i++) { await run(50); held = (await state()).held }
   check(`${size}: held`, held)
   await run(2500)
-  const dock = await shot('06-docked-behind', 'docked: the chip\'s cyan orbit mark')
+  const dock = await shot('05-docked-behind', 'docked: the chip\'s cyan orbit mark')
   check(`${size}: the chip shows the orbit mark while docked`, dock.held && dock.docked && dock.chip)
   await view(false)
   await run(1500)
-  await shot('07-docked-seat', 'docked, from the seat')
+  await shot('06-docked-seat', 'docked, from the seat')
   const rows = []
   for (let i = 0; i < 12; i++) { await run(250); rows.push(await state()) }
   const worst = Math.max(...rows.map((r) => Math.abs(r.d - r.R)))
   check(`${size}: on its ring while held`, rows.every((r) => r.held) && worst < 0.05, `worst ${worst.toFixed(4)}`)
-  await steer('docked', '08-docked-seat-after-left')
+  await steer('docked', '07-docked-seat-after-left')
+  check(`${size}: still docked after the drag`, (await state()).held)
   await page.evaluate(async () => (await import('/src/store/useShip.ts')).setThrottle(2))
   await run(1200)
-  const l = await shot('09-left-seat', 'a gear up: away, the chip\'s triangle back')
+  const l = await shot('08-left-seat', 'a gear up: away, the chip\'s triangle back')
   check(`${size}: left, the orbit mark gone`, !l.held && !l.chip)
+
+  // C. Back in the lowest gear, a fresh well ahead: near its tube (shown, not in it), a drag left.
+  await page.evaluate(async () => (await import('/src/store/useShip.ts')).setThrottle(1))
+  await view(true)
+  await run(1500)
+  await place(showAt - 20, ring + 30, 'shots-c')
+  for (let i = 0; i < 200; i++) { await run(50); if ((await state()).fade >= 0.9) break }
+  const near = await shot('09-near-behind-before', 'near a tube, outside it, before a drag left')
+  check(`${size}: near a shown tube, outside it`, near.fade >= 0.9 && near.edge > 0 && !near.held, `edge ${near.edge.toFixed(1)}`)
+  await steer('near the tube', '10-near-behind-after-left')
   writeFileSync(`${OUT}/${size}-orbit.json`, JSON.stringify(rows, null, 1))
   await ctx.close()
 }

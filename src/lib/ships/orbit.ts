@@ -29,7 +29,6 @@ export type V3 = Float64Array
  * |---|---|---|
  * | ORBIT_CLEAR | 12 | how far the ring is above the tallest build: the longest ship's length (the Brawler's) |
  * | ORBIT_TURN_MAX | 3 degrees a second | the calm pace's limit |
- * | ORBIT_SHOW_RINGS | 4 | the tube shows within this many ring radii (or the well's reach, the nearer) |
  * | ORBIT_ALIGN | 5 degrees | aimed this close to dead centre, the plane stays as it was |
  * | ORBIT_NOSE | 35 degrees | how far off the lane the nose may be and still be held |
  * | ORBIT_SETTLE_S | 1.5 | the ease onto the exact circle (at least), the nose onto the lane and the belly to the core |
@@ -51,7 +50,6 @@ export type V3 = Float64Array
  */
 export const ORBIT_CLEAR = 12
 export const ORBIT_TURN_MAX = (3 * Math.PI) / 180
-export const ORBIT_SHOW_RINGS = 4
 export const ORBIT_ALIGN = (5 * Math.PI) / 180
 export const ORBIT_NOSE = (35 * Math.PI) / 180
 export const ORBIT_SETTLE_S = 1.5
@@ -105,14 +103,6 @@ export function tubeHalfWidth(R: number): number {
 /** How many triangles stand round a ring of radius `R`: one every tube-width, at least 24. */
 export function triangleCount(R: number): number {
   return Math.max(24, Math.round((2 * Math.PI * R) / (2 * tubeHalfWidth(R))))
-}
-
-/**
- * How far from a well of core radius `r` its pull is set aside for a ship whose tube shows (store/shipOrbit.ts
- * orbitEasesPull): the nearer of ORBIT_SHOW_RINGS ring radii and its reach.
- */
-export function tubeReach(r: number): number {
-  return Math.min(ORBIT_SHOW_RINGS * ringRadius(r), radiusOf(r))
 }
 
 /**

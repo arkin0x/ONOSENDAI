@@ -5,7 +5,7 @@
  *
  * | When | What |
  * |---|---|
- * | lowest gear, near a well | the tube (orbitTube) fades in (1 s, eased) round the well whose ring you are nearest, from lib/ships/orbit.ts tubeShowAt of its centre, and fades out (1.5 s) only past tubeHideAt, a quarter further; in the plane of your path and its centre; near the well (its old reach) no well pulls the ship (orbitEasesPull), so flying down its line is never bent across it |
+ * | lowest gear, near a well | the tube (orbitTube) fades in (1 s, eased) round the well whose ring you are nearest, from lib/ships/orbit.ts tubeShowAt of its centre, and fades out (1.5 s) only past tubeHideAt, a quarter further; in the plane of your path and its centre; while it shows no well pulls the ship (orbitEasesPull), so flying down its line is never bent off it |
  * | showing, not held | a soft beep, slow far out, quicker as you close on the tube's edge (store/orbitSounds.ts) |
  * | inside the tube, the nose within 35 degrees of the lane | held, docked (useOrbitDocked: the well chip's mark), the beeping stops and the lock sounds: eased onto the exact circle, the nose onto the lane, the belly to the core; the pace eases in over 2 s |
  * | held | a perfect circle in fixed steps (WALK's own moves carry it: nothing here is published); no other well pulls you; no fuel burns; the 10-minute untouched stop leaves it be (parking is for leaving alone) |
@@ -29,7 +29,7 @@ import { orbitsOn, setOrbitsSwitchForTest } from '../lib/ships/orbitSwitch'
 import {
   ORBIT_CATCH, ORBIT_FADE_IN_S, ORBIT_FADE_OUT_S, ORBIT_PLANE_TAU_S, ORBIT_SLIP, advanceHold, angleIn, attitudeCaught, attitudeFrom, attitudeStep, attitudeTurn, attitudeWorld,
   buildTop, catches, distanceToRing, easeNormal, holdLane, holdOut, holdPoint, holdSpeed, newAttitude, newHold, orbitPace, planeNormal, pushAcross,
-  ringFrame, ringInRoom, ringRadius, startHold, triangleCount, tubeHalfWidth, tubeHideAt, tubeReach, tubeShowAt,
+  ringFrame, ringInRoom, ringRadius, startHold, triangleCount, tubeHalfWidth, tubeHideAt, tubeShowAt,
 } from '../lib/ships/orbit'
 import type { Position } from '../lib/space'
 import { upOf } from '../lib/walkDown'
@@ -112,7 +112,7 @@ export function setOrbitsForTest(on: boolean): void { setOrbitsSwitchForTest(on)
 export const orbitHeld = (): boolean => held
 
 /**
- * Whether the wells leave the ship alone this frame because the tube shows (the lowest gear, inside its reach, the ring
+ * Whether the wells leave the ship alone this frame because the tube shows (the lowest gear, facing the well, the ring
  * offered): the tube is where to park, so following its line must never be bent across it by the pull.
  */
 export const orbitEasesPull = (): boolean => easing
@@ -317,8 +317,10 @@ export function orbitFrame(anchor: Position, frac: Vec, vel: Vec, step: number, 
         hearLock()
       }
     }
-    // The pull set aside only near the well (its old reach), so a slingshot past it in the lowest gear is as it was.
-    easing = show && !held && d <= tubeReach(bestR)
+    // The pull set aside wherever the tube shows: pulled only near the well, a ship aimed down the tube's line from where
+    // it first shows was bent round into a loose circle at the edge of the pull's reach and never reached it (pictures,
+    // 2026-12-31). Turned away from the well, the tube fades and the pull is back.
+    easing = show && !held
   }
   showing = show && !held
   orbitTube.fade = show || held ? Math.min(1, orbitTube.fade + dt / ORBIT_FADE_IN_S) : Math.max(0, orbitTube.fade - dt / ORBIT_FADE_OUT_S)

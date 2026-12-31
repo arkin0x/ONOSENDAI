@@ -390,6 +390,35 @@ describe('flying down the tube\'s line', () => {
     expect(orbitHeld()).toBe(true)
     expect(worst).toBeLessThan(0.01)
   })
+
+  // Aimed down the line from where the tube first shows (owner, 2026-12-31: "we need a wider area where it's visible"):
+  // from the moment it shows, no pull bends the ship, out to the edge and in to the ring, and it is caught.
+  for (const cores of [1, 8, 64]) {
+    it(`${cores}-core well: aimed down the line from where its tube first shows, flies straight and is caught`, async () => {
+      const R = ringRadius(cores), L = tubeShowAt(cores) - 4
+      const W: V3 = [R, 0, -L]
+      well(W, cores)
+      await seatedIn(SAILFIN)
+      setThrottle(1)
+      let a: V3 | null = null, b: V3 | null = null, worst = 0
+      const t = until(() => {
+        if (orbitHeld()) return true
+        if (!orbitEasesPull()) return false
+        const p = where()
+        if (!a) a = p
+        else if (!b && Math.hypot(p[0] - a[0], p[2] - a[2]) > 4) b = p
+        else if (b) {
+          // How far off the straight line it was on as the tube showed.
+          const ux = b[0] - a[0], uz = b[2] - a[2], n = Math.hypot(ux, uz)
+          worst = Math.max(worst, Math.abs(((p[0] - a[0]) * uz - (p[2] - a[2]) * ux) / n), Math.abs(p[1] - a[1]))
+        }
+        return false
+      }, (L / SAILFIN.steps[1]) * 1000 * 2 + 5000, 16)
+      expect(t).toBeGreaterThan(0)
+      expect(b).not.toBeNull()
+      expect(worst).toBeLessThan(0.05)
+    })
+  }
 })
 
 describe('caught and held', () => {

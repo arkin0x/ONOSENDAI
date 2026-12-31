@@ -17,7 +17,7 @@
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { Bot, Check, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Coffee, Earth, Gamepad2, LoaderCircle, Target, Wrench, type LucideIcon } from 'lucide-react'
+import { Bot, Building2, Check, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Coffee, Earth, Gamepad2, LoaderCircle, Target, Wrench, type LucideIcon } from 'lucide-react'
 import { choiceOffered, runTutorialEffect, useTutorial } from '../store/useTutorial'
 import { useWorkshop } from '../store/useWorkshop'
 import { useShip } from '../store/useShip'
@@ -72,6 +72,7 @@ export function progressOf(steps: ReadonlyArray<{ branch?: boolean }>, index: nu
  */
 export const CHOICE_ICONS: Readonly<Record<string, LucideIcon>> = {
   straylight: Coffee,
+  city: Building2,
   hyperspace: Earth,
   'earth-look': Earth,
   dungeon: Gamepad2,

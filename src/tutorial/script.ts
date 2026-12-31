@@ -214,8 +214,7 @@ export const BACK_TO_COURSE: TutorialStep = {
  * (store/useTutorial.ts start): the moon blossom's (planted or not, the next
  * thing was ITEMS), and the old SURVEY AND BUILD route's, whose players had
  * done the basics (the choices card). A card taken out later goes here too,
- * mapped to where its run should pick up (the Cyber City's would be
- * `city: 'choice'`).
+ * mapped to where its run should pick up.
  */
 export const RETIRED_STEPS: Readonly<Record<string, string>> = {
   'to-plot': 'inventory',
@@ -342,18 +341,34 @@ export const WORKSHOP: TutorialStep = {
 
 /**
  * The Cyber City (owner, 2026-12-10: "the cyber city is an incredible sight
- * to behold. make sure its in the tutorial"): the last card of the basics,
- * so everyone who gets through the workshop sees it before the choices. A
- * free look through the view (tutorial/director.ts 'view-city'); the choices
- * card after it brings the player home. If this card is ever taken out, add
- * `city: 'choice'` to RETIRED_STEPS, so a run saved on it picks up there.
+ * to behold. make sure its in the tutorial"): right after the first chest,
+ * whose shards it is made of, so nobody has to dig, walk and build to see it
+ * (it was the last card of the basics until 2026-12-30). A free look through
+ * the view (tutorial/director.ts 'view-city'), which ends with the card.
  */
-export const CITY: TutorialStep = {
-  id: 'city',
+export const CITY_FIRST: TutorialStep = {
+  id: 'city-first',
   title: 'The Cyber City',
   caption: 'This is the Cyber City, at block 500,000 in the middle of hyperspace. Every piece of it is a shard like the ones you just found. You can travel here through hyperspace someday.',
   explain: 'Hyperspace is a train line with a stop for every bitcoin block, and block 500,000 is near its middle. Looking is free. Riding here takes work, or sats if HOSAKA does it for you.',
   effect: 'view-city',
+  holdsGravity: true,
+}
+
+/**
+ * The city again, from "Where next?": the same look, and FINISH back to the
+ * choices. It keeps the old card's id, so a run saved on that card, whose
+ * basics were done, picks up here and goes on to the choices.
+ */
+export const CITY: TutorialStep = {
+  id: 'city',
+  title: CITY_FIRST.title,
+  caption: 'This is the Cyber City, at block 500,000 in the middle of hyperspace. You can travel here through hyperspace someday.',
+  explain: CITY_FIRST.explain,
+  hint: 'Drag to look around. FINISH when you are done.',
+  effect: 'view-city',
+  onMain: true,
+  branch: true,
 }
 
 /**
@@ -376,6 +391,7 @@ export const CHOICE: TutorialStep = {
   choices: [
     // First (owner, 2026-11-14): the community, where a newcomer meets the rest of us.
     { id: 'straylight', label: 'JOIN THE COMMUNITY', about: 'Hang out in Straylight Cafe, the cyberspace community.', step: 'straylight' },
+    { id: 'city', label: 'SEE THE CYBER CITY', about: 'Look at the city at block 500,000.', step: 'city' },
     { id: 'hyperspace', label: 'TRAVEL TO EARTH', about: 'Ride hyperspace to a place on Earth.', step: 'earth', unless: 'cannot-ride' },
     { id: 'earth-look', label: 'SEE EARTH', about: 'Look at Earth and its train stops.', step: 'earth-look', when: 'cannot-ride' },
     { id: 'dungeon', label: 'PLAY THE DUNGEON', about: 'A game inside cyberspace, with its own rules.', when: 'dungeon' },
@@ -599,5 +615,5 @@ export const FAREWELL: TutorialStep = {
 }
 
 export const TUTORIAL_SCRIPT: TutorialScript = {
-  steps: [WELCOME, BOX, OPEN, TAKE, INVENTORY, TO_CHUNK, OPEN_TERRAIN, SURVEY, MINE, PLACE_BLOCKS, BACK_TO_COURSE, TO_COURSE, WALK, GRAVITY, RUN, FINISH, WORKSHOP, CITY, CHOICE, STRAYLIGHT, STRAYLIGHT_IDENTITY, STRAYLIGHT_OPEN, EARTH, EARTH_PICK, EARTH_BOARD, EARTH_RIDE, EARTH_LOOK, AGENTS, FRIEND, BUILD_PLACE, FAREWELL],
+  steps: [WELCOME, BOX, OPEN, TAKE, CITY_FIRST, INVENTORY, TO_CHUNK, OPEN_TERRAIN, SURVEY, MINE, PLACE_BLOCKS, BACK_TO_COURSE, TO_COURSE, WALK, GRAVITY, RUN, FINISH, WORKSHOP, CHOICE, STRAYLIGHT, STRAYLIGHT_IDENTITY, STRAYLIGHT_OPEN, CITY, EARTH, EARTH_PICK, EARTH_BOARD, EARTH_RIDE, EARTH_LOOK, AGENTS, FRIEND, BUILD_PLACE, FAREWELL],
 }

@@ -30,6 +30,8 @@ import { placeHex } from '../../lib/coordRoute'
 import { insertStop } from '../../lib/hyperspace/station'
 import type { Stop } from '../../lib/hyperspace/stops'
 import { cityDistance, cityViewUp, viewCity } from '../cityView'
+import { startCityRoute } from '../cityRoute'
+import { useTutorial } from '../useTutorial'
 import { startCoordRoute } from '../useCoordRoute'
 import { useCyberspace } from '../useCyberspace'
 import { getStopIndex, useHyperspace } from '../useHyperspace'
@@ -197,4 +199,30 @@ it("the city's port is only that gibson in ideaspace", () => {
   expect(isCityPort({ x, y: y - 32n, z }, 1)).toBe(true)
   expect(isCityPort({ x, y: y - 32n, z }, 0)).toBe(false)
   expect(isCityPort({ x, y, z }, 1)).toBe(false)
+})
+
+it('/city opens on the city, on arrival and on Back onto it; no other address does', () => {
+  const pop: Array<() => void> = []
+  const at = { pathname: '/city' }
+  const history = { state: null, replaceState: vi.fn() }
+  vi.stubGlobal('window', { location: at, history, innerWidth: 412, innerHeight: 915, addEventListener: (_: string, l: () => void) => pop.push(l), removeEventListener: () => {} })
+  try {
+    const stop = startCityRoute()
+    showsCity()
+    cs().clearFocus()
+    at.pathname = '/cityscape'
+    pop[0]()
+    expect(cityViewUp()).toBe(false)
+    // A run started anywhere else leaves the address alone; one started here makes it the app's own, so a reload resumes it.
+    useTutorial.setState({ active: true })
+    expect(history.replaceState).not.toHaveBeenCalled()
+    useTutorial.setState({ active: false })
+    at.pathname = '/City/'
+    pop[0]()
+    showsCity()
+    useTutorial.setState({ active: true })
+    expect(history.replaceState).toHaveBeenCalledWith(null, '', '/')
+    useTutorial.setState({ active: false })
+    stop()
+  } finally { vi.unstubAllGlobals() }
 })

@@ -10,7 +10,7 @@
  * Nothing reaches a relay: every request that is not local is refused, every socket is answered here, LOCAL is set
  * before load. Usage: start the dev server, then
  *   node scripts/front-door-shots.mjs [http://localhost:5400/] [out dir] [before|after] [412x915,1440x900]
- * `before` only photographs. Exits 1 when a check of `after` fails.
+ * ONLY=city: the short link alone. `before` only photographs. Exits 1 when a check of `after` fails.
  */
 import { mkdirSync } from 'node:fs'
 import { chromium } from 'playwright'
@@ -28,7 +28,7 @@ const check = (ok, what) => { if (TAG === 'before') { console.log(`info ${what}`
 const local = (u) => /^(https?|wss?):\/\/(localhost|127\.0\.0\.1)[:/]/.test(u) || /^(data|blob):/.test(u)
 const browser = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] })
 
-async function open(size, path) {
+async function open(size, path, fresh = false) {
   const ctx = await browser.newContext({ viewport: size.viewport, hasTouch: size.touch, isMobile: size.touch, serviceWorkers: 'block' })
   let sent = 0
   await ctx.route((u) => !local(u.toString()), (r) => r.abort())
@@ -38,9 +38,13 @@ async function open(size, path) {
   })
   const page = await ctx.newPage()
   page.setDefaultTimeout(120_000)
+  page.on('framenavigated', (f) => { if (f === page.mainFrame()) console.log(`loaded: ${f.url()}`) })
+  page.on('console', (m) => { if (/\[vite\]|reload/i.test(m.text())) console.log(`page: ${m.text()}`) })
   page.on('pageerror', (e) => console.log(`page error: ${e.message}`))
   const sk = generateSecretKey(), pk = getPublicKey(sk), ns = nip19.nsecEncode(sk)
-  await page.addInitScript(([pk, ns]) => { try { localStorage.setItem('onosendai:live', '0'); localStorage.setItem('onosendai:tutorial', 'off'); localStorage.setItem('onosendai:tutorial:off', '1'); localStorage.setItem('onosendai:menu-open', 'closed'); localStorage.setItem('onosendai:nsec', ns); localStorage.setItem('onosendai:signer', JSON.stringify({ kind: 'local', pubkey: pk, nsec: ns })) } catch {} }, [pk, ns])
+  // `fresh`: a first visit, no key and the tutorial as it comes.
+  if (fresh) await page.addInitScript(() => { try { localStorage.setItem('onosendai:live', '0') } catch {} })
+  else await page.addInitScript(([pk, ns]) => { try { localStorage.setItem('onosendai:live', '0'); localStorage.setItem('onosendai:tutorial', 'off'); localStorage.setItem('onosendai:tutorial:off', '1'); localStorage.setItem('onosendai:menu-open', 'closed'); localStorage.setItem('onosendai:nsec', ns); localStorage.setItem('onosendai:signer', JSON.stringify({ kind: 'local', pubkey: pk, nsec: ns })) } catch {} }, [pk, ns])
   await page.goto(new URL(path, BASE).toString(), { waitUntil: 'domcontentloaded', timeout: 120_000 })
   await page.waitForFunction(() => !!window.__store && !!window.__hyper && !!window.__scene && !!window.__shards, null, { timeout: 180_000 })
   await page.evaluate(() => {
@@ -93,7 +97,7 @@ const isCity = (s) => s.zoom === 3 && s.viewed === 500_000 && Math.abs(s.camera 
 for (const size of SIZES) {
   const shot = async (page, name) => { await page.screenshot({ path: `${OUT}/${TAG}-${size.name}-${name}.png`, timeout: 120_000 }) }
   try {
-    for (const [name, path] of [['link', `C/${CITY}`], ['link-mode-view', `C/${CITY}?mode=view`]]) {
+    if (process.env.ONLY !== 'city') for (const [name, path] of [['link', `C/${CITY}`], ['link-mode-view', `C/${CITY}?mode=view`]]) {
       const { ctx, page, sent } = await open(size, path)
       await page.waitForTimeout(15_000)
       let s = await state(page)
@@ -115,6 +119,32 @@ for (const size of SIZES) {
       check(sent() === 0, `${size.name} ${name}: nothing sent`)
       await ctx.close()
     }
+
+    // The short link, on a first visit: the city, and then the tutorial offered on it.
+    {
+      const { ctx, page, sent } = await open(size, 'city', true)
+      await page.waitForTimeout(3000)
+      const start = page.locator('.tutorialtoast__start')
+      const offered = await start.waitFor({ timeout: 40_000 }).then(() => true, () => false)
+      await page.waitForTimeout(2000)
+      const s = await state(page)
+      check(isCity(s) && offered, `${size.name} /city on a first visit, the tutorial offered ${offered}: ${JSON.stringify(s)}`)
+      await shot(page, 'short-link')
+      if (offered) {
+        await start.click()
+        await page.waitForTimeout(6000)
+        // The dev server loads the page again when it first meets a module it had not made ready.
+        await page.waitForFunction(() => !!window.__store && !!window.__hyper && !!window.__scene, null, { timeout: 120_000 })
+        await page.waitForTimeout(6000)
+        const on = await page.evaluate(async () => { const t = (await import('/src/store/useTutorial.ts')).useTutorial.getState(); return t.active && t.script.steps[t.index].id })
+        const after = await state(page)
+        check(on === 'welcome' && after.viewed === null, `${size.name} /city START: ${on} ${JSON.stringify(after)}`)
+        await shot(page, 'short-link-start')
+      }
+      check(sent() === 0, `${size.name} /city: nothing sent`)
+      await ctx.close()
+    }
+    if (process.env.ONLY === 'city') continue
 
     const { ctx, page, sent } = await open(size, '')
     await page.waitForTimeout(12_000)

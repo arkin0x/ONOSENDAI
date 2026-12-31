@@ -40,8 +40,12 @@ import { exitHyperspaceView, useHyperspace } from '../store/useHyperspace'
 import { HOP_HOLD_MS, useHopHold } from '../store/hopHold'
 import { useStarredChunks } from '../store/starredChunks'
 import { chunkKey, chunkOf } from '../lib/terrain/coords'
+import { generateChunk } from '../lib/terrain/blocksClient'
+import { groundWriteRevision } from '../lib/terrain/groundRevision'
+import { digPocket } from './digPocket'
 import { faceWalkToward, walkFacePending } from '../lib/walkLook'
 import type { Position } from '../lib/space'
+import { create } from 'zustand'
 import { useTutorialStage } from './director'
 import { courseToWorld, PLOT_STAND } from './course'
 import { backToChestNote, CONTROLS, HOP_FROM_BEHIND, hopFromMainNote, KEEP_HOLDING, ownEyesNote, viewNextNote } from './controls'
@@ -287,11 +291,13 @@ function onceDrawn(then: () => void): void {
  * once it has been lined up, the player is left there (they may walk) and the card says how to get to HOP HERE. A tap,
  * or a hold let go early, is answered with a kind word (watchShortHolds).
  */
-export function lineUpInView(place: (layout: TutorialLayout) => Position | null): () => () => void {
+export function lineUpInView(place: (layout: TutorialLayout) => Position | null, onPlace?: (l: () => void) => () => void): () => () => void {
   return () => {
     const { index } = useTutorial.getState()
     let live = true
     let aimed = false
+    /** Where it was lined up: a place found better since (`onPlace`) lines it up again, while the cursor is still there. */
+    let aimedTo: { at: Position; layout: TutorialLayout } | null = null
     let aimedAt = 0
     let short = false
     let queued = false
@@ -313,9 +319,10 @@ export function lineUpInView(place: (layout: TutorialLayout) => Position | null)
       const busy = useShards.getState().pending !== null || useBuilder.getState().active || useHopHold.getState().phase === 'holding'
       // The step before ends by itself (the third block down), and its button's next tap finds the scene there instead.
       const stray = aimed && inView() && !samePosition(cs.cursor, at ?? cs.cursor) && Date.now() - aimedAt < STRAY_TAP_MS
-      if (layout && at && !busy && !samePosition(at, cs.position) && (!aimed || stray || (home && !inMain())) && aimInView(at, layout)) {
+      if (layout && at && !busy && !samePosition(at, cs.position) && (!aimed || stray || (aimedTo?.layout === layout && inView() && !samePosition(aimedTo.at, at) && samePosition(cs.cursor, aimedTo.at)) || (home && !inMain())) && aimInView(at, layout)) {
         if (!aimed || home) { aimedAt = Infinity; onceDrawn(() => { aimedAt = Date.now() }) }
         aimed = true
+        aimedTo = { at, layout }
       }
       say()
     }
@@ -326,14 +333,62 @@ export function lineUpInView(place: (layout: TutorialLayout) => Position | null)
       onModes(later),
       useShards.subscribe((s, prev) => { if (s.pending !== prev.pending) later() }),
       watchShortHolds((is) => { short = is; say() }),
+      ...(onPlace ? [onPlace(later)] : []),
     ]
     look()
     return () => { live = false; for (const off of offs.splice(0)) off() }
   }
 }
 
-/** The hop out to the dig chunk, through VIEW: where the player lands in it (layout.ts digChunk `stand`); a layout with none aims nothing. */
-registerTutorialEffect('view-aim-chunk', lineUpInView((layout) => digChunk(layout)?.stand ?? null))
+/**
+ * Where the hop lands in the dig chunk (tutorial/digPocket.ts): the lit, colorful place in its ground, and the way to
+ * face there, once that ground is made; by the chunk's key. A chunk with none, or whose ground could not be made, has
+ * null, and the landing is digChunk `stand`.
+ */
+export const useDigLanding = create<{ key: string | null; at: Position | null; face: { x: number; z: number } | null }>(() => ({ key: null, at: null, face: null }))
+
+/** Make the dig chunk's ground and find the landing in it, once a layout: from the first chest on, so it is ready by the hop. */
+export async function findDigLanding(): Promise<void> {
+  const layout = useTutorialStage.getState().layout
+  const dig = layout ? digChunk(layout) : null
+  const key = digChunkKey(layout)
+  if (!layout || !dig || !key || useDigLanding.getState().key === key) return
+  useDigLanding.setState({ key, at: null, face: null })
+  try {
+    const { blocks } = await generateChunk(chunkOf(dig.base.x, dig.base.y, dig.base.z, layout.plane), groundWriteRevision())
+    const p = digPocket(blocks)
+    if (!p || useDigLanding.getState().key !== key) return
+    useDigLanding.setState({ at: { x: dig.base.x + BigInt(p.cell[0]), y: dig.base.y + BigInt(p.cell[1]), z: dig.base.z + BigInt(p.cell[2]) }, face: p.face })
+  } catch { /* the landing it always had */ }
+}
+
+const BEFORE_CHEST = new Set(['welcome', 'box'])
+/** The stage's watch, from the first run on: director.ts, which has the stage, and this file import each other. */
+let stageWatched = false
+useTutorial.subscribe((s, prev) => {
+  if (!s.active || (s.index === prev.index && prev.active)) return
+  const look = (): void => {
+    const t = useTutorial.getState()
+    if (t.active && !BEFORE_CHEST.has(t.script.steps[t.index]?.id ?? '')) void findDigLanding()
+  }
+  if (!stageWatched) { stageWatched = true; useTutorialStage.subscribe((now, was) => { if (now.layout !== was.layout) look() }) }
+  look()
+})
+
+/** Where the hop out lands. */
+export function digLanding(layout: TutorialLayout): Position | null {
+  const found = useDigLanding.getState()
+  return (found.key === digChunkKey(layout) ? found.at : null) ?? digChunk(layout)?.stand ?? null
+}
+
+/** Through your own eyes where the hop landed: turned to the blocks the survey will show. Anywhere else the look is the player's. */
+export function faceDig(): void {
+  const { at, face } = useDigLanding.getState()
+  if (at && face && samePosition(ownStand(useCyberspace.getState()), at)) faceWalkToward({ x: face.x, y: 0, z: face.z })
+}
+
+/** The hop out to the dig chunk, through VIEW: where the player lands in it (digLanding); a layout with none aims nothing. */
+registerTutorialEffect('view-aim-chunk', lineUpInView(digLanding, (l) => useDigLanding.subscribe(l)))
 
 /** Back to the course, through VIEW: the plot beside it. */
 registerTutorialEffect('view-aim-plot', lineUpInView((layout) => toWorld(layout.frame, PLOT_STAND.f, PLOT_STAND.r, PLOT_STAND.u)))

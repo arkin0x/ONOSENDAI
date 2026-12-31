@@ -118,6 +118,14 @@ export function isTutorialPath(pathname: string): boolean {
   return /^\/tutorial\/?$/i.test(pathname)
 }
 
+/**
+ * Whether an address is the city's short link: /city or /city/, in any case. It opens on the Cyber City
+ * (store/cityRoute.ts) and then offers the tutorial (tutorial/toast.ts), which never starts by itself there.
+ */
+export function isCityPath(pathname: string): boolean {
+  return /^\/city\/?$/i.test(pathname)
+}
+
 /** A run asked for by the /tutorial address, not yet acted on (store/useTutorial.ts watchFirstArrival takes it). */
 let asked = false
 /** Whether the /tutorial address asked for a run that has not been acted on yet. */

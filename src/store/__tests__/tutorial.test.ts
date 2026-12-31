@@ -600,7 +600,7 @@ describe('the engine', () => {
   it('the script offers STRAYLIGHT first, HYPERSPACE and AGENTS, BUILD SOMETHING last, and the dungeon only once Track C registers it', () => {
     const choice = TUTORIAL_SCRIPT.steps.find((st) => st.id === 'choice')!
     // SURVEY AND BUILD left the list on 2026-12-01: the run itself teaches the blocks now; placing a shard is BUILD SOMETHING.
-    expect(choice.choices!.filter(choiceOffered).map((c) => c.id)).toEqual(['straylight', 'hyperspace', 'agents', 'friend', 'build'])
+    expect(choice.choices!.filter(choiceOffered).map((c) => c.id)).toEqual(['straylight', 'city', 'hyperspace', 'agents', 'friend', 'build'])
     for (const c of choice.choices!) if (c.step) expect(TUTORIAL_SCRIPT.steps.find((st) => st.id === c.step)?.branch, c.id).toBe(true)
   })
 
@@ -632,7 +632,7 @@ describe('the engine', () => {
     const { TUTORIAL_DNA } = await import('../../tutorial/dna')
     const ids = TUTORIAL_SCRIPT.steps.map((st) => st.id)
     // Owner, 2026-12-01: "replace planting a moon blossom with hopping out a chunk and surveying and mining a few blocks, placing them, then going to the WALK section".
-    expect(ids.slice(ids.indexOf('take'), ids.indexOf('walk') + 1)).toEqual(['take', 'inventory', 'to-chunk', 'open-terrain', 'survey', 'mine', 'place-blocks', 'back-to-course', 'to-course', 'walk'])
+    expect(ids.slice(ids.indexOf('take'), ids.indexOf('walk') + 1)).toEqual(['take', 'city-first', 'inventory', 'to-chunk', 'open-terrain', 'survey', 'mine', 'place-blocks', 'back-to-course', 'to-course', 'walk'])
     for (const gone of ['to-plot', 'plant', 'bud']) expect(ids).not.toContain(gone)
     // The DNA is the owner's event template, byte for byte; its caps are the free caps (16 bits a seed).
     const template = (await import('../../tutorial/moon-blossom-v2-event.json')).default as { kind: number; content: string; tags: string[][] }
@@ -814,7 +814,7 @@ describe('the /tutorial address', () => {
 
   it('is served the app on a hard load (vercel.json)', () => {
     const { rewrites } = JSON.parse(readFileSync(new URL('../../../vercel.json', import.meta.url), 'utf8')) as { rewrites: Array<{ source: string; destination: string }> }
-    for (const source of ['/tutorial', '/tutorial/', '/TUTORIAL', '/Tutorial']) expect(rewrites.find((r) => r.source === source)?.destination).toBe('/index.html')
+    for (const source of ['/tutorial', '/tutorial/', '/TUTORIAL', '/Tutorial', '/city', '/city/', '/CITY', '/City']) expect(rewrites.find((r) => r.source === source)?.destination).toBe('/index.html')
   })
 
   it('a brand-new identity gets the first arrival: the welcome, at its spawn, LIVE as the switch was never set', async () => {

@@ -34,7 +34,7 @@ const SIZES = {
   side: { viewport: { width: 844, height: 390 }, touch: true },
   desktop: { viewport: { width: 1440, height: 900 }, touch: false },
 }
-const ORDER = ['welcome', 'box', 'open', 'take', 'inventory', 'to-chunk', 'open-terrain', 'survey', 'mine', 'place-blocks', 'back-to-course', 'to-course', 'walk', 'gravity', 'run', 'finish', 'workshop', 'city', 'choice']
+const ORDER = ['welcome', 'box', 'open', 'take', 'city-first', 'inventory', 'to-chunk', 'open-terrain', 'survey', 'mine', 'place-blocks', 'back-to-course', 'to-course', 'walk', 'gravity', 'run', 'finish', 'workshop', 'choice']
 const ROUTES = ['straylight', 'straylight-identity', 'straylight-open', 'earth', 'earth-pick', 'earth-board', 'earth-ride', 'agents', 'friend', 'build-place', 'done']
 
 let failed = 0
@@ -526,6 +526,10 @@ async function walk(name) {
       await near(false)
       await onward('take')
     })
+    await part('city-first', async () => {
+      await arrive('city-first')
+      await tap('.tutorial__next')
+    })
     await part('inventory', async () => {
       await arrive('inventory')
       if (process.env.PACE) throw new Error('PACE=1 stops here')
@@ -746,10 +750,6 @@ async function walk(name) {
       await shot('17-workshop-open')
       await run(page, `(await m('/src/store/useWorkshop.ts')).useWorkshop.getState().closeWorkshop()`)
       await onward('workshop')
-    })
-    await part('city', async () => {
-      await arrive('city')
-      await tap('.tutorial__next')
     })
     await arrive('choice')
     await button(/BUILD SOMETHING/).click()

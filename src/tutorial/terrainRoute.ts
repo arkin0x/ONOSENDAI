@@ -42,7 +42,7 @@ import { exitShip, gravityChoice, setGravityChoice, shipGravityHolds, useShip } 
 import { loadGravity } from '../store/walkGravity'
 import { OPEN_TERRAIN, TERRAIN_BLOCKS, TO_CHUNK } from './script'
 import { CROSS, MINE_KEY } from './controls'
-import { saysOwnEyes, sayViewNext, whenOwnEyes } from './mainView'
+import { faceDig, saysOwnEyes, sayViewNext, whenOwnEyes } from './mainView'
 import { useFollowView } from '../store/followView'
 import { touchCapable } from '../terrain/TerrainDock'
 import type { TutorialStep } from './types'
@@ -209,6 +209,8 @@ registerTutorialEffect('terrain-open-step', () => {
   const { still } = stepUp()
   if (awayFromDig()) { hopBack(still); return }
   const onward = (): void => {
+    // Fresh from the hop, not back from a look mid-way.
+    if (!returnTo) faceDig()
     if (!returnTo || !still()) return
     const to = returnTo
     returnTo = null

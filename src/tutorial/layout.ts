@@ -185,7 +185,7 @@ export const DIG_INSET = 3
 export interface DigChunk {
   /** The chunk's aligned base (its lowest corner), in the world. */
   base: Position
-  /** Where the hop there lands: DIG_INSET in from the face nearest the box, level with the box where the chunk allows. */
+  /** Where the hop there lands until its ground is known (tutorial/mainView.ts digLanding): DIG_INSET in from the face nearest the box, level with the box where the chunk allows. */
   stand: Position
 }
 

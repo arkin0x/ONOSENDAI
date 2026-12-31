@@ -110,7 +110,7 @@ afterEach(() => {
 })
 
 describe('the workshop step, walked', () => {
-  it('opens the workshop with a tip for what to do first, then what next, and BACK TO THE TOUR goes on to the Cyber City card', async () => {
+  it('opens the workshop with a tip for what to do first, then what next, and BACK TO THE TOUR goes on to Where next?', async () => {
     useTutorial.getState().start({ at: WORKSHOP_STEP_ID })
     expect(id()).toBe('workshop')
     // OPEN WORKSHOP in the coach, as the player taps it; the coach steps aside while the workshop is open.
@@ -144,9 +144,7 @@ describe('the workshop step, walked', () => {
     expect(useWorkshop.getState().open).toBe(false)
     expect(useTutorial.getState().done).toBe(true)
     await new Promise((r) => setTimeout(r, ADVANCE_MS + 50))
-    // The Cyber City card comes between the workshop and "Where next?" (owner item #51, 2026-12-10).
-    expect(id()).toBe('city')
-    useTutorial.getState().next()
+    // The Cyber City's card comes after the chest now, so "Where next?" is next.
     expect(id()).toBe('choice')
     await m.unmount()
   })

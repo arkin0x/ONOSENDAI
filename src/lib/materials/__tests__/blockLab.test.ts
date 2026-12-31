@@ -4,7 +4,7 @@
  */
 
 import { describe, expect, it } from 'vitest'
-import { blockLabOn, blockLabStation, LAB_BOX, labCells, layBlockLab, labStands, STATIONS } from '../blockLab'
+import { blockLabBack, blockLabOn, blockLabStation, LAB_BOX, labCells, layBlockLab, labStands, STATIONS } from '../blockLab'
 import { BRAWLER_BUILD } from '../../ships/brawlerRecipe'
 
 describe('the blocks lab', () => {
@@ -31,5 +31,6 @@ describe('the blocks lab', () => {
     expect(blockLabStation('?blocklab=1&blockrow=nope')).toBe(0)
     expect(blockLabStation('')).toBe(0)
     expect(blockLabOn()).toBe(false)
+    expect([blockLabBack(''), blockLabBack('?blockback=6'), blockLabBack('?blockback=99'), blockLabBack('?blockback=x')]).toEqual([0, 6, 8, 0])
   })
 })

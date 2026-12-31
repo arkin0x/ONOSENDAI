@@ -5,7 +5,7 @@
  * alone, so every case can be seen and walked round without placing a block. Never on production, whatever is asked.
  *
  * You stand at your station's start facing it (+z). `&blockrow=<station>` (a name below, such as lens or brawler) starts
- * you at that one, the others round it in two rows. All of it lies within 32 blocks of where you stand (lib/terrain/
+ * you at that one, the others round it in two rows; `&blockback=6` stands you that many blocks further back. All of it lies within 32 blocks of where you stand (lib/terrain/
  * world.ts RING).
  *
  * LOCAL ONLY, as the Mossweave course is (mossCourse.ts): the blocks are written straight into the world this page holds
@@ -52,16 +52,16 @@ export const STATIONS: readonly Station[] = [
 
 /** How far apart the stations' starts are, along x; and the rows, along z. */
 export const STATION_GAP = 13
-export const ROW_GAP = 16
+export const ROW_GAP = 18
 /** The ground each station stands on and the air it clears, from its own start. */
 export const STATION_BOX = { x0: -6, x1: 6, z0: -3, z1: 14, top: 7 } as const
-/** Where the stations stand, as [column, row] from where you start: yours first, then the rest of your row, then the row ahead. */
-const PLACES: ReadonlyArray<readonly [number, number]> = [[0, 0], [1, 0], [-1, 0], [2, 0], [-2, 0], [0, 1], [1, 1], [-1, 1], [2, 1], [-2, 1]]
+/** Where the stations stand, as [column, row] from where you start: yours first, then the rest of your row, then the row behind you (so nothing stands behind the one you face). */
+const PLACES: ReadonlyArray<readonly [number, number]> = [[0, 0], [1, 0], [-1, 0], [2, 0], [-2, 0], [0, -1], [1, -1], [-1, -1], [2, -1], [-2, -1]]
 export function stationStart(i: number, start = 0): readonly [number, number, number] {
   const [col, row] = PLACES[(i - start + STATIONS.length) % STATIONS.length]
   return [col * STATION_GAP, 0, row * ROW_GAP]
 }
-export const LAB_BOX = { x0: -2 * STATION_GAP + STATION_BOX.x0, x1: 2 * STATION_GAP + STATION_BOX.x1, z0: STATION_BOX.z0, z1: ROW_GAP + STATION_BOX.z1 } as const
+export const LAB_BOX = { x0: -2 * STATION_GAP + STATION_BOX.x0, x1: 2 * STATION_GAP + STATION_BOX.x1, z0: STATION_BOX.z0 - ROW_GAP, z1: STATION_BOX.z1 } as const
 
 /** Every block of the lab, from where you start at station `start`; a station's later block in a cell over its earlier one. */
 export function labCells(start = 0): LabCell[] {
@@ -79,17 +79,22 @@ export function blockLabStation(search: string = typeof location !== 'undefined'
   try { return Math.max(0, STATIONS.findIndex((s) => s.name === new URLSearchParams(search).get('blockrow'))) } catch { return 0 }
 }
 
+/** How many blocks further ahead the lab is laid (`blockback`, 0 to 8): a narrow phone sees a whole station from there. */
+export function blockLabBack(search: string = typeof location !== 'undefined' ? location.search : ''): number {
+  try { return Math.min(8, Math.max(0, Math.round(Number(new URLSearchParams(search).get('blockback') ?? 0) || 0))) } catch { return 0 }
+}
+
 export interface LabWorld {
   setCs: (dx: number, dy: number, dz: number, id: number) => unknown
   blockCs: (dx: number, dy: number, dz: number) => number
 }
 
-/** Lay the lab with station `start` beginning at `at` (cs offsets): its ground, the air over it, and its blocks. How many cells it changed. */
-export function layBlockLab(world: LabWorld, at: readonly [number, number, number], start = 0): number {
+/** Lay the lab with station `start` beginning at `at` (cs offsets): its ground (running `behind` blocks further back), the air over it, and its blocks. How many cells it changed. */
+export function layBlockLab(world: LabWorld, at: readonly [number, number, number], start = 0, behind = 0): number {
   const [hx, hy, hz] = at
   const blocks = new Map(labCells(start).map((c) => [`${c[0]},${c[1]},${c[2]}`, c[3]]))
   let n = 0
-  for (let z = LAB_BOX.z0; z <= LAB_BOX.z1; z++) for (let x = LAB_BOX.x0; x <= LAB_BOX.x1; x++) for (let y = -1; y <= STATION_BOX.top; y++) {
+  for (let z = LAB_BOX.z0 - behind; z <= LAB_BOX.z1; z++) for (let x = LAB_BOX.x0; x <= LAB_BOX.x1; x++) for (let y = -1; y <= STATION_BOX.top; y++) {
     if (world.setCs(hx + x, hy + y, hz + z, blocks.get(`${x},${y},${z}`) ?? (y < 0 ? ROCK : 0))) n++
   }
   return n
@@ -105,7 +110,7 @@ export async function startBlockLab(): Promise<void> {
   if (started || !blockLabOn()) return
   started = true
   markSwarmHeld()
-  const start = blockLabStation()
+  const start = blockLabStation(), back = blockLabBack()
   const wait = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms))
   const [pad, t, look] = await Promise.all([import('../../store/padMode'), import('../../store/useTerrain'), import('../walkLook')])
   let at: [number, number, number] | null = null
@@ -114,13 +119,13 @@ export async function startBlockLab(): Promise<void> {
     await wait(i < 4 ? 2500 : 1000)
     const s = t.terrainSession
     if (!s) { if (i % 4 === 0) { try { pad.enterTerrainMode({ noFall: true }) } catch { /* asked again */ } } continue }
-    at ??= t.offsetOf(s, t.headNow())
+    if (!at) { const h = t.offsetOf(s, t.headNow()); at = [h[0], h[1], h[2] + back] }
     const cx = (v: number): number => Math.floor(v / 32)
-    for (let x = cx(at[0] + LAB_BOX.x0); x <= cx(at[0] + LAB_BOX.x1); x++) for (let y = cx(at[1] - 1); y <= cx(at[1] + STATION_BOX.top); y++) for (let z = cx(at[2] + LAB_BOX.z0); z <= cx(at[2] + LAB_BOX.z1); z++) {
+    for (let x = cx(at[0] + LAB_BOX.x0); x <= cx(at[0] + LAB_BOX.x1); x++) for (let y = cx(at[1] - 1); y <= cx(at[1] + STATION_BOX.top); y++) for (let z = cx(at[2] + LAB_BOX.z0 - back); z <= cx(at[2] + LAB_BOX.z1); z++) {
       const slot = s.world.slotAt(x, y, z)
       if (slot && !slot.blocks) { const air = new Uint8Array(32768); s.world.setBlocks(slot.key, air, air.slice()) }
     }
-    if (!labStands(s.world, at, start) && layBlockLab(s.world, at, start) > 0) s.version++
+    if (!labStands(s.world, at, start) && layBlockLab(s.world, at, start, back) > 0) s.version++
     if (!ready && labStands(s.world, at, start)) { ready = true; try { look.faceWalkToward({ x: 0, y: 0, z: 1 }) } catch { /* the owner turns */ } }
   }
 }

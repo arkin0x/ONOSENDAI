@@ -190,6 +190,9 @@ function startRide(o: Over): void {
     const along = lc[0] * f.T[0] + lc[1] * f.T[1] + lc[2] * f.T[2], across = lc[0] * f.R[0] + lc[1] * f.R[1] + lc[2] * f.R[2]
     if (Math.hypot(along, across) > 1e-3) r.psi = Math.atan2(across, along)
   }
+  // A hovercraft is a racer: taken on facing the wrong way, it is turned to the road's own way (UNDERTOW's first frames,
+  // 2026-12-31: it sat in facing back along the start straight and drove the lap backwards).
+  if (useShip.getState().seated?.ground?.hover && Math.abs(r.psi) > Math.PI / 2) r.psi = 0
   r.v = Math.max(0, shipFlight.speed)
   track.rider.lane = 0
   lapsFor(o.piece)

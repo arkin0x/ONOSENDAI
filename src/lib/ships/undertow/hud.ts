@@ -36,7 +36,8 @@ export function keelSvg(o: KeelInput): string {
   const bottom = h * (1 - Math.min(0.6, Math.max(0, o.clearBottom ?? 0)))
   const cx = w / 2
   // The V: its arms' tips level, the point under them; on a phone low over the controls, on a wide screen low in the middle.
-  const half = (phone ? 150 : 300) * s, depth = (phone ? 30 : 52) * s
+  // On a phone narrow enough to sit between the throttle and LOOK, clear of both thumbs.
+  const half = (phone ? 80 : 300) * s, depth = (phone ? 16 : 52) * s
   const size = (phone ? 40 : 48) * s
   const tipY = phone ? Math.min(h * 0.64, bottom - size * 1.9 - depth) : Math.min(h * 0.78, bottom - size * 1.7 - depth)
   const pointY = tipY + depth + sq * 4 * s
@@ -53,8 +54,9 @@ export function keelSvg(o: KeelInput): string {
       const y0 = pointY - depth * a, y1 = pointY - depth * b
       const on = i < lit
       const th = (on ? 3 + i * 0.9 : 2) * s
-      const fill = on ? (k >= 0.999 ? HOT : AMBER) : 'rgba(255,176,0,0.14)'
-      out += `<polygon points="${P([[x0, y0], [x1, y1], [x1, y1 + th], [x0, y0 + th]])}" fill="${fill}" fill-opacity="${on ? 0.9 : 1}" stroke="rgba(0,0,0,0.35)" stroke-width="0.6"/>`
+      const fill = on ? (k >= 0.999 ? HOT : AMBER) : 'rgba(255,255,255,0.22)'
+      // A dark edge round each bar, so it reads over the hood's own amber lamps in the seat.
+      out += `<polygon points="${P([[x0, y0], [x1, y1], [x1, y1 + th], [x0, y0 + th]])}" fill="${fill}" fill-opacity="${on ? 0.95 : 1}" stroke="rgba(0,0,0,0.75)" stroke-width="${f1(1.4 * s)}"/>`
     }
     // The blade at the tip: that side's airbrake, folded flat (in) to standing up (out).
     const open = side < 0 ? bl : br

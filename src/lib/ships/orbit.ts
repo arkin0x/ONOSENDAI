@@ -17,7 +17,6 @@
  */
 
 import { Matrix4, Quaternion, Vector3 } from 'three'
-import { radiusOf } from '../gravityWell/wellRules'
 
 /** Three numbers written in place: x, y, z. */
 export type V3 = Float64Array

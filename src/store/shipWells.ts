@@ -26,6 +26,10 @@ import { shipDrive } from '../lib/ships/drive'
 import type { ShipKind } from '../lib/ships/shipDef'
 import { setShipWellsSwitchForTest, shipWellsOn } from '../lib/ships/wellsSwitch'
 import { HULL, UNTOUCHED_STOP_S, capPull, endRide, keepLevel, keepOff, lend, newRide, shipPull, skim, swing, turnBy } from '../lib/ships/wells'
+import { orbitsOn } from '../lib/ships/orbitSwitch'
+import { driftSpeed, orbitPace, ringRadius, settleAt } from '../lib/ships/orbit'
+import { orbitSeat } from './shipOrbit'
+import { walkInputOpen } from './walkInput'
 import type { Position } from '../lib/space'
 import { upOf } from '../lib/walkDown'
 import { walkFacing } from '../lib/walkEye'
@@ -54,6 +58,13 @@ let asked = 0
 /** A well reaches the ship and the throttle asks for speed: what the warning and the streaks say. */
 let acting = false
 /**
+ * Parked at zero throttle with parking orbits on (`?orbits=1`; owner, RULED 2026-12-31, ruling 6: "PULL IT"): the nearest
+ * well draws the seated ship in, gently, until it settles in its tube or on its surface (lib/ships/orbit.ts settleAt).
+ * Each move is WALK's, signed as any; the 10-minute untouched stop ends it; a WORK PAD set down, or a ship you stepped
+ * out of, is never moved. Switched off, a parked ship never moves, as before.
+ */
+let drifting = false
+/**
  * The forward speed the throttle gets while a sling lasts, gibsons a second. A tank that runs dry mid-sling (the crawl,
  * shipDrive.cap) waits for the ease back to end before it takes the ship down to its crawl, so the ease is never fought
  * by the empty tank's brake (coordinator, review of #1686: gravity is free, but it never looks or sounds like braking).
@@ -75,13 +86,14 @@ const wz = new Float64Array(3)
 const axis = [0, 0, 0]
 
 /** The ship sat in, or none: nothing carried from one to another. */
-export function shipWellsSeat(k: ShipKind | null): void { kind = k; endShipWells() }
+export function shipWellsSeat(k: ShipKind | null): void { kind = k; endShipWells(); orbitSeat(k) }
 
 /** Everything a well gave, let go. */
 export function endShipWells(): void {
   endRide(ride)
   count = 0
   acting = false
+  drifting = false
   asked = 0
   hold = 0
   turn.fill(0)
@@ -143,6 +155,8 @@ export function shipWellsFrame(anchor: Position, frac: Vec, step: number, pl: nu
   hold = ride.lent > 0 && shipDrive.cruise > 0 ? Math.min(shipDrive.cruise, Math.max(capped, hold)) : capped
   asked = speed > 0 && shipDrive.cruise > 0 ? hold : 0
   acting = asked > 0 && count > 0
+  // Ruling 6: parked (nothing asked: no throttle, no thrusters), at the controls, somebody there.
+  drifting = orbitsOn() && count > 0 && !(speed > 0) && shipDrive.cruise === 0 && !shipDrive.frozen && walkInputOpen() && !shipForgotten()
   if (count === 0 && !(ride.lent > 0)) { endRide(ride); showPull(false, 0); return false }
   const f = walkFacing.forward
   const fl = Math.hypot(f.x, f.y, f.z)
@@ -215,6 +229,17 @@ export function shipWellsBefore(anchor: Position, frac: Vec, vel: Vec, wish: Vec
     turnBy(dturn, nz); turnBy(dturn, wz); turnBy(dturn, v)
     vel.x = v[0] / step; vel.y = v[1] / step; vel.z = v[2] / step
   }
+  if (drifting && wellField.coreFrom(slots[0], anchor, plane, coreAt)) {
+    // The nearest well (reachingWells lists them nearest first) draws it in as hard as the wells pull it, toward where it
+    // settles, slowing gently to rest there, never faster than that well's calm pace (lib/ships/orbit.ts).
+    const rx = p[0] - coreAt[0], ry = p[1] - coreAt[1], rz = p[2] - coreAt[2]
+    const d = Math.hypot(rx, ry, rz)
+    const most = driftSpeed(d - settleAt(d, coreAt[3], HULL), orbitPace(ringRadius(coreAt[3]), k.steps[1] ?? 1))
+    if (d > 1e-9 && most > 0) { aim.x = -rx / d; aim.y = -ry / d; aim.z = -rz / d } else { aim.x = 0; aim.y = 0; aim.z = 0 }
+    shipWellsPush.accel = Math.max(0.05, Math.hypot(G[0], G[1], G[2])) / step
+    shipWellsPush.decel = Math.max(shipDrive.decel, 1) / step
+    return (d > 1e-9 ? most : 0) / step
+  }
   const lent = ride.lent
   const x = wz[0] * push + nz[0] * lent, y = wz[1] * push + nz[1] * lent, z = wz[2] * push + nz[2] * lent
   const n = Math.hypot(x, y, z)
@@ -228,7 +253,7 @@ export function shipWellsBefore(anchor: Position, frac: Vec, vel: Vec, wish: Vec
 export function shipWellsAfter(anchor: Position, frac: Vec, vel: Vec, step: number): void {
   // Throttle at zero, a parked ship never moves: no core pushes it, even one that moves over it (a wild well's), which
   // is then as it is with the switch off.
-  if (count === 0 || !(asked > 0)) return
+  if (count === 0 || (!(asked > 0) && !drifting)) return
   set(p, frac.x * step, frac.y * step, frac.z * step)
   set(v, vel.x * step, vel.y * step, vel.z * step)
   const x = p[0], y = p[1], z = p[2]
@@ -263,7 +288,7 @@ export function shipWellsDone(dt: number): void {
     if (th > 1e-9) { axis[0] = turn[0] / th; axis[1] = turn[1] / th; axis[2] = turn[2] / th; walkTurnBy(th, axis) }
   }
   turn.fill(0)
-  showPull(acting, dt)
+  showPull(acting || drifting, dt)
 }
 
 // ---------------------------------------------------------------------------

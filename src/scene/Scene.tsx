@@ -68,6 +68,10 @@ import { tickWalkClock } from '../lib/stallDt'
 import { tickFall, tickRide, useWalk, walkDown } from '../store/useWalk'
 import { groundFluid, stepFloor, tickFluid } from '../store/walkFluid'
 import { rollCamera, walkerUp, unrollCamera, wellTurn, wellUp } from './wellRoll'
+import { orbitCamera, orbitUp, unOrbitCamera } from './orbitRoll'
+import { OrbitTube } from './OrbitTube'
+import { orbitsOn } from '../lib/ships/orbitSwitch'
+import { orbitLookBy } from '../store/shipOrbit'
 import { steerCamera, turnCamera, unturnCamera } from './mossTurn'
 import { GravityWells } from './GravityWells'
 import { WildWells } from './WildWells'
@@ -397,6 +401,8 @@ export function World(): JSX.Element {
       <GravityWells axes={axes} />
       {/* Wild gravity wells, moving through space (WildWells.tsx): for everyone unless turned off (lib/wildWells/switch.ts). */}
       {wildWellsOn() && <WildWells axes={axes} />}
+      {/* The parking tube round a gravity well, behind ?orbits=1 (OrbitTube.tsx; store/shipOrbit.ts). */}
+      {orbitsOn() && <OrbitTube axes={axes} />}
       {wildWellsOn() && <WildLens />}
       {/* A watched wild well's whole path, while its ORBIT is open (store/wildOrbit.ts). */}
       {wildWellsOn() && <WildOrbit axes={axes} />}
@@ -1223,6 +1229,7 @@ export function Rig(): JSX.Element {
     if (drawn.valid) { drawn.pos.copy(state.camera.position).sub(smooth.current); drawn.quat.copy(state.camera.quaternion) }
     followCam.restore(state.camera)
     unturnCamera(state.camera)
+    unOrbitCamera(state.camera)
     unrollCamera(state.camera)
     if (following()) {
       // Two fingers dragging the scene let go of you as one does; spreading or closing, they set how far behind you the
@@ -1664,13 +1671,14 @@ export function Rig(): JSX.Element {
         const turn = takeWalkTurn()
         if (turn) turnAbout(along, s.axes(), turn.axis, turn.rad)
         const [lx, ly] = takeWalkLook(handDt)
-        if (lx !== 0 || ly !== 0) along.copy(orbitOffset(along, lx, ly, lookRadPerPx(state.size.width)))
+        // Held in a parking orbit (store/shipOrbit.ts), a drag turns the ship, which stays turned (owner, ruling 3).
+        if (lx !== 0 || ly !== 0) { const k = lookRadPerPx(state.size.width); if (!orbitLookBy(lx * k, ly * k)) along.copy(orbitOffset(along, lx, ly, k)) }
         // The stick pushed sideways behind you in VIEW, only were it to turn you (lib/followSettings.ts FOLLOW_STICK).
         const st = steerNow()
         if (st !== 0) walkSteerBy(st * Math.abs(st) * ((FOLLOW_STEER_DEG_S * Math.PI) / 180) * handDt)
         // LOOK's drags (hud/WalkLookSphere.tsx), already in radians.
         const [rx, ry] = takeWalkLookRad(handDt)
-        if (rx !== 0 || ry !== 0) along.copy(orbitOffset(along, rx, ry, 1))
+        if ((rx !== 0 || ry !== 0) && !orbitLookBy(rx, ry)) along.copy(orbitOffset(along, rx, ry, 1))
       }
       // The camera looks from the avatar's eye (lib/avatarEye.ts), not its
       // origin: above the floor the walker's point is in, turned with the
@@ -1854,7 +1862,8 @@ export function Rig(): JSX.Element {
     dollyEase.mark(c.object.position.distanceTo(c.target))
     if (s.walking) (walkLook.current ??= new Vector3()).copy(c.object.position).sub(c.target).normalize()
     // Under gravity wells the camera follows the walker's up (DECK-0010 §8.12.7), turned about its point: display only.
-    rollCamera(state.camera, smooth.current, s.axes(), walkBody, s.walking ? walkLook.current : null)
+    // A ship held in a parking orbit (scene/orbitRoll.ts): the camera turned to it, belly to the core; display only.
+    if (!(s.walking && orbitCamera(state.camera, s.axes(), walkBody, handDt))) rollCamera(state.camera, smooth.current, s.axes(), walkBody, s.walking ? walkLook.current : null)
     // The view coming round onto a Mossweave face, or back (mossTurn.ts): display only, undone before the next frame.
     turnCamera(state.camera, smooth.current, performance.now())
     // VIEW behind you, last of all (followCam.ts): a picture of the frame above, nothing more.
@@ -1882,7 +1891,7 @@ export function Rig(): JSX.Element {
         on,
         dt: handDt,
         shift: continuous,
-        up: walkerUp(followUp),
+        up: orbitUp(followUp) ?? walkerUp(followUp),
         body,
         // Seated, on a screen taller than wide, the camera comes in until the ship fills about half the width, and eases
         // back on the afterburner (lib/ships/outside.ts shipViewShare). 1 on foot and on a wide screen.

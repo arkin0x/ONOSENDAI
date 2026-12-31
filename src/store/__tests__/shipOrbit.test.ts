@@ -1,0 +1,576 @@
+/**
+ * shipOrbit.test.ts - parking a ship round a gravity well, flown as WALK flies it (store/shipOrbit.ts, lib/ships/orbit.ts;
+ * owner, RULED 2026-12-31, onosendai/orbits-2026-12-31/RULES.md), behind `?orbits=1`:
+ *
+ * - switched off: no tube, never held, and a parked ship never moves (as before);
+ * - the tube: in the lowest gear only, at its size's height, in the plane of the approach, following the heading; none
+ *   where its ring would pass through another well;
+ * - caught and held: a perfect circle at the calm pace, lap after lap, the same at 16, 50 and 200 ms frames; no fuel; the
+ *   10-minute untouched stop still stops it;
+ * - leaving every way: a gear up and the afterburner (out along the nose), zero throttle and back thrust (stopped dead,
+ *   held again at once in the lowest gear), the side thrusters (across the tube and out);
+ * - the ship's turn (ruling 3): turned by the player it stays turned 5 minutes, then goes home over 10;
+ * - a parked ship pulled (ruling 6): into the tube from above it, onto the surface from below, never once nobody has
+ *   touched anything for 10 minutes;
+ * - a wild well: the ring and the ship go with it.
+ */
+import '../../test/steadySpawn'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+vi.hoisted(() => {
+  const m = new Map<string, string>()
+  ;(globalThis as { localStorage?: Storage }).localStorage = {
+    get length() { return m.size },
+    clear: () => m.clear(),
+    getItem: (k: string) => m.get(k) ?? null,
+    key: (i: number) => [...m.keys()][i] ?? null,
+    removeItem: (k: string) => { m.delete(k) },
+    setItem: (k: string, v: string) => { m.set(k, String(v)) },
+  }
+})
+
+const posted: Array<{ id: number; mode: string; from: { x: bigint; y: bigint; z: bigint }; to: { x: bigint; y: bigint; z: bigint } }> = []
+vi.mock('../../lib/workers', () => ({
+  postProof: vi.fn((req: (typeof posted)[number]) => { posted.push(req) }),
+  cancelProof: vi.fn(),
+  setProofHandler: vi.fn(),
+}))
+vi.mock('../../lib/relay', async (orig) => {
+  const mod = await orig<typeof import('../../lib/relay')>()
+  const { offlineRelay } = await import('../../test/offlineRelay')
+  return { ...mod, ...offlineRelay, publishMany: vi.fn(async () => ({ ok: true })), query: vi.fn(async () => []), queryAny: vi.fn(async () => []) }
+})
+// A ship is granted only on a preview host: this is one.
+vi.mock('../../lib/blueprint/devGrant', async (orig) => ({ ...(await orig<typeof import('../../lib/blueprint/devGrant')>()), previewHost: () => true }))
+
+import { useCyberspace } from '../useCyberspace'
+import { useWalk } from '../useWalk'
+import { useShards } from '../useShards'
+import { useWorkshop } from '../useWorkshop'
+import { useTerrain } from '../useTerrain'
+import { useToast } from '../useToast'
+import { clearWalls, wallsBuilt } from '../walkWalls'
+import { fluidState, resetFluid, tickFluid } from '../walkFluid'
+import { tickFall } from '../useWalk'
+import { useFluidWalk } from '../fluidSwitch'
+import { addWalkInputCloser } from '../walkInput'
+import { walkFacing } from '../../lib/walkEye'
+import { useCalibration } from '../../lib/calibration'
+import { resetWalkClock } from '../../lib/stallDt'
+import { canonicalQuaternion, type Position, type ViewAxes } from '../../lib/space'
+import { walkKeysReleased } from '../../hooks/useKeyboard'
+import { emptyInventory, withShip } from '../../lib/terrain/terrainDb'
+import { SAILFIN, type ShipKind } from '../../lib/ships/shipDef'
+import { enterShip, exitShip, holdBurn, holdReverse, pushSide, setThrottle, tickShip } from '../useShip'
+import { resetDownPresses } from '../downGravity'
+import { wellHold } from '../wellHold'
+
+const AXES: ViewAxes = { right: { axis: 'x', dir: 1 }, up: { axis: 'y', dir: 1 }, out: { axis: 'z', dir: 1 } }
+const worldItemsOriginal = useShards.getState().worldItems
+const walkCrossesOriginal = useCyberspace.getState().walkCrosses
+const atHeadOriginal = useCyberspace.getState().atHead
+const identityOriginal = useCyberspace.getState().identity
+
+type V3 = [number, number, number]
+function rel(start: Position, p: Position = useCyberspace.getState().cursor): V3 {
+  return [Number(p.x - start.x), Number(p.y - start.y), Number(p.z - start.z)]
+}
+
+let clock = 1_000_000
+let world = 0
+function frame(ms = 16): void {
+  clock += ms
+  world += ms
+  vi.advanceTimersByTime(ms)
+  tickFluid(clock)
+  tickFall(clock)
+  tickShip(clock)
+}
+function frames(ms: number, each = 16): void {
+  for (let t = 0; t < ms; t += each) frame(each)
+}
+
+
+/** Facing `deg` degrees right of -Z, `pitch` degrees up. */
+function face(deg: number, pitch = 0): void {
+  const r = (deg * Math.PI) / 180, p = (pitch * Math.PI) / 180
+  walkFacing.forward = { x: Math.sin(r) * Math.cos(p), y: Math.sin(p), z: -Math.cos(r) * Math.cos(p) }
+  walkFacing.right = { x: Math.cos(r), y: 0, z: Math.sin(r) }
+  walkFacing.valid = true
+}
+
+let start: Position
+let closeInput = false
+addWalkInputCloser(() => closeInput)
+
+function walk(gravity = false): void {
+  useWalk.getState().setGravity(gravity)
+  useWalk.getState().enter()
+  useCyberspace.setState({ screenAxes: AXES })
+  frame(16)
+}
+
+beforeEach(async () => {
+  posted.length = 0
+  closeInput = false
+  vi.spyOn(performance, 'now').mockImplementation(() => clock)
+  walkKeysReleased()
+  exitShip()
+  useWalk.getState().exit()
+  useWalk.getState().setGravity(false)
+  useFluidWalk.setState({ on: true, paused: false, resumedAt: 0 })
+  useShards.setState({ worldItems: worldItemsOriginal })
+  useWorkshop.setState({ open: false })
+  useTerrain.setState({ active: false, inventory: emptyInventory() })
+  useToast.setState({ toast: null })
+  clearWalls()
+  useCyberspace.setState({ cloudPrefs: { ...useCyberspace.getState().cloudPrefs, mode: 'off' }, scaleExp: 0, view: canonicalQuaternion(), walkCrosses: walkCrossesOriginal, atHead: atHeadOriginal, identity: identityOriginal })
+  await useCyberspace.getState().respawn()
+  useCyberspace.getState().cancel()
+  useCalibration.setState({ cantorMsByHeight: undefined })
+  start = { ...useCyberspace.getState().position }
+  // A full test tank each time: the empty-tank cases leave theirs dry.
+  await tank(1)
+  resetShipFuelForTest()
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] })
+  resetFluid()
+  resetWalkClock()
+  resetDownPresses()
+  face(0)
+})
+
+afterEach(() => {
+  resetWalkClock()
+  walkKeysReleased()
+  exitShip()
+  useWalk.getState().exit()
+  useTerrain.setState({ active: false, inventory: emptyInventory() })
+  useFluidWalk.setState({ on: false })
+  walkFacing.valid = false
+  resetFluid()
+  vi.useRealTimers()
+  vi.restoreAllMocks()
+})
+
+import { sameRoom } from '../../lib/gravityWell/wellRules'
+import { wellField, resetWellHold } from '../wellHold'
+import { setShipWellsForTest, shipTouched } from '../shipWells'
+import { TANK } from '../../lib/ships/fuel'
+import { kvUpdate } from '../../lib/kvStore'
+import { resetShipFuelForTest, shipFuel } from '../shipFuel'
+import { takeWalkTurn } from '../../lib/walkLook'
+import { len } from '../../lib/fluidWalk'
+import { setWildClockForTest } from '../wildClock'
+import { setWildWellsSwitchForTest } from '../../lib/wildWells/switch'
+import { T0_MS, type Orbit } from '../../lib/wildWells/wildWells'
+
+beforeEach(() => { setWildWellsSwitchForTest(true); setWildClockForTest(() => world) })
+afterEach(() => {
+  setShipWellsForTest(true)
+  wellField.clear()
+  resetWellHold()
+  setWildWellsSwitchForTest(null)
+  setWildClockForTest(null)
+})
+
+/** A placed well of `cores`, `o` gibsons from the start, in your plane, standing already. */
+function well(o: V3, cores: number): void {
+  const at = { x: start.x + BigInt(o[0]), y: start.y + BigInt(o[1]), z: start.z + BigInt(o[2]) }
+  expect(sameRoom(at, start)).toBe(true)
+  wellField.set([{ key: 'w', at, plane: useCyberspace.getState().plane as 0 | 1, cores, strength: 1 }], clock, true)
+}
+
+/** A wild well of `cores` whose centre is `o` gibsons from the start and barely moves (a lap of 4,000 at 0.01 a second). */
+function wildWell(o: V3, cores: number): void {
+  const a = 4000
+  const P = (2 * Math.PI * a) / 0.01
+  const orbit: Orbit = { a, b: a, P, Pp: 1e15, phase: 0, sense: 1, pair: false, C: [o[0] + 0.5 - a, o[1] + 0.5, o[2] + 0.5], U0: [1, 0, 0], V0: [0, 0, 1] }
+  world = T0_MS + P * 1000 * 50
+  wellField.setWild([{ key: 'wild:test:0', at: { ...start }, plane: useCyberspace.getState().plane as 0 | 1, cores, strength: 1, instant: true, move: { orbit, member: 0 } }], clock)
+  wellField.tick(world)
+}
+
+/** Where you are, gibsons from the start, with the part of a gibson. */
+function where(): V3 {
+  const r = rel(start), f = fluidState().frac
+  return [r[0] + f.x, r[1] + f.y, r[2] + f.z]
+}
+const speed = (): number => len(fluidState().v)
+
+/** One frame as the scene draws it: the wells' turn goes into the facing (as scene/Scene.tsx turnAbout does). */
+function flown(ms = 16): void {
+  frame(ms)
+  const t = takeWalkTurn()
+  if (!t) return
+  const [x, y, z] = t.axis, c = Math.cos(t.rad), s = Math.sin(t.rad)
+  for (const k of ['forward', 'right'] as const) {
+    const a = walkFacing[k]
+    const d = (x * a.x + y * a.y + z * a.z) * (1 - c)
+    walkFacing[k] = {
+      x: a.x * c + (y * a.z - z * a.y) * s + x * d,
+      y: a.y * c + (z * a.x - x * a.z) * s + y * d,
+      z: a.z * c + (x * a.y - y * a.x) * s + z * d,
+    }
+  }
+}
+
+/** In WALK, in TERRAIN, seated in `kind`. */
+async function seatedIn(kind: ShipKind): Promise<void> {
+  const inv = withShip({ ...emptyInventory(), counts: { 5: 4 }, hotbar: [0, 5, 0, 0, 0, 0, 0, 0, 0] }, kind, 'granted')
+  useTerrain.setState({ active: true, sheet: false, inventory: { ...inv, slot: 0 } })
+  walk(false)
+  await wallsBuilt()
+  expect(enterShip(kind)).toBe(true)
+}
+
+
+import { useLayers } from '../useLayers'
+import { orbitHeld, orbitLookBy, orbitShip, orbitTube, setOrbitsForTest } from '../shipOrbit'
+import { orbitPace, ringRadius, tubeHalfWidth, ORBIT_HOME_S, ORBIT_IDLE_S } from '../../lib/ships/orbit'
+
+beforeEach(() => {
+  setWildWellsSwitchForTest(true)
+  setWildClockForTest(() => world)
+  setOrbitsForTest(true)
+  // Long flights: the chain's proofs are never answered here, so the sync limit's pause (store/fluidSwitch.ts) is set aside.
+  useLayers.setState({ walkLimits: false })
+})
+afterEach(() => {
+  setOrbitsForTest(false)
+  setShipWellsForTest(true)
+  wellField.clear()
+  resetWellHold()
+  setWildWellsSwitchForTest(null)
+  setWildClockForTest(null)
+})
+
+async function tank(left: number): Promise<void> {
+  await kvUpdate(`onosendai:ship-fuel-test:${useCyberspace.getState().identity.pubkey}:sailfin`, () => JSON.stringify({ left: Math.round(left * TANK), cores: 0 }))
+}
+
+const dist = (w: V3): number => { const p = where(); return Math.hypot(p[0] - w[0], p[1] - w[1], p[2] - w[2]) }
+const unitV = (): V3 => { const v = fluidState().v, s = len(v) || 1; return [v.x / s, v.y / s, v.z / s] }
+const angle = (a: ArrayLike<number>, b: ArrayLike<number>): number => Math.acos(Math.max(-1, Math.min(1, a[0] * b[0] + a[1] * b[1] + a[2] * b[2])))
+/** Frames of `each` ms until `cond` or `ms` pass: when it came, ms, or -1. */
+function until(cond: () => boolean, ms: number, each = 16): number {
+  for (let t = 0; t < ms; t += each) { flown(each); if (cond()) return t + each }
+  return -1
+}
+
+/**
+ * An 8-core well (ring 27) ahead and to the right of a Sailfin flying straight ahead (-Z) in its lowest gear: aimed well
+ * outside the ring, the well's pull bends it in onto the lane. (Aimed straight along the ring, the pull takes it across
+ * the tube too steeply to be held: crossing steeply just passes through.)
+ */
+const AHEAD: V3 = [70, 0, -80]
+/** One whose ring passes through the start, the lane there straight ahead: stopped on its ring. */
+const BESIDE: V3 = [27, 0, 0]
+const R8 = ringRadius(8)
+
+/** Seated in a Sailfin on the ring of the well at BESIDE, stopped; then the lowest gear. Held at once. */
+async function onTheRing(): Promise<void> {
+  well(BESIDE, 8)
+  await seatedIn(SAILFIN)
+  frames(200)
+  setThrottle(1)
+  flown(16)
+  expect(orbitHeld()).toBe(true)
+}
+
+describe('switched off', () => {
+  it('no tube and never held: the lowest gear flies past a well as it always did', async () => {
+    setOrbitsForTest(false)
+    well(AHEAD, 8)
+    await seatedIn(SAILFIN)
+    setThrottle(1)
+    expect(until(() => orbitHeld() || orbitTube.fade > 0, 10_000)).toBe(-1)
+  })
+
+  it('a parked ship is never moved', async () => {
+    setOrbitsForTest(false)
+    well([0, 0, -60], 8)
+    await seatedIn(SAILFIN)
+    const at = where()
+    frames(10_000, 50)
+    expect(where()).toEqual(at)
+  })
+})
+
+describe('the tube', () => {
+  it('shows in the lowest gear only, at its size\'s height, in the plane of the approach', async () => {
+    well(AHEAD, 8)
+    await seatedIn(SAILFIN)
+    frames(600)
+    expect(orbitTube.fade).toBe(0)
+    setThrottle(1)
+    frames(600)
+    expect(orbitTube.fade).toBeGreaterThan(0.9)
+    expect(orbitTube.R).toBe(R8)
+    expect(orbitTube.w).toBe(tubeHalfWidth(R8))
+    // Flying level past it: the ring lies level, through its centre and the path.
+    expect(Math.abs(orbitTube.n[1])).toBeGreaterThan(0.99)
+    setThrottle(2)
+    frames(700)
+    expect(orbitTube.fade).toBe(0)
+    holdBurn(true)
+    frames(700)
+    expect(orbitTube.fade).toBe(0)
+  })
+
+  it('follows the heading: climbing past the well tilts the ring with the path', async () => {
+    well(AHEAD, 8)
+    await seatedIn(SAILFIN)
+    face(0, 20)
+    setThrottle(1)
+    frames(1500)
+    const v = fluidState().v, n = orbitTube.n, p = where()
+    const r = [p[0] - AHEAD[0], p[1] - AHEAD[1], p[2] - AHEAD[2]]
+    expect(Math.abs(orbitTube.n[1])).toBeLessThan(0.97)
+    // Square to the way it goes and to the line to the centre.
+    expect(Math.abs(n[0] * v.x + n[1] * v.y + n[2] * v.z) / len(v)).toBeLessThan(0.05)
+    expect(Math.abs(n[0] * r[0] + n[1] * r[1] + n[2] * r[2]) / Math.hypot(r[0], r[1], r[2])).toBeLessThan(0.05)
+  })
+
+  it('is not offered where its ring would pass through another well', async () => {
+    well(AHEAD, 8)
+    // A second well sitting on the first one's ring, far side.
+    const at = { x: start.x + BigInt(AHEAD[0] + R8), y: start.y, z: start.z + BigInt(AHEAD[2]) }
+    const plane = useCyberspace.getState().plane as 0 | 1
+    const first = { key: 'w', at: { x: start.x + BigInt(AHEAD[0]), y: start.y, z: start.z + BigInt(AHEAD[2]) }, plane, cores: 8, strength: 1 }
+    wellField.set([first, { key: 'w2', at, plane, cores: 4, strength: 1 }], clock, true)
+    await seatedIn(SAILFIN)
+    setThrottle(1)
+    expect(until(() => orbitHeld() || orbitTube.fade > 0, 8000)).toBe(-1)
+  })
+})
+
+describe('caught and held', () => {
+  it('flying into the tube along its lane holds the ship on a perfect circle at the calm pace, lap after lap', async () => {
+    well(AHEAD, 8)
+    await seatedIn(SAILFIN)
+    setThrottle(1)
+    expect(until(orbitHeld, 10_000)).toBeGreaterThan(0)
+    frames(3000)
+    const pace = orbitPace(R8, SAILFIN.steps[1])
+    let worst = 0, plane = 0, slow = 0
+    const y0 = where()[1]
+    // One lap and a bit, at 50 ms frames.
+    for (let t = 0; t < 130_000; t += 50) {
+      frame(50)
+      worst = Math.max(worst, Math.abs(dist(AHEAD) - R8))
+      plane = Math.max(plane, Math.abs(where()[1] - y0))
+      slow = Math.max(slow, Math.abs(speed() - pace))
+    }
+    expect(orbitHeld()).toBe(true)
+    expect(worst).toBeLessThan(1e-6)
+    expect(plane).toBeLessThan(1e-6)
+    expect(slow).toBeLessThan(1e-6)
+  })
+
+  it('is the same circle at 16, 50 and 200 ms frames', async () => {
+    const ends: V3[] = []
+    for (const each of [16, 50, 200]) {
+      exitShip()
+      useWalk.getState().exit()
+      wellField.clear()
+      await useCyberspace.getState().respawn()
+      useCyberspace.getState().cancel()
+      start = { ...useCyberspace.getState().position }
+      resetFluid()
+      resetWalkClock()
+      face(0)
+      await onTheRing()
+      frames(60_000, each)
+      expect(Math.abs(dist(BESIDE) - R8)).toBeLessThan(1e-6)
+      ends.push(where())
+    }
+    for (const e of ends.slice(1)) expect(Math.hypot(e[0] - ends[0][0], e[1] - ends[0][1], e[2] - ends[0][2])).toBeLessThan(1e-3)
+  })
+
+  it('burns no fuel (ruling 4)', async () => {
+    await onTheRing()
+    frames(2000)
+    const g = shipFuel.gauge
+    frames(30_000, 50)
+    expect(orbitHeld()).toBe(true)
+    expect(shipFuel.gauge).toBe(g)
+  })
+
+  it('nobody touching anything for 10 minutes stops the ship where it is, in the tube', async () => {
+    await onTheRing()
+    shipTouched(clock)
+    frames(601_000, 200)
+    expect(orbitHeld()).toBe(false)
+    expect(speed()).toBe(0)
+    expect(Math.abs(dist(BESIDE) - R8)).toBeLessThan(tubeHalfWidth(R8))
+  })
+})
+
+describe('leaving', () => {
+  it('a gear up: out along the nose at that gear\'s speed', async () => {
+    await onTheRing()
+    frames(3000)
+    const lane = unitV()
+    setThrottle(2)
+    flown(16)
+    expect(orbitHeld()).toBe(false)
+    expect(angle([walkFacing.forward.x, walkFacing.forward.y, walkFacing.forward.z], lane)).toBeLessThan(0.02)
+    frames(1500)
+    expect(speed()).toBeGreaterThan(SAILFIN.steps[2] - 0.5)
+  })
+
+  it('the afterburner: out', async () => {
+    await onTheRing()
+    frames(2500)
+    holdBurn(true)
+    flown(16)
+    expect(orbitHeld()).toBe(false)
+    frames(1000)
+    expect(speed()).toBeGreaterThan(SAILFIN.steps[3])
+  })
+
+  it('zero throttle: stopped dead where it is, left in the tube, and held again at once in the lowest gear', async () => {
+    await onTheRing()
+    frames(4000)
+    setThrottle(0)
+    flown(16)
+    expect(orbitHeld()).toBe(false)
+    expect(speed()).toBe(0)
+    const at = where()
+    frames(10_000, 50)
+    const now = where()
+    expect(Math.hypot(now[0] - at[0], now[1] - at[1], now[2] - at[2])).toBeLessThan(1e-3)
+    setThrottle(1)
+    flown(16)
+    expect(orbitHeld()).toBe(true)
+  })
+
+  it('back thrust: stopped dead', async () => {
+    await onTheRing()
+    frames(3000)
+    holdReverse(true)
+    flown(16)
+    expect(orbitHeld()).toBe(false)
+    // Stopped dead, then backing on the thrusters as back thrust does: one frame's push, no more.
+    expect(speed()).toBeLessThanOrEqual(SAILFIN.accel * 0.016 + 1e-9)
+    holdReverse(false)
+  })
+
+  it('the side thrusters: across the tube and out, nose and speed as they were', async () => {
+    await onTheRing()
+    frames(3000)
+    const nose = [walkFacing.forward.x, walkFacing.forward.y, walkFacing.forward.z]
+    pushSide(1)
+    const t = until(() => !orbitHeld(), 2000)
+    pushSide(0)
+    // Out once past the tube's edge, at the thrusters' speed.
+    expect(t).toBeGreaterThan(0)
+    expect(t).toBeLessThan((tubeHalfWidth(R8) / SAILFIN.thrust) * 1000 + 200)
+    expect(angle([walkFacing.forward.x, walkFacing.forward.y, walkFacing.forward.z], nose)).toBeLessThan(0.1)
+    // Not caught again straight away while still in the tube's edge.
+    frames(300)
+    expect(orbitHeld()).toBe(false)
+  })
+})
+
+describe('the ship\'s turn while held (ruling 3)', () => {
+  it('a drag turns the ship, which stays turned for 5 minutes, then goes home over 10', async () => {
+    await onTheRing()
+    frames(3000)
+    expect(angle(orbitShip.nose, unitV())).toBeLessThan(1e-3)
+    expect(orbitLookBy(0.6, 0)).toBe(true)
+    const off = (): number => angle(orbitShip.nose, unitV())
+    // Somebody is there all along (a touch that turns nothing), so the 10-minute stop never comes.
+    const run = (ms: number): void => { for (let t = 0; t < ms; t += 200) { shipTouched(clock); frame(200) } }
+    run(1000)
+    expect(off()).toBeCloseTo(0.6, 2)
+    run((ORBIT_IDLE_S - 5) * 1000)
+    expect(off()).toBeCloseTo(0.6, 2)
+    run((5 + ORBIT_HOME_S / 2) * 1000)
+    expect(off()).toBeCloseTo(0.3, 1)
+    run((ORBIT_HOME_S / 2 + 5) * 1000)
+    // Home. (The nose is read as a frame begins and the way it goes as it ends: short frames to compare them.)
+    frames(160)
+    expect(off()).toBeLessThan(2e-3)
+    expect(orbitHeld()).toBe(true)
+  })
+
+  it('not held, a drag is the view\'s as ever', async () => {
+    await seatedIn(SAILFIN)
+    expect(orbitLookBy(0.6, 0)).toBe(false)
+  })
+})
+
+describe('ruling 6: a well pulls a ship parked at zero throttle', () => {
+  it('from above its ring it drifts in and settles in the tube', async () => {
+    const W: V3 = [0, 0, -60]
+    well(W, 8)
+    await seatedIn(SAILFIN)
+    const d0 = dist(W)
+    frames(5000, 50)
+    expect(dist(W)).toBeLessThan(d0 - 0.5)
+    // Never faster than the calm pace round it.
+    let fastest = 0
+    for (let t = 0; t < 120_000; t += 50) { shipTouched(clock); frame(50); fastest = Math.max(fastest, speed()) }
+    expect(fastest).toBeLessThan(orbitPace(R8, SAILFIN.steps[1]) + 1e-6)
+    expect(Math.abs(dist(W) - R8)).toBeLessThan(0.3)
+    expect(speed()).toBeLessThan(0.05)
+  })
+
+  it('from below its ring it settles on the surface', async () => {
+    const W: V3 = [0, 0, -14]
+    well(W, 8)
+    await seatedIn(SAILFIN)
+    for (let t = 0; t < 30_000; t += 50) { shipTouched(clock); frame(50) }
+    expect(Math.abs(dist(W) - 10)).toBeLessThan(0.3)
+  })
+
+  it('once nobody has touched anything for 10 minutes it is not moved', async () => {
+    const W: V3 = [0, 0, -60]
+    well(W, 8)
+    await seatedIn(SAILFIN)
+    shipTouched(clock - 601_000)
+    const at = where()
+    frames(5000, 50)
+    expect(where()).toEqual(at)
+  })
+})
+
+describe('a wild well', () => {
+  it('held round a moving wild well, the ring and the ship go with it', async () => {
+    // A wild well of 8 cores moving at 2 gibsons a second, its centre BESIDE the start as the test begins.
+    const a = 4000, sp = 2
+    const P = (2 * Math.PI * a) / sp
+    const orbit: Orbit = { a, b: a, P, Pp: 1e15, phase: 0, sense: 1, pair: false, C: [BESIDE[0] + 0.5 - a, 0.5, 0.5], U0: [1, 0, 0], V0: [0, 0, 1] }
+    world = T0_MS + P * 1000 * 50
+    wellField.setWild([{ key: 'wild:test:0', at: { ...start }, plane: useCyberspace.getState().plane as 0 | 1, cores: 8, strength: 1, instant: true, move: { orbit, member: 0 } }], clock)
+    wellField.tick(world)
+    await seatedIn(SAILFIN)
+    setThrottle(1)
+    flown(16)
+    expect(orbitHeld()).toBe(true)
+    const core = new Float64Array(4)
+    const off = (): number => {
+      const cs = useCyberspace.getState(), f = fluidState().frac
+      expect(wellField.coreFrom(wellField.slotOf('wild:test:0'), cs.cursor, cs.plane, core)).toBe(true)
+      return Math.hypot(f.x - core[0], f.y - core[1], f.z - core[2])
+    }
+    const moved: number[] = []
+    const c0 = new Float64Array(4)
+    { const cs = useCyberspace.getState(); wellField.coreFrom(wellField.slotOf('wild:test:0'), cs.cursor, cs.plane, c0) }
+    const startAt = { ...useCyberspace.getState().cursor }
+    let worst = 0
+    for (let t = 0; t < 30_000; t += 16) {
+      frame(16)
+      if (t > 2000) worst = Math.max(worst, Math.abs(off() - R8))
+    }
+    { const cs = useCyberspace.getState(); wellField.coreFrom(wellField.slotOf('wild:test:0'), cs.cursor, cs.plane, core) }
+    const r = rel(startAt)
+    moved.push(Math.hypot(core[0] + r[0] - c0[0], core[1] + r[1] - c0[1], core[2] + r[2] - c0[2]))
+    expect(orbitHeld()).toBe(true)
+    // The well went some 60 gibsons, and the ship round it stayed on its ring.
+    expect(moved[0]).toBeGreaterThan(40)
+    expect(worst).toBeLessThan(0.1)
+  })
+})
+

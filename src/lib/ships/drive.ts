@@ -21,6 +21,7 @@
  * | wall | walkFluid substep | a grid line this machine cannot cross: met as a wall, before the step is taken |
  * | onStop | useWalk stop | the walk stopped (a step that did not land, STOP): the throttle goes to zero |
  * | frozen | walkFluid wishNow | its WORK PAD is set down (store/workPadStore.ts): nothing it asks moves it, until the pad is stowed |
+ * | gear | store/shipOrbit.ts | the throttle's step, -1 on the afterburner or back thrust: an orbit holds only the lowest gear, 1 |
  *
  * Not seated, nothing here is read and WALK is exactly what it was.
  */
@@ -59,6 +60,8 @@ export const shipDrive = {
   onGravity: null as ((on: boolean) => void) | null,
   /** Its WORK PAD is set down (store/workPadStore.ts): it cannot fly or thrust until the pad is stowed. */
   frozen: false,
+  /** The throttle's step (0 stationary), or -1 while the afterburner or back thrust is held (store/useShip.ts apply). */
+  gear: 0,
 }
 
 /** Everything back to "no ship": for getting out, and for tests. */
@@ -75,4 +78,5 @@ export function resetShipDrive(): void {
   shipDrive.cap = Infinity
   shipDrive.asking = 0
   shipDrive.frozen = false
+  shipDrive.gear = 0
 }

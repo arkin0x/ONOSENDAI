@@ -64,6 +64,7 @@ import { fuelEnter, fuelExit, fuelFrame, fuelNews, fuelStop, shipFuel } from './
 import { BRIEF_TOAST_MS, useToast } from './useToast'
 import { endShipWells, shipForgotten, shipTouched, shipWellsSeat, slingAsked } from './shipWells'
 import { wellHold } from './wellHold'
+import { orbitHeld, orbitTube } from './shipOrbit'
 import { useFluidWalk } from './fluidSwitch'
 import { saveGravity } from './walkGravity'
 
@@ -153,6 +154,7 @@ function apply(): void {
   const k = s.seated
   if (!k) return
   shipDrive.cruise = k.analog ? analogCruise() : s.reverse ? -k.thrust : s.burn ? k.burn : askedSpeed(k.steps, s.step, s.ease, false)
+  shipDrive.gear = s.burn || s.reverse ? -1 : s.step
   shipDrive.thrust = k.thrust
   // The sides of a kind with an analog band: on the band's curve, to the band's top (bandFrame).
   shipDrive.analogSide = k.analog ? sides.value : null
@@ -575,6 +577,8 @@ function writeFlight(dt: number): void {
   // What a gravity well lends counts as asked for (none, or switched off: as it is): falling past one and easing back
   // must not look or sound like braking (store/shipWells.ts slingAsked).
   f.asked = slingAsked(Math.min(shipDrive.cap, s.reverse ? 0 : s.burn ? k.burn : askedSpeed(k.steps, s.step, s.ease, !!k.analog)))
+  // Held in a parking orbit (store/shipOrbit.ts) the engine settles to a low idle: it asks only for the calm pace.
+  if (orbitHeld()) f.asked = Math.min(f.asked, orbitTube.speed)
   f.ease = k.analog && s.step === 0 ? s.ease : 0
   f.top = k.burn
   const toward = s.burn ? 1 : 0

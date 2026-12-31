@@ -3,6 +3,7 @@ import { MeshBasicMaterial, type Material, type Mesh, type Object3D, type Shader
 import { BRAWLER, HORNET_KINDS, SHIP_KINDS, SAILFIN, SKIFF } from '../../../lib/ships/shipDef'
 import { materialsFade } from '../../../lib/ships/hornet/hornetOutside'
 import { loadBrawler } from '../../../lib/ships/brawler/data'
+import { seatPod } from '../../../lib/ships/seatWeapon'
 import { shipOutside } from '../../../lib/ships/outside'
 import { PLAIN, bodyKind, shareOf, shipBodyOf } from '../shipBodies'
 import { sailfinParts } from '../../../lib/ships/sailfin/model'
@@ -57,12 +58,22 @@ describe("other people's ships, by kind", () => {
     // Each Hornet colorway its own body: the kind's id says its color, so nothing more is sent.
     expect(new Set(HORNET_KINDS.map((k) => shipBodyOf(k.id))).size).toBe(HORNET_KINDS.length)
   })
-  it('the Brawler is its light build, with its fire, and comes and goes', async () => {
+  it('the Brawler is its whole build in the simple metal, its lights lit and its fire, and comes and goes', async () => {
     await loadBrawler()
+    // Your own seat's swarm pod is not another's: its launchers are built once, with no pod, whatever yours is.
+    const was = seatPod.docked
+    seatPod.docked = true
     const a = shipBodyOf(BRAWLER.id).build!(flight), of = meshes(a.object)
+    seatPod.docked = was
     expect(of.length).toBeGreaterThan(1)
-    expect(triangles(of)).toBeLessThan(LIGHT_MAX)
+    // What is drawn with no pod: not the missiles in its tubes (tubeMissiles.ts, hidden from the first frame without a
+    // pod) nor its Salvage rings (rings.ts, hidden without Salvage).
+    const shown = of.filter((m) => m.visible && !mats(m).some((x) => (x as ShaderMaterial).uniforms?.uLoad))
+    expect(triangles(shown)).toBeLessThan(LIGHT_MAX)
     expect(of.some((m) => mats(m).some((x) => (x as ShaderMaterial).uniforms?.uLen))).toBe(true)
+    // Its lights (brawler/lights.ts): the light build has none.
+    const lit = of.filter((m) => mats(m).some((x) => (x as ShaderMaterial).uniforms?.uCoreAt))
+    expect(triangles(lit.filter((m) => m.geometry.getAttribute('position')))).toBeGreaterThan(100)
     a.fade(0.4)
     expect(of.some((m) => mats(m).some((x) => x.blendAlpha === 0.4))).toBe(true)
     a.fade(1)

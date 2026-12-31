@@ -74,13 +74,16 @@ const SAILFIN_BODY: ShipBodyLook = {
 }
 
 /**
- * The Brawler, the same way: its light build (brawler/brawlerOutside.ts `lite`, one mesh in the simple metal), its
- * lights and its three violet exhausts answering its throttle. Its model comes in a chunk of its own (brawler/data.ts),
- * asked for once somebody is seen in one (LiveScene.tsx). As wide as you see your own from behind (lib/ships/outside.ts).
+ * The Brawler: its whole build from outside in the simple metal (brawler/brawlerOutside.ts, `quality` simple), not its
+ * light one, which is a single mesh with no lights at all (for a well's reflection): its red shoulder stones, its green
+ * gather lights, its gills and its three violet exhausts lit and answering its throttle, as your own are. No swarm pod
+ * is sent, so its tubes are dark, as your own are without one. About 5,400 triangles, as its light build. Its model
+ * comes in a chunk of its own (brawler/data.ts), asked for once somebody is seen in one (LiveScene.tsx). As wide as you
+ * see your own from behind (lib/ships/outside.ts).
  */
 const BRAWLER_BODY: ShipBodyLook = {
   geometry: firstShipGeometry, width: BRAWLER_SPAN * BRAWLER_SCALE, engine: { at: [0, 0, 0.45], radius: 0.055 },
-  build: (flight) => buildBrawlerOutside({ lite: true, flight, cruise: Math.max(...BRAWLER.steps) }), steps: BRAWLER.steps,
+  build: (flight) => buildBrawlerOutside({ quality: 'simple', flight, cruise: Math.max(...BRAWLER.steps) }), steps: BRAWLER.steps,
 }
 
 /**

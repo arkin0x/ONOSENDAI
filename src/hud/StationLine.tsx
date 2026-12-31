@@ -26,7 +26,7 @@ import { useNearStation } from './useNearStation'
 export const TRIP_WORDS: Record<StationTrip | 'no-answer', { word: string; title: string }> = {
   walk: { word: 'IN REACH', title: 'You can get here from where you stand, without a ride' },
   ride: { word: 'IN REACH', title: 'From that station, you or HOSAKA can make the hops to here' },
-  'no-ride': { word: 'NO RIDES', title: 'This browser cannot ride: use Chrome, Edge or Brave on a computer or an Android phone' },
+  'no-ride': { word: 'NO RIDES', title: 'This browser cannot ride, because WebAssembly is off (Lockdown Mode turns it off): use Chrome, Edge or Brave on a computer or an Android phone' },
   asking: { word: 'CHECKING', title: 'Farther than this device can go. Asking HOSAKA how far it can' },
   'no-answer': { word: 'NO ANSWER', title: 'Farther than this device can go, and HOSAKA did not say how far it can. It is asked again when the view moves' },
   far: { word: 'TOO FAR', title: 'A boundary between that station and here is higher than you or HOSAKA can cross' },

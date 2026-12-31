@@ -13,6 +13,11 @@
  * which is seconds of work. The caller looks up the sampled blocks' hashes
  * first and sends them along, since the stop index lives on the main thread.
  *
+ * Where BigInt is capped (Safari, iPhone, Firefox) those trees are WebAssembly's
+ * (lib/hyperspace/wideRide.ts), so two more questions are answered here: whether
+ * this device can check a ride at all, asked before one is paid for, and which
+ * blocks a proof samples, which is one tree of its own.
+ *
  * And a sidestep this machine computed, after it is signed and before it is
  * kept (lib/sidestepCheck.ts): its temporal root alone is up to 65,536
  * pairings, a few hundred ms here and more on a phone.
@@ -22,7 +27,8 @@ import type { SidestepClaim } from 'cyberspace-core'
 import { verifyCloud, type CloudMove } from '../lib/cloudVerify'
 import { checkSidestepClaim } from '../lib/sidestepLevel1'
 import type { HosakaAction } from '../lib/hosaka'
-import { verifyRideLevel1, type RideVerifyResult } from '../lib/hyperspace/ride'
+import { rideSampleHeights, verifyRideLevel1, type RideVerifyResult } from '../lib/hyperspace/ride'
+import { loadRideKernel, proveRideKernel } from '../lib/hyperspace/wideRide'
 
 export interface MoveVerifyRequest {
   id: number
@@ -40,6 +46,19 @@ export interface RideVerifyRequest {
   hashes: Record<number, string>
 }
 
+/** Prove the WebAssembly kernel here, before a ride that needs it is paid for. */
+export interface RideKernelRequest {
+  id: number
+  kind: 'ride-kernel'
+}
+
+/** Which blocks a ride proof samples (rideSampleHeights), so the page can look up their hashes. */
+export interface RideSamplesRequest {
+  id: number
+  kind: 'ride-samples'
+  ride: { previousEventIdHex: string; fromHeight: number; toHeight: number; rootHex: string; mn: string }
+}
+
 /** A sidestep this client just signed, checked at Level 1 under its own tags (lib/sidestepCheck.ts). */
 export interface SidestepVerifyRequest {
   id: number
@@ -47,11 +66,13 @@ export interface SidestepVerifyRequest {
   claim: SidestepClaim
 }
 
-export type VerifyRequest = MoveVerifyRequest | RideVerifyRequest | SidestepVerifyRequest
+export type VerifyRequest = MoveVerifyRequest | RideVerifyRequest | RideKernelRequest | RideSamplesRequest | SidestepVerifyRequest
 
 export type VerifyResponse =
   | { id: number; failed: string[] }
   | { id: number; ride: RideVerifyResult }
+  | { id: number; proven: true }
+  | { id: number; heights: number[] | null }
   | { id: number; error: string }
 
 self.onmessage = async (event: MessageEvent<VerifyRequest>) => {
@@ -69,6 +90,13 @@ self.onmessage = async (event: MessageEvent<VerifyRequest>) => {
         },
       })
       response = { id: req.id, ride }
+    } else if (req.kind === 'ride-kernel') {
+      await proveRideKernel()
+      response = { id: req.id, proven: true }
+    } else if (req.kind === 'ride-samples') {
+      await loadRideKernel()
+      const { previousEventIdHex, fromHeight, toHeight, rootHex, mn } = req.ride
+      response = { id: req.id, heights: rideSampleHeights(previousEventIdHex, fromHeight, toHeight, rootHex, mn) }
     } else if (req.kind === 'sidestep') {
       response = { id: req.id, failed: checkSidestepClaim(req.claim) }
     } else {

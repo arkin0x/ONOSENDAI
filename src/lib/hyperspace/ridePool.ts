@@ -28,6 +28,12 @@
  *    search keeps a checkpoint per (previousEventIdHex, root): every nonce
  *    below it is known to miss, and a resumed search starts there.
  *
+ * 5. Where BigInt is capped (Safari, iPhone, Firefox) the trees are
+ *    WebAssembly's (wideRide.ts), whose memory grows and never shrinks. Blocks
+ *    of height 20 and up, 1 in 478, take 49 to 196 MB each and several at once
+ *    could end a phone's tab, so workers hand them back and the pool computes
+ *    one at a time, each on a worker that ends with it.
+ *
  * The pool is created per phase and terminated when the phase settles, so an
  * idle app holds no worker threads hostage.
  */
@@ -45,6 +51,7 @@ import {
   timeCalibrationSample,
   type RideProof,
 } from './ride'
+import { loadRideKernel, rideNeedsWide, TALL_TREE_HEIGHT } from './wideRide'
 import type { CalibrateRequest, RideChunkResponse, RideReadyRequest, RideWorkerRequest } from '../../workers/ride.worker'
 
 export interface RideJob {
@@ -499,14 +506,15 @@ async function runRide(
 /**
  * The pull queue both phases run on: `size` workers, each handed the next
  * request when it finishes one. `onMessage` answers 'next' when a worker's
- * request is finished, 'finish' to settle the whole pool early; the pool also
+ * request is finished, 'replace' when it is and the worker should end with it (a
+ * fresh one takes its place), 'finish' to settle the whole pool early; the pool also
  * settles once `next` has nothing left and nothing is in flight. A worker
  * error, a crashed worker or the signal rejects it.
  */
 function runPool(
   size: number,
   next: (id: number) => RideWorkerRequest | null,
-  onMessage: (msg: RideChunkResponse) => 'next' | 'finish' | void,
+  onMessage: (msg: RideChunkResponse) => 'next' | 'replace' | 'finish' | void,
   signal?: AbortSignal,
 ): Promise<void> {
   return new Promise<void>((resolve, reject) => {
@@ -542,7 +550,7 @@ function runPool(
       return
     }
 
-    for (let i = 0; i < size; i++) {
+    const start = () => {
       const worker = new Worker(new URL('../../workers/ride.worker.ts', import.meta.url), {
         type: 'module',
       })
@@ -561,6 +569,11 @@ function runPool(
           // Pull, not pre-partition: a 2^22 block stalls only its own worker.
           inFlight--
           assign(worker)
+        } else if (verdict === 'replace') {
+          inFlight--
+          worker.terminate()
+          workers.splice(workers.indexOf(worker), 1)
+          start()
         }
       })
       // A crashed worker never posts again; without this the ride would hang
@@ -570,6 +583,7 @@ function runPool(
       })
       assign(worker)
     }
+    for (let i = 0; i < size && !settled; i++) start()
   })
 }
 
@@ -592,6 +606,7 @@ async function leavesSequentially(
   progress: Progress,
   signal?: AbortSignal,
 ): Promise<void> {
+  await loadRideKernel()
   for (const { height, blockHash } of pending) {
     if (signal?.aborted) throw abortError()
     const leafHex = bytesToHex(computeRideLeaf(previousEventIdHex, height, blockHash))
@@ -614,26 +629,41 @@ function leavesInPool(
   let nextChunk = 0
   /** Leaves still expected per in-flight chunk id. */
   const remaining = new Map<number, number>()
+  const tallFrom = rideNeedsWide() ? TALL_TREE_HEIGHT : undefined
+  /** Blocks handed back as tall, and the request that has one now. */
+  const tall: RideJob['blocks'] = []
+  let tallId: number | null = null
   return runPool(
     Math.min(chunks.length, poolWidth()),
     (id) => {
+      // A worker sent away while a tall block is computing is not missed: whoever finishes that one asks again.
+      const next = tallId === null ? tall.shift() : undefined
+      if (next !== undefined) {
+        tallId = id
+        remaining.set(id, 1)
+        return { type: 'chunk', id, previousEventIdHex, chunk: [next] }
+      }
       if (nextChunk >= chunks.length) return null
       const chunk = chunks[nextChunk++]
       remaining.set(id, chunk.length)
-      return { type: 'chunk', id, previousEventIdHex, chunk }
+      return { type: 'chunk', id, previousEventIdHex, chunk, ...(tallFrom !== undefined ? { tallFrom } : {}) }
     },
     (msg) => {
-      if (msg.type !== 'leaf') return
-      out.set(msg.height, msg.leafHex)
-      persister.add(leafKey(previousEventIdHex, msg.height), msg.leafHex)
-      progress.leafDone()
+      if (msg.type === 'tall') tall.push({ height: msg.height, blockHash: msg.blockHash })
+      else if (msg.type === 'leaf') {
+        out.set(msg.height, msg.leafHex)
+        persister.add(leafKey(previousEventIdHex, msg.height), msg.leafHex)
+        progress.leafDone()
+      } else return
       const left = (remaining.get(msg.id) ?? 1) - 1
       if (left > 0) {
         remaining.set(msg.id, left)
         return
       }
       remaining.delete(msg.id)
-      return 'next'
+      if (msg.id !== tallId) return 'next'
+      tallId = null
+      return 'replace'
     },
     signal,
   )
@@ -654,6 +684,7 @@ interface GrindSearch {
 /** The price search on this thread, upward from the checkpoint. */
 async function grindSequentially(s: GrindSearch): Promise<{ nonce: number; G: Uint8Array }> {
   const root = hexToBytes(s.rootHex)
+  await loadRideKernel()
   for (let nonce = s.from; ; nonce++) {
     if (s.signal?.aborted) throw abortError()
     const G = grindAttempt(s.previousEventIdHex, root, BigInt(nonce))
@@ -880,6 +911,7 @@ export function calibrate(): Promise<RideBench> {
   const measuring = (async () => {
     let bench: RideBench
     if (typeof Worker === 'undefined') {
+      await loadRideKernel()
       bench = { msPerBlock: poolMsPerBlock([timeCalibrationSample()]), workers: 1 }
     } else {
       const width = poolWidth()

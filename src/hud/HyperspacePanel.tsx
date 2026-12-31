@@ -36,7 +36,8 @@ import { calibrate, computeRideProof, rideBenchmark, rideEstimateMs, rideFractio
 import { findStation } from '../lib/hyperspace/station'
 import { stopCoordExact, type Stop } from '../lib/hyperspace/stops'
 import { formatMs, formatOps, type Position } from '../lib/space'
-import { rideChoice, type RideOffer } from '../lib/cloudRide'
+import { rideChoice, rideReadiness, type RideOffer } from '../lib/cloudRide'
+import { rideNeedsWide } from '../lib/hyperspace/wideRide'
 import { rideCapabilityIssue } from '../lib/proofCapability'
 import { PAYMENT_SECONDS } from '../lib/crossover'
 import { satsLabel } from '../lib/cloud'
@@ -337,8 +338,17 @@ export async function startRide(): Promise<void> {
     useRideRun.setState({ error: rideIssue })
     return
   }
-  // After THE DRAIN's step under way, if any, never racing its next (afterDrainStep).
   const asked = stops
+  // The same where a ride's trees are WebAssembly's: loaded, tried and given the tallest block's memory before hours of work.
+  if (rideNeedsWide()) {
+    const why = await rideReadiness()
+    if (stops !== asked || riding || useRideRun.getState().hosaka) return
+    if (why !== null) {
+      useRideRun.setState({ error: why })
+      return
+    }
+  }
+  // After THE DRAIN's step under way, if any, never racing its next (afterDrainStep).
   const planned = await afterDrainStep(planRide)
   // Another RIDE may have started while this one waited on THE DRAIN, or CANCEL or EXIT was pressed.
   if (!planned || stops !== asked || riding || useRideRun.getState().hosaka) return

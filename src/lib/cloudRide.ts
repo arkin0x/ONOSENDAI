@@ -22,10 +22,11 @@
  */
 
 import type { HosakaJob, HosakaProvider, HosakaRideQuote, CloudRideResult } from './hosaka'
-import { attemptsRequired, decodeNonce, grindAttempt, meetsPrice, rideBlocks, sampleIndices, verifyRideLevel1, type RideVerifyResult } from './hyperspace/ride'
-import { hexToBytes } from 'cyberspace-core'
+import { rideBlocks, rideSampleHeights, verifyRideLevel1, type RideVerifyResult } from './hyperspace/ride'
+import { loadRideKernel, proveRideKernel, rideNeedsWide } from './hyperspace/wideRide'
+import { rideCapabilityIssue } from './proofCapability'
 import type { RouteProfile } from './movePlan'
-import type { VerifyRequest, VerifyResponse } from '../workers/verify.worker'
+import type { RideSamplesRequest, VerifyRequest, VerifyResponse } from '../workers/verify.worker'
 
 /** What a provider's `ride` service allows. */
 export interface RideService {
@@ -121,22 +122,59 @@ export interface RideAsked {
 /** The block hash for a height, from the line this client synced; may wait for the sync, may throw. */
 export type BlockHashFor = (height: number) => string | Promise<string>
 
-/**
- * The heights whose leaves Level 1 recomputes, read from the proof itself (G
- * from root and mn), or null when the proof is too malformed to name any;
- * verifyRideLevel1 then refuses it with the reason.
- */
-export function rideSampleHeights(previousId: string, fromHeight: number, toHeight: number, rootHex: string, mn: string): number[] | null {
-  const nonce = decodeNonce(mn)
-  if (nonce === null || !/^[0-9a-f]{64}$/.test(rootHex) || !/^[0-9a-f]{64}$/.test(previousId)) return null
-  const blocks = rideBlocks(fromHeight, toHeight)
-  if (blocks.length === 0) return null
-  const G = grindAttempt(previousId, hexToBytes(rootHex), nonce)
-  if (!meetsPrice(G, attemptsRequired(blocks.length))) return null
-  return sampleIndices(G, blocks.length).map((i) => blocks[i])
-}
+export { rideSampleHeights }
 
 let verifyId = 0
+
+const VERIFIER_STOPPED = 'The ride check stopped on this device. Close other tabs or apps and try again.'
+
+/** One question to a verify worker of its own, which ends with the answer and gives its memory back. */
+function askVerifier(request: VerifyRequest): Promise<VerifyResponse> {
+  return new Promise((resolve, reject) => {
+    const worker = new Worker(new URL('../workers/verify.worker.ts', import.meta.url), { type: 'module' })
+    worker.onmessage = (event: MessageEvent<VerifyResponse>) => {
+      worker.terminate()
+      if ('error' in event.data) reject(new Error(event.data.error))
+      else resolve(event.data)
+    }
+    worker.onerror = () => {
+      worker.terminate()
+      reject(new Error(VERIFIER_STOPPED))
+    }
+    worker.postMessage(request)
+  })
+}
+
+/**
+ * Why a ride's proof cannot be checked on this device, or null. Asked before
+ * any sats are spent on one. Where BigInt does the work the probe has already
+ * answered; where WebAssembly does (Safari, iPhone, Firefox) the module is
+ * loaded, given a known tree, and given the memory of the tallest block, in
+ * the worker the check itself runs in. Not remembered: a phone short of memory
+ * or offline a moment ago may be neither now.
+ */
+export async function rideReadiness(): Promise<string | null> {
+  const issue = rideCapabilityIssue()
+  if (issue !== null || !rideNeedsWide()) return issue
+  try {
+    if (typeof Worker === 'undefined') await proveRideKernel()
+    else await askVerifier({ id: ++verifyId, kind: 'ride-kernel' })
+    return null
+  } catch (err) {
+    return err instanceof Error ? err.message : String(err)
+  }
+}
+
+/** rideSampleHeights: here, or in the verify worker where the one tree it takes is WebAssembly's. */
+async function sampleHeights(ride: RideSamplesRequest['ride']): Promise<number[] | null> {
+  if (!rideNeedsWide() || typeof Worker === 'undefined') {
+    if (rideNeedsWide()) await loadRideKernel()
+    return rideSampleHeights(ride.previousEventIdHex, ride.fromHeight, ride.toHeight, ride.rootHex, ride.mn)
+  }
+  const answer = await askVerifier({ id: ++verifyId, kind: 'ride-samples', ride })
+  if (!('heights' in answer)) throw new Error('the verifier answered for something else')
+  return answer.heights
+}
 
 /** verifyRideLevel1 over a table of hashes, in the verify worker when there is one. */
 function level1(input: { previousEventIdHex: string; fromHeight: number; toHeight: number; rootHex: string; mp: string; mn: string }, hashes: Record<number, string>): Promise<RideVerifyResult> {
@@ -149,6 +187,13 @@ function level1(input: { previousEventIdHex: string; fromHeight: number; toHeigh
     },
   })
   if (typeof Worker === 'undefined') return inline()
+  // Never on the page itself: the trees would hold it still, and a check that stopped is asked again with RESUME.
+  if (rideNeedsWide()) {
+    return askVerifier({ id: ++verifyId, kind: 'ride', ride: input, hashes }).then((answer) => {
+      if (!('ride' in answer)) throw new Error('the verifier answered for something else')
+      return answer.ride
+    })
+  }
   const request: VerifyRequest = { id: ++verifyId, kind: 'ride', ride: input, hashes }
   return new Promise<RideVerifyResult>((resolve, reject) => {
     let worker: Worker
@@ -218,7 +263,7 @@ export async function checkCloudRide(job: HosakaJob, asked: RideAsked, blockHash
   if (r.previous_event_id !== asked.previousId) failed.push('the proof is bound to another chain head')
   if (r.from_height !== asked.fromHeight || r.to_height !== asked.toHeight) failed.push(`the proof is for a ride from block ${r.from_height} to block ${r.to_height}`)
   if (failed.length > 0) return proofOnly(failed)
-  const heights = rideSampleHeights(asked.previousId, asked.fromHeight, asked.toHeight, r.root, r.mn) ?? []
+  const heights = await sampleHeights({ previousEventIdHex: asked.previousId, fromHeight: asked.fromHeight, toHeight: asked.toHeight, rootHex: r.root, mn: r.mn }) ?? []
   const hashes: Record<number, string> = {}
   for (const h of heights) {
     const hash = await blockHashFor(h)

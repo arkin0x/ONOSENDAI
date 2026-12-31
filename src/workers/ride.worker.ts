@@ -16,13 +16,16 @@
  */
 
 import { bytesToHex, hexToBytes } from 'cyberspace-core'
-import { computeRideLeaf, grindAttempt, meetsPrice, timeCalibrationSample } from '../lib/hyperspace/ride'
+import { computeRideLeaf, grindAttempt, K_LINE, lineTerrainK, meetsPrice, timeCalibrationSample } from '../lib/hyperspace/ride'
+import { loadRideKernel, rideNeedsWide } from '../lib/hyperspace/wideRide'
 
 export interface RideChunkRequest {
   type: 'chunk'
   id: number
   previousEventIdHex: string
   chunk: Array<{ height: number; blockHash: string }>
+  /** Hand back blocks whose tree is this tall or taller instead of computing them: the pool does those one at a time. */
+  tallFrom?: number
 }
 
 /** Time the calibration sample here, off the main thread: the first opening
@@ -55,6 +58,8 @@ export type RideWorkerRequest = RideChunkRequest | CalibrateRequest | RideGrindR
 
 export type RideChunkResponse =
   | { type: 'leaf'; id: number; height: number; leafHex: string }
+  /** A block of tallFrom or more, not computed. */
+  | { type: 'tall'; id: number; height: number; blockHash: string }
   /** work: the sample's work in mean pairings (exactRideWork). */
   | { type: 'calibrated'; id: number; elapsedMs: number; work: number }
   | { type: 'ready'; id: number }
@@ -62,7 +67,17 @@ export type RideChunkResponse =
   | { type: 'attempt'; id: number; nonce: number; gHex: string | null }
   | { type: 'error'; id: number; message: string }
 
-self.onmessage = (event: MessageEvent<RideWorkerRequest>) => {
+self.onmessage = async (event: MessageEvent<RideWorkerRequest>) => {
+  // Where BigInt is capped the trees are WebAssembly's, loaded before 'ready' so no timing counts the download.
+  if (rideNeedsWide()) {
+    try {
+      await loadRideKernel()
+    } catch (err) {
+      const response: RideChunkResponse = { type: 'error', id: event.data.id, message: err instanceof Error ? err.message : String(err) }
+      self.postMessage(response)
+      return
+    }
+  }
   if (event.data.type === 'ready') {
     const response: RideChunkResponse = { type: 'ready', id: event.data.id }
     self.postMessage(response)
@@ -97,9 +112,14 @@ self.onmessage = (event: MessageEvent<RideWorkerRequest>) => {
     }
     return
   }
-  const { id, previousEventIdHex, chunk } = event.data
+  const { id, previousEventIdHex, chunk, tallFrom } = event.data
   try {
     for (const { height, blockHash } of chunk) {
+      if (tallFrom !== undefined && lineTerrainK(blockHash) + K_LINE >= tallFrom) {
+        const response: RideChunkResponse = { type: 'tall', id, height, blockHash }
+        self.postMessage(response)
+        continue
+      }
       const leaf = computeRideLeaf(previousEventIdHex, height, blockHash)
       const response: RideChunkResponse = {
         type: 'leaf',

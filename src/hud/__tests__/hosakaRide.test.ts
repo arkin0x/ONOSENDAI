@@ -357,6 +357,31 @@ describe('RIDE VIA HOSAKA', () => {
     expect(useRideRun.getState().progress).toBeNull()
   })
 
+  it('a capped browser whose ride code does not load buys nothing, and says so; once it loads, the ride is bought', async () => {
+    const { forceBigintCap } = await import('../../lib/proofCapability')
+    const { RIDE_NOT_LOADED } = await import('../../lib/hyperspace/wideRide')
+    await boarded()
+    forceBigintCap(true)
+    const compile = vi.spyOn(WebAssembly, 'compile').mockRejectedValue(new Error('offline'))
+    try {
+      await startHosakaRide(OFFER)
+      expect(fake.submitRide).not.toHaveBeenCalled()
+      expect(fake.claimDeposit).not.toHaveBeenCalled()
+      expect(useCyberspace.getState().cloud.rideError).toBe(RIDE_NOT_LOADED)
+      expect(useCyberspace.getState().proof.status).toBe('idle')
+      await startRide()
+      expect(useRideRun.getState().error).toBe(RIDE_NOT_LOADED)
+      expect(useRideRun.getState().progress).toBeNull()
+      compile.mockRestore()
+      fake.submitRide.mockRejectedValue(new Error('asked'))
+      await startHosakaRide(OFFER)
+      expect(fake.submitRide).toHaveBeenCalledTimes(1)
+    } finally {
+      compile.mockRestore()
+      forceBigintCap(false)
+    }
+  })
+
   it('off in the Cloud compute panel: nothing is submitted', async () => {
     await boarded()
     useCyberspace.setState({ cloudPrefs: { ...useCyberspace.getState().cloudPrefs, mode: 'off' } })
@@ -397,6 +422,31 @@ describe('a reload while HOSAKA computes', () => {
     expect(tag(e, 'C')).toBe('cd'.repeat(32))
     expect(tag(e, 'as_of')).toBe('110')
     expect(loadCloudJob(useCyberspace.getState().identity.pubkey)).toBeNull()
+  })
+
+  it('on a capped browser whose ride code does not load, a kept ride is neither paid nor started: kept for RESUME', async () => {
+    const { forceBigintCap } = await import('../../lib/proofCapability')
+    const prev = await boarded()
+    const record: PendingCloudJob = {
+      version: 1, jobId: 'job-ride', pollToken: 'tok', action: 'ride', pubkey: useCyberspace.getState().identity.pubkey,
+      from: wirePosition(useCyberspace.getState().position), to: wirePosition({ x: 1n, y: 2n, z: 3n }), plane: 1,
+      prevEventId: prev, costMsats: 6_000, createdAt: Date.now() - 30_000, stage: 'paid', deposit: null, estSeconds: 60,
+      ride: { fromHeight: 100, toHeight: 105, asOf: 110, toCoordHex: 'cd'.repeat(32) },
+    }
+    saveCloudJob(record)
+    forceBigintCap(true)
+    const instance = vi.spyOn(WebAssembly, 'Instance').mockImplementation(function () { throw new RangeError('no memory') } as never)
+    try {
+      await useCyberspace.getState().resumeCloudJob()
+      expect(fake.startJob).not.toHaveBeenCalled()
+      expect(fake.waitForJob).not.toHaveBeenCalled()
+      expect(useCyberspace.getState().cloud.status).toBe('idle')
+      expect(useCyberspace.getState().cloud.message).toMatch(/kept but cannot be finished yet.*too little free memory/)
+      expect(loadCloudJob(useCyberspace.getState().identity.pubkey)?.jobId).toBe('job-ride')
+    } finally {
+      instance.mockRestore()
+      forceBigintCap(false)
+    }
   })
 
   it('on a browser that cannot check a ride, a kept ride is neither paid nor started: kept, with the words why', async () => {

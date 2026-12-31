@@ -15,6 +15,7 @@
 import { alignedBase, bytesToHex, computeSubtreeCantor, hexToBytes, intToBytesBE, sha256 } from 'cyberspace-core'
 import { firstBreak, lookBack, openBracket, type ActionEvent } from '../events'
 import { GRANDFATHERED_V1_HYPERJUMPS } from './grandfathered'
+import { loadRideKernel, rideNeedsWide, wideTreeDigest } from './wideRide'
 
 export const K_LINE = 6
 export const RIDE_MAX_HEIGHT = 16 + K_LINE
@@ -107,13 +108,22 @@ export function rideSeed(previousEventIdHex: string, height: number): bigint {
   return bytesToBigInt(digest) & AXIS_MASK
 }
 
+/**
+ * sha256(prefix || int_to_bytes_be_min(cantor)) for the tree of `height` over
+ * `base`: §5.3 step 5 and §5.5's G. In BigInt, or in WebAssembly where BigInt
+ * is capped (wideRide.ts), whose kernel must be loaded first (loadRideKernel).
+ */
+function treeDigest(prefix: Uint8Array, base: bigint, height: number, maxHeight: number): Uint8Array {
+  if (rideNeedsWide()) return wideTreeDigest(prefix, base, height)
+  return sha256(concat(prefix, intToBytesBE(computeSubtreeCantor(base, height, maxHeight))))
+}
+
 /** §5.3 steps 1 to 5: one block's leaf, repeating its full Cantor work. */
 export function computeRideLeaf(previousEventIdHex: string, height: number, blockHashHex: string): Uint8Array {
   const k = lineTerrainK(blockHashHex)
   const h = k + K_LINE
   const t = rideSeed(previousEventIdHex, height)
-  const cantorT = computeSubtreeCantor(alignedBase(t, h), h, RIDE_MAX_HEIGHT)
-  return sha256(concat(HYPERSPACE_LEAF_DOMAIN, be64(height), intToBytesBE(cantorT)))
+  return treeDigest(concat(HYPERSPACE_LEAF_DOMAIN, be64(height)), alignedBase(t, h), h, RIDE_MAX_HEIGHT)
 }
 
 /**
@@ -253,8 +263,7 @@ export function grindAttempt(previousEventIdHex: string, root: Uint8Array, nonce
   if (root.length !== 32) throw new Error('root must be 32 bytes')
   if (nonce < 0n || nonce >= NONCE_LIMIT) throw new Error('the nonce is an unsigned 64-bit integer')
   const seed = sha256(concat(HYPERSPACE_GRIND_DOMAIN, hexToBytes(previousEventIdHex), root, be64(nonce)))
-  const cantorG = computeSubtreeCantor(alignedBase(bytesToBigInt(seed) & AXIS_MASK, GRIND_HEIGHT), GRIND_HEIGHT, GRIND_HEIGHT)
-  return sha256(concat(HYPERSPACE_GRIND_DOMAIN, seed, intToBytesBE(cantorG)))
+  return treeDigest(concat(HYPERSPACE_GRIND_DOMAIN, seed), alignedBase(bytesToBigInt(seed) & AXIS_MASK, GRIND_HEIGHT), GRIND_HEIGHT, GRIND_HEIGHT)
 }
 
 /** §5.5: the price is met when G, as a 256-bit big-endian integer, times A is below 2^256. */
@@ -302,6 +311,21 @@ export function sampleIndices(G: Uint8Array, n: number, samples: number = SAMPLE
     out.push(Number(bytesToBigInt(digest) % BigInt(n)))
   }
   return out
+}
+
+/**
+ * The heights whose leaves Level 1 recomputes, read from the proof itself (G
+ * from root and mn), or null when the proof is too malformed to name any;
+ * verifyRideLevel1 then refuses it with the reason.
+ */
+export function rideSampleHeights(previousId: string, fromHeight: number, toHeight: number, rootHex: string, mn: string): number[] | null {
+  const nonce = decodeNonce(mn)
+  if (nonce === null || !/^[0-9a-f]{64}$/.test(rootHex) || !/^[0-9a-f]{64}$/.test(previousId)) return null
+  const blocks = rideBlocks(fromHeight, toHeight)
+  if (blocks.length === 0) return null
+  const G = grindAttempt(previousId, hexToBytes(rootHex), nonce)
+  if (!meetsPrice(G, attemptsRequired(blocks.length))) return null
+  return sampleIndices(G, blocks.length).map((i) => blocks[i])
 }
 
 /** The sibling path (leaf level first) for one index. */
@@ -443,6 +467,7 @@ export async function verifyRideLevel1(input: RideVerifyInput): Promise<RideVeri
   if (n === 0) return fail(0, 'a zero-length ride, whose destination is the block it starts from, is never valid')
   if (!/^[0-9a-f]{64}$/.test(input.rootHex)) return fail(0, 'malformed root')
   const root = hexToBytes(input.rootHex)
+  if (rideNeedsWide()) await loadRideKernel()
   const G = grindAttempt(input.previousEventIdHex, root, nonce)
   if (!meetsPrice(G, attemptsRequired(n))) return fail(0, 'the mn nonce does not meet the price')
   const indices = sampleIndices(G, n)
@@ -492,9 +517,9 @@ export function exactRidePairs(blockHashes: string[]): number {
  * speed, which the calibration measures. The shape comes mostly from V8's
  * multiplication algorithms, so it should carry over to a phone's V8, though
  * it was measured on a desktop; re-measure on an ARM phone if the estimate
- * drifts there. V8 is the engine that matters: Firefox caps a BigInt at
- * 2^20 bits (proofCapability.ts), below the root of a K=8 leaf, so most of a
- * ride's leaves cannot be built there at all.
+ * drifts there. Safari and Firefox do the trees in WebAssembly
+ * (wideRide.ts), whose shape is close enough to share this table (K=8 to
+ * K=16 is 2.6 times there and 3.0 here, 2026-12-31).
  */
 export const PAIR_NS_BY_K: readonly number[] = [
   651.5, 651.9, 693.2, 805.1, 982.3, 1206.2, 1363.6, 1595.1, 1999.9,

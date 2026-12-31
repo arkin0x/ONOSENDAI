@@ -385,10 +385,10 @@ describe('the price approved is the most a job may ask (M-12)', () => {
     expect(cost).toBeInstanceOf(PriceAboveApproved)
     expect(cost?.costMsats).toBe(63_000)
     expect(cost?.message).toBe('HOSAKA now asks 63 sats, more than the 62 sats you approved.')
-    const invoice = overApproved(job('pending', { cost_msats: 62_000, payment_required: true, deposit: { ...deposit('d'), amount_msats: 70_000 } }), 62_000)
+    const invoice = overApproved(job('pending', { cost_msats: 62_000, payment_required: true, deposit: deposit('d', 'pending', 70_000) }), 62_000)
     expect(invoice?.costMsats).toBe(70_000)
-    expect(overApproved(job('pending', { cost_msats: 62_000, payment_required: true, deposit: { ...deposit('d'), amount_msats: 30_000 } }), 62_000, 40_000)?.costMsats).toBe(70_000)
-    expect(overApproved(job('pending', { cost_msats: 62_000, payment_required: true, deposit: { ...deposit('d'), amount_msats: 22_000 } }), 62_000, 40_000)).toBeNull()
+    expect(overApproved(job('pending', { cost_msats: 62_000, payment_required: true, deposit: deposit('d', 'pending', 30_000) }), 62_000, 40_000)?.costMsats).toBe(70_000)
+    expect(overApproved(job('pending', { cost_msats: 62_000, payment_required: true, deposit: deposit('d', 'pending', 22_000) }), 62_000, 40_000)).toBeNull()
   })
 
   it('HOSAKA\'s own refusal reads the same, and nothing else does', () => {
@@ -406,11 +406,11 @@ describe('the price approved is the most a job may ask (M-12)', () => {
     const client = fakeClient({
       waitForDeposit: async (id) => ({ ...deposit(id, 'settled'), settled_msats: 40_000 }),
       // Settled short, and the rest it asks for is 30 sats: 40 + 30 is over the 62 approved.
-      startJob: async () => (++starts === 1 ? job('pending', { payment_required: true, deposit: { ...deposit('d2'), amount_msats: 30_000 } }) : job('computing')),
+      startJob: async () => (++starts === 1 ? job('pending', { payment_required: true, deposit: deposit('d2', 'pending', 30_000) }) : job('computing')),
       waitForJob: async () => job('completed'),
     })
     const records: PendingCloudJob[] = []
-    const err = await driveCloudJob(client, { ...base, costMsats: 62_000, approvedMsats: 62_000, deposit: { ...base.deposit!, amountMsats: 40_000 } }, {
+    const err = await driveCloudJob(client, { ...base, costMsats: 62_000, approvedMsats: 62_000, deposit: { ...base.deposit!, amountMsats: 40_000, bolt11: fakeBolt11(40_000, LATER) } }, {
       onStage: (s, d) => shown.push(`${s}${d.invoice ? ':' + d.invoice.depositId : ''}`),
       onRecord: (r) => records.push(r),
     }).catch((e: unknown) => e)
@@ -424,19 +424,19 @@ describe('the price approved is the most a job may ask (M-12)', () => {
     let starts = 0
     const client = fakeClient({
       waitForDeposit: async (id) => ({ ...deposit(id, 'settled'), settled_msats: id === 'd1' ? 40_000 : 22_000 }),
-      startJob: async () => (++starts === 1 ? job('pending', { payment_required: true, deposit: { ...deposit('d2'), amount_msats: 22_000 } }) : job('computing')),
+      startJob: async () => (++starts === 1 ? job('pending', { payment_required: true, deposit: deposit('d2', 'pending', 22_000) }) : job('computing')),
       waitForJob: async () => job('completed'),
     })
-    const out = await driveCloudJob(client, { ...base, costMsats: 62_000, approvedMsats: 62_000, deposit: { ...base.deposit!, amountMsats: 40_000 } }, { onStage: () => {}, onRecord: () => {} })
+    const out = await driveCloudJob(client, { ...base, costMsats: 62_000, approvedMsats: 62_000, deposit: { ...base.deposit!, amountMsats: 40_000, bolt11: fakeBolt11(40_000, LATER) } }, { onStage: () => {}, onRecord: () => {} })
     expect(out.job.status).toBe('completed')
     expect(out.record.paidMsats).toBe(62_000)
     // An invoice above the approval from the start is refused before it is shown.
-    const over = { ...base, deposit: { ...base.deposit!, amountMsats: 2000 } }
+    const over = { ...base, deposit: { ...base.deposit!, amountMsats: 2000, bolt11: fakeBolt11(2000, LATER) } }
     const first = await driveCloudJob(fakeClient({}), { ...over, approvedMsats: 1000 }, { onStage: () => { throw new Error('shown') }, onRecord: () => {} }).catch((e: unknown) => e)
     expect(first).toBeInstanceOf(PriceAboveApproved)
     // A record of an earlier build names no approval: its invoice is shown as before.
     const shown: string[] = []
-    const older = await driveCloudJob(fakeClient({ waitForDeposit: async (id) => deposit(id, 'expired') }), over, { onStage: (st) => shown.push(st), onRecord: () => {} }).catch((e: unknown) => e)
+    const older = await driveCloudJob(fakeClient({ waitForDeposit: async (id) => deposit(id, 'expired') }), { ...base, costMsats: 2000, deposit: over.deposit }, { onStage: (st) => shown.push(st), onRecord: () => {} }).catch((e: unknown) => e)
     expect(older).toBeInstanceOf(CloudFlowError)
     expect(shown).toEqual(['awaiting_payment'])
   })

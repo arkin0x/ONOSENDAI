@@ -784,7 +784,9 @@ export async function driveCloudJob(
       // A job's own invoice is a deposit like any other: open on disk before it is on screen, until HOSAKA says how it ended.
       saveCloudDeposit({ depositId: record.deposit.depositId, pubkey: record.pubkey, amountMsats: record.deposit.amountMsats, expiresAt: record.deposit.expiresAt, bolt11: record.deposit.bolt11, apiUrl: client.apiUrl })
       // Read before it is shown: one with no amount, for more than the job's price, or expired is never on screen.
-      const checked = checkCloudInvoice(record.deposit, jobInvoiceCap(record))
+      // The most it may ask is the job's price, and never past what is left of the approval.
+      const cap = record.approvedMsats === undefined ? jobInvoiceCap(record) : Math.min(jobInvoiceCap(record), approvedCap(record.approvedMsats) - (record.paidMsats ?? 0))
+      const checked = checkCloudInvoice(record.deposit, cap)
       let dep: HosakaDeposit
       if (checked.ok) {
         hooks.onStage('awaiting_payment', { invoice: checked.invoice, message: null })

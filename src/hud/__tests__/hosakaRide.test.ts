@@ -163,7 +163,7 @@ describe('RIDE VIA HOSAKA', () => {
   })
 
   it('is bought at the price on the button: HOSAKA asking more is never paid, and the button takes its price (M-12)', async () => {
-    const prev = await boarded()
+    await boarded()
     const before = useCyberspace.getState().events.length
     const { HosakaError } = await import('../../lib/hosaka')
     const { sharedQuote } = await import('../useRideQuote')
@@ -182,7 +182,7 @@ describe('RIDE VIA HOSAKA', () => {
     q.leave()
 
     // An invoice over the price is the same: never shown.
-    const deposit: HosakaDeposit = { deposit_id: 'dep-9', status: 'pending', amount_msats: 9_000, bolt11: 'lnbc-9', payment_hash: 'h', created_at: 1, expires_at: Math.floor(Date.now() / 1000) + 3600, settled_at: null, settled_msats: null, preimage: null }
+    const deposit: HosakaDeposit = { deposit_id: 'dep-9', status: 'pending', amount_msats: 9_000, bolt11: fakeBolt11(9_000), payment_hash: 'h', created_at: 1, expires_at: Math.floor(Date.now() / 1000) + 3600, settled_at: null, settled_msats: null, preimage: null }
     fake.submitRide.mockResolvedValueOnce({ id: 'job-ride', status: 'pending', cost_msats: 9_000, poll_token: 'tok', result: null, error: null, payment_required: true, amount_due_msats: 9_000, deposit })
     useCyberspace.setState({ cloud: { ...useCyberspace.getState().cloud, status: 'idle', rideError: null } })
     await startHosakaRide(OFFER)

@@ -439,7 +439,7 @@ describe('cloud routes', () => {
   describe('a step is bought at the price approved, never more (M-12)', () => {
     const pending = (cost: number, invoice: number, id = 'job-1'): HosakaJob => ({
       id, status: 'pending', cost_msats: cost, poll_token: `tok-${id}`, result: null, error: null, payment_required: true, amount_due_msats: invoice,
-      deposit: { deposit_id: `dep-${id}`, status: 'pending', amount_msats: invoice, bolt11: `lnbc-${id}`, payment_hash: 'h', created_at: 1, expires_at: Math.floor(Date.now() / 1000) + 3600, settled_at: null, settled_msats: null, preimage: null },
+      deposit: { deposit_id: `dep-${id}`, status: 'pending', amount_msats: invoice, bolt11: fakeBolt11(invoice), payment_hash: 'h', created_at: 1, expires_at: Math.floor(Date.now() / 1000) + 3600, settled_at: null, settled_msats: null, preimage: null },
     })
 
     it('an answer asking more is never shown: the route asks PAY on the new price, though the budget would let it through', async () => {

@@ -75,7 +75,8 @@ for (const { name, ...opts } of SCREENS) {
   await page.evaluate(() => { window.__m.hold.setState({ phase: 'holding', route: 'paid', startedAt: Date.now() - 500, refusal: null, message: null, via: 'pointer' }) })
   await page.waitForTimeout(400)
   const bar = await page.evaluate(() => document.body.innerText.match(/HOP HERE WITH [^\n]*/)?.[0] ?? null)
-  console.log(`[${name}] bar: ${bar}`)
+  const opens = await page.evaluate(() => document.body.innerText.replace(/\s+/g, ' ').match(/A FULL BAR OPENS (.*?) ·/)?.[1] ?? null)
+  console.log(`[${name}] bar: ${bar}; opens: ${opens}`)
   await page.screenshot({ path: `${OUT}/${name}-hopbar.png`, timeout: 120000 })
   await page.evaluate(() => { window.__m.hold.setState({ phase: null, route: null }) })
   // The invoice.
@@ -90,6 +91,7 @@ for (const { name, ...opts } of SCREENS) {
   if (process.env.EXPECT === 'after') {
     say(bar === 'HOP HERE WITH EXAMPLE COMPUTE', 'the bar names Example Compute')
     say(title === 'Example Compute Offload for 21 sats', 'the invoice names Example Compute')
+    say(opens === 'EXAMPLE COMPUTE', 'a full bar opens Example Compute')
   }
   await ctx.close()
 }

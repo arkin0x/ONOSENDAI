@@ -6,7 +6,7 @@
 import { expect } from 'vitest'
 import type { Position } from '../../space'
 import { IN_AIR, readLive, type LiveMessage, type ShipState } from '../message'
-import { turnBetween, type Quat } from '../turn'
+import { turnBetween, type Quat, type Vec3 } from '../turn'
 import { LiveViewer, type ChainStand, type Drawn } from '../viewer'
 import { LiveWriter, type ClearLine, type LiveOut } from '../writer'
 
@@ -93,7 +93,7 @@ export function play(run: Run): Played {
     if (run.away && ms > run.away[0] && ms < run.away[1]) continue
     const d = viewer.at(VIEW + ms)
     // In the tests' own gibsons, wherever the viewer counts from.
-    shots.push({ ...d, turn: [...d.turn] as Quat, x: d.x + Number(d.origin.x - ORIGIN.x), y: d.y + Number(d.origin.y - ORIGIN.y), z: d.z + Number(d.origin.z - ORIGIN.z), ms, speed: viewer.playing.speed, time: viewer.playing.time - EPOCH })
+    shots.push({ ...d, turn: [...d.turn] as Quat, up: [...d.up] as Vec3, x: d.x + Number(d.origin.x - ORIGIN.x), y: d.y + Number(d.origin.y - ORIGIN.y), z: d.z + Number(d.origin.z - ORIGIN.z), ms, speed: viewer.playing.speed, time: viewer.playing.time - EPOCH })
   }
   return { shots, sent, viewer }
 }

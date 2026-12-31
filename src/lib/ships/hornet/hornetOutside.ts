@@ -12,7 +12,7 @@
  * The model must have come (data.ts loadHornet): until then it is empty.
  */
 
-import { AdditiveBlending, BufferAttribute, BufferGeometry, DoubleSide, Group, Mesh, MeshBasicMaterial, NormalBlending, Vector3, type Object3D } from 'three'
+import { AdditiveBlending, BufferAttribute, BufferGeometry, DoubleSide, Group, Mesh, MeshBasicMaterial, NormalBlending, Vector3, type Material, type Object3D } from 'three'
 import { cellDelta, type Position, type ViewAxes } from '../../space'
 import { alignedOrigin, useCyberspace } from '../../../store/useCyberspace'
 import { committedAnchor } from '../../renderFrame'
@@ -183,11 +183,33 @@ function sceneFrame(): { origin: Position; scaleExp: number } {
   return { origin: alignedOrigin(committedAnchor() ?? s.anchor, s.scaleExp), scaleExp: s.scaleExp }
 }
 
+/**
+ * Coming and going: every material drawn see-through at `opacity` times its own, and whole again exactly as it was made
+ * (the bike's glass and glows keep their own blending; look/outsideKit.ts shipFade would leave them opaque).
+ */
+export function materialsFade(materials: () => readonly Material[]): (opacity: number) => void {
+  let shown = 1
+  const made = new Map<Material, { transparent: boolean; opacity: number }>()
+  return (opacity) => {
+    const o = Number.isFinite(opacity) ? Math.min(1, Math.max(0, opacity)) : 0
+    if (o === shown) return
+    const whole = o >= 0.999
+    shown = o
+    for (const m of materials()) {
+      let was = made.get(m)
+      if (!was) { was = { transparent: m.transparent, opacity: m.opacity }; made.set(m, was) }
+      const see = whole ? was.transparent : true
+      if (m.transparent !== see) { m.transparent = see; m.needsUpdate = true }
+      m.opacity = whole ? was.opacity : was.opacity * o
+    }
+  }
+}
+
 /** Build the bike seen from outside. `lite`: the light bike, as other people's and a well's reflection are drawn: no fans, no trail. */
-export function buildHornetOutside(opts: { lite?: boolean; colour?: HornetColour } = {}): { object: Object3D; dispose: () => void } {
+export function buildHornetOutside(opts: { lite?: boolean; colour?: HornetColour } = {}): { object: Object3D; fade: (opacity: number) => void; dispose: () => void } {
   const mod = hornetModule()
   const object = new Group()
-  if (!mod) return { object, dispose: () => undefined }
+  if (!mod) return { object, fade: () => undefined, dispose: () => undefined }
   const colour = opts.colour ?? hornetColourNow()
   const body = mod.buildHornetBody(colour, { logo: opts.lite ? null : hornetLogo(), lite: opts.lite })
   body.group.position.set(-HORNET_EYE[0], -HORNET_EYE[1], -HORNET_EYE[2])
@@ -222,5 +244,7 @@ export function buildHornetOutside(opts: { lite?: boolean; colour?: HornetColour
       }
     }
   }
-  return { object, dispose: () => { trail?.dispose(); body.dispose() } }
+  // Coming and going, as another's bike is drawn live (scene/live/shipBodies.ts): each of its materials by its own opacity.
+  const fade = materialsFade(() => body.materials)
+  return { object, fade, dispose: () => { trail?.dispose(); body.dispose() } }
 }

@@ -52,6 +52,11 @@ export interface Drawn {
   z: number
   /** The turn that takes the body's front, +Z, and top, +Y, to where they point, in Cyberspace axes. */
   turn: Quat
+  /**
+   * Their up, unit, in Cyberspace axes: what their feet stand away from, the way their body is lifted onto its feet
+   * (scene/live/livePlace.ts). +Y, but live on a Mossweave wall or ceiling or a gravity well's surface.
+   */
+  up: Vec3
   mode: number
   /** What the hand holds and how much of it is up: it drops away and the next comes up. */
   item: string
@@ -97,7 +102,8 @@ export class LiveViewer {
   private readonly knows: (item: string) => boolean
   private readonly moment: Moment = newMoment()
   private readonly beforeTurn: Quat = [0, 0, 0, 1]
-  private readonly raw = { x: 0, y: 0, z: 0, turn: [0, 0, 0, 1] as Quat }
+  private readonly raw = { x: 0, y: 0, z: 0, turn: [0, 0, 0, 1] as Quat, up: [0, 1, 0] as Vec3 }
+  private readonly goneUp: Vec3 = [0, 1, 0]
 
   // The chain.
   private stand: ChainStand
@@ -154,7 +160,7 @@ export class LiveViewer {
     this.knows = opts.knows ?? (() => true)
     this.track = new LiveTrack(this.clear)
     this.stand = stand
-    this.drawn = { origin: stand.position, x: 0.5, y: 0, z: 0.5, turn: [0, 0, 0, 1], mode: ON_FOOT, item: '', itemSize: 1, ship: null, shipSize: 0, size: 1, opacity: 1, live: 0, source: 'chain', cut: false, blending: false }
+    this.drawn = { origin: stand.position, x: 0.5, y: 0, z: 0.5, turn: [0, 0, 0, 1], up: [0, 1, 0], mode: ON_FOOT, item: '', itemSize: 1, ship: null, shipSize: 0, size: 1, opacity: 1, live: 0, source: 'chain', cut: false, blending: false }
     if (opts.turn) { copyQuat(opts.turn, this.chainTurn); copyQuat(opts.turn, this.drawn.turn) }
     this.track.addChain({ t: stand.at * 1_000, x: 0.5, y: 0, z: 0.5, jump: JUMPS.has(stand.kind) })
   }
@@ -348,6 +354,7 @@ export class LiveViewer {
       const g = this.glide.offset(now, this.glided)
       r.x = this.feet[0] + g[0]; r.y = this.feet[1] + g[1]; r.z = this.feet[2] + g[2]
       copyQuat(this.chainTurn, r.turn)
+      r.up[0] = 0; r.up[1] = 1; r.up[2] = 0
       this.moment.mode = ON_FOOT
       this.moment.item = ''
       this.moment.ship = null
@@ -357,6 +364,7 @@ export class LiveViewer {
     this.track.at(this.head.time, m)
     r.x = m.x; r.y = m.y; r.z = m.z
     copyQuat(m.turn, r.turn)
+    r.up[0] = m.up[0]; r.up[1] = m.up[1]; r.up[2] = m.up[2]
   }
 
   /** From what is drawn onto what the source says now: slid together when near and clear, faded when not. */
@@ -380,6 +388,7 @@ export class LiveViewer {
     const d = this.drawn
     this.gone[0] = d.x; this.gone[1] = d.y; this.gone[2] = d.z
     copyQuat(d.turn, this.goneTurn)
+    this.goneUp[0] = d.up[0]; this.goneUp[1] = d.up[1]; this.goneUp[2] = d.up[2]
     this.fade = 'out'
     this.fadeAt = now
     this.fadeFrom = d.opacity
@@ -429,6 +438,7 @@ export class LiveViewer {
     const turning = (now - this.turnAt) / TURN_BLEND_MS
     if (turning < 1) turned(slerp(this.turnOff, NO_TURN, smooth(turning), this.turnLeft), r.turn, d.turn)
     else copyQuat(r.turn, d.turn)
+    d.up[0] = r.up[0]; d.up[1] = r.up[1]; d.up[2] = r.up[2]
 
     // Drawn off anybody's true path, by a blend or by the chain's own glide: never through a wall.
     if (!jumped && this.fade !== 'out' && (this.slideMs > 0 || this.source === 'chain') && (x !== lx || y !== ly || z !== lz) && !this.clear(lx, ly, lz, x, y, z)) { this.feetFrom = was; this.crossfade(now) }
@@ -439,6 +449,7 @@ export class LiveViewer {
       if (t < 1) {
         x = this.gone[0]; y = this.gone[1]; z = this.gone[2]
         copyQuat(this.goneTurn, d.turn)
+        d.up[0] = this.goneUp[0]; d.up[1] = this.goneUp[1]; d.up[2] = this.goneUp[2]
         d.live = this.feetFrom
         opacity = this.fadeFrom * (1 - t)
       } else {

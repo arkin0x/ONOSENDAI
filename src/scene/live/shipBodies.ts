@@ -6,9 +6,14 @@
 
 import { firstShipGeometry } from '../../lib/ships/look/shipItem'
 import type { Object3D } from 'three'
-import { SAILFIN, SKIFF } from '../../lib/ships/shipDef'
+import { BRAWLER, HORNET_KINDS, SAILFIN, SKIFF, type ShipKind } from '../../lib/ships/shipDef'
 import { SAILFIN_SPAN } from '../../lib/ships/sailfin/model'
 import { buildSailfinOutside } from '../../lib/ships/sailfin/sailfinOutside'
+import { BRAWLER_SCALE, BRAWLER_SPAN } from '../../lib/ships/brawler/model'
+import { buildBrawlerOutside } from '../../lib/ships/brawler/brawlerOutside'
+import { HORNET_SCALE, HORNET_SPAN } from '../../lib/ships/hornet/look'
+import { buildHornetOutside } from '../../lib/ships/hornet/hornetOutside'
+import { hornetColourOf } from '../../lib/ships/hornet/colour'
 import { buildSkiffOutside } from '../../lib/ships/skiff/skiffOutside'
 import { buildPlainHull } from '../../lib/ships/skiff/plainHull'
 
@@ -36,6 +41,11 @@ export interface ShipBodyLook {
    */
   build?: (flight: () => ShipFlightNow) => BuiltShip
   steps?: readonly number[]
+  /**
+   * A ground vehicle (lib/ships/ground/ride.ts, the Cyber Hornet): its nose is laid along the surface under it, never
+   * pitched with its rider's look, as your own is drawn (scene/ships/ShipOutside.tsx laidFlat).
+   */
+  rides?: boolean
 }
 
 /**
@@ -59,6 +69,26 @@ const SAILFIN_BODY: ShipBodyLook = {
 }
 
 /**
+ * The Brawler, the same way: its light build (brawler/brawlerOutside.ts `lite`, one mesh in the simple metal), its
+ * lights and its three violet exhausts answering its throttle. Its model comes in a chunk of its own (brawler/data.ts),
+ * asked for once somebody is seen in one (LiveScene.tsx). As wide as you see your own from behind (lib/ships/outside.ts).
+ */
+const BRAWLER_BODY: ShipBodyLook = {
+  geometry: firstShipGeometry, width: BRAWLER_SPAN * BRAWLER_SCALE, engine: { at: [0, 0, 0.45], radius: 0.055 },
+  build: (flight) => buildBrawlerOutside({ lite: true, flight, cruise: Math.max(...BRAWLER.steps) }), steps: BRAWLER.steps,
+}
+
+/**
+ * Each Cyber Hornet colorway (shipDef.ts HORNET_KINDS: the kind's own id says its color, so nothing more is sent): the
+ * light bike (hornet/hornetOutside.ts `lite`: no fans, no trail) in that color, laid along the surface under it. Its
+ * model comes in a chunk of its own (hornet/data.ts). As wide as you see your own from behind.
+ */
+const hornetBody = (k: ShipKind): ShipBodyLook => ({
+  geometry: firstShipGeometry, width: HORNET_SPAN * HORNET_SCALE, engine: { at: [0, 0, 0.45], radius: 0.055 },
+  build: () => buildHornetOutside({ lite: true, colour: hornetColourOf(k.paint) }), steps: k.steps, rides: true,
+})
+
+/**
  * A ship kind this version does not know: "a ship I don't know yet" (lib/ships/skiff/plainHull.ts). A dark, slim dart of
  * the Skiff's family, and plainly not a Skiff: no rails, no ring, no fire. One draw. A little narrower than a Skiff.
  */
@@ -71,7 +101,11 @@ export const PLAIN = 'plain'
  * By kind. A Map and not an object: the name comes out of a stranger's
  * message, and an object has a `constructor` and a `toString` of its own.
  */
-const BODIES: ReadonlyMap<string, ShipBodyLook> = new Map([[SKIFF.id, SKIFF_BODY], [SAILFIN.id, SAILFIN_BODY], [PLAIN, PLAIN_BODY]])
+const BODIES: ReadonlyMap<string, ShipBodyLook> = new Map([
+  [SKIFF.id, SKIFF_BODY], [SAILFIN.id, SAILFIN_BODY], [BRAWLER.id, BRAWLER_BODY],
+  ...HORNET_KINDS.map((k): [string, ShipBodyLook] => [k.id, hornetBody(k)]),
+  [PLAIN, PLAIN_BODY],
+])
 
 /** The kind drawn for a name out of a message: itself when there is a body for it, else PLAIN. Asked before the name is the key of anything, so a stranger's words never are. */
 export const bodyKind = (name: unknown): string => (typeof name === 'string' && BODIES.has(name) ? name : PLAIN)

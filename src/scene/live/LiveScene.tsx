@@ -8,7 +8,7 @@
  * themselves are OtherAvatar's, as ever.
  */
 
-import { useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useFrame } from '@react-three/fiber'
 import { Quaternion, type Group } from 'three'
 import type { Drawn } from '../../lib/live/viewer'
@@ -22,7 +22,10 @@ import { HeldThings, drawsItem, type PutInHand } from './HeldThing'
 import { ShipBody } from './ShipBody'
 import { liveTurn, turnOfDrawn } from './livePlace'
 import { forgetOwnBody, ownBody } from './ownBody'
-import { bodyKind } from './shipBodies'
+import { bodyKind, shipBodyOf } from './shipBodies'
+import '../../lib/ships/looks'
+import { shipLook } from '../../lib/ships/flight'
+import { prepareShip, useShipReady } from '../../lib/ships/ready'
 
 setLiveScene({
   draws: drawsItem,
@@ -79,6 +82,7 @@ function Carried({ pubkey, live }: { pubkey: string; live: Drawn }): JSX.Element
   const group = useRef<Group>(null)
   // The ship they are in or were last in, by a kind there is a body for; none until they board one.
   const [kind, setKind] = useState<string | null>(null)
+  const rides = kind !== null && !!shipBodyOf(kind).rides
   useBodyFrame(() => {
     if (live.ship) { const k = bodyKind(live.ship[0]); if (k !== kind) setKind(k) }
     const g = group.current
@@ -89,12 +93,18 @@ function Carried({ pubkey, live }: { pubkey: string; live: Drawn }): JSX.Element
     g.visible = !!body?.parent
     if (!g.visible) return
     g.position.copy(body.parent!.position)
-    liveTurn(live.turn, useCyberspace.getState().axes(), 'path', g.quaternion)
+    // A ground vehicle (the Cyber Hornet) laid along the surface under it, its top their up, as your own is drawn.
+    liveTurn(live.turn, useCyberspace.getState().axes(), rides ? 'upright' : 'path', g.quaternion, rides ? live.up : undefined)
   })
   const ship = useMemo(() => () => ({ ship: live.ship, size: live.shipSize, opacity: live.opacity }), [live])
+  // A kind whose model comes in a chunk of its own (the Brawler, the Hornet) is fetched once somebody is seen in one, and
+  // drawn once it has come; until then they are drawn as on foot, never as an empty or stand-in ship.
+  const own = kind !== null && !!shipLook(kind).model
+  useEffect(() => { if (own) prepareShip(kind!) }, [own, kind])
+  const ready = useShipReady(own ? kind : null, 'lite')
   return (
     <group ref={group} visible={false}>
-      {kind !== null && <ShipBody key={kind} kind={kind} read={ship} />}
+      {kind !== null && (!own || ready) && <ShipBody key={kind} kind={kind} read={ship} />}
     </group>
   )
 }

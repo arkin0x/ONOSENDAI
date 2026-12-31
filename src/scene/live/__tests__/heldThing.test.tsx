@@ -105,7 +105,7 @@ describe('the Compiler in a hand', () => {
   })
 })
 
-const person = (item: string, over: Partial<Drawn> = {}): Drawn => ({ origin: { x: 0n, y: 0n, z: 0n }, x: 0, y: 0, z: 0, turn: [0, 0, 0, 1], mode: 0, item, itemSize: 1, ship: null, shipSize: 0, size: 1, opacity: 1, live: 1, source: 'live', cut: false, blending: false, ...over })
+const person = (item: string, over: Partial<Drawn> = {}): Drawn => ({ origin: { x: 0n, y: 0n, z: 0n }, x: 0, y: 0, z: 0, turn: [0, 0, 0, 1], up: [0, 1, 0], mode: 0, item, itemSize: 1, ship: null, shipSize: 0, size: 1, opacity: 1, live: 1, source: 'live', cut: false, blending: false, ...over })
 const stand = (pk: string, x: number): Group => { const at = new Group(), body = new Group(); at.add(body); at.position.set(x, 0, -4); drawnAvatars[pk] = body; return at }
 
 describe('the hands of the people near you', () => {

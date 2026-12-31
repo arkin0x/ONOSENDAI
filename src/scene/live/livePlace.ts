@@ -34,14 +34,33 @@ export function toRenderVector(x: number, y: number, z: number, axes: ViewAxes, 
   return out.set(x * dirX[0] + y * dirY[0] + z * dirZ[0], x * dirX[1] + y * dirY[1] + z * dirZ[1], x * dirX[2] + y * dirY[2] + z * dirZ[2])
 }
 
-/** The turn of a live body as an object's own, its front render -Z and its top +Y (lib/facing.ts). `upright` turns only about your view's up. */
-export function liveTurn(turn: Quat, axes: ViewAxes, face: FaceMode, out: Quaternion): Quaternion {
+/**
+ * The turn of a live body as an object's own, its front render -Z and its top +Y (lib/facing.ts). `upright` turns only
+ * about their own `up` when it is given (Drawn up: a wall's, a well's), its front laid flat across it; else about your
+ * view's up.
+ */
+export function liveTurn(turn: Quat, axes: ViewAxes, face: FaceMode, out: Quaternion, up?: Vec3): Quaternion {
   frontOf(turn, front3); topOf(turn, top3)
   toRenderVector(-front3[0], -front3[1], -front3[2], axes, back)
+  if (face === 'upright' && up) {
+    toRenderVector(up[0], up[1], up[2], axes, top)
+    const n = top.length()
+    if (n > 1e-6) {
+      top.multiplyScalar(1 / n)
+      back.addScaledVector(top, -back.dot(top))
+      // Facing straight along their up: no heading to lay flat, so the whole turn as it is.
+      if (back.lengthSq() > 1e-8) {
+        back.normalize()
+        right.crossVectors(top, back)
+        return out.setFromRotationMatrix(basis.makeBasis(right, top, back))
+      }
+      toRenderVector(-front3[0], -front3[1], -front3[2], axes, back)
+    }
+  }
   toRenderVector(top3[0], top3[1], top3[2], axes, top)
   right.crossVectors(top, back)
   out.setFromRotationMatrix(basis.makeBasis(right, top, back))
-  return face === 'upright' ? yawOnly(out, out) : out
+  return face === 'upright' && !up ? yawOnly(out, out) : out
 }
 
 /** `liveTurn` the other way: how a drawn body is turned, in Cyberspace axes. */
@@ -80,7 +99,10 @@ export class LivePlace {
     }
     const step = 2 ** scaleExp
     const rest = scaleExp === 0 ? (0.5 - at.drop) * (1 - live.live) : 0
-    toRenderVector((live.x + this.dx) / step, (live.y + this.dy) / step + at.lift + rest, (live.z + this.dz) / step, axes, top)
+    // Lifted onto its feet along their own up, as your own avatar is along your gravity (scene/Avatar.tsx): out from a
+    // Mossweave wall or a ceiling, off a gravity well's curve, never into what they stand on.
+    const [ux, uy, uz] = live.up, lift = at.lift
+    toRenderVector((live.x + this.dx) / step + ux * lift, (live.y + this.dy) / step + uy * lift + rest, (live.z + this.dz) / step + uz * lift, axes, top)
     g.position.set(center[0] + top.x, center[1] + top.y, center[2] + top.z)
   }
 }

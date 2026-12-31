@@ -54,9 +54,14 @@ interface Knot {
 export interface ChainPoint { t: number; x: number; y: number; z: number; jump: boolean }
 
 /** What the track says at a moment. Filled in place. */
-export interface Moment { x: number; y: number; z: number; turn: Quat; mode: number; item: string; ship: ShipState | null }
+export interface Moment {
+  x: number; y: number; z: number; turn: Quat
+  /** Their up, unit, in Cyberspace axes: +Y but on a Mossweave wall or ceiling or a gravity well's surface (the message's `u`). */
+  up: Vec3
+  mode: number; item: string; ship: ShipState | null
+}
 
-export const newMoment = (): Moment => ({ x: 0, y: 0, z: 0, turn: [0, 0, 0, 1], mode: ON_FOOT, item: '', ship: null })
+export const newMoment = (): Moment => ({ x: 0, y: 0, z: 0, turn: [0, 0, 0, 1], up: [0, 1, 0], mode: ON_FOOT, item: '', ship: null })
 
 /** How a message was taken: used, already had, over one already had, or its moment had passed. */
 export type Taken = 'used' | 'repeat' | 'overlap' | 'late'
@@ -72,7 +77,7 @@ const between = (c: ChainPoint, prev: Held, h: Held): boolean => c.t + 1_000 > p
 export class LiveTrack {
   private held: Held[] = []
   private knots: Knot[] = []
-  private turns: Array<{ t: number; q: Quat }> = []
+  private turns: Array<{ t: number; q: Quat; u: Vec3 }> = []
   private items: Array<{ t: number; item: string }> = []
   private readonly chain: ChainPoint[] = []
   private readonly clear: ClearHere
@@ -151,14 +156,14 @@ export class LiveTrack {
   // ---------- Laying the messages out ----------
 
   private lay(): void {
-    const knots: Knot[] = [], turns: Array<{ t: number; q: Quat }> = [], items: Array<{ t: number; item: string }> = []
+    const knots: Knot[] = [], turns: Array<{ t: number; q: Quat; u: Vec3 }> = [], items: Array<{ t: number; item: string }> = []
     let up: Vec3 | null = null
     let near: Quat | null = null
     const turnTo = (t: number, look: Vec3, u: Vec3): Quat => {
       const q = facing(look, u, near, [0, 0, 0, 1])
       near = q
       const last = turns[turns.length - 1]
-      turns.push({ t: last && last.t > t ? last.t : t, q })
+      turns.push({ t: last && last.t > t ? last.t : t, q, u })
       return q
     }
     for (let n = 0; n < this.held.length; n++) {
@@ -185,7 +190,7 @@ export class LiveTrack {
         if (was) {
           const q = facing(first, u, near, [0, 0, 0, 1])
           const hold = Math.max(was.t, tipped ? h.t0 : h.t0 - LOOK_GAP_MS)
-          if (hold > was.t && turnBetween(was.q, q) > 1) turns.push({ t: hold, q: copyQuat(was.q, [0, 0, 0, 1]) })
+          if (hold > was.t && turnBetween(was.q, q) > 1) turns.push({ t: hold, q: copyQuat(was.q, [0, 0, 0, 1]), u: was.u })
         }
         let started = false
         for (let i = 0; i < looks.length; i++) {
@@ -305,7 +310,7 @@ export class LiveTrack {
       else if (left < b.half) this.joint(p, b, k[i + 2], -left, out)
       else along(p, b, since / (b.t - p.t), out)
     }
-    this.turnAt(t, out.turn)
+    this.turnAt(t, out.turn, out.up)
     out.item = ''
     for (const h of this.items) if (h.t <= t) out.item = h.item
     out.ship = null
@@ -330,15 +335,25 @@ export class LiveTrack {
     else along(p, b, l2 > 0 ? Math.min(1, s / l2) : 0, out)
   }
 
-  private turnAt(t: number, out: Quat): void {
+  private turnAt(t: number, out: Quat, up: Vec3): void {
     const q = this.turns
     if (!q.length) return
     let i = 0
     while (i + 1 < q.length && q[i + 1].t <= t) i++
     const b = q[i + 1]
-    if (!b || t <= q[i].t) { copyQuat(q[i].q, out); return }
-    slerp(q[i].q, b.q, (t - q[i].t) / (b.t - q[i].t), out)
+    if (!b || t <= q[i].t) { copyQuat(q[i].q, out); upOf(q[i].u, q[i].u, 0, up); return }
+    const k = (t - q[i].t) / (b.t - q[i].t)
+    slerp(q[i].q, b.q, k, out)
+    upOf(q[i].u, b.u, k, up)
   }
+}
+
+/** The up `k` of the way from `a` to `b`, unit; +Y where there is none to tell (two opposite ups, half way). */
+function upOf(a: Vec3, b: Vec3, k: number, out: Vec3): Vec3 {
+  const x = a[0] + (b[0] - a[0]) * k, y = a[1] + (b[1] - a[1]) * k, z = a[2] + (b[2] - a[2]) * k, n = Math.hypot(x, y, z)
+  if (!(n > 1e-6)) { out[0] = 0; out[1] = 1; out[2] = 0; return out }
+  out[0] = x / n; out[1] = y / n; out[2] = z / n
+  return out
 }
 
 function along(a: Knot, b: Knot, u: number, out: Moment): void {

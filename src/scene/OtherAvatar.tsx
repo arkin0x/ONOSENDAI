@@ -256,7 +256,7 @@ export function OtherAvatar({ pubkey, color, center, position, movedAt = null, m
     livePlace.current.put(g, l, { center, position, scaleExp: scaleExp ?? zoom, axes, lift, drop: dropTo.current })
     const d = drawn.current
     if (!d) return
-    liveTurn(l.turn, axes, face, d.quaternion)
+    liveTurn(l.turn, axes, face, d.quaternion, l.up)
     d.scale.setScalar(Math.max(1e-4, l.size))
     d.visible = l.size > 0.001 && l.opacity > 0.001
     if (l.opacity < 1 !== fading) setFading(l.opacity < 1)

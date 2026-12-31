@@ -29,7 +29,7 @@ import { PLAIN, bodyKind, shipBodyOf } from '../shipBodies'
 
 /** What every object in JavaScript has without being given it. */
 const BUILT_IN = ['constructor', 'toString', '__proto__', 'hasOwnProperty', 'valueOf', '__defineGetter__', 'isPrototypeOf', 'toLocaleString']
-const drawn = (ship: ShipState | null, item = ''): Drawn => ({ origin: { x: 0n, y: 0n, z: 0n }, x: 0, y: 0, z: 0, turn: [0, 0, 0, 1], mode: 0, item, itemSize: 1, ship, shipSize: 1, size: 1, opacity: 1, live: 1, source: 'live', cut: false, blending: false })
+const drawn = (ship: ShipState | null, item = ''): Drawn => ({ origin: { x: 0n, y: 0n, z: 0n }, x: 0, y: 0, z: 0, turn: [0, 0, 0, 1], up: [0, 1, 0], mode: 0, item, itemSize: 1, ship, shipSize: 1, size: 1, opacity: 1, live: 1, source: 'live', cut: false, blending: false })
 const id = (n: number): string => String(n).repeat(64)
 
 let r: R3fRoot | null = null

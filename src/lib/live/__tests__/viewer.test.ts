@@ -154,6 +154,17 @@ describe('starting, stopping and turning', () => {
     expect(travel(p, 0, 8_000)).toBeCloseTo(90, -1)
     expect(topOf(at(p, 7_500).turn, up)[0]).toBeGreaterThan(0.99)
   })
+
+  it('14b: their up is told on as it is, unit, whatever they look at: +Y before, the wall\'s after', () => {
+    const path = (t: number): Pose => { const a = (Math.min(1, Math.max(0, (t - 3_000) / 500)) * Math.PI) / 2; return { x: 0.5, y: 0, z: 0.5, look: [0, 0.8, 0.6], up: [Math.sin(a), Math.cos(a), 0] } }
+    const p = play({ ms: 8_000, path })
+    for (const s of p.shots) expect(Math.hypot(...s.up)).toBeCloseTo(1, 6)
+    const live = p.shots.filter((s) => s.source === 'live')
+    expect(live.length).toBeGreaterThan(0)
+    const before = live.find((s) => s.ms > 2_000 + DELAY && s.ms < 3_000 + DELAY), after = at(p, 7_500)
+    expect(before?.up[1]).toBeGreaterThan(0.999)
+    expect(after.up[0]).toBeGreaterThan(0.999)
+  })
 })
 
 describe('in the air and aboard', () => {

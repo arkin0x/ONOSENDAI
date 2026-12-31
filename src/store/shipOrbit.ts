@@ -5,7 +5,7 @@
  *
  * | When | What |
  * |---|---|
- * | lowest gear, near a well | the tube (orbitTube) fades in (1 s, eased) round the well whose ring you are nearest, from lib/ships/orbit.ts tubeShowAt of its centre, and fades out (1.5 s) only past tubeHideAt, a quarter further; in the plane of your path and its centre; while it shows no well pulls the ship (orbitEasesPull), so flying down its line is never bent off it |
+ * | lowest gear, near a well | the tube (orbitTube) fades in (1 s, eased) round the well whose ring you are nearest, from lib/ships/orbit.ts tubeShowAt of its centre, and fades out (1.5 s) only past tubeHideAt, a quarter further; in the plane of your path and its centre; while it shows, no well pulls a ship inside the tube or flying straight into it (orbitEasesPull), so flying down its line is never bent off it; anywhere else the wells pull as ever |
  * | showing, not held | a soft beep, slow far out, quicker as you close on the tube's edge (store/orbitSounds.ts) |
  * | inside the tube, the nose within 35 degrees of the lane | held, docked (useOrbitDocked: the well chip's mark), the beeping stops and the lock sounds: eased onto the exact circle, the nose onto the lane, the belly to the core; the pace eases in over 2 s |
  * | held | a perfect circle in fixed steps (WALK's own moves carry it: nothing here is published); no other well pulls you; no fuel burns; the 10-minute untouched stop leaves it be (parking is for leaving alone) |

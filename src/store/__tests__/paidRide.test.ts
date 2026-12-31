@@ -8,6 +8,7 @@
 
 import '../../test/steadySpawn'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { fakeBolt11 } from '../fixtures/fakeBolt11'
 
 vi.hoisted(() => {
   const mem = new Map<string, string>()
@@ -506,7 +507,7 @@ describe('the question never traps anyone', () => {
     useCyberspace.setState({ events: [], transit: null })
     await placeSpawn()
     await board()
-    api.submitRide.mockResolvedValueOnce({ id: 'job-unpaid', status: 'awaiting_payment', cost_msats: COST, poll_token: 'tok', result: null, error: null, payment_required: true, deposit: { deposit_id: 'd', invoice: 'lnbc1', amount_msats: COST, expires_at: Math.floor(Date.now() / 1000) + 3600, status: 'pending' } })
+    api.submitRide.mockResolvedValueOnce({ id: 'job-unpaid', status: 'awaiting_payment', cost_msats: COST, poll_token: 'tok', result: null, error: null, payment_required: true, deposit: { deposit_id: 'd', invoice: 'lnbc1', bolt11: fakeBolt11(COST), amount_msats: COST, expires_at: Math.floor(Date.now() / 1000) + 3600, status: 'pending' } })
     api.waitForDeposit.mockReturnValue(new Promise(() => {}))
     useHyperspace.setState({ destination: 105, tipHeight: 110 })
     void startHosakaRide({ fromHeight: 100, toHeight: 105, costMsats: COST, estSeconds: 60, estTime: '' } as never)
@@ -696,7 +697,7 @@ describe('around it', () => {
 
   it('an invoice that settles after another tab moved you: the job is not started, so nothing is spent on it', async () => {
     await board()
-    api.submitRide.mockResolvedValueOnce({ id: 'job-unpaid', status: 'awaiting_payment', cost_msats: COST, poll_token: 'tok', result: null, error: null, payment_required: true, deposit: { deposit_id: 'd', invoice: 'lnbc1', amount_msats: COST, expires_at: Math.floor(Date.now() / 1000) + 3600, status: 'pending' } })
+    api.submitRide.mockResolvedValueOnce({ id: 'job-unpaid', status: 'awaiting_payment', cost_msats: COST, poll_token: 'tok', result: null, error: null, payment_required: true, deposit: { deposit_id: 'd', invoice: 'lnbc1', bolt11: fakeBolt11(COST), amount_msats: COST, expires_at: Math.floor(Date.now() / 1000) + 3600, status: 'pending' } })
     let settle: (d: unknown) => void = () => {}
     api.waitForDeposit.mockReturnValue(new Promise((r) => { settle = r }))
     useHyperspace.setState({ destination: 105, tipHeight: 110 })

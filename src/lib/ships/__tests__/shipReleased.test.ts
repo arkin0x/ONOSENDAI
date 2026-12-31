@@ -18,8 +18,8 @@ import { neverSent } from '../../blueprint/neverSent'
 import { compile, type SmashDeps } from '../../blueprint/smash'
 import { COIL, HULLPLATE, STRUT } from '../../materials/materialRecipes'
 import { materialsOn } from '../../materials/released'
-import { BRAWLER_RELEASED, SAILFIN_RELEASED, SKIFF_RELEASED, setShipReleasedForTest, shipOpen, shipReleased } from '../released'
-import { BLUEPRINT_SHIPS, BRAWLER, SAILFIN, SHIP_KINDS, SKIFF, shipBuildsOf, shipByCard } from '../shipDef'
+import { BRAWLER_RELEASED, HORNET_RELEASED, SAILFIN_RELEASED, SKIFF_RELEASED, setShipReleasedForTest, shipOpen, shipReleased } from '../released'
+import { BLUEPRINT_SHIPS, BRAWLER, HORNET, SAILFIN, SHIP_KINDS, SKIFF, shipBuildsOf, shipByCard } from '../shipDef'
 import { setShipGrantForTest } from '../shipGrant'
 import { AMMO_CAN_CARD_ID } from '../ammoCan'
 
@@ -37,14 +37,17 @@ beforeEach(shutAll)
 afterEach(() => { setShipReleasedForTest(); setShipGrantForTest(false) })
 
 describe('each ship\'s word', () => {
-  it('as written: the Sailfin and the Brawler are out and the Skiff is not', () => {
+  it('as written: the Sailfin, the Brawler and the Cyber Hornet are out and the Skiff is not', () => {
     // The words as the file has them, not as the tests around this one set them.
     setShipReleasedForTest(undefined)
     expect([SAILFIN_RELEASED, SKIFF_RELEASED, BRAWLER_RELEASED]).toEqual([true, false, true])
     expect([shipReleased(SAILFIN.id), shipOpen(SAILFIN.id), shipReleased(SKIFF.id), shipOpen(SKIFF.id), shipReleased(BRAWLER.id), shipOpen(BRAWLER.id)]).toEqual([true, true, false, false, true, true])
     // Out, the game gives its blueprint and knows its build; the Skiff's lookup still answers nothing.
-    expect(gameGifts().filter((g) => shipByCard(g.cardId)).map((g) => g.cardId)).toEqual([SAILFIN.cardId, BRAWLER.cardId])
-    expect(gameBuilds().filter((b) => BLUEPRINT_SHIPS.some((k) => k.recipe === b.arrangement)).map((b) => b.name)).toEqual([SAILFIN.name, BRAWLER.name])
+    expect(HORNET_RELEASED).toBe(true)
+    expect(gameGifts().filter((g) => shipByCard(g.cardId)).map((g) => g.cardId)).toEqual([SAILFIN.cardId, BRAWLER.cardId, HORNET.cardId])
+    expect(gameBuilds().filter((b) => BLUEPRINT_SHIPS.some((k) => shipBuildsOf(k).some((x) => x.arrangement === b.arrangement))).map((b) => b.name).slice(0, 3)).toEqual([SAILFIN.name, BRAWLER.name, HORNET.name])
+    // The Hornet's nine: the yellow one and the eight colorways.
+    expect(gameBuilds().filter((b) => b.name.endsWith('Cyber Hornet'))).toHaveLength(9)
     expect(hiddenRecipeOf(SKIFF_LOOKUP)).toBeNull()
   })
 

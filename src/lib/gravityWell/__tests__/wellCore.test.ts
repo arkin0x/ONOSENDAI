@@ -102,8 +102,12 @@ describe('the six Well Cores', () => {
 })
 
 describe('compiling one', () => {
-  it('is off for everyone until released: the smash yields nothing of it and no blueprint is listed', async () => {
-    expect(WELL_CORE_RELEASED).toBe(false)
+  it('is out for everyone: open with no grant', () => {
+    expect(WELL_CORE_RELEASED).toBe(true)
+    expect(wellCoresOpen()).toBe(true)
+  })
+
+  it.skipIf(WELL_CORE_RELEASED)('is off for everyone until released: the smash yields nothing of it and no blueprint is listed', async () => {
     expect(wellCoresOpen()).toBe(false)
     const { found } = await compile(coreBox([1, 2, 1]), deps())
     expect(found.some((f) => f.prize.type === 'block' && f.prize.block === 73)).toBe(false)

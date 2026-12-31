@@ -26,8 +26,8 @@ export const SKIFF_RELEASED: boolean = false
 /** The Brawler, the third ship: out, its blueprint the game's own like the Sailfin's (owner, 2026-12-28). */
 export const BRAWLER_RELEASED: boolean = true
 
-/** The Cyber Hornet (owner, 2026-12-29): off until he rules how it is made; a preview's `?ship=1` holds one to ride. */
-export const HORNET_RELEASED: boolean = false
+/** The Cyber Hornet (owner, 2026-12-29): out, with its eight colorways (owner: "ship the hornet when it's ready"). */
+export const HORNET_RELEASED: boolean = true
 
 // Each of the Hornet's colorways (shipDef.ts HORNET_PAINTED) is out when the Hornet is.
 const RELEASED: Readonly<Record<string, boolean>> = {

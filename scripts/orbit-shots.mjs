@@ -4,7 +4,7 @@
  *
  * For each size, in one flight, in the lowest gear (the drag checks read the drawn camera and the walk's facing):
  *
- *   01-inside-behind-before     a steep pass through a tube: inside it, not held (crossing at over 50 degrees)
+ *   01-inside-behind-before     a steep pass through a tube on the left: inside it, not held (crossing at over 50 degrees)
  *   02-inside-behind-after-left a drag left there: the ship turns left, on screen and for itself
  *   03-far-seat                 straight down a fresh tube's line: the tube faded in, far out, from the seat
  *   04-near-behind-before       near the tube, from behind
@@ -154,9 +154,9 @@ async function fly(size) {
   await view(true)
   await run(600)
 
-  // A. A steep pass through a tube (aimed at 0.6 of its ring: it crosses the tube at over 50 degrees, so it is not held):
-  //    inside the tube, not held, and a drag left there.
-  await place(showAt + 20, 0.6 * ring, 'shots-a')
+  // A. A steep pass through a tube (aimed at 0.6 of its ring, on the left: it crosses the tube at over 50 degrees, so it is
+  //    not held, and a drag left turns it further off the lane): inside the tube, not held, and a drag left there.
+  await place(showAt + 20, -0.6 * ring, 'shots-a')
   let inside = false
   for (let i = 0; i < 400 && !inside; i++) { await run(50); const s = await state(); inside = s.edge === 0 && !s.held && s.fade > 0.5 }
   check(`${size}: inside the tube before it holds`, inside)

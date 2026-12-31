@@ -711,11 +711,18 @@ async function attitude() {
         let v = null
         for (let i = 0; i < 40 && !(v = (await import('/src/store/liveState.ts')).useLiveDrawn.getState().drawn[pk]); i++) await new Promise((r) => setTimeout(r, 250))
         if (!v) return
-        const c = window.__store.getState().position
-        const d = [Number(v.origin.x - c.x) + v.x - 0.5, Number(v.origin.y - c.y) + v.y - 0.5, Number(v.origin.z - c.z) + v.z - 0.5], n = Math.hypot(...d) || 1
-        ;(await import('/src/lib/walkLook.ts')).faceWalkToward({ x: d[0] / n, y: d[1] / n, z: d[2] / n })
+        // Kept on the ship as it is drawn, which goes on moving round an orbit.
+        const L = (await import('/src/store/liveState.ts')).useLiveDrawn, W = await import('/src/lib/walkLook.ts'), M = (await import('/src/store/walkFluid.ts')).fluidMotion
+        for (let i = 0; i < 20; i++) {
+          const v = L.getState().drawn[pk], m = M()
+          if (v && m.anchor) {
+            const e = ['x', 'y', 'z'].map((k) => Number(v.origin[k] - m.anchor[k]) + v[k] - 0.5 - m.offset[k] * m.stepGibsons), n = Math.hypot(...e) || 1
+            W.faceWalkToward({ x: e[0] / n, y: e[1] / n, z: e[2] / n })
+          }
+          await new Promise((r) => setTimeout(r, 200))
+        }
       }, pilot.pk)
-      await sleep(4_000); await watcher.page.screenshot({ path: `${out}/attitude-${name}-${on}.png` })
+      await sleep(200); await watcher.page.screenshot({ path: `${out}/attitude-${name}-${on}.png` })
       await watcher.page.setViewportSize({ width: 390, height: 844 })
     }
   }
@@ -744,8 +751,9 @@ async function attitude() {
   const flown = samples.filter((l) => l.own.up[1] < -0.8).length
   ok('attitude: the loop is drawn upside down over its top, the turn square all the way', inverted > 0 && square, { samples: samples.length, inverted, flownInverted: flown, some: samples.filter((_, i) => i % 6 === 0).map((l) => ({ up: l.own.up.map((n) => +n.toFixed(2)), top: l.seen.top.map((n) => +n.toFixed(2)) })) })
   // Paused upside down at the top of the loop, for the picture.
-  await pilot.page.evaluate(() => clearInterval(window.__loop))
+  await pilot.page.evaluate(async () => { clearInterval(window.__loop); (await import('/src/store/useShip.ts')).setThrottle(0) })
   await set([0, 0, -1], [0, -1, 0])
+  await sleep(6_000)
   await wait('stopped at the top of the loop, upside down', (l) => matches(l))
   await shoot('loop-top')
   await pilot.page.evaluate(async () => (await import('/src/store/useShip.ts')).setThrottle(0))

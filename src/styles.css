@@ -12719,6 +12719,9 @@ a.feed__act { text-decoration: none; }
 .audio-compose .ui-field { margin: 4px 0 2px; }
 .audio-compose__file { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; }
 .lootd__item--chest { align-items: flex-start; }
+/* A Region Marker standing in the bag: read only, its tier where an item's buttons stand, the row as tall as theirs. */
+.lootd__item--placed { min-height: 38px; }
+.lootd__tier { flex: 0 0 auto; color: #fff; border-color: rgba(255, 255, 255, 0.35); }
 /* The composers: a row of controls, the contents list, and the size meter. */
 .compose__row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .compose__row .avatars__input { flex: 1 1 auto; min-width: 0; }

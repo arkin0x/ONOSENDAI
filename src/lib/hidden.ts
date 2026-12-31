@@ -56,6 +56,7 @@
 
 import { AURORA_HEIGHT, AURORA_KIND, oneStanding, readAuroraEntry, roomBaseOf, type Aurora } from './aurora/auroraEntry'
 import { WELL_HEIGHT, WELL_KIND, readWellEntry } from './gravityWell/wellRules'
+import { MARKER_HEIGHT, MARKER_KIND, oneStandingMarker, readMarkerEntry, type Marker } from './marker/markerEntry'
 import { doorHeightOf, isDoor, lookPayloadPasses } from './looks'
 import { doorRefusal } from './doors'
 import { getEventHash, getPublicKey } from 'nostr-tools/pure'
@@ -1427,7 +1428,30 @@ export interface BagReading {
   refused?: number
   /** Auroras held (DECK-0010 §8.8): readable, counted in `readable`, but seen in the room's sky rather than as items. */
   auroras?: number
+  /** What stands placed in the bag and is read where it is, never taken (PlacedEntry): its Region Marker. Absent: none. */
+  placed?: PlacedEntry[]
 }
+
+/**
+ * A kind of thing a bag holds that is read where it stands rather than taken: a Region Marker (DECK-0010 §8.19).
+ * A gravity well would be one more kind here, its icon one more line in hud/ItemIcon.tsx itemIconOf.
+ */
+export type PlacedKind = 'marker'
+
+/** One placed thing as the bag panels show it: its kind, its entry id, its name, the height it names and its plane. */
+export interface PlacedEntry {
+  kind: PlacedKind
+  id: string
+  owner: string
+  title: string
+  /** The height of the region it names (a Marker's tier: 12, the Grid). */
+  tier: number
+  plane: Plane
+}
+
+/** Whether two readings say the same placed things, so an edited Marker's new name is a new reading. */
+const samePlaced = (a: readonly PlacedEntry[] = [], b: readonly PlacedEntry[] = []): boolean =>
+  a.length === b.length && a.every((p, i) => p.id === b[i].id && p.title === b[i].title && p.tier === b[i].tier)
 const readings = new Map<string, BagReading>()
 const readingListeners = new Set<() => void>()
 let readingsVersion = 0
@@ -1440,7 +1464,7 @@ export function onBagReadings(listener: () => void): () => void {
 }
 function noteReading(bagId: string, reading: BagReading): void {
   const prev = readings.get(bagId)
-  if (prev && prev.entries === reading.entries && prev.readable === reading.readable && prev.opaque === reading.opaque && (prev.skipped ?? 0) === (reading.skipped ?? 0) && (prev.refused ?? 0) === (reading.refused ?? 0)) return
+  if (prev && prev.entries === reading.entries && prev.readable === reading.readable && prev.opaque === reading.opaque && (prev.skipped ?? 0) === (reading.skipped ?? 0) && (prev.refused ?? 0) === (reading.refused ?? 0) && (prev.auroras ?? 0) === (reading.auroras ?? 0) && samePlaced(prev.placed, reading.placed)) return
   readings.set(bagId, reading)
   readingsVersion++
   for (const listener of readingListeners) listener()
@@ -1588,7 +1612,10 @@ async function openBag(outer: NostrEvent, regionKey: Uint8Array, taken: BagRoom,
   const { readable: auroraRead, live } = auroraReading([...entries.filter((e) => !!e && typeof e === 'object' && !Array.isArray(e) && (e as Rumor).kind === AURORA_KIND), ...(tally.auroras ?? [])], outer, heightKnown ? regionHeight : null, origin)
   // A gravity well (DECK-0010 §8.12) is read the same way, not shown as an item: it pulls the walker (store/useGravityWells.ts).
   const wellRead = wellReading(entries.filter((e) => !!e && typeof e === 'object' && !Array.isArray(e) && (e as Rumor).kind === WELL_KIND), outer, heightKnown ? regionHeight : null, origin)
-  noteReading(outer.id, { entries: entries.length, readable: items.length + auroraRead + wellRead, opaque: false, ...(live > 0 ? { auroras: live } : {}), ...(skipped > 0 ? { skipped } : {}), ...(tally.refused > 0 ? { refused: tally.refused } : {}) })
+  // A Region Marker (DECK-0010 §8.19) the same: read, named in the bag panels (PlacedEntry), never taken.
+  const marker = markerReading(entries.filter((e) => !!e && typeof e === 'object' && !Array.isArray(e) && (e as Rumor).kind === MARKER_KIND), outer, heightKnown ? regionHeight : null, origin)
+  const placed: PlacedEntry[] = marker.standing ? [{ kind: 'marker', id: marker.standing.id, owner: marker.standing.owner, title: marker.standing.title, tier: MARKER_HEIGHT, plane: marker.standing.plane }] : []
+  noteReading(outer.id, { entries: entries.length, readable: items.length + auroraRead + wellRead + marker.readable, opaque: false, ...(live > 0 ? { auroras: live } : {}), ...(placed.length > 0 ? { placed } : {}), ...(skipped > 0 ? { skipped } : {}), ...(tally.refused > 0 ? { refused: tally.refused } : {}) })
   return items
 }
 
@@ -1759,6 +1786,24 @@ function auroraReading(found: readonly unknown[], outer: NostrEvent, height: num
     if (a) read.push(a)
   }
   return { readable: read.length, live: oneStanding(read) ? 1 : 0 }
+}
+
+/**
+ * A bag's Region Marker entries (DECK-0010 §8.19.7): how many pass the reader's checks, standing or picked up, and the
+ * owner's one standing Marker among them (a bag has one owner). Only a height-12 bag holds one, when its height is known.
+ */
+function markerReading(found: readonly unknown[], outer: NostrEvent, height: number | null, origin?: RegionOrigin): { readable: number; standing: Marker | null } {
+  if (found.length === 0 || (height !== null && height !== MARKER_HEIGHT)) return { readable: 0, standing: null }
+  const nowS = Math.floor(Date.now() / 1000)
+  const read: Marker[] = []
+  for (const e of found) {
+    const c = (e as Rumor).tags?.find?.((t) => t[0] === 'C')?.[1]
+    let roomBase = origin ? roomBaseOf(origin.at) : null
+    if (!roomBase && typeof c === 'string') { try { const p = coordToXyz(hexToCoord(c)); roomBase = roomBaseOf({ x: p.x, y: p.y, z: p.z }) } catch { roomBase = null } }
+    const m = roomBase ? readMarkerEntry(e, { bagPubkey: outer.pubkey, bagCreatedAt: outer.created_at, roomBase, nowS, verify: verifyOnce }) : null
+    if (m) read.push(m)
+  }
+  return { readable: read.length, standing: oneStandingMarker(read) }
 }
 
 /** How many of a bag's gravity well entries pass the reader's checks (DECK-0010 §8.12.8), standing or picked up. */

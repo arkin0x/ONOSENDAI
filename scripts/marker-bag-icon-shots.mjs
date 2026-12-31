@@ -23,6 +23,8 @@ for (const size of SIZES) {
   page.setDefaultTimeout(60_000)
   const errors = []
   page.on('pageerror', (e) => errors.push(e.message))
+  page.on('console', (m) => { if (/vite|reload/i.test(m.text())) console.log(`     page: ${m.text().slice(0, 160)}`) })
+  page.on('framenavigated', (f) => { if (f === page.mainFrame()) console.log(`     ${size.name}: page loaded ${f.url().replace(/^https?:\/\/[^/]+/, '')}`) })
   const sk = generateSecretKey(), pk = getPublicKey(sk), ns = nip19.nsecEncode(sk)
   // The scene is not what is looked at: its draws are left out, so a slow runner keeps up (blueprint-card-shots.mjs).
   await page.addInitScript(([pk, ns]) => { for (const c of [WebGLRenderingContext, WebGL2RenderingContext]) for (const f of ['drawElements', 'drawArraysInstanced', 'drawElementsInstanced']) if (c.prototype[f]) c.prototype[f] = () => {}
@@ -56,7 +58,7 @@ for (const size of SIZES) {
   })
   await page.getByRole('button', { name: 'LATER' }).click({ timeout: 2000 }).catch(() => {})
   // A stranger's h12 bag: a message, a shard-less letter with a coin-free note, and their Region Marker.
-  const made = await page.evaluate(async () => {
+  const makeBag = async () => {
     let finalizeEvent, generateSecretKey
     try { ({ finalizeEvent, generateSecretKey } = await import('/node_modules/.vite/deps/nostr-tools_pure.js')) } catch { finalizeEvent = null }
     const h = await import('/src/lib/hidden.ts')
@@ -84,16 +86,32 @@ for (const size of SIZES) {
     window.__markerBag = item
     window.__markerFound = found
     return { stranger: !!finalizeEvent, found: found.length, reading: JSON.stringify(h.bagReading(outer.id)), bagId: outer.id, item: !!item }
-  })
-  note(made.found === 1 && made.reading.includes('Quiet Stacks'), `${size.name}: bag made ${JSON.stringify(made)}`)
-  await page.waitForTimeout(1500)
+  }
   // The Escapes above fold the menu: open it again, and unfold DISCOVERED BAGS.
-  await page.evaluate(async () => {
+  const openMenu = async () => {
     (await import('/src/hooks/useMenuOpen.ts')).setMenuOpen(true)
     const pl = (await import('/src/store/usePanelLayout.ts')).usePanelLayout
     const { discovered: _d, ...rest } = pl.getState().collapsed
     pl.setState({ collapsed: rest })
-  })
+  }
+  // A cold dev server reloads the page once it has bundled a module first asked for here, which loses what was made:
+  // make the bag and open the menu until a page stays put for 10 s after.
+  let made = null
+  for (let tries = 0; tries < 4; tries++) {
+    made = await page.evaluate(async ([mk, om]) => {
+      window.__stay = 1
+      const made = await (0, eval)(`(${mk})`)()
+      await (0, eval)(`(${om})`)()
+      return made
+    }, [makeBag.toString(), openMenu.toString()]).catch((e) => ({ error: e.message }))
+    await page.waitForTimeout(10_000)
+    const stayed = await page.evaluate(() => window.__stay === 1).catch(() => false)
+    console.log(`     ${size.name}: page stayed after making the bag: ${stayed}`)
+    if (stayed && !made.error) break
+    await page.waitForSelector('.terrain-hotbar, .touchops__commit', { state: 'attached', timeout: 120_000 })
+    await page.waitForTimeout(5000)
+  }
+  note(made.found === 1 && made.reading.includes('Quiet Stacks'), `${size.name}: bag made ${JSON.stringify(made)}`)
   await page.waitForTimeout(1500)
   // Put the bag back if a relay read dropped it meanwhile.
   const keep = () => page.evaluate(async () => {

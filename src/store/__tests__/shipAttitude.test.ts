@@ -20,7 +20,7 @@ import {
   RIGHT_SHIP_S, RIGHT_SHIP_TILT, resetShipAttForTest, shipAtt, shipAttAim, shipAttBegin, shipAttEnd, shipAttFollow, shipAttRotate, shipAttStep,
   shipRightStart, shipRighting, shipTilt, shipTurn,
 } from '../shipAttitude'
-import { rightShip, rightShipFrame, useRightShip } from '../rightShip'
+import { ctrlTap, rightShip, rightShipFrame, useRightShip } from '../rightShip'
 
 type V3 = [number, number, number]
 const UP = { axis: 'y', dir: 1 } as const
@@ -272,5 +272,34 @@ describe('pointed by a facing asked (getting in, back from the work pad)', () =>
     shipAttAim([1, -0.2, 0], UP)
     expect(shipAtt.up[1]).toBeGreaterThan(0.9)
     expect(shipAtt.nose[0]).toBeGreaterThan(0.95)
+  })
+})
+
+describe('RIGHT SHIP on Ctrl tapped alone (owner, 2026-12-31)', () => {
+  const k = (code: string, more: Partial<{ altKey: boolean; metaKey: boolean; shiftKey: boolean; repeat: boolean }> = {}) => ({ code, altKey: false, metaKey: false, shiftKey: false, ...more })
+  it('fires on Ctrl down and up with nothing between, held or tapped, either Ctrl', () => {
+    let n = 0
+    const t = ctrlTap(() => { n++ })
+    t.down(k('ControlLeft')); t.up(k('ControlLeft'))
+    t.down(k('ControlRight')); t.down(k('ControlRight', { repeat: true })); t.up(k('ControlRight'))
+    expect(n).toBe(2)
+  })
+  it('never for Ctrl+W, Ctrl+R, Ctrl+C, a Ctrl+click, Ctrl with Shift, Alt or Cmd, or after focus went', () => {
+    let n = 0
+    const t = ctrlTap(() => { n++ })
+    for (const code of ['KeyW', 'KeyR', 'KeyC']) { t.down(k('ControlLeft')); t.down(k(code)); t.up(k(code)); t.up(k('ControlLeft')) }
+    t.down(k('ControlLeft')); t.other(); t.up(k('ControlLeft'))
+    t.down(k('ControlLeft', { shiftKey: true })); t.up(k('ControlLeft'))
+    t.down(k('ControlLeft', { altKey: true })); t.up(k('ControlLeft'))
+    t.down(k('ControlLeft', { metaKey: true })); t.up(k('ControlLeft'))
+    expect(n).toBe(0)
+  })
+  it('never while typing in a field', () => {
+    let n = 0
+    const t = ctrlTap(() => { n++ })
+    const was = (globalThis as { document?: unknown }).document
+    ;(globalThis as { document?: unknown }).document = { activeElement: { tagName: 'INPUT' } }
+    try { t.down(k('ControlLeft')); t.up(k('ControlLeft')) } finally { (globalThis as { document?: unknown }).document = was }
+    expect(n).toBe(0)
   })
 })

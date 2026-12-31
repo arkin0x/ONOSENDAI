@@ -52,6 +52,8 @@ export interface ShipFlightState {
   fuelEmpty?: boolean
   /** Seated, but the camera is away in a free VIEW and the throttle is at zero: the ship idles, quietly. */
   parked?: boolean
+  /** Held in a parking orbit: the engine falls silent while the orbit carries the ship. */
+  docked?: boolean
 }
 
 /** A ship at rest with nobody in it. */

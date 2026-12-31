@@ -718,7 +718,7 @@ function writeFlight(dt: number): void {
   const k = s.seated
   const f = shipFlight
   if (!k) {
-    f.seated = false; f.parked = false; f.kind = ''; f.step = 0; f.speed = 0; f.forward = 0; f.asked = 0; f.ease = 0; f.top = 0; f.burn = 0; f.yawRate = 0; f.pitchRate = 0; f.strafe = 0; f.lift = 0; f.reverse = false
+    f.seated = false; f.parked = false; f.docked = false; f.kind = ''; f.step = 0; f.speed = 0; f.forward = 0; f.asked = 0; f.ease = 0; f.top = 0; f.burn = 0; f.yawRate = 0; f.pitchRate = 0; f.strafe = 0; f.lift = 0; f.reverse = false
     f.fuel = 1; f.fuelLow = false; f.fuelEmpty = false; f.thrustShare = 1
     fansRate = 0
     chase = freshChase()
@@ -729,6 +729,7 @@ function writeFlight(dt: number): void {
   const m = fluidMotion()
   f.seated = true
   f.parked = parked
+  f.docked = orbitHeld()
   f.kind = k.id
   f.step = s.step
   // On the test course (lib/track/hold.ts, ?track=1) the course's speed: the walk under you holds still.

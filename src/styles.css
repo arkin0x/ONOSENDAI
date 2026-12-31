@@ -6899,25 +6899,24 @@ input.dcard__typed { box-sizing: content-box; height: 1em; background: rgba(6, 1
  * letter on the compass now). */
 .recentre--high { top: 12px; right: var(--compass-right); }
 .recentre:active { --fill: var(--hudplate-press); }
-/* RIGHT SHIP (hud/RightShipButton.tsx; owner, 2026-12-31): RECENTER's plate in RECENTER's box under the compass (they
- * never meet: RECENTER is VIEW's, RIGHT SHIP a ship's), there the whole flight and faded in only while the ship is tipped
- * off upright, so nothing moves as it comes and goes. The ship's wheel over the words. */
+/* RIGHT SHIP (hud/RightShipButton.tsx; owner, 2026-12-31): one small row under the compass, its right edge on the
+ * compass's ("too large ... icon left of the text, all inline"): the ship's wheel, the words and, with a mouse, its key
+ * (CTRL), on RECENTER's plate (they never meet: RECENTER is VIEW's, RIGHT SHIP a ship's). There the whole flight and
+ * faded in only while the ship is tipped off upright, so nothing moves as it comes and goes. */
 .rightship {
   position: fixed;
   top: var(--viewmenu-top);
   right: var(--compass-right);
   z-index: 10;
   box-sizing: border-box;
-  width: var(--compass-size);
-  height: var(--planechip-h);
+  height: 26px;
   border: 0;
   border-radius: 0;
-  display: flex;
-  flex-direction: column;
+  display: inline-flex;
+  flex-direction: row;
   align-items: center;
-  justify-content: center;
-  gap: 3px;
-  padding: 0;
+  gap: 6px;
+  padding: 0 9px 0 8px;
   margin: 0;
   font: inherit;
   font-family: var(--mono);
@@ -6950,10 +6949,11 @@ input.dcard__typed { box-sizing: content-box; height: 1em; background: rgba(6, 1
   transition: opacity 220ms ease, visibility 0s, var(--compass-ease);
 }
 .rightship__icon { flex: none; display: block; filter: drop-shadow(0 1px 1px rgba(0, 0, 0, 0.9)); }
+.rightship__word { display: block; padding-left: 0.1em; }
+.rightship__key { display: none; font-size: 7px; line-height: 1; padding: 1px 3px; color: #fff; opacity: 0.75; }
+@media (hover: hover) and (pointer: fine) { .rightship__key { display: block; } }
 .rightship:active { --fill: var(--hudplate-press); }
 .rightship:focus-visible { outline: none; --border-w: 2px; --border-c: #fff; }
-.rightship__word { display: block; padding-left: 0.1em; text-box: trim-both cap alphabetic; }
-@supports (text-box: trim-both cap alphabetic) { .rightship { gap: 6px; } }
 .recentre:focus-visible { outline: none; --border-w: 2px; --border-c: #fff; }
 .planechip--0 { --plane-c: var(--accent, #00e5ff); --plane-rgb: 0, 229, 255; }
 .planechip--1 { --plane-c: #c07dff; --plane-rgb: 192, 125, 255; }

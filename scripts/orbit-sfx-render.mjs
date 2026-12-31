@@ -7,21 +7,28 @@
  *               once every 1.6 s or so far out to about five a second at the capture line, so it is short (the body is
  *               gone in 0.2 s, silence by 0.4 s), has a soft attack, and carries a lower octave for a phone speaker;
  *   orbit-lock  the ship locks into its orbit: a clamp closes with a soft thunk, a chime climbs E5, G5 to the beep's
- *               own C6 (the beeping resolves), and rings out under wind chimes and a breath of air (1.7 s).
+ *               own C6 (the beeping resolves), and rings out under wind chimes and a breath of air (1.7 s);
+ *   orbit-bed   the bed that plays while the ship is docked and its engine is silent, owner 2026-12-31: "a soft
+ *               brown-noise bed so it feels like the orbit is carrying you". A loop: 24 s that repeat exactly, with
+ *               half a second of the same sound before and after, so the game loops it from 0.5 s to 24.5 s
+ *               (BED_LOOP_START, BED_LOOP_END) and an MP3 decoder's padding never lands in the loop.
  *
  * Layered from Mixkit recordings (public/audio/orbit/CREDITS.md, under the Mixkit Sound Effects Free License, so the
  * files are excluded from the repository's license: NOTICE.md) and synthesis made here (the sine bodies, the chime's
  * shimmering partials, the thump under the clamp, the air). The recordings themselves are not in the repository: give
  * the folder they were downloaded to, each named by its Mixkit number (`2544.mp3`), from
  * https://assets.mixkit.co/active_storage/sfx/<n>/<n>-preview.mp3. This one needs 2544, 2866, 2853, 2854, 3109, 2014.
+ * The bed is layered from three CC0 recordings from Freesound instead, used from their ORIGINAL files (never the
+ * preview OGGs), each named `fs<id>.wav` in the same folder: fs680662.wav, fs861757.wav, fs866070.wav.
  *
  * Each is rendered at 44.1 kHz mono, faded out (no click), normalized to a peak of -1 dBFS and encoded with ffmpeg as
  * MP3 (LAME VBR quality 6), as the other recordings are; the peak is measured again after encoding and the gain trimmed
- * until the decoded file peaks at -1 dBFS or under. The noise is seeded, so a run makes the same files. The helpers are
- * those of scripts/well-sfx-render.mjs.
+ * until the decoded file peaks at -1 dBFS or under (the bed: -3 dBFS, quality 2, and no fade, it loops). The noise is seeded, so
+ * a run makes the same files. The helpers are those of scripts/well-sfx-render.mjs.
  *
  * Usage: node scripts/orbit-sfx-render.mjs <recordings dir> [out dir]   (default public/audio/orbit)
  *   FFMPEG=/path/to/ffmpeg to name the encoder (default: ffmpeg on the PATH). --wav keeps the WAV renders too.
+ *   --only=orbit-bed (or another name) renders that one alone, so only its recordings are needed.
  */
 import { execFileSync } from 'node:child_process'
 import { mkdtempSync, statSync, writeFileSync } from 'node:fs'
@@ -33,6 +40,7 @@ const ARGS = process.argv.slice(2).filter((a) => !a.startsWith('--'))
 const SRC = ARGS[0]
 const OUT = ARGS[1] ?? 'public/audio/orbit'
 const KEEP_WAV = process.argv.includes('--wav')
+const ONLY = process.argv.find((a) => a.startsWith('--only='))?.slice(7)
 const FFMPEG = process.env.FFMPEG ?? 'ffmpeg'
 const PEAK_DB = -1
 if (!SRC) { console.error('usage: node scripts/orbit-sfx-render.mjs <recordings dir> [out dir]'); process.exit(2) }
@@ -47,6 +55,16 @@ function rec(n) {
     decoded.set(n, new Float32Array(raw.buffer, raw.byteOffset, raw.byteLength / 4).slice())
   }
   return decoded.get(n)
+}
+
+/** A Freesound recording by its id, from its original file (`fs<id>.wav`), mono 44.1 kHz floats. */
+function orig(id) {
+  const key = `fs${id}`
+  if (!decoded.has(key)) {
+    const raw = execFileSync(FFMPEG, ['-v', 'error', '-i', join(SRC, `${key}.wav`), '-ac', '1', '-ar', String(SR), '-f', 'f32le', '-'], { maxBuffer: 1 << 30 })
+    decoded.set(key, new Float32Array(raw.buffer, raw.byteOffset, raw.byteLength / 4).slice())
+  }
+  return decoded.get(key)
 }
 
 /** `from` to `to` seconds of `buf`, with short fades so a cut never clicks. */
@@ -334,6 +352,109 @@ function orbitLock() {
   return fadeOut(center(room.subarray(0, Math.round(len * SR)).slice()), 0.45)
 }
 
+// ---- The bed ----------------------------------------------------------------------------------------------------------
+
+/** The bed's loop, seconds, and where it sits in the file: the game loops orbit-bed.mp3 from BED_LOOP_START to BED_LOOP_END. */
+const BED_LOOP = 24, BED_LEAD = 0.5
+const BED_LOOP_START = BED_LEAD, BED_LOOP_END = BED_LEAD + BED_LOOP
+
+/**
+ * Evens a recording out: divided by its own loudness (a running RMS over `win` seconds) to the power `amount`, so
+ * 0 leaves it alone and 1 holds it dead level. Gusts and waves stay, but none of them leaps out of a quiet bed.
+ */
+function level(buf, win = 1.5, amount = 0.6) {
+  const n = Math.round(win * SR)
+  const sq = new Float64Array(buf.length + 1)
+  for (let i = 0; i < buf.length; i++) sq[i + 1] = sq[i] + buf[i] * buf[i]
+  const mean = Math.sqrt(sq[buf.length] / buf.length)
+  for (let i = 0; i < buf.length; i++) {
+    const a = Math.max(0, i - (n >> 1)), b = Math.min(buf.length, i + (n >> 1))
+    const rms = Math.sqrt((sq[b] - sq[a]) / (b - a)) + 1e-9
+    buf[i] *= Math.pow(mean / rms, amount)
+  }
+  return buf
+}
+
+/**
+ * `len` seconds of `buf` from `from`, made to loop: the `xf` seconds after its end are crossfaded (equal power, they
+ * are noise) into its head, so its last sample flows into its first.
+ */
+function looped(buf, from, len, xf = 3) {
+  const a = Math.round(from * SR), n = Math.round(len * SR), x = Math.round(xf * SR)
+  if (a + n + x > buf.length) throw new Error('looped: the recording is too short')
+  const out = buf.slice(a, a + n)
+  for (let i = 0; i < x; i++) {
+    const p = (i + 0.5) / x
+    out[i] = out[i] * Math.sin(p * Math.PI / 2) + buf[a + n + i] * Math.cos(p * Math.PI / 2)
+  }
+  return out
+}
+
+/** `buf` to an RMS of `to`, so the layers are mixed by how loud they are and not by how they were recorded. */
+function rmsTo(buf, to = 0.1) {
+  let s = 0
+  for (const v of buf) s += v * v
+  return scale(buf, to / (Math.sqrt(s / buf.length) + 1e-12))
+}
+
+/**
+ * The bed under a docked ship: brown, warm and deep, breathing slowly. Three recordings, each cut to the same 24 s
+ * loop: the air inside an airliner cabin for the steady warm body (its engine whine notched and filtered off), a
+ * strong warm wind, played 2.5 times faster so its deep buffeting comes up to where a phone can play it, and under
+ * that as it was recorded for the depth, and distant surf, low-passed, for the air and for movement that is not ours.
+ * A little seeded brown noise fills in under them. The sum breathes: its level and its brightness swell on a 12 s
+ * period and, a little, on an 8 s one, and both divide the 24 s, so the loop comes round exactly.
+ *
+ * The loop is laid three times end to end and filtered as one piece, so the filters are settled across the join, and
+ * the file is the middle copy with half a second of its neighbors on each side: it loops from BED_LOOP_START to
+ * BED_LOOP_END, the same sound flows on outside those points, and a decoder's padding or delay cannot reach the loop.
+ */
+function orbitBed() {
+  const L = BED_LOOP
+  // The body: the cabin's air, steady and warm. Its whines (587 Hz, 1128 Hz and partials) are notched out: no hum.
+  const cabin = looped(orig(680662), 30, L)
+  for (const f of [587, 1128, 1692, 2820]) biquad(cabin, 'peak', f, 14, -24)
+  // The wind: 25 to 100 Hz buffeting as recorded; 2.5 times faster it is 60 to 250 Hz, and a third of the length.
+  const wind = orig(861757)
+  const fast = looped(level(rate(wind.slice(), 2.5), 1.2, 0.7), 1, L, 2.5)
+  const deep = looped(level(wind.slice(), 1.5, 0.75), 36, L)
+  // The surf: two or three distant waves, evened out so none of them breaks over the bed.
+  const surf = looped(level(orig(866070).slice(), 2.5, 0.7), 12, L, 4)
+  // A supporting layer of our own: brown noise (white noise through a leaky integrator).
+  const rn = noise(0x0b3d)
+  const brown = buffer(L + 3)
+  let z = 0
+  for (let i = 0; i < brown.length; i++) { z = z * 0.998 + rn() * 0.05; brown[i] = z }
+  const glue = looped(brown, 0, L)
+
+  const one = buffer(L)
+  mix(one, rmsTo(cabin), 0, 1.0)
+  mix(one, rmsTo(biquad(biquad(fast, 'hp', 70), 'lp', 320)), 0, 0.9)
+  mix(one, rmsTo(biquad(biquad(deep, 'hp', 32), 'lp', 90)), 0, 0.55)
+  mix(one, rmsTo(biquad(biquad(surf, 'hp', 160), 'lp', 1500)), 0, 0.42)
+  mix(one, rmsTo(biquad(glue, 'lp', 400)), 0, 0.3)
+
+  // Three times end to end, then everything that has a memory, with settings that repeat every L seconds.
+  const n = one.length
+  const all = new Float32Array(n * 3)
+  for (let k = 0; k < 3; k++) all.set(one, k * n)
+  const swell = (t) => 0.22 * Math.sin(2 * Math.PI * t / 12 - Math.PI / 2) + 0.08 * Math.sin(2 * Math.PI * t / 8 + 1.1)
+  biquad(all, 'hp', 30); biquad(all, 'hp', 30) // nothing subsonic
+  biquad(all, 'lowshelf', 120, 0.707, 2) // brown: the low end leads
+  biquad(all, 'lp', (t) => 700 * (1 + 0.9 * swell(t)), 0.6) // brighter as it swells
+  biquad(all, 'lp', 2600, 0.6) // and a soft top, so some air stays
+  scale(all, (t) => 1 + swell(t))
+  rmsTo(all, 0.2)
+  saturate(all, 1.6) // takes the top off the rare peak, so the bed can sit louder under its ceiling
+  const a = n - Math.round(BED_LEAD * SR)
+  const out = center(all.slice(a, a + n + 2 * Math.round(BED_LEAD * SR)))
+  // Only the file's own ends are faded (20 ms), far outside the loop.
+  fadeIn(out, 20)
+  const fo = Math.round(0.02 * SR)
+  for (let i = 0; i < fo; i++) out[out.length - 1 - i] *= 0.5 - 0.5 * Math.cos(Math.PI * i / fo)
+  return out
+}
+
 // ---- Out --------------------------------------------------------------------------------------------------------------
 
 function wav(samples, gain) {
@@ -355,9 +476,19 @@ function decodedPeak(mp3) {
 }
 
 const tmp = mkdtempSync(join(tmpdir(), 'orbit-sfx-'))
-const SOUNDS = { 'orbit-beep': orbitBeep, 'orbit-lock': orbitLock }
-const target = Math.pow(10, PEAK_DB / 20)
+const SOUNDS = { 'orbit-beep': orbitBeep, 'orbit-lock': orbitLock, 'orbit-bed': orbitBed }
+/** The bed peaks lower: it is a long quiet loop, not a one-shot. */
+const PEAKS = { 'orbit-bed': -3 }
+/**
+ * And it is encoded finer (LAME VBR quality 2, not 6): at 6 the encoder's own noise differs enough between the two
+ * ends of the loop to leave a small step where they meet (up to -38 dBFS, measured); at 2 the join is no rougher
+ * than the sound itself.
+ */
+const QUALITY = { 'orbit-bed': '2' }
+if (ONLY && !SOUNDS[ONLY]) { console.error(`--only: no sound named ${ONLY}`); process.exit(2) }
 for (const [name, make] of Object.entries(SOUNDS)) {
+  if (ONLY && name !== ONLY) continue
+  const target = Math.pow(10, (PEAKS[name] ?? PEAK_DB) / 20)
   const s = make()
   let peak = 0
   for (const v of s) { if (!Number.isFinite(v)) throw new Error(`${name}: not a number`); peak = Math.max(peak, Math.abs(v)) }
@@ -367,11 +498,12 @@ for (const [name, make] of Object.entries(SOUNDS)) {
   for (let pass = 0; pass < 4; pass++) {
     const w = join(tmp, `${name}.wav`)
     writeFileSync(w, wav(s, gain))
-    execFileSync(FFMPEG, ['-v', 'error', '-y', '-i', w, '-ac', '1', '-ar', String(SR), '-codec:a', 'libmp3lame', '-q:a', '6', mp3])
+    execFileSync(FFMPEG, ['-v', 'error', '-y', '-i', w, '-ac', '1', '-ar', String(SR), '-codec:a', 'libmp3lame', '-q:a', QUALITY[name] ?? '6', mp3])
     p = decodedPeak(mp3)
     if (p <= target * 1.0005) break
     gain *= target / p
   }
   if (KEEP_WAV) writeFileSync(join(OUT, `${name}.wav`), wav(s, gain))
-  console.log(`${name}.mp3  ${(s.length / SR).toFixed(2)} s  ${(statSync(mp3).size / 1024).toFixed(1)} KB  peak ${(20 * Math.log10(p)).toFixed(2)} dBFS`)
+  const loop = name === 'orbit-bed' ? `  loop ${BED_LOOP_START} s to ${BED_LOOP_END} s` : ''
+  console.log(`${name}.mp3  ${(s.length / SR).toFixed(2)} s  ${(statSync(mp3).size / 1024).toFixed(1)} KB  peak ${(20 * Math.log10(p)).toFixed(2)} dBFS${loop}`)
 }

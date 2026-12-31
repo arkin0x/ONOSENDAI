@@ -502,17 +502,27 @@ describe('caught and held', () => {
 })
 
 describe('leaving', () => {
-  it('a gear up: out along the nose at that gear\'s speed', async () => {
-    await onTheRing()
-    frames(3000)
-    const lane = unitV()
-    setThrottle(2)
-    flown(16)
-    expect(orbitHeld()).toBe(false)
-    expect(angle([walkFacing.forward.x, walkFacing.forward.y, walkFacing.forward.z], lane)).toBeLessThan(0.02)
-    frames(1500)
-    expect(speed()).toBeGreaterThan(SAILFIN.steps[2] - 0.5)
-  })
+  // Owner, 2026-12-31: "we need to stay in throttle stage 1 to stay in orbit it seems". The orbit carries the ship.
+  for (const [what, set] of [
+    ['a gear up', () => setThrottle(2)],
+    ['the top gear', () => setThrottle(3)],
+    ['zero throttle', () => setThrottle(0)],
+    ['back thrust at zero', () => { setThrottle(0); holdReverse(true) }],
+  ] as const) {
+    it(`${what}: still held, carried round the ring at its calm pace, the engine silent`, async () => {
+      await onTheRing()
+      frames(3000)
+      const pace = orbitPace(R8, SAILFIN.steps[1])
+      set()
+      frames(6000, 50)
+      expect(orbitHeld()).toBe(true)
+      expect(Math.abs(dist(BESIDE) - R8)).toBeLessThan(1e-6)
+      expect(speed()).toBeCloseTo(pace, 6)
+      expect(shipFlight.docked).toBe(true)
+      holdReverse(false)
+      setThrottle(1)
+    })
+  }
 
   it('the afterburner: out', async () => {
     await onTheRing()
@@ -522,33 +532,6 @@ describe('leaving', () => {
     expect(orbitHeld()).toBe(false)
     frames(1000)
     expect(speed()).toBeGreaterThan(SAILFIN.steps[3])
-  })
-
-  it('zero throttle: stopped dead where it is, left in the tube, and held again at once in the lowest gear', async () => {
-    await onTheRing()
-    frames(4000)
-    setThrottle(0)
-    flown(16)
-    expect(orbitHeld()).toBe(false)
-    expect(speed()).toBeLessThan(1e-6)
-    const at = where()
-    frames(10_000, 50)
-    const now = where()
-    expect(Math.hypot(now[0] - at[0], now[1] - at[1], now[2] - at[2])).toBeLessThan(1e-3)
-    setThrottle(1)
-    flown(16)
-    expect(orbitHeld()).toBe(true)
-  })
-
-  it('back thrust: stopped dead', async () => {
-    await onTheRing()
-    frames(3000)
-    holdReverse(true)
-    flown(16)
-    expect(orbitHeld()).toBe(false)
-    // Stopped dead, then backing on the thrusters as back thrust does: one frame's push, no more.
-    expect(speed()).toBeLessThanOrEqual(SAILFIN.accel * 0.016 + 1e-9)
-    holdReverse(false)
   })
 
   it('the side thrusters: across the tube and out, nose and speed as they were', async () => {
@@ -753,6 +736,7 @@ import { orbitCamera, unOrbitCamera } from '../../scene/orbitRoll'
 import { hearOrbitForTest } from '../orbitSounds'
 import { useOrbitDocked } from '../shipOrbit'
 import { shipAtt, shipTurn } from '../shipAttitude'
+import { shipFlight } from '../../lib/ships/flight'
 import { rightShip, rightShipFrame, useRightShip } from '../rightShip'
 import { beepGap, tubeHideAt, tubeShowAt, ORBIT_BEEP_FAST_S, ORBIT_BEEP_SLOW_S } from '../../lib/ships/orbit'
 
@@ -850,9 +834,11 @@ describe('steering: left turns left (owner, 2026-12-31)', () => {
     orbitLookBy(0.7, 0.3)
     frames(32)
     const nose = [...shipAtt.nose], up = [...shipAtt.up]
-    setThrottle(2)
+    holdBurn(true)
     flown(16)
+    holdBurn(false)
     expect(orbitHeld()).toBe(false)
+    expect(shipFlight.docked).toBe(false)
     expect(shipAtt.on).toBe(true)
     // No world up: it flies on turned as it was in the orbit.
     expect(dotV(shipAtt.up, up)).toBeGreaterThan(0.99)
@@ -957,9 +943,10 @@ describe('docked: the chip, the beep, the lock (owner, 2026-12-31)', () => {
     const n = sounds.length
     frames(10_000, 50)
     expect(sounds.length).toBe(n)
-    // Leaving: the chip goes back to the triangle.
-    setThrottle(2)
+    // Leaving (the afterburner): the chip goes back to the triangle.
+    holdBurn(true)
     flown(16)
+    holdBurn(false)
     expect(useOrbitDocked.getState().docked).toBe(false)
   })
 

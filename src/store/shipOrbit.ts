@@ -10,9 +10,9 @@
  * | inside the tube, the nose within 35 degrees of the lane | held, docked (useOrbitDocked: the well chip's mark), the beeping stops and the lock sounds: eased onto the exact circle, the nose onto the lane, the belly to the core; the pace eases in over 2 s |
  * | held | a perfect circle in fixed steps (WALK's own moves carry it: nothing here is published); no other well pulls you; no fuel burns; the 10-minute untouched stop leaves it be (parking is for leaving alone) |
  * | dragging the view while held | turns the ship, which stays turned; 5 minutes with no turn and it goes home over 10 (ruling 3) |
- * | a gear up, the afterburner | out along where the nose points, at that gear's speed; the scene rolls it level over a second |
- * | the side or vertical thrusters | across the tube; out once past its edge, nose and speed as they were |
- * | the throttle to zero, back thrust | out, stopped dead where you are |
+ * | the throttle, any step, zero, back thrust | nothing: the orbit carries the ship (owner, 2026-12-31); the engine falls silent and the orbit's bed plays (store/orbitSounds.ts) |
+ * | the afterburner | out along where the nose points, turned as it was |
+ * | the side or vertical thrusters | across the tube; out once past its edge, nose and speed as they were; the well pulls it back and it is held again a second later |
  * | a wall | out where it holds you, as any flight is held |
  * | the well gone | out, flying on as you were |
  *
@@ -37,7 +37,7 @@ import { walkFacing } from '../lib/walkEye'
 import { shipAtt, shipAttSet } from './shipAttitude'
 import { walkDown } from './useWalk'
 import { wellField } from './wellHold'
-import { hearLock, hearNear, quietOrbit } from './orbitSounds'
+import { hearBed, hearLock, hearNear, quietOrbit } from './orbitSounds'
 
 /** The tube as the scene draws it (scene/OrbitTube.tsx): written once a frame, read once a frame. */
 export const orbitTube = {
@@ -260,10 +260,12 @@ export function orbitFrame(anchor: Position, frac: Vec, vel: Vec, step: number, 
   if (held) {
     const slot = wellField.slotOf(orbitTube.key)
     if (slot < 0 || !wellField.coreFrom(slot, anchor, pl, coreAt)) { release(vel, false, false); return false }
-    // Out of the lowest gear: up and away along the nose, or stopped dead.
-    if (shipDrive.gear !== 1 || !(shipDrive.cruise > 0)) {
+    // The orbit carries the ship whatever the throttle says (owner, 2026-12-31: "we need to stay in throttle stage 1 to
+    // stay in orbit it seems"): any step, zero, back thrust, the untouched stop's zero, all leave it held. The afterburner
+    // takes it out, up and away along its nose; the side and vertical thrusters push it out across the tube (below).
+    if (shipDrive.gear === -1 && shipDrive.cruise > 0) {
       shipFrame()
-      release(vel, !(shipDrive.cruise > 0), false)
+      release(vel, false, false)
       return false
     }
     attitudeStep(att, dt)
@@ -275,6 +277,7 @@ export function orbitFrame(anchor: Position, frac: Vec, vel: Vec, step: number, 
     orbitTube.speed = holdSpeed(hold)
     orbitTube.heldFor += dt
     orbitTube.fade = Math.min(1, orbitTube.fade + dt / ORBIT_FADE_IN_S)
+    hearBed(true)
     return true
   }
   // The nearest ring among the wells near you: every well in the field (in your room, or a wild one near), not only those
@@ -371,6 +374,7 @@ export function orbitFrame(anchor: Position, frac: Vec, vel: Vec, step: number, 
   showing = show && !held
   orbitTube.fade = show || held ? Math.min(1, orbitTube.fade + dt / ORBIT_FADE_IN_S) : Math.max(0, orbitTube.fade - dt / ORBIT_FADE_OUT_S)
   if (!held) hearNear(showing && orbitTube.fade > 0.3 && !needOut, orbitTube.edge, orbitTube.cores, dt)
+  hearBed(held)
   return held
 }
 

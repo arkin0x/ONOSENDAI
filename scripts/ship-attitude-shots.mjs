@@ -33,6 +33,8 @@ import { generateSecretKey, getPublicKey, nip19 } from 'nostr-tools'
 const URL = (process.argv[2] ?? 'http://localhost:5300/').replace(/\/?$/, '/'), OUT = process.argv[3] ?? 'orbit-shots'
 const SIZES = (process.env.SIZES ?? 'desktop,phone').split(',')
 const CORES = Number(process.env.CORES ?? 8)
+// QUICK=1: docked at zero throttle, then RIGHT SHIP (its inline button, the Ctrl tap) only.
+const QUICK = process.env.QUICK === '1'
 mkdirSync(OUT, { recursive: true })
 let bad = 0
 const check = (what, ok, extra = '') => { if (!ok) bad++; console.log(`${ok ? 'ok  ' : 'FAIL'} ${what} ${extra}`) }
@@ -185,6 +187,16 @@ async function fly(size) {
   check(`${size}: held on an upright ring`, held)
   await run(2500)
   const top = await shot('01-docked-top-behind', 'docked at the top of an upright ring')
+  // Any throttle: still held (owner, 2026-12-31), the engine silent.
+  await thr(0)
+  await run(4000)
+  const zero = await page.evaluate(async () => ({ held: (await import('/src/store/shipOrbit.ts')).orbitHeld(), docked: (await import('/src/lib/ships/flight.ts')).shipFlight.docked }))
+  await thr(3)
+  await run(2000)
+  const three = await page.evaluate(async () => (await import('/src/store/shipOrbit.ts')).orbitHeld())
+  check(`${size}: docked at zero throttle and in the top gear, the engine silent`, zero.held && zero.docked && three, JSON.stringify({ zero, three }))
+  await thr(1)
+  if (!QUICK) {
   const pace = top.speed, quarter = ((Math.PI * ring) / 2 / Math.max(pace, 1e-6)) * 1000
   log(`${size}   pace ${pace.toFixed(2)} g/s, a quarter ${(quarter / 1000).toFixed(1)} s`)
   const docked = [top]
@@ -219,8 +231,12 @@ async function fly(size) {
   check(`${size}: held again by itself`, again >= 0, `after ${(again / 1000).toFixed(1)} s`)
   await run(2500)
   await shot('08-redocked-behind', 'held again')
+  }
 
   // C. Away from the well (it is taken away), a whole loop about the ship's own right.
+  await page.evaluate(async () => (await import('/src/store/useShip.ts')).holdBurn(true))
+  await run(600)
+  await page.evaluate(async () => (await import('/src/store/useShip.ts')).holdBurn(false))
   await thr(2)
   await run(1500)
   await page.evaluate(async () => {
@@ -236,15 +252,15 @@ async function fly(size) {
   const start = await state()
   const loop = []
   const names = ['09-loop-nose-up', '10-loop-upside-down', '11-loop-nose-down', '12-loop-home']
-  for (let q = 0; q < 4; q++) {
+  for (let q = 0; q < (QUICK ? 0 : 4); q++) {
     for (let i = 0; i < 30; i++) { await turn(0, -Math.PI / 60); await run(16) }
     await run(200)
     loop.push(await shot(names[q], `the loop, ${(q + 1) * 90} degrees`))
   }
   const dotv = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
-  check(`${size}: the loop: nose straight up at 90 (no limit)`, dotv(loop[0].nose, start.up) > 0.99, dotv(loop[0].nose, start.up).toFixed(3))
-  check(`${size}: the loop: upside down at 180`, dotv(loop[1].up, start.up) < -0.99, dotv(loop[1].up, start.up).toFixed(3))
-  check(`${size}: the loop: home at 360`, dotv(loop[3].up, start.up) > 0.99 && dotv(loop[3].nose, start.nose) > 0.99)
+  if (!QUICK) check(`${size}: the loop: nose straight up at 90 (no limit)`, dotv(loop[0].nose, start.up) > 0.99, dotv(loop[0].nose, start.up).toFixed(3))
+  if (!QUICK) check(`${size}: the loop: upside down at 180`, dotv(loop[1].up, start.up) < -0.99, dotv(loop[1].up, start.up).toFixed(3))
+  if (!QUICK) check(`${size}: the loop: home at 360`, dotv(loop[3].up, start.up) > 0.99 && dotv(loop[3].nose, start.nose) > 0.99)
 
   // D. Half a loop again: upside down, a drag left; then RIGHT SHIP.
   for (let i = 0; i < 60; i++) { await turn(0, -Math.PI / 60); await run(16) }
@@ -263,6 +279,23 @@ async function fly(size) {
   })
   const hit = boxes.others.filter((o) => boxes.me && o.box[0] < boxes.me[2] && o.box[2] > boxes.me[0] && o.box[1] < boxes.me[3] && o.box[3] > boxes.me[1])
   check(`${size}: RIGHT SHIP meets nothing (the compass, the chips, the well chip)`, !!boxes.me && hit.length === 0, `${JSON.stringify(boxes.me?.map(Math.round))} ${hit.map((h) => h.what).join(',')}`)
+  // The zoomed button, for its size and row.
+  const bb = boxes.me
+  if (bb) await page.screenshot({ path: `${OUT}/${size}-14b-rightship-zoom.png`, clip: { x: Math.max(0, bb[0] - 60), y: Math.max(0, bb[1] - 150), width: Math.min(bb[2] - bb[0] + 80, 400), height: bb[3] - bb[1] + 170 } })
+  check(`${size}: RIGHT SHIP is one row, smaller than the compass is wide`, !!bb && bb[3] - bb[1] <= 30 && bb[2] - bb[0] < 160, bb ? `${Math.round(bb[2] - bb[0])}x${Math.round(bb[3] - bb[1])}` : '')
+  if (!phone) {
+    // Ctrl with another key: nothing; Ctrl tapped alone: righted.
+    await page.keyboard.down('Control'); await page.keyboard.down('Shift'); await page.keyboard.up('Shift'); await page.keyboard.up('Control')
+    await run(1200)
+    check(`${size}: Ctrl with another key does not right it`, (await state()).worldUp < -0.9)
+    await page.keyboard.down('Control'); await page.keyboard.up('Control')
+    await run(1200)
+    const c = await state()
+    check(`${size}: Ctrl tapped alone rights it`, c.worldUp > 0.999 && !c.shows, c.worldUp.toFixed(4))
+    // Upside down again for the button.
+    for (let i = 0; i < 60; i++) { await turn(0, -Math.PI / 60); await run(16) }
+    await run(500)
+  }
   const before = await state()
   // A real press: a finger on the phone, the mouse on the desktop.
   if (phone) await page.locator('.rightship.is-on').tap()

@@ -9,10 +9,12 @@
  * |---|---|
  * | the guidance beep ('orbitBeep') | the tube shows round you, in the lowest gear, not yet held: one every lib/ships/orbit.ts beepGap, slow where the tube first shows (1.6 s), quickening as you close on its edge, fastest at it and inside it (0.2 s) |
  * | the lock ('orbitLock') | the orbit takes hold of the ship: the beeping stops, this plays once |
+ * | the bed (public/audio/orbit/orbit-bed.mp3) | held: a soft, deep, breathing bed of air, looped, fading in over a second or two as the engine falls silent (lib/ships/sound/shipSound.ts), out as it leaves (owner, 2026-12-31: "so it feels like the orbit is carrying you") |
  *
  * Only your own ship. Nothing is published.
  */
 
+import { audioContext } from '../lib/audioContext'
 import { sfx, sfxAllowed } from '../lib/sfx'
 import { preloadSfxFiles } from '../lib/sfxFiles'
 import { beepGap } from '../lib/ships/orbit'
@@ -53,8 +55,82 @@ export function hearLock(): void {
   play('orbitLock')
 }
 
-/** Quiet: nothing more beeps until a tube shows again. */
+/** Quiet: nothing more beeps until a tube shows again, and the bed fades out. */
 export function quietOrbit(): void {
   beeping = false
   since = Infinity
+  hearBed(false)
+}
+
+// ---------------------------------------------------------------------------
+// The bed: one recorded loop while held, through the same gates as every sound effect (lib/sfx.ts sfxAllowed).
+
+/** The bed's file and the stretch of it that loops, seconds (public/audio/orbit/CREDITS.md). */
+export const ORBIT_BED = { file: '/audio/orbit/orbit-bed.mp3', loopStart: 0.5, loopEnd: 24.5 }
+/** How loud the bed plays: quiet, under nothing (the engine is silent while held). */
+export const ORBIT_BED_LEVEL = 0.35
+/** Its fade in and out, the time constant in seconds (about three of these to settle). */
+const BED_TAU_S = 0.6
+
+let bedWanted = false
+let bed: { ac: AudioContext; gain: GainNode; src: AudioBufferSourceNode | null; stopAt: ReturnType<typeof setTimeout> | null } | null = null
+const bedBuffers = new WeakMap<AudioContext, Promise<AudioBuffer | null>>()
+
+/** Whether the bed is asked for now (held, and a sound may be heard). For tests and the checks. */
+export const orbitBedOn = (): boolean => bedWanted
+
+function bedBuffer(ac: AudioContext): Promise<AudioBuffer | null> {
+  let p = bedBuffers.get(ac)
+  if (!p) {
+    p = fetch(ORBIT_BED.file).then((r) => (r.ok ? r.arrayBuffer() : Promise.reject(new Error(String(r.status))))).then((b) => ac.decodeAudioData(b)).catch(() => null)
+    bedBuffers.set(ac, p)
+  }
+  return p
+}
+
+/** Each frame: the bed `on` while the orbit holds the ship. Fades in and out; never throws. */
+export function hearBed(on: boolean): void {
+  const want = on && !heard && sfxAllowed()
+  if (want === bedWanted) return
+  bedWanted = want
+  try {
+    if (want) {
+      const ac = audioContext()
+      if (!ac) return
+      if (!bed || bed.ac !== ac) {
+        const gain = ac.createGain()
+        gain.gain.value = 0
+        gain.connect(ac.destination)
+        bed = { ac, gain, src: null, stopAt: null }
+      }
+      const b = bed
+      if (b.stopAt) { clearTimeout(b.stopAt); b.stopAt = null }
+      b.gain.gain.cancelScheduledValues(ac.currentTime)
+      b.gain.gain.setTargetAtTime(ORBIT_BED_LEVEL, ac.currentTime, BED_TAU_S)
+      if (!b.src) {
+        void bedBuffer(ac).then((buf) => {
+          if (!buf || bed !== b || b.src || !bedWanted) return
+          const src = ac.createBufferSource()
+          src.buffer = buf
+          src.loop = true
+          src.loopStart = Math.min(ORBIT_BED.loopStart, buf.duration)
+          src.loopEnd = Math.min(ORBIT_BED.loopEnd, buf.duration)
+          src.connect(b.gain)
+          src.start(ac.currentTime, src.loopStart)
+          b.src = src
+        })
+      }
+    } else if (bed) {
+      const b = bed
+      const t = b.ac.currentTime
+      b.gain.gain.cancelScheduledValues(t)
+      b.gain.gain.setTargetAtTime(0, t, BED_TAU_S)
+      if (!b.stopAt) b.stopAt = setTimeout(() => { b.stopAt = null; if (bedWanted) return; try { b.src?.stop() } catch { /* already stopped */ } b.src?.disconnect(); b.src = null }, BED_TAU_S * 6 * 1000)
+    }
+  } catch { /* a sound that fails never stops the orbit */ }
+}
+
+// A hidden page goes on playing a loop that was started: the bed fades out there, and comes back with the next frame.
+if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') hearBed(false) })
 }

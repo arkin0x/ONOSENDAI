@@ -13,11 +13,13 @@
  * grey dust and one line.
  */
 
+import { withPadBlocks } from '../ships/workPad'
 import { useSmashPreview } from './smashPreview'
+import { AMMO_CAN_NAME } from '../ships/ammoCan'
 import { knownNow } from '../../store/knownBuildsNow'
 import { knownName } from './knownBuilds'
 import { sha256 } from '@noble/hashes/sha2.js'
-import { useTerrain, terrainSession, alreadyTaken, blocksStored, cellInReach, compilerInHand, fieldLoaded, podInHand, salvageTierNow, whenTaken, yieldsAt } from '../../store/useTerrain'
+import { useTerrain, terrainSession, alreadyTaken, blocksStored, cellInReach, fieldLoaded, podInHand, strikerInHand, salvageTierNow, whenTaken, yieldsAt } from '../../store/useTerrain'
 import { floatReturns, forgetReturns, holdBack, takeBack, writeHeld, type HeldReturns } from '../../store/useQuarry'
 import { inventoryRecordFor } from '../../store/inventorySync'
 import { roomForTools } from '../inventoryRecord'
@@ -25,6 +27,8 @@ import { SALVAGE_SHARES, salvageCounting, salvageName } from '../salvage/salvage
 import { salvageGranted } from '../salvage/salvageGrant'
 import { packDrops, type Drop } from '../terrain/quarry'
 import { holdLaunch, releaseLaunch, useSwarm } from '../../store/useSwarm'
+import { useShip } from '../../store/useShip'
+import { seatPodReady } from '../../store/useSeatWeapon'
 import { useSmashFx } from '../../store/useSmashFx'
 import { setVerifyBusy, useBlueprints } from '../../store/useBlueprints'
 import { useCyberspace } from '../../store/useCyberspace'
@@ -33,8 +37,9 @@ import { givingPrize, prizeKept } from '../../store/inventorySync'
 import { useMutes } from '../../store/useMutes'
 import { followsKnown } from '../../store/terrainShare'
 import { toolsRest } from '../../store/followView'
-import { cancelSmashHold as cancelHold, startSmashHold, startSwing, useSmashHold } from '../../terrain/smashHold'
+import { cancelSmashHold as cancelHold, heldToEnd, startSmashHold, startSwing, useSmashHold } from '../../terrain/smashHold'
 import { humStart, humStop, impact, whoosh } from './smashSound'
+import { striking } from './hammerAnim'
 import { terrainCursor } from '../../scene/TerrainLayer'
 import { crossToy } from '../../scene/toySpots'
 import { usePrizePick } from '../../store/usePrizePick'
@@ -45,7 +50,7 @@ import { readItem, SHARD_KIND } from '../hidden'
 import { heldFromEntry } from '../inventory'
 import { BARE_HOLD_MS, COMPILER_HOLD_MS, RESOLVE_AFTER_MS, SWING_MS, compile, compiles, dropStep, missLine, relayAsker, smashGroup, type Found, type SmashDeps } from './smash'
 import { isPrize, readRecord, toolCount, type Arrangement, type Prize, type RecordEvent } from './format'
-import { QUARRY_ID, QUARRY_PLUS_ID, isAurora, isCompiler, isPod, putSmash, shipsHeld, type SmashNote } from '../terrain/terrainDb'
+import { QUARRY_ID, QUARRY_PLUS_ID, isAurora, isCompiler, isPod, putSmash, shipsHeld, voidsirensHeld, type SmashNote } from '../terrain/terrainDb'
 import { shipOpen, shipReleased } from '../ships/released'
 import { shipKind } from '../ships/shipDef'
 import { blockName } from '../terrain/blocks'
@@ -63,18 +68,29 @@ import { TOUR_BUILDS_NOTHING, tourBuildsNothing } from '../../store/tourBuilds'
 import { TOO_BIG_LINE, nearMiss, nearMissLine, naturalOf, tooBigBare } from './nearMiss'
 import { askBeforeSmash, askDue, dropSmashAsk, smashAsk, smashAsking } from './smashConfirm'
 
-// Whether the Compiler is the chosen slot (otherwise the hand is bare): with the terrain store, where the preview asks it too.
+// Whether the Compiler is the chosen slot: with the terrain store, where the preview asks it too.
 export { compilerInHand } from '../../store/useTerrain'
 
 /** ": slot n" for a tool on the bar at index `at`, nothing for one off it. */
 const slotWord = (at: number): string => (at >= 0 ? `: slot ${at + 1}` : '')
 
-/** Start the smash hold at the block under the cross: COMPILER_HOLD_MS with the Compiler, BARE_HOLD_MS bare (lib/blueprint/smash.ts). */
-export function holdSmash(): void {
+/**
+ * Start the smash hold at the block under the cross: COMPILER_HOLD_MS with the Compiler, BARE_HOLD_MS with the Hammer
+ * (lib/blueprint/smash.ts; the Hammer smashes what a bare hand did, 3x3x3 at most). With neither in hand (nor the pod)
+ * F does nothing at all, not even over a prize toy (owner, 2026-12-26: SMASH shows only with the Hammer, the Compiler or
+ * the pod in hand; no line; a tap still opens a toy's card).
+ */
+export function holdSmash(now: number = performance.now()): void {
   // The camera is not at your eye (VIEW behind you, or on its way back): what the cross would hit is not what you see.
   if (toolsRest()) return
   // The swarm pod in hand: SMASH is LAUNCH (store/useSwarm.ts). In a tour its missiles fly and burst, writing nothing.
   if (podInHand()) { holdLaunch(); return }
+  // In a ship's seat nothing is smashed (owner, 2026-12-21): a seat whose WEAPON launches fires the pod from its own
+  // launchers instead (store/useSeatWeapon.ts), whatever is in hand.
+  if (useShip.getState().seated) { if (seatPodReady()) holdLaunch(); return }
+  // Neither the Hammer nor the Compiler in hand: nothing, and nothing said (SMASH is not even shown then).
+  const tool = strikerInHand()
+  if (!tool) return
   // The tour builds nothing (store/tourBuilds.ts): R starts no hold and no swing.
   if (tourBuildsNothing()) { useTerrain.getState().say(TOUR_BUILDS_NOTHING); return }
   const s = terrainSession
@@ -87,9 +103,12 @@ export function holdSmash(): void {
   // always there and always active, "swinging at nothing plays a brief downswing only, no ceremony").
   if (!s || !hit || !cellInReach(s, hit.cell)) { swingAtNothing(); return }
   if (useSmashHold.getState().since !== null) return
+  // The last smash still striking (its swing, the impact, the way back to the corner): a press now starts no hold, so the
+  // strike plays out whole and is never taken back to the corner first (hammerAnim.ts striking).
+  if (striking(now, useSmashHold.getState().swingAt, SWING_MS)) return
   // A confirm is up: it is answered first.
   if (smashAsking()) return
-  const bare = !compilerInHand()
+  const bare = tool === 'hammer'
   const ms = bare ? BARE_HOLD_MS : COMPILER_HOLD_MS
   // The field and the identity as the hold starts: the impact clears blocks in this field, for this identity, or none
   // (a switch of identity mid-swing would otherwise clear the new identity's layer: review of #943).
@@ -103,11 +122,11 @@ export function holdSmash(): void {
       setTimeout(() => { void strike(target, b, { field, me }) }, SWING_MS)
     }
     // A recipe built wrong, or a smash that will not compile and would destroy placed rare materials, asks first (smashConfirm.ts).
-    const ask = terrainSession === field ? askDue(me, smashAsk((x, y, z) => field.world.blockCs(x, y, z), target, b, naturalOf(field.world), knownNow(), shipsOwnedBy(me), () => hasVoidsiren(me))) : null
+    const ask = terrainSession === field ? askDue(me, smashAsk(withPadBlocks(field), target, b, naturalOf(field.world), knownNow(), shipsOwnedBy(me), () => hasVoidsirens(me))) : null
     if (!ask) { go(); return true }
     askBeforeSmash(ask, () => { startSwing(); go() })
     return false
-  })
+  }, now)
 }
 
 /**
@@ -123,11 +142,16 @@ export function swingAtNothing(now: number = performance.now()): boolean {
   return true
 }
 
-/** Let go before the end: nothing is spent. */
-export function cancelSmashHold(): void {
+/**
+ * Let go before the end: nothing is spent. `at`, the let-go's own time (a key-up's or a lift's): one that came once the
+ * hold was complete, heard before the hold's timer on a busy page, smashes as the end of the hold would have
+ * (terrain/smashHold.ts heldToEnd).
+ */
+export function cancelSmashHold(at?: number): void {
   // LAUNCH let go: the spin-up empties or the barrage ends.
   if (useSwarm.getState().phase !== 'idle') { releaseLaunch(); return }
   if (useSmashHold.getState().since === null) return
+  if (heldToEnd(at)) { cancelHold(at); return }
   humStop(true)
   cancelHold()
 }
@@ -184,7 +208,8 @@ export async function strike(target: readonly [number, number, number], bare: bo
   if (!s) return
   // Started in another field or as another identity: nothing is spent.
   if (from && (from.field !== s || from.me !== useCyberspace.getState().identity.pubkey)) { useTerrain.getState().say('Smash stopped: identity or place changed.'); return }
-  const read = (x: number, y: number, z: number): number => s.world.blockCs(x, y, z)
+  // A ship's WORK PAD's own blocks too (lib/ships/workPad.ts): a build on the pad smashes as one on the ground.
+  const read = withPadBlocks(s)
   // Who struck, as the impact lands.
   const owner0 = useCyberspace.getState().identity.pubkey
   const natural = naturalOf(s.world)
@@ -339,9 +364,9 @@ function prizeEvent(prize: Extract<Prize, { type: 'sno' }>, record: RecordEvent 
 export const shipsOwnedBy = (me: string) => (id: string): number =>
   shipsHeld(useTerrain.getState().inventory, id) + useBlueprints.getState().toys.filter((t) => t.owner === me && t.prize.type === 'tool' && t.prize.tool === 'ship' && t.prize.ship === id).length
 
-/** Whether `me` has a Voidsiren of their own, one smashed and still waiting to be taken included: for the question before another build. */
-export const hasVoidsiren = (me: string): boolean =>
-  useTerrain.getState().inventory.voidsiren === 'made' || useBlueprints.getState().toys.some((t) => t.owner === me && isVoidsirenPrize(t.prize))
+/** How many Voidsirens are `me`'s, those smashed and still waiting to be taken included: for the question before another build. */
+export const hasVoidsirens = (me: string): number =>
+  voidsirensHeld(useTerrain.getState().inventory) + useBlueprints.getState().toys.filter((t) => t.owner === me && isVoidsirenPrize(t.prize)).length
 
 /** Take a waiting prize: the Compiler joins the bar, Quarry Charges are added to theirs, a shard joins ITEMS › OTHER LOOT. True when taken; a second tap while it is being taken gets the same answer. */
 export function takeToy(rowKey: string): Promise<boolean> {
@@ -417,11 +442,11 @@ async function takeNow(rowKey: string): Promise<boolean> {
       // No slot empty and none whose block has run out: it waits in the bag, and the line says so.
       useTerrain.getState().say(n > 1 && shipReleased(kind.id) ? `${kind.name.replace(/^The /, '')}: you have ${n} now.` : had ? `You already have ${kind.name}${slotWord(at)}.` : at < 0 ? `${kind.name} is in your bag.` : `${kind.name}${slotWord(at)}.`)
     } else if (toy.prize.type === 'tool' && toy.prize.tool === 'voidsiren') {
-      // Yours once, like the Compiler: made again while off the bar, it comes back to the bar.
-      const had = useTerrain.getState().inventory.voidsiren === 'made'
-      useTerrain.getState().gainVoidsiren()
-      const at = useTerrain.getState().inventory.hotbar.indexOf(VOIDSIREN_ID)
-      useTerrain.getState().say(had ? `You already have ${VOIDSIREN_NAME}${slotWord(at)}.` : at < 0 ? `${VOIDSIREN_NAME} is in your bag.` : `${VOIDSIREN_NAME}${slotWord(at)}.`)
+      // Each one built is one more of them, as a ship is (owner, 2026-12-25); this prize taken twice is one. Made again
+      // while off the bar, it comes back to the bar.
+      useTerrain.getState().gainVoidsiren(toy.rowKey)
+      const now = useTerrain.getState().inventory, at = now.hotbar.indexOf(VOIDSIREN_ID), n = voidsirensHeld(now)
+      useTerrain.getState().say(n > 1 ? `${VOIDSIREN_NAME.replace(/^The /, '')}: you have ${n} now.` : at < 0 ? `${VOIDSIREN_NAME} is in your bag.` : `${VOIDSIREN_NAME}${slotWord(at)}.`)
     } else if (toy.prize.type === 'tool' && toy.prize.tool === 'aurora') {
       // One more each compile (DECK-0010 §8.8): never spent by placing, so the slot shows those not standing in a room.
       useTerrain.getState().gainAurora()
@@ -437,6 +462,11 @@ async function takeNow(rowKey: string): Promise<boolean> {
       // The Missile Battery's 400 are missiles like any others: the battery itself is marked for the milestone ladder.
       if (isBatteryPrize(toy.prize)) noteCraft(me, MISSILE_BATTERY_MARK)
       useTerrain.getState().say(`+${n} missiles${slotWord(useTerrain.getState().inventory.hotbar.findIndex(isPod))}.`)
+    } else if (toy.prize.type === 'tool' && toy.prize.tool === 'ammo-can') {
+      // A count in the bag, no slot of its own: one opens by itself in a seat with FIRE as the rounds run out.
+      const n = toolCount(toy.prize)
+      useTerrain.getState().gainAmmoCans(n)
+      useTerrain.getState().say(n === 1 ? `${AMMO_CAN_NAME}: in your bag.` : `+${n} ${AMMO_CAN_NAME}s: in your bag.`)
     } else if (toy.prize.type === 'tool' && toy.prize.tool === 'quarry-charge') {
       // No cap: each compile adds its count (DECK-0010 §8.6). The line names the slot they are in, wherever it is (any
       // slot takes anything: owner, 2026-12-05), or none when every slot is full and they are off the bar.

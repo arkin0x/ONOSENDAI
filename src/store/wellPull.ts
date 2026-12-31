@@ -7,81 +7,51 @@
  * (lib/gravityWell/wellField.ts `pulls`), and the walk says so once a frame (store/walkFluid.ts): the store changes only
  * when a well starts or stops pulling, so a frame that changes nothing costs a few comparisons and draws no HUD.
  *
- * On a core you have arrived, and nothing is warned of. A jump from it is no fall toward it, so the warning waits for
- * longer than a double jump lasts there, unless another well pulls you harder than the one you left. Ordinary ground is
- * no arrival: the warning stays on it. Never a blink: once lit it stays for LEAST_S.
+ * For as long as any well pulls you, placed or wild, the warning is lit: falling, jumping, and standing on its core or on
+ * ground once you have landed (owner, 2026-12-27: "The gravity warning stays on for as long as you are being pulled ...
+ * including after you land on the surface"). Never a blink: once lit it stays for LEAST_S.
+ *
+ * With gravity off, a well whose pull reaches where you are lights it too, as an outline (owner, 2026-12-27: "the
+ * gravity well alert icon needs to show whether you have gravity turned on or off. it indicates when if you turn on
+ * gravity you will be affected"): `on` says which, pulling you (gravity on) or would pull you (gravity off). The walk
+ * measures that reach without moving you or drawing any streak (store/walkFluid.ts wellFrame), so nothing else changes.
  */
 
 import { create } from 'zustand'
-import { wellField, wellWalker } from './wellHold'
-import { DOUBLE_JUMP_SPEED, JUMP_HANG_S, WALK_GRAVITY } from './walkGravity'
+import { wellField } from './wellHold'
 
 interface WellPull {
   /** The wells pulling you now, each by its key in the field (its placement and strength: wellRules.ts wellKey). */
   wells: ReadonlySet<string>
-  /** Those of them to warn of: all, or none while you stand on a core or have only just left it. */
+  /** Those of them to warn of: every one pulling you, kept a moment longer once none does (LEAST_S). */
   warned: ReadonlySet<string>
+  /** Gravity is on, so those wells pull you; false: it is off, and they would if it were on. */
+  on: boolean
 }
 
 const NONE: ReadonlySet<string> = new Set()
 
-export const useWellPull = create<WellPull>(() => ({ wells: NONE, warned: NONE }))
+export const useWellPull = create<WellPull>(() => ({ wells: NONE, warned: NONE, on: true }))
 
-/** How long after leaving a core that pulls 1 g the warning waits, seconds: a jump and a double jump at its very end, and longer, for a well pulls less the higher you are. */
-const JUMP_S = (JUMP_HANG_S + (2 * DOUBLE_JUMP_SPEED) / WALK_GRAVITY) * 1.5
 /** Once lit, the warning stays this long at least, seconds. */
 const LEAST_S = 0.6
-/** The core you stood on last: its placement (the key without the strength). */
-let left = ''
-/** Its pull there, and for how long you have been off it, seconds (-1: long enough). In an array, so a frame boxes no number. */
-const LEFT_G = 0
-const LEFT_S = 1
-/** For how long the warning has been lit, seconds (-1: it is not). */
-const LIT_S = 2
-const off = new Float64Array([1, -1, -1])
+/** For how long the warning has been lit, seconds (-1: it is not). In an array, so a frame boxes no number. */
+const LIT_S = 0
+const off = new Float64Array([-1])
 /** No well holds you and the warning has been lit for less than LEAST_S: it goes out when this ends. */
 let lingers: ReturnType<typeof setTimeout> | null = null
 
-/** A well's key without its strength: the same well, whatever it is set to. */
-const placementOf = (key: string): string => { const i = key.lastIndexOf('|'); return i < 0 ? key : key.slice(0, i + 1) }
-
-/** Whether what pulls you is to be warned of, `dt` seconds after it was last asked. */
-function warnNow(dt: number): boolean {
-  if (wellWalker.onCore) {
-    const i = wellWalker.core
-    if (i >= 0) {
-      if (off[LEFT_S] !== 0 || !wellField.keyOf(i).startsWith(left)) left = placementOf(wellField.keyOf(i))
-      off[LEFT_G] = Math.max(0.5, wellField.pulls[i])
-    } else if (off[LEFT_S] !== 0) left = ''
-    off[LEFT_S] = 0
-    return false
-  }
-  if (off[LEFT_S] < 0) return true
-  off[LEFT_S] += dt
-  let own = 0
-  let other = 0
-  let stands = false
-  for (let i = 0; i < wellField.n; i++) {
-    if (left !== '' && wellField.keyOf(i).startsWith(left)) {
-      own += wellField.pulls[i]
-      if (wellField.standing(i)) stands = true
-    } else other = Math.max(other, wellField.pulls[i])
-  }
-  // Longer than a jump there (a weaker core lets one last longer, a stronger one less). Picked up under your feet, it
-  // only eases out, and is no well to be warned of any more.
-  const over = other > own || (off[LEFT_S] * off[LEFT_G] >= JUMP_S && (stands || own === 0))
-  if (over) off[LEFT_S] = -1
-  return over
-}
-
-/** The wells hold you and have just moved you, for `dt` seconds: tell the HUD, when it is not the same as last told. */
-export function tellPull(dt: number): void {
+/**
+ * The wells hold you and have just moved you, for `dt` seconds: tell the HUD, when it is not the same as last told.
+ * With `on` false, gravity is off and `pulls` (per slot of the field, as its own `pulls`) is how hard each would pull you.
+ */
+export function tellPull(dt: number, pulls: Float64Array = wellField.pulls, on = true): void {
   if (lingers !== null) { clearTimeout(lingers); lingers = null }
   const was = useWellPull.getState()
   let n = 0
   let same = true
   for (let i = 0; i < wellField.n; i++) {
-    if (wellField.pulls[i] <= 0) continue
+    if (pulls[i] <= 0) continue
     n++
     if (!was.wells.has(wellField.keyOf(i))) same = false
   }
@@ -89,26 +59,26 @@ export function tellPull(dt: number): void {
   let wells = was.wells
   if (!same) {
     const now = new Set<string>()
-    for (let i = 0; i < wellField.n; i++) if (wellField.pulls[i] > 0) now.add(wellField.keyOf(i))
+    for (let i = 0; i < wellField.n; i++) if (pulls[i] > 0) now.add(wellField.keyOf(i))
     wells = now
   }
   if (off[LIT_S] >= 0) off[LIT_S] += dt
   let warned = NONE
-  if (warnNow(dt) && n > 0) { warned = wells; if (off[LIT_S] < 0) off[LIT_S] = 0 }
+  if (n > 0) { warned = wells; if (off[LIT_S] < 0) off[LIT_S] = 0 }
   else if (off[LIT_S] >= 0 && off[LIT_S] < LEAST_S) warned = was.warned
   else off[LIT_S] = -1
-  if (!same || was.warned !== warned) useWellPull.setState({ wells, warned })
+  if (n === 0) on = was.on
+  if (!same || was.warned !== warned || was.on !== on) useWellPull.setState({ wells, warned, on })
 }
 
 /** No well holds you. */
 export function noPull(): void {
-  off[LEFT_S] = -1
   const was = useWellPull.getState()
   if (off[LIT_S] >= 0 && off[LIT_S] < LEAST_S) {
-    if (lingers === null) lingers = setTimeout(() => { lingers = null; off[LIT_S] = -1; useWellPull.setState({ warned: NONE }) }, (LEAST_S - off[LIT_S]) * 1000)
+    if (lingers === null) lingers = setTimeout(() => { lingers = null; off[LIT_S] = -1; useWellPull.setState({ warned: NONE, on: true }) }, (LEAST_S - off[LIT_S]) * 1000)
   } else if (lingers === null) {
     off[LIT_S] = -1
-    if (was.warned !== NONE) useWellPull.setState({ warned: NONE })
+    if (was.warned !== NONE || !was.on) useWellPull.setState({ warned: NONE, on: true })
   }
   if (was.wells !== NONE) useWellPull.setState({ wells: NONE })
 }
@@ -119,8 +89,7 @@ export function noPull(): void {
  */
 export function pullOut(): void {
   if (lingers !== null) { clearTimeout(lingers); lingers = null }
-  off[LEFT_S] = -1
   off[LIT_S] = -1
   const was = useWellPull.getState()
-  if (was.wells !== NONE || was.warned !== NONE) useWellPull.setState({ wells: NONE, warned: NONE })
+  if (was.wells !== NONE || was.warned !== NONE || !was.on) useWellPull.setState({ wells: NONE, warned: NONE, on: true })
 }

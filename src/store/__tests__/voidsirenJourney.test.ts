@@ -146,8 +146,8 @@ const standing = (app: App, recipe: Recipe): number => {
 }
 /** What the smash would ask first, for the build standing at the building place (lib/blueprint/smashConfirm.ts). */
 async function asks(app: App, recipe: Recipe): Promise<string | null> {
-  const { smashAsk } = await import('../../lib/blueprint/smashConfirm'), { shipsOwnedBy, hasVoidsiren } = await import('../../lib/blueprint/smashRun'), { knownNow } = await import('../knownBuildsNow')
-  const ask = smashAsk((x, y, z) => app.w.blockCs(x, y, z), hitOf(recipe), false, undefined, knownNow(), shipsOwnedBy(app.me), () => hasVoidsiren(app.me))
+  const { smashAsk } = await import('../../lib/blueprint/smashConfirm'), { shipsOwnedBy, hasVoidsirens } = await import('../../lib/blueprint/smashRun'), { knownNow } = await import('../knownBuildsNow')
+  const ask = smashAsk((x, y, z) => app.w.blockCs(x, y, z), hitOf(recipe), false, undefined, knownNow(), shipsOwnedBy(app.me), () => hasVoidsirens(app.me))
   if (ask) expect(ask.always).toBe(ask.words.startsWith('You already have') ? true : undefined)
   return ask?.words ?? null
 }
@@ -162,7 +162,7 @@ const CARD = 'game:voidsiren', PEARL = 193
 const holds = (app: App): boolean => app.useBlueprints.getState().cards.some((c) => c.rowKey === `${app.me}/${CARD}`)
 /** Its recipe, read from the app as loaded. */
 const recipeNow = async (): Promise<Recipe> => (await import('../../lib/voidsiren/recipe')).VOIDSIREN_RECIPE
-const AGAIN = 'You already have The Voidsiren. This does not give you another.'
+const AGAIN = 'You already have The Voidsiren. This makes a second one.'
 
 describe('the Voidsiren, from the first Voidpearl to one of your own', () => {
   const sk = generateSecretKey(), one = newDisk(sk)
@@ -179,6 +179,12 @@ describe('the Voidsiren, from the first Voidpearl to one of your own', () => {
     const { inventoryRecordFor, inventorySettled } = await import('../inventorySync'), inv = app.T().inventory
     await inventorySettled()
     return [inv.voidsiren === 'made', inventoryRecordFor(app.me).tools.voidsiren !== undefined, inv.hotbar.filter((id) => id === 1010).length]
+  }
+  /** How many are theirs: by the bag shown, and by the record read into an empty bag. */
+  const many = async (): Promise<[number, number]> => {
+    const { inventoryRecordFor, inventorySettled } = await import('../inventorySync'), { voidsirensHeld, emptyInventory } = await import('../../lib/terrain/terrainDb'), { inventoryFrom } = await import('../../lib/inventoryRecord')
+    await inventorySettled()
+    return [voidsirensHeld(app.T().inventory), voidsirensHeld(inventoryFrom(emptyInventory(), inventoryRecordFor(app.me)))]
   }
   beforeAll(() => { h.events.length = 0; h.sent.length = 0 })
   afterAll(async () => { vi.restoreAllMocks(); await shut?.(); shut = null })
@@ -226,6 +232,7 @@ describe('the Voidsiren, from the first Voidpearl to one of your own', () => {
     expect(app.T().message).toBe(`The Voidsiren: slot ${at + 1}.`)
     expect(await takeToy(toy.rowKey)).toBe(false)
     expect(await theirs()).toEqual([true, true, 1])
+    expect(await many()).toEqual([1, 1])
     // It took a slot whose block had run out, and nothing still held was pushed off.
     expect(before.counts[before.hotbar[at]] ?? 0).toBe(0)
     expect(app.T().inventory.hotbar.filter((id, i) => i !== at && id !== before.hotbar[i])).toEqual([])
@@ -249,20 +256,32 @@ describe('the Voidsiren, from the first Voidpearl to one of your own', () => {
     expect(app.useBlueprints.getState().toys).toEqual([])
   })
 
-  step('a second build asks first; smashed all the same, it gives nothing more', async () => {
+  step('a second build asks first, and says it makes a second one; smashed, it is one more of their own, in the same slot', async () => {
     const { takeToy } = await import('../../lib/blueprint/smashRun'), recipe = await recipeNow()
     await build(app, recipe, async () => { expect(await asks(app, recipe)).toBe(AGAIN) })
     const [toy] = app.useBlueprints.getState().toys
+    // Smashed and waiting to be taken, it already counts for the next question.
+    const { hasVoidsirens } = await import('../../lib/blueprint/smashRun')
+    expect(hasVoidsirens(app.me)).toBe(2)
     expect(await takeToy(toy.rowKey)).toBe(true)
-    expect(app.T().message).toBe(`You already have The Voidsiren: slot ${app.T().inventory.hotbar.indexOf(1010) + 1}.`)
+    expect(app.T().message).toBe('Voidsiren: you have 2 now.')
     expect(await theirs()).toEqual([true, true, 1])
+    expect(await many()).toEqual([2, 2])
+    // The same prize taken again is no third.
+    expect(await takeToy(toy.rowKey)).toBe(false)
+    expect(await many()).toEqual([2, 2])
   })
 
-  step('their other device has it, and is asked too', async () => {
+  step('their other device has both, and a third build there is asked as another one', async () => {
     app = await boot(newDisk(sk))
     const recipe = await recipeNow()
     expect(await theirs()).toEqual([true, true, 1])
-    await build(app, recipe, async () => { expect(await asks(app, recipe)).toBe(AGAIN) })
+    expect(await many()).toEqual([2, 2])
+    await build(app, recipe, async () => { expect(await asks(app, recipe)).toBe('You already have 2 Voidsirens. This makes another one.') })
+    const { takeToy } = await import('../../lib/blueprint/smashRun'), [toy] = app.useBlueprints.getState().toys
+    expect(await takeToy(toy.rowKey)).toBe(true)
+    expect(app.T().message).toBe('Voidsiren: you have 3 now.')
+    expect(await many()).toEqual([3, 3])
   })
 
   step('an app from before it writes the record in between: it is still there', async () => {
@@ -275,6 +294,9 @@ describe('the Voidsiren, from the first Voidpearl to one of your own', () => {
       const back = decodeRecord(OLD.planRecord(wrote, id, 1_790_000_200).text)
       expect(back.tools.voidsiren).toBe(inventoryRecordFor(app.me).tools.voidsiren)
       expect(inventoryFrom(emptyInventory(), back).voidsiren).toBe('made')
+      // Every one of them, too.
+      const { voidsirensHeld } = await import('../../lib/terrain/terrainDb')
+      expect(voidsirensHeld(inventoryFrom(emptyInventory(), back))).toBe(3)
     }
   })
 

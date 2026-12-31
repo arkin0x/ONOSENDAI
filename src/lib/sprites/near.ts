@@ -17,10 +17,11 @@
 
 import { AXIS_MAX, type Plane } from 'cyberspace-core'
 import type { Position } from '../space'
-import { CLASS_MAX, CLASS_MIN, CURRENTS, HOME_BITS, T_SIGHT } from './constants'
+import { CLASS_MAX, CLASS_MIN, CURRENTS, HOME_BITS, T_SIGHT, V_CLASS } from './constants'
 import { classOfCurrent, laneOfCurrent } from './currents'
 import { residentOf, type KReader, type Resident } from './resident'
 import { travellerOf, type Traveller } from './traveller'
+import { visitorOf } from './visitor'
 
 /** A box of aligned regions of one class: the base of its lowest region and how many regions per axis. */
 export interface RegionBox { n: number; x0: bigint; y0: bigint; z0: bigint; nx: number; ny: number; nz: number }
@@ -183,15 +184,18 @@ export const cellCount = (b: CellBox): number => b.nx * b.ny * b.nz
  * Every traveller whose home is in §7.2's cells for a place, at the moment `offsets` are the 48 currents' (three
  * numbers each, in the order of currentIndex): all that can be within `r` gibsons, and a few that are a little further.
  */
-export function travellersNear(at: Position, plane: Plane, r: number, offsets: ArrayLike<number>, k?: KReader): Traveller[] {
+export function travellersNear(at: Position, plane: Plane, r: number, offsets: ArrayLike<number>, k?: KReader, seasons: readonly number[] = []): Traveller[] {
   const out: Traveller[] = []
   const side = BigInt(HOME_BITS)
   for (let i = 0; i < CURRENTS; i++) {
     const b = homeCells(at, r, offsets, offsets, i * 3)
     const n = classOfCurrent(i), j = laneOfCurrent(i)
     for (let x = 0; x < b.nx; x++) for (let y = 0; y < b.ny; y++) for (let z = 0; z < b.nz; z++) {
-      const t = travellerOf(n, j, (b.x0 + BigInt(x)) << side, (b.y0 + BigInt(y)) << side, (b.z0 + BigInt(z)) << side, plane, k)
+      const bx = (b.x0 + BigInt(x)) << side, by = (b.y0 + BigInt(y)) << side, bz = (b.z0 + BigInt(z)) << side
+      const t = travellerOf(n, j, bx, by, bz, plane, k)
       if (t) out.push(t)
+      // A season's visitors ride the class-10 currents (visitor.ts, §3.9).
+      if (n === V_CLASS) for (const p of seasons) { const v = visitorOf(j, p, bx, by, bz, plane, k); if (v) out.push(v) }
     }
   }
   return out

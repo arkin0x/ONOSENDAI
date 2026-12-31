@@ -54,6 +54,7 @@ import { previewHost } from '../blueprint/devGrant'
 import { CORE_BLOCK } from '../gravityWell/wellRules'
 import { shipOpen } from '../ships/released'
 import { SHIP_KINDS, isShipItem, shipByItem, shipKind, type ShipKind } from '../ships/shipDef'
+import { validLayout, type PadLayout } from '../ships/workPad'
 import { VOIDSIREN_ID, isVoidsiren, withoutVoidsiren, type Covered } from '../voidsiren/item'
 import { attachHeld, freeSlot, slotForShip, heldFromNewer, heldRow, keptTools, shiftWithHeld, slotEmpty, tidyHeld, type HeldEntry } from './hotbarSlots'
 
@@ -162,6 +163,12 @@ export interface Inventory {
   hotbar: number[]
   slot: number
   compiler?: 'made' | 'granted'
+  /**
+   * The Hammer (owner, 2026-12-26): 'found' once it fell out of a block taken and was picked up (lib/hammer/hammerFind.ts).
+   * Kept for good, synced as `hammer`, but the Compiler replaces it: while the Compiler is yours the Hammer is off the
+   * bar and out of the bag (ownsHammer), and a Compiler made takes the Hammer's slot (withCompiler).
+   */
+  hammer?: 'found'
   charges?: number
   /** Quarry Charge+, once any was compiled: a count like the charges', with a slot of its own (withChargesPlus). */
   chargesPlus?: number
@@ -182,7 +189,7 @@ export interface Inventory {
   held?: Array<HeldEntry | null>
   /** In memory only: what the slot a lent Voidsiren stands in held (lib/voidsiren/item.ts). Never kept (inventoryRows). */
   covered?: Covered
-  /** The Voidsiren (lib/voidsiren/item.ts): 'made' when this identity compiled its blueprint. Once, never spent; one lent for a visit is never written here. */
+  /** The Voidsiren (lib/voidsiren/item.ts): 'made' when this identity compiled its blueprint. Never spent; how many are yours is worked out as for ships (voidsirensHeld); one lent for a visit is never written here. */
   voidsiren?: 'made'
   /**
    * Beacon flares held, by the block that colours each (lib/flare/flareItem.ts): synced as `flare_<id>`, one a
@@ -198,6 +205,18 @@ export interface Inventory {
   pod?: 'made' | 'granted'
   /** Missiles held, once any were compiled: 10 a compile, 1 a launch, no cap. Shown on the pod's slot. Synced as `missile`. */
   missiles?: number
+  /**
+   * A ship's gatling rounds (shipDef.ts ShipKind rounds; owner, 2026-12-28: "let's start with 9999 bullets"): a new ship
+   * of a kind with a gatling comes with its rounds, in the same step as the ship; one a shot. Synced as `gatling_round`.
+   */
+  rounds?: number
+  /** Rounds a preview build gave with its granted ships, spent before real ones: never synced, never read on production. */
+  testRounds?: number
+  /**
+   * Ammo Cans held (lib/ships/ammoCan.ts), once any was compiled: a count like the missiles, no slot of its own, one opened
+   * into rounds when the rounds run out (openedCan). Synced as `ammo_can`.
+   */
+  ammoCans?: number
   /**
    * Auroras held (DECK-0010 §8.7, §8.8): one a compile, never spent by placing. A placed Aurora is out in a room's
    * sky and back in the bag when picked up, so its slot shows one fewer while it stands (store/useAuroras.ts
@@ -233,6 +252,12 @@ export interface Inventory {
   shipsShut?: Record<string, 'made'>
   /** What happened to your ships, by their names in the synced record, each with its date: how many you have is worked out from them (lib/ships/count.ts, shipsHeld). */
   shipNames?: Record<string, number>
+  /**
+   * The blocks each ship's WORK PAD holds, by the ship's kind (lib/ships/workPad.ts PadLayout; owner, RULED
+   * 2026-12-29: "blocks the pad holds itself", stowed with it): its own, never in the chunks, never published. Kept
+   * with the ship in your bag and synced (lib/inventoryRecord.ts PADS), the latest change on any device winning.
+   */
+  pads?: Record<string, PadLayout>
 }
 
 /** A device's entry in the synced inventory, as the TERRAIN row keeps it (lib/inventoryRecord.ts DeviceInventory). */
@@ -270,6 +295,8 @@ export const QUARRY_PLUS_ID = 1004
 export const POD_ID = 1002
 /** The Aurora's place in the hotbar (DECK-0010 §8.8): never a block id. */
 export const AURORA_ID = 1003
+/** The Hammer's place in the hotbar: never a block id. */
+export const HAMMER_ID = 1005
 
 /**
  * `n` more blocks of kind `id` carried: a kind newly carried takes the first
@@ -292,6 +319,12 @@ export function carriedInto(inv: Inventory, id: number, n = 1): Inventory {
 
 /** Whether a hotbar entry is the Compiler. */
 export const isCompiler = (id: number): boolean => id === COMPILER_ID
+/** Whether a hotbar entry is the Hammer. */
+export const isHammer = (id: number): boolean => id === HAMMER_ID
+/** Whether the Hammer is yours to use: found, and no Compiler, which replaces it (owner, 2026-12-26). */
+export const ownsHammer = (inv: Pick<Inventory, 'hammer' | 'compiler'>): boolean => inv.hammer === 'found' && inv.compiler !== 'made' && inv.compiler !== 'granted'
+/** Whether a hotbar entry is a striking tool: the Hammer or the Compiler (they loosen placed blocks and smash). */
+export const isStrikingTool = (id: number): boolean => id === HAMMER_ID || id === COMPILER_ID
 /** Whether a hotbar entry is a charge: the Quarry Charges, or Quarry Charge+. */
 export const isQuarry = (id: number): boolean => id === QUARRY_ID || id === QUARRY_PLUS_ID
 /** How many of the charge `id` (isQuarry) are left. */
@@ -326,6 +359,9 @@ export function withShip(inv: Inventory, kind: ShipKind, how: 'made' | 'granted'
   const now = had === 'made' ? 'made' : how
   if (had === now) return inv
   const ships = { ...(inv.ships ?? {}), [kind.id]: now }
+  // A ship made comes with its gatling's rounds, in the same step (synced with it); a granted one with test rounds.
+  if (kind.rounds && now === 'made' && had !== 'made' && inv.rounds === undefined) inv = { ...inv, rounds: kind.rounds }
+  if (kind.rounds && now === 'granted' && inv.testRounds === undefined) inv = { ...inv, testRounds: kind.rounds }
   // Made now, so no longer aside.
   if (now === 'made' && inv.shipsShut?.[kind.id]) {
     const { [kind.id]: _k, ...shut } = inv.shipsShut
@@ -345,7 +381,7 @@ export function withShip(inv: Inventory, kind: ShipKind, how: 'made' | 'granted'
 
 /**
  * The Voidsiren is yours. Made for the first time it joins the bar as a ship does (with no slot for it, it waits in the
- * bag); already yours, nothing changes. One lent for this visit goes first, what it stood over back in its slot.
+ * bag); already yours, nothing changes here (how many: withBuiltVoidsiren). One lent for this visit goes first, what it stood over back in its slot.
  */
 export function withOwnVoidsiren(given: Inventory): Inventory {
   if (given.voidsiren === 'made') return given
@@ -355,6 +391,26 @@ export function withOwnVoidsiren(given: Inventory): Inventory {
   const hotbar = [...inv.hotbar]
   hotbar[free] = VOIDSIREN_ID
   return { ...inv, hotbar, slot: slotEmpty(inv, inv.slot) ? free : inv.slot }
+}
+
+/** The kind a Voidsiren's names go by among the ships' (lib/ships/count.ts): counted the same way, and no ship. */
+export const VOIDSIREN_KIND = 'voidsiren'
+/**
+ * How many Voidsirens are yours (owner, 2026-12-25: several, as ships): none lent, and one for a made one no name of
+ * which is known here (made before builds had names, or another version's row before the record is read).
+ */
+export function voidsirensHeld(inv: Pick<Inventory, 'voidsiren' | 'shipNames'>): number {
+  if (inv.voidsiren !== 'made') return 0
+  return inv.shipNames?.[`ship_${VOIDSIREN_KIND}`] === undefined ? Math.max(1, shipsOf(inv.shipNames ?? {}, VOIDSIREN_KIND)) : shipsOf(inv.shipNames, VOIDSIREN_KIND)
+}
+/**
+ * One more Voidsiren of yours, built: `build` is its prize's own row, and the same one again is no other. Each has a
+ * name of its own in the record, as a ship built has. `at`: now, seconds.
+ */
+export function withBuiltVoidsiren(inv: Inventory, build: string, at: number): Inventory {
+  const names = withBuild(inv.shipNames, VOIDSIREN_KIND, build, at, inv.voidsiren === 'made')
+  const next = withOwnVoidsiren(inv)
+  return names === inv.shipNames ? next : { ...next, shipNames: names }
 }
 
 /**
@@ -395,8 +451,8 @@ export function withoutGrantedShips(inv: Inventory): Inventory {
   const ships = { ...(inv.ships ?? {}) }
   for (const k of granted) delete ships[k]
   const gone = new Set(granted.map((k) => shipKind(k)?.itemId ?? -1))
-  const { ships: _s, ...rest } = inv
-  void _s
+  const { ships: _s, testRounds: _r, ...rest } = inv
+  void _s; void _r
   return { ...rest, ...(Object.keys(ships).length ? { ships } : {}), hotbar: inv.hotbar.map((id) => (gone.has(id) ? 0 : id)) }
 }
 
@@ -484,6 +540,44 @@ export function missilesHeld(inv: Pick<Inventory, 'missiles' | 'testMissiles'>):
   return Math.max(0, inv.missiles ?? 0) + (previewHost() ? Math.max(0, inv.testMissiles ?? 0) : 0)
 }
 
+/** Gatling rounds an inventory holds: its own, and a preview's test rounds there. */
+export function roundsHeld(inv: Pick<Inventory, 'rounds' | 'testRounds'>): number {
+  return Math.max(0, inv.rounds ?? 0) + (previewHost() ? Math.max(0, inv.testRounds ?? 0) : 0)
+}
+
+/** `n` rounds spent (as many as there are): test rounds first, then real ones. Unchanged with none. */
+export function spentRounds(inv: Inventory, n: number): Inventory {
+  let left = Math.max(0, Math.floor(n))
+  if (!left) return inv
+  let out = inv
+  const test = previewHost() ? Math.max(0, inv.testRounds ?? 0) : 0
+  if (test > 0) { const t = Math.min(test, left); out = { ...out, testRounds: test - t }; left -= t }
+  const real = Math.max(0, inv.rounds ?? 0)
+  if (left > 0 && real > 0) out = { ...out, rounds: real - Math.min(real, left) }
+  return out
+}
+
+/** The rounds, `n` of them (0 or more). */
+export function withRounds(inv: Inventory, n: number): Inventory {
+  const m = Math.max(0, Math.floor(n))
+  return inv.rounds === m ? inv : { ...inv, rounds: m }
+}
+
+/** Ammo Cans held. */
+export const ammoCansHeld = (inv: Pick<Inventory, 'ammoCans'>): number => Math.max(0, inv.ammoCans ?? 0)
+
+/** The Ammo Cans, `n` of them (0 or more): only the count. */
+export function withAmmoCans(inv: Inventory, n: number): Inventory {
+  const m = Math.max(0, Math.floor(n))
+  return inv.ammoCans === m ? inv : { ...inv, ammoCans: m }
+}
+
+/** One Ammo Can opened: one fewer, and its `rounds` added to your own rounds, in the one change. Unchanged with none. */
+export function openedCan(inv: Inventory, rounds: number): Inventory {
+  if (ammoCansHeld(inv) <= 0 || !(rounds > 0)) return inv
+  return { ...inv, ammoCans: ammoCansHeld(inv) - 1, rounds: Math.max(0, inv.rounds ?? 0) + Math.floor(rounds) }
+}
+
 /** One missile spent: a test missile first, then a real one. Unchanged with none. */
 export function spentMissile(inv: Inventory): Inventory {
   if (previewHost() && (inv.testMissiles ?? 0) > 0) return { ...inv, testMissiles: (inv.testMissiles ?? 0) - 1 }
@@ -539,6 +633,8 @@ export function withCompiler(inv: Inventory, how: 'made' | 'granted' = 'made'): 
   // Made beats granted: a Compiler made by hand is kept whatever the preview switch says.
   const compiler = inv.compiler === 'made' ? 'made' : how
   if (inv.compiler === 'made' || inv.compiler === 'granted') return inv.compiler === compiler ? inv : { ...inv, compiler }
+  // The Compiler replaces the Hammer (owner, 2026-12-26): it takes the Hammer's slot, and nothing else moves.
+  if (inv.hotbar.includes(HAMMER_ID)) return { ...inv, compiler, hotbar: inv.hotbar.map((id) => (id === HAMMER_ID ? COMPILER_ID : id)) }
   // The typed slots ride along with the block slots (hotbarSlots.ts shiftWithHeld).
   return shiftWithHeld(inv, (i) => withCompilerIds(i, compiler))
 }
@@ -559,6 +655,11 @@ export function withoutCompiler(inv: Inventory): Inventory {
 
 function withoutCompilerIds(inv: Inventory): Inventory {
   if (!inv.compiler && !inv.hotbar.some(isCompiler)) return inv
+  // A Hammer found before is yours again: it takes the Compiler's slot back (a preview's grant switched off).
+  if (inv.hammer === 'found' && inv.hotbar.includes(COMPILER_ID) && !inv.hotbar.includes(HAMMER_ID)) {
+    const { compiler: _c, ...rest } = inv
+    return { ...rest, hotbar: inv.hotbar.map((id) => (id === COMPILER_ID ? HAMMER_ID : id)) }
+  }
   const blocks = inv.hotbar.filter((id) => !isCompiler(id))
   const hotbar = [...blocks, ...new Array(HOTBAR_SLOTS).fill(0)].slice(0, HOTBAR_SLOTS)
   const at = inv.hotbar.indexOf(COMPILER_ID)
@@ -566,6 +667,29 @@ function withoutCompilerIds(inv: Inventory): Inventory {
   // Everything else it holds stays (the charges among it).
   const { compiler: _compiler, ...rest } = inv
   return { ...rest, hotbar, slot }
+}
+
+/**
+ * The Hammer is yours (it fell out of a block taken, and was picked up: store/hammerFind.ts). Found for the first time
+ * it goes into the first slot holding nothing, and nothing else on the bar moves (owner, 2026-12-26: no layout jumps,
+ * the tutorial's card asks for a block at that moment); with no slot free it is in the bag's TOOLS, to put on the bar
+ * from there (hammerSlot says which). With the Compiler yours it is only noted: the Compiler replaces it. Found before,
+ * nothing changes.
+ */
+export function withHammer(inv: Inventory): Inventory {
+  if (inv.hammer === 'found') return inv
+  if (!ownsHammer({ ...inv, hammer: 'found' })) return { ...inv, hammer: 'found' }
+  const at = hammerSlot(inv)
+  if (at < 0) return { ...inv, hammer: 'found' }
+  const hotbar = [...inv.hotbar]
+  hotbar[at] = HAMMER_ID
+  return { ...inv, hammer: 'found', hotbar }
+}
+
+/** The slot the Hammer goes into when found: the first holding nothing (no block, no tool, no typed entry), or -1 with the bar full. */
+export function hammerSlot(inv: Pick<Inventory, 'hotbar' | 'held'>): number {
+  for (let i = 0; i < HOTBAR_SLOTS; i++) if (!inv.hotbar[i] && !inv.held?.[i]) return i
+  return -1
 }
 
 /**
@@ -718,6 +842,17 @@ function isInventory(v: unknown): v is Inventory {
 }
 
 /** Clean an inventory read from storage: counts whole and positive, nine slots, a slot in range. */
+/** The WORK PAD layouts as kept: well formed ones only, by a kind's id. */
+function tidyPads(v: unknown): Record<string, PadLayout> | null {
+  if (!v || typeof v !== 'object') return null
+  const out: Record<string, PadLayout> = {}
+  for (const [k, l] of Object.entries(v as Record<string, unknown>)) {
+    const ok = /^[a-z][a-z0-9_]{0,31}$/.test(k) ? validLayout(l) : null
+    if (ok) out[k] = ok
+  }
+  return Object.keys(out).length ? out : null
+}
+
 export function tidyInventory(v: unknown): Inventory {
   if (!isInventory(v)) return emptyInventory()
   const counts: Record<number, number> = {}
@@ -729,6 +864,7 @@ export function tidyInventory(v: unknown): Inventory {
   const charges = Number.isInteger(v.charges) && (v.charges as number) >= 0 ? v.charges as number : null
   const chargesPlus = Number.isInteger(v.chargesPlus) && (v.chargesPlus as number) >= 0 ? v.chargesPlus as number : null
   const compiler = v.compiler === 'made' || v.compiler === 'granted' ? v.compiler : null
+  const hammer = v.hammer === 'found' ? 'found' : null
   // Blocks, and each tool you own kept where it was saved (hotbarSlots.ts keptTools): every build before the tools were
   // unpinned saved the Compiler in slot 1 and the charges after it, so an old bar reads exactly as it was, and nothing
   // is moved or pushed off the bar on reading.
@@ -737,6 +873,9 @@ export function tidyInventory(v: unknown): Inventory {
   const pod = v.pod === 'made' || (v.pod === 'granted' && previewHost()) ? v.pod : null
   const missiles = Number.isInteger(v.missiles) && (v.missiles as number) >= 0 ? v.missiles as number : null
   const testMissiles = previewHost() && Number.isInteger(v.testMissiles) && (v.testMissiles as number) >= 0 ? v.testMissiles as number : null
+  const rounds = Number.isInteger(v.rounds) && (v.rounds as number) >= 0 ? v.rounds as number : null
+  const testRounds = previewHost() && Number.isInteger(v.testRounds) && (v.testRounds as number) >= 0 ? v.testRounds as number : null
+  const ammoCans = Number.isInteger(v.ammoCans) && (v.ammoCans as number) >= 0 ? v.ammoCans as number : null
   // A preview's test cores: kept on a preview build, no more than the cores counted; anywhere else taken out of the count.
   const givenCores = Number.isInteger(v.testCores) && (v.testCores as number) > 0 ? Math.min(v.testCores as number, counts[CORE_BLOCK] ?? 0) : 0
   const testCores = previewHost() && givenCores > 0 ? givenCores : null
@@ -758,16 +897,20 @@ export function tidyInventory(v: unknown): Inventory {
     else if (how === 'granted' && previewHost()) ships[k.id] = how
   }
   const shipNames = shipNamesOf(v.shipNames && typeof v.shipNames === 'object' ? v.shipNames as Record<string, number> : undefined)
-  const hotbar = keptTools(v.hotbar.slice(0, HOTBAR_SLOTS), { compiler: compiler !== null, charges: charges !== null, chargesPlus: chargesPlus !== null, flare: (b) => flaresHeld({ flares }, b) > 0, pod: pod !== null, aurora: auroras !== null || aurorasGranted() > 0, ship: (id) => ownsShipItem({ ships, shipNames }, id), voidsiren: v.voidsiren === 'made' })
+  const hotbar = keptTools(v.hotbar.slice(0, HOTBAR_SLOTS), { compiler: compiler !== null, hammer: hammer !== null && compiler === null, charges: charges !== null, chargesPlus: chargesPlus !== null, flare: (b) => flaresHeld({ flares }, b) > 0, pod: pod !== null, aurora: auroras !== null || aurorasGranted() > 0, ship: (id) => ownsShipItem({ ships, shipNames }, id), voidsiren: v.voidsiren === 'made' })
   const slot = Number.isInteger(v.slot) && v.slot >= 0 && v.slot < HOTBAR_SLOTS ? v.slot : 0
   const out: Inventory = { counts, hotbar, slot }
   if (flares) out.flares = flares
   if (compiler) out.compiler = compiler
+  if (hammer) out.hammer = hammer
   if (charges !== null) out.charges = charges
   if (chargesPlus !== null) out.chargesPlus = chargesPlus
   if (pod) out.pod = pod
   if (missiles !== null) out.missiles = missiles
   if (testMissiles !== null) out.testMissiles = testMissiles
+  if (rounds !== null) out.rounds = rounds
+  if (testRounds !== null) out.testRounds = testRounds
+  if (ammoCans !== null) out.ammoCans = ammoCans
   if (testCores !== null) out.testCores = testCores
   if (auroras !== null) out.auroras = auroras
   if (v.voidsiren === 'made') out.voidsiren = 'made'
@@ -776,6 +919,8 @@ export function tidyInventory(v: unknown): Inventory {
   const salvage = salvageOf(v.salvage && typeof v.salvage === 'object' ? v.salvage as Record<string, number> : undefined)
   if (salvage) out.salvage = salvage
   if (shipNames) out.shipNames = shipNames
+  const pads = tidyPads(v.pads)
+  if (pads) out.pads = pads
   // The synced inventory's entry for this device, when kept.
   const own = tidyOwn(v.own)
   return own ? { ...out, own } : out

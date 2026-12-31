@@ -3,8 +3,9 @@
  * we handle 'bookmarking' a sprite?... is there a way to visualize how far a sprite has traveled since you bookmarked
  * it?", and "WATCH sounds good. proceed"). The rules are lib/sprites/watch.ts.
  *
- * DEVICE-LOCAL. Nothing here is published: no event of any kind, no new kind. A mark is a sprite's id (which names it
- * for ever, DECK-0011 §4), when WATCH was pressed, the block it was following then and where it was.
+ * KEPT HERE FIRST, and on your other devices through your private player record (store/playerSync.ts: sealed to you,
+ * nothing readable on the relay; adoptSprites merges another device's copy in). A mark is a sprite's id (which names
+ * it for ever, DECK-0011 §4), when WATCH was pressed, the block it was following then and where it was.
  *
  * KEPT PER IDENTITY IN INDEXEDDB, as the other per-npub records (store/useLadder.ts, store/craftMarks.ts): one record
  * per pubkey, `onosendai:sprites2:<pubkey>`, through lib/kvStore.ts (the prefix is in its MOVED_PREFIXES). Nothing is
@@ -51,6 +52,7 @@
  * of an idle callback, and the sprites worker would need the headers and a second copy of every mark.
  */
 
+import { startTrailHops } from './trailHops'
 import { create } from 'zustand'
 import { fingerprint, kvCopiesOf, kvGet, kvMode, kvSet, kvUpdate } from '../lib/kvStore'
 import { worldNow } from '../lib/worldClock'
@@ -64,6 +66,7 @@ import {
   type PathCtx, type PathNow, type SpriteRecord, type Trail,
 } from '../lib/sprites/watch'
 import { useSpriteOffer } from '../hud/spriteOffer'
+import { noteStirColour } from './stirColours'
 import { useCyberspace } from './useCyberspace'
 import { useTerrain } from './useTerrain'
 
@@ -252,6 +255,18 @@ async function takeAside(owner: string): Promise<void> {
   } catch { /* the next load tries again */ } finally { taking = false }
 }
 
+/** `owner`'s record as this page has it (what the player record is made from). */
+export function spriteRecordFor(owner: string): SpriteRecord {
+  const s = useSpriteWatch.getState()
+  return s.owner === owner ? s.record : spritesFor(owner)
+}
+
+/** Another device's copy (the player record), merged into the record of the identity on screen. */
+export function adoptSprites(owner: string, other: SpriteRecord): void {
+  if (!owner || me() !== owner) return
+  change((r) => mergeRecords(r, other, r.old), true)
+}
+
 /** WATCH a sprite, from now: `now` is where it is and the block it follows, when its card knows. */
 export function watchSprite(id: string, now: { block: number; units: Units } | null, wallMs: number = Math.floor(worldNow() * 1000)): void {
   if (!change((r) => withWatch(r, id, newMark(wallMs, now)))) { notKept(); return }
@@ -261,7 +276,7 @@ export function watchSprite(id: string, now: { block: number; units: Units } | n
 }
 
 export function unwatchSprite(id: string): void {
-  if (!change((r) => withoutWatch(r, id))) { notKept(); return }
+  if (!change((r) => withoutWatch(r, id, Math.floor(worldNow() * 1000)))) { notKept(); return }
   travel.delete(id)
   settledIds.delete(id)
   if (trails.delete(id)) trailsDirty = true
@@ -602,6 +617,7 @@ let started = false
 
 /** Follow the identity on screen, and other tabs. */
 export function startSpriteWatch(): void {
+  startTrailHops()
   if (started) return
   started = true
   useCyberspace.subscribe((s, p) => {
@@ -622,7 +638,11 @@ export function startSpriteWatch(): void {
     document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') void saveSprites() })
   }
   // A sprite is only ever offered by a click or a tap on a light of it the last frame drew (scene/Sprites.tsx).
-  useSpriteOffer.subscribe((s, p) => { if (s.offer && s.offer.id !== p.offer?.id) noteSpritesSeen([s.offer.id]) })
+  useSpriteOffer.subscribe((s, p) => {
+    if (s.offer && s.offer.id !== p.offer?.id) noteSpritesSeen([s.offer.id])
+    // A Stirring's colour, for the CODEX's picture (store/stirColours.ts).
+    if (s.offer?.stir && s.offer !== p.offer) noteStirColour(me(), s.offer.stir.colour)
+  })
   loadSprites()
 }
 

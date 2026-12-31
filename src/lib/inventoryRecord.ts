@@ -83,13 +83,14 @@ import { deflateSync, inflateSync, strFromU8, strToU8 } from 'fflate'
 import type { EventTemplate, NostrEvent } from './events'
 import { fromBase64, newRecordKey, openShard, sealShard, shardContent, toBase64 } from './hidesRecord'
 import { extrasOf, flatOf, isDeviceId, mergeExtra, newDeviceId, type Extra } from './miningRecord'
-import { HOTBAR_SLOTS, realCoresOf, testCoresOf, withAuroras, withCharges, withChargesPlus, withCompiler, withMissiles, withPod, withShip, withOwnVoidsiren, type Inventory } from './terrain/terrainDb'
+import { HOTBAR_SLOTS, realCoresOf, testCoresOf, withAuroras, withCharges, withChargesPlus, withCompiler, withHammer, withMissiles, withPod, withRounds, withAmmoCans, withShip, withOwnVoidsiren, type Inventory } from './terrain/terrainDb'
 import { SHIP_KINDS, shipToolName } from './ships/shipDef'
 import { isShipName, shipNamesOf } from './ships/count'
 import { CORE_BLOCK } from './gravityWell/wellRules'
 import { freeSlot } from './terrain/hotbarSlots'
 import { flareItem, flareItemBlock } from './flare/flareItem'
 import { isSalvageCounter, isSalvageName, salvageOf } from './salvage/salvage'
+import { validLayout, type PadLayout } from './ships/workPad'
 
 export { newDeviceId, isDeviceId, newRecordKey, openShard as openRecord, sealShard as sealRecord, shardContent as recordContent }
 
@@ -106,10 +107,16 @@ export const CHARGE_PLUS = 'charge_plus'
 export const COMPILER = 'compiler'
 /** The swarm pod, as a tool (DESIGN-2026-12-16 §1.1): owned once any device made it. An older client carries it through. */
 export const SWARM_POD = 'swarm_pod'
+/** The Hammer, as a tool: found once on any device (it fell out of a block taken). An older client carries it through. */
+export const HAMMER = 'hammer'
 /** The Voidsiren, as a tool: owned once any device made it (one lent never counts). An older client carries it through. */
 export const VOIDSIREN = 'voidsiren'
 /** Missiles, as an item: 10 a compile, 1 a launch. A preview's test missiles are never counted. */
 export const MISSILE = 'missile'
+/** A ship's gatling rounds, as an item: a new ship's rounds, 1 a shot (terrainDb.ts Inventory rounds). An older client carries it through. */
+export const ROUNDS = 'gatling_round'
+/** Ammo Cans, as an item (lib/ships/ammoCan.ts): 1 a compile, 1 opened into rounds. An older client carries it through. */
+export const AMMO_CAN = 'ammo_can'
 /** Auroras, as an item: 1 a compile, never spent by placing (DECK-0010 §8.8). An older client carries it through. */
 export const AURORA = 'aurora'
 
@@ -357,6 +364,8 @@ function maxCounts(a: Record<string, number>, b: Record<string, number>): Record
 export function mergeDevice(a: DeviceInventory, b: DeviceInventory): DeviceInventory {
   const out: DeviceInventory = { a: maxCounts(a.a, b.a), s: maxCounts(a.s, b.s), u: Math.max(a.u, b.u) }
   const x = mergeExtra(a.x, b.x)
+  // Its WORK PAD layouts: per kind the later, never a copy read from the relay over a newer one written here.
+  if (x && (a.x?.[PADS] !== undefined || b.x?.[PADS] !== undefined)) x[PADS] = newerPads(padsOf(a.x), padsOf(b.x))
   if (x) out.x = x
   return out
 }
@@ -380,7 +389,7 @@ export function mergeRecords(a: InventoryRecord, b: InventoryRecord): InventoryR
   if (folded) out.folded = folded
   const x = mergeExtra(a.x, b.x)
   if (x) out.x = x
-  return out
+  return onePadCopy(out)
 }
 
 /**
@@ -471,6 +480,8 @@ export interface InventoryDelta {
   salvage?: Record<string, number>
   /** What happened to ships: names with their dates (lib/ships/count.ts). Absent counts as none. */
   shipNames?: Record<string, number>
+  /** A ship's WORK PAD blocks changed (lib/ships/workPad.ts PadLayout), by the ship's kind: the whole layout, stamped. Absent counts as none. */
+  pads?: Record<string, PadLayout>
 }
 
 /** What changed from `prev` to `next`: the blocks and the charges up or down, and the Compiler made. */
@@ -479,9 +490,11 @@ export function deltaOf(prev: Inventory, next: Inventory): InventoryDelta {
   if (next.pod === 'made' && prev.pod !== 'made') out.pod = true
   const tools = SHIP_KINDS.filter((k) => next.ships?.[k.id] === 'made' && prev.ships?.[k.id] !== 'made').map(shipToolName)
   if (next.voidsiren === 'made' && prev.voidsiren !== 'made') tools.push(VOIDSIREN)
+  if (next.hammer === 'found' && prev.hammer !== 'found') tools.push(HAMMER)
   if (tools.length) out.tools = tools
   for (const [k, t] of Object.entries(next.salvage ?? {})) if (prev.salvage?.[k] === undefined) (out.salvage ??= {})[k] = t
   for (const [k, t] of Object.entries(next.shipNames ?? {})) if (prev.shipNames?.[k] === undefined) (out.shipNames ??= {})[k] = t
+  for (const [k, l] of Object.entries(next.pads ?? {})) if (l !== prev.pads?.[k] && l.t > (prev.pads?.[k]?.t ?? -1)) (out.pads ??= {})[k] = l
   const note = (item: string, d: number): void => { if (d > 0) out.add[item] = d; else if (d < 0) out.spend[item] = -d }
   // Singularity cores: only your own; a preview's test cores (Inventory.testCores) are never counted.
   const held = (inv: Inventory, id: number): number => (id === CORE_BLOCK ? realCoresOf(inv) : inv.counts[id] ?? 0)
@@ -490,6 +503,9 @@ export function deltaOf(prev: Inventory, next: Inventory): InventoryDelta {
   note(CHARGE_PLUS, (next.chargesPlus ?? 0) - (prev.chargesPlus ?? 0))
   // Missiles: only real ones; a preview's test missiles (Inventory.testMissiles) are never counted.
   note(MISSILE, (next.missiles ?? 0) - (prev.missiles ?? 0))
+  // Rounds: only real ones; a preview's test rounds (Inventory.testRounds) are never counted.
+  note(ROUNDS, (next.rounds ?? 0) - (prev.rounds ?? 0))
+  note(AMMO_CAN, (next.ammoCans ?? 0) - (prev.ammoCans ?? 0))
   note(AURORA, (next.auroras ?? 0) - (prev.auroras ?? 0))
   // Beacon flares, one item per colour (lib/flare/flareItem.ts): a lighting never changes the count, a compile adds one.
   for (const b of new Set([...Object.keys(prev.flares ?? {}), ...Object.keys(next.flares ?? {})])) note(flareItem(Number(b)), (next.flares?.[Number(b)] ?? 0) - (prev.flares?.[Number(b)] ?? 0))
@@ -515,7 +531,7 @@ export function withoutDelta(inv: Inventory, delta: InventoryDelta): Inventory {
   return { ...inv, counts, ...(charges === undefined ? {} : { charges }), ...(plus === undefined ? {} : { chargesPlus: plus }), ...(own ? { own } : {}) }
 }
 
-export const emptyDelta = (d: InventoryDelta): boolean => !d.compiler && !d.pod && !d.tools?.length && !d.salvage && !d.shipNames && !Object.keys(d.add).length && !Object.keys(d.spend).length
+export const emptyDelta = (d: InventoryDelta): boolean => !d.compiler && !d.pod && !d.tools?.length && !d.salvage && !d.shipNames && !d.pads && !Object.keys(d.add).length && !Object.keys(d.spend).length
 
 /** Whether a few tools more still fit the record: a reader keeps the first MAX_ITEMS, so a writer stops short of that. */
 export const roomForTools = (r: InventoryRecord): boolean => Object.keys(r.tools).length + 8 <= MAX_ITEMS
@@ -538,7 +554,105 @@ export function withDelta(r: InventoryRecord, id: string, delta: InventoryDelta,
     tools = { ...tools }
     for (const [k, t] of Object.entries(delta.shipNames)) if (NAME_KEY.test(k) && isShipName(k) && okTime(t)) tools[k] = Math.min(tools[k] ?? t, t)
   }
-  return { ...r, devices: { ...r.devices, [id]: { ...dev, a, s, u: Math.max(dev.u, nowS) } }, tools }
+  // A ship's WORK PAD blocks: this device's own copy of the layout, the later of what it held and what changed.
+  const x = delta.pads ? { ...dev.x, [PADS]: newerPads(padsOf(dev.x), delta.pads) } : dev.x
+  const out = { ...r, devices: { ...r.devices, [id]: { ...dev, a, s, u: Math.max(dev.u, nowS), ...(x ? { x } : {}) } }, tools }
+  return delta.pads ? onePadCopy(out) : out
+}
+
+/**
+ * WORK PADS (lib/ships/workPad.ts; owner, RULED 2026-12-29: the blocks a pad holds stow with it, "kept with the
+ * Brawler's own bag entry, so it syncs"). Each device keeps the layouts it last wrote in its own entry, under `pads`,
+ * by the ship's kind, each stamped with when it changed. What you hold is the latest stamp of any device's (or any
+ * folded device's): the device that changed it last wins, a layout at a time. An older client carries the field
+ * through as any it does not know.
+ *
+ * Each layout is kept in ONE place (onePadCopy, review of 2026-12-29): the entry holding its latest stamp. A newer one
+ * written drops that kind from every other device's `pads` (and the folded fields'), so stale copies never pile up
+ * device by device toward MAX_RECORD_CHARS. With at most PAD_MAX_BLOCKS blocks a pad (lib/ships/workPad.ts), one
+ * full layout is a few thousand characters.
+ *
+ * Known limit (review of 2026-12-29, minor 6): a layout is the latest writer's whole, while the block counts that
+ * paid for it add up. Edits to one pad on two devices before they sync keep only the later device's layout: blocks
+ * the other placed are gone (their cost spent), and a block both mined is counted twice. A pad is a work bench, used
+ * on one device at a time; merging layouts cell by cell would need a stamp per cell.
+ */
+export const PADS = 'pads'
+
+/** The layouts in a device's (or the folded devices') fields, as read: only well formed ones. */
+export function padsOf(x: Extra | undefined): Record<string, PadLayout> {
+  const o = x?.[PADS]
+  const out: Record<string, PadLayout> = {}
+  if (!o || typeof o !== 'object') return out
+  for (const [k, l] of Object.entries(o as Record<string, unknown>)) {
+    if (!NAME_KEY.test(k)) continue
+    const v = validLayout(l)
+    if (v) out[k] = v
+  }
+  return out
+}
+
+/** Two sets of layouts as one: per kind, the later stamp. */
+export function newerPads(a: Record<string, PadLayout>, b: Record<string, PadLayout>): Record<string, PadLayout> {
+  const out = { ...a }
+  for (const [k, l] of Object.entries(b)) if (!out[k] || l.t > out[k].t) out[k] = l
+  return out
+}
+
+/**
+ * The record with each kind's layout kept in one place only: the device entry with its latest stamp (at the same stamp,
+ * the first device id in order), or the folded fields when theirs is later than every device's. Every other copy of
+ * that kind is dropped, and a `pads` left empty goes. Unchanged entries are the same objects.
+ */
+export function onePadCopy(r: InventoryRecord): InventoryRecord {
+  const ids = Object.keys(r.devices).sort()
+  const best: Record<string, { at: string | null; t: number }> = {}
+  for (const id of ids) for (const [k, l] of Object.entries(padsOf(r.devices[id].x))) if (!best[k] || l.t > best[k].t) best[k] = { at: id, t: l.t }
+  for (const [k, l] of Object.entries(padsOf(r.folded?.x))) if (!best[k] || l.t > best[k].t) best[k] = { at: null, t: l.t }
+  /** `x` with only the layouts kept at `at`, or the same `x` when nothing changes. */
+  const trimmed = (x: Extra | undefined, at: string | null): Extra | undefined => {
+    const raw = x?.[PADS]
+    if (!x || raw === undefined) return x
+    const keep: Record<string, PadLayout> = {}
+    for (const [k, l] of Object.entries(padsOf(x))) if (best[k]?.at === at) keep[k] = l
+    const before = raw && typeof raw === 'object' ? Object.keys(raw) : []
+    if (before.length === Object.keys(keep).length && before.every((k) => k in keep)) return x
+    const out = { ...x }
+    if (Object.keys(keep).length) out[PADS] = keep
+    else delete out[PADS]
+    return out
+  }
+  let devices = r.devices
+  for (const id of ids) {
+    const d = r.devices[id]
+    const x = trimmed(d.x, id)
+    if (x === d.x) continue
+    if (devices === r.devices) devices = { ...r.devices }
+    const nd: DeviceInventory = { a: d.a, s: d.s, u: d.u }
+    if (x && Object.keys(x).length) nd.x = x
+    devices[id] = nd
+  }
+  let folded = r.folded
+  if (folded) {
+    const x = trimmed(folded.x, null)
+    if (x !== folded.x) {
+      const t = { ...folded.t }
+      if (!x || x[PADS] === undefined) delete t[PADS]
+      folded = x && Object.keys(x).length ? { x, t } : undefined
+    }
+  }
+  if (devices === r.devices && folded === r.folded) return r
+  const out: InventoryRecord = { ...r, devices }
+  if (folded) out.folded = folded
+  else delete out.folded
+  return out
+}
+
+/** The layouts you hold: per kind, the latest any device wrote. */
+export function padsHeld(r: InventoryRecord): Record<string, PadLayout> {
+  let out: Record<string, PadLayout> = {}
+  for (const d of Object.values(r.devices)) out = newerPads(out, padsOf(d.x))
+  return newerPads(out, padsOf(r.folded?.x))
 }
 
 /** What a device held before it ever synced, as its first gains (the Compiler, made by hand, with it). */
@@ -577,6 +691,8 @@ export function inventoryFrom(inv: Inventory, r: InventoryRecord): Inventory {
   }
   const sameCounts = Object.keys(counts).length === Object.keys(inv.counts).length && Object.entries(counts).every(([k, n]) => inv.counts[Number(k)] === n)
   let out: Inventory = sameCounts && hotbar === inv.hotbar ? inv : { ...inv, counts: sameCounts ? inv.counts : counts, hotbar }
+  // The Hammer once any device found it, before the Compiler, which then takes its slot (terrainDb.ts withHammer, withCompiler).
+  if (r.tools[HAMMER] !== undefined && out.hammer !== 'found') out = withHammer(out)
   if (r.tools[COMPILER] !== undefined && out.compiler !== 'made') out = withCompiler(out, 'made')
   // The charges once any device had any, or this one shows them: on the bar the first time, then only the count (terrainDb.ts withCharges).
   if (out.charges !== undefined || knowsItem(r, CHARGE)) out = withCharges(out, heldOf(totals, CHARGE))
@@ -586,6 +702,10 @@ export function inventoryFrom(inv: Inventory, r: InventoryRecord): Inventory {
   if (out.missiles !== undefined || knowsItem(r, MISSILE)) out = withMissiles(out, heldOf(totals, MISSILE))
   // A ship once any device made it (joining the bar the first time, terrainDb.ts withShip). An older client carries it through.
   for (const k of SHIP_KINDS) if (r.tools[shipToolName(k)] !== undefined && out.ships?.[k.id] !== 'made') out = withShip(out, k, 'made')
+  // The gatling's rounds as the totals say, once any device had any (after the ships: a ship read from the record brings none of its own).
+  if (out.rounds !== undefined || knowsItem(r, ROUNDS)) out = withRounds(out, heldOf(totals, ROUNDS))
+  // Ammo Cans, once any device had any: the count as the totals say.
+  if (out.ammoCans !== undefined || knowsItem(r, AMMO_CAN)) out = withAmmoCans(out, heldOf(totals, AMMO_CAN))
   // How many of them, by what happened to each, on any device (lib/ships/count.ts).
   const shipNames = shipNamesOf(r.tools)
   if (shipNames && (!out.shipNames || Object.keys(shipNames).length !== Object.keys(out.shipNames).length || Object.entries(shipNames).some(([k, t]) => out.shipNames![k] !== t))) out = { ...out, shipNames }
@@ -596,6 +716,10 @@ export function inventoryFrom(inv: Inventory, r: InventoryRecord): Inventory {
   // Salvages made and fitted, on any device (lib/salvage/salvage.ts).
   const salvage = salvageOf(r.tools)
   if (salvage && (!out.salvage || Object.keys(salvage).length !== Object.keys(out.salvage).length || Object.entries(salvage).some(([k, t]) => out.salvage![k] !== t))) out = { ...out, salvage }
+  // A ship's WORK PAD blocks, as the latest any device wrote (PADS above).
+  const pads = padsHeld(r)
+  const padKinds = new Set([...Object.keys(pads), ...Object.keys(out.pads ?? {})])
+  if ([...padKinds].some((k) => pads[k] && (out.pads?.[k]?.t ?? -1) < pads[k].t)) out = { ...out, pads: newerPads(out.pads ?? {}, pads) }
   // Beacon flares, by colour, as the totals say.
   const flares: Record<number, number> = {}
   for (const k of Object.keys(totals)) {
@@ -636,6 +760,15 @@ export function heldAfter(next: Inventory, r: InventoryRecord, delta: InventoryD
     }
     if (k === AURORA) {
       out = withAuroras(out, heldOf(totals, AURORA))
+      continue
+    }
+    // The gatling's rounds and the Ammo Cans: named items, never a block's count.
+    if (k === ROUNDS) {
+      if (out.rounds !== undefined) out = withRounds(out, heldOf(totals, ROUNDS))
+      continue
+    }
+    if (k === AMMO_CAN) {
+      out = withAmmoCans(out, heldOf(totals, AMMO_CAN))
       continue
     }
     const fb = flareItemBlock(k)
@@ -697,7 +830,7 @@ export class InventoryTooLarge extends Error {
  * MAX_RECORD_CHARS.
  */
 export function planRecord(r: InventoryRecord, folder = '', nowS = Math.floor(Date.now() / 1000)): { text: string; rec: InventoryRecord } {
-  let rec = r
+  let rec = onePadCopy(r)
   let text = encodeRecord(rec)
   if (text.length > RETIRE_AT) { rec = foldIdle(rec, folder, nowS); text = encodeRecord(rec) }
   // A save never fails because of something this version does not even read: the folded devices' kept fields give

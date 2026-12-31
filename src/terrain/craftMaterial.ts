@@ -23,7 +23,6 @@ import { STENCIL_MARK } from '../scene/shardFaces'
 import { BRIGHT_MAX, LIGHT_SIDE } from '../lib/terrain/light'
 import { HELD_SIDE } from '../lib/terrain/heldLight'
 import { DROP_GROUP } from '../lib/terrain/mesh'
-import { DITHER_GLSL } from '../game/occlusion'
 import { DISTANCE_FLOOR, FALL_SHARE, NEAR_SHARE } from '../scene/headlamp'
 import { BYTES, EMIT_SCALE, FLOATS, LAMP_REACH, LAMP_SCALE, SIGNED, type CraftFacets } from '../lib/materials/craft/kit'
 import { CUBE_CUT, CUBE_DUSK, CUBE_SIDE } from '../lib/materials/craft/forms'
@@ -32,6 +31,7 @@ import { bakeSky, releaseSky } from '../lib/ships/skiff/sky'
 import { skiffQuality, skiffStruggles } from '../lib/ships/skiff/quality'
 import { touchFirst } from '../lib/frameGate'
 import { SOUND } from '../lib/ships/skiff/sound'
+import { TV_CUT_DISCARD_GLSL, TV_CUT_UNIFORMS_GLSL } from './tvCutGlsl'
 
 /** The least a piece shows of its mirror where no light reaches: dimmed, never black, as the Genesis shard's gold is. */
 export const CRAFT_DARK_FLOOR = 0.22
@@ -103,12 +103,13 @@ uniform samplerCube uSky0; uniform samplerCube uSky1; uniform samplerCube uSky2;
 precision highp sampler3D;
 uniform sampler3D light; uniform float shading; uniform float eyeLight; uniform float eyeReach;
 uniform sampler3D held; uniform float heldOn; uniform vec3 heldRel; uniform vec3 chunkRel;
+// Mossweave's lit footfalls: where from you (blocks) and how long ago (seconds); and where you stand on it, 1 or 0 (lib/materials/mossSteps.ts).
+uniform vec4 uSteps[8]; uniform vec4 uStand;
 uniform vec3 bg; uniform float fogNear; uniform float fogFar; uniform float unit; uniform float lampReach; uniform float edgeNear; uniform float edgeFar; uniform float glow;
 varying float vDist; varying float vEdge;
 #ifdef TV_CUTAWAY
 varying vec3 vCutWorld;
-uniform vec3 uCutEye; uniform vec3 uCutTarget; uniform float uCutRadius; uniform float uCutSoft; uniform float uCutKeep; uniform vec3 uCutParams;
-${DITHER_GLSL}
+${TV_CUT_UNIFORMS_GLSL}
 #endif
 #endif
 float hash1(float n) { return fract(sin(n * 127.1) * 43758.5453); }
@@ -148,17 +149,7 @@ vec3 seen(vec3 d) { return dirOf(uTurn * d); }
 #ifdef FIELD
 void cutaway() {
 #ifdef TV_CUTAWAY
-  if (uCutParams.z > 0.0) {
-    vec3 cutAb = uCutTarget - uCutEye;
-    float cutLen = max(length(cutAb), 1e-6);
-    vec3 cutP = vCutWorld - uCutEye;
-    float cutS = dot(cutP, cutAb) / cutLen;
-    float cutC = clamp(cutS, 0.0, cutLen) / cutLen;
-    float cutD = length(cutP - cutAb * cutC);
-    float cutR = max(uCutRadius * cutC, 1e-3);
-    float cut = uCutParams.z * (1.0 - uCutKeep) * (1.0 - smoothstep(cutR * uCutSoft, cutR, cutD)) * (1.0 - smoothstep(uCutParams.x - 0.2, uCutParams.x, cutS)) * step(uCutParams.y, vCutWorld.y);
-    if (cut > 0.0 && gfBayer4(gl_FragCoord.xy) + 0.03125 < cut) discard;
-  }
+${TV_CUT_DISCARD_GLSL}
 #endif
 }
 /** The light that reaches the piece here: the chunk's, a glowing block in hand's, the lamp at your eye and its fall with distance (terrainMaterial.ts). */
@@ -205,6 +196,8 @@ vec3 chrome(vec3 d) {
   vec3 dn = mix(vec3(0.075, 0.07, 0.16), vec3(0.018, 0.017, 0.05), smoothstep(0.0, 0.7, -y)) + vec3(0.3, 0.3, 0.5) * exp(-max(-y, 0.0) / 0.06);
   return mix(dn, up, smoothstep(-0.04, 0.04, y)) + sky0(d) * uEnv * smoothstep(0.0, 0.12, d.y);
 }
+// One number from two, sound far from the pattern's start (a sine of a large number is not).
+float mossHash(vec2 p) { vec3 p3 = fract(vec3(p.xyx) * 0.1031); p3 += dot(p3, p3.yzx + 33.33); return fract((p3.x + p3.y) * p3.z); }
 vec3 lampAt(vec3 L, vec4 c, vec3 n, vec3 r, float rough) {
   float dd = dot(L, L); vec3 l = L * inversesqrt(dd + 1e-6);
   return c.rgb * c.a * (pw(max(dot(r, l), 0.0), mix(60.0, 6.0, rough)) * 1.6 + max(dot(n, l), 0.0) * 0.1) / (1.0 + dd * 2.0);
@@ -272,6 +265,39 @@ void main() {
     n = dirOf(n + (fx ? d1 * sign(fq.x) : d2 * sign(fq.y)) * (0.06 + 0.4 * fid));
     float fe = abs(abs(fq.x) - abs(fq.y)) * 0.707, fwq = max(fwidth(qd.x), fwidth(qd.y));
     seam = 0.7 * (1.0 - smoothstep(0.0, max(0.004, fwq * 0.8), min(fe, 0.5 - max(abs(fq.x), abs(fq.y))))) * down(0.05, 0.2, fwq);
+  } else if (mode == 3) {
+    // Velvet (Mossweave): a deep green bed under a pile of fine needles brushed one way, drawn on the flat panel. Lanes
+    // run along the brush, all but straight, with a hair of sway (a sway of the lane, never a turn of the whole pattern:
+    // far from the pattern's start a turn packs a thousand lanes into a block and the pile is gone). Each lane is cut
+    // into needles: wide and dark at the root, a point at the tip, each leaning its own little way, the tip in mint.
+    vec2 q = vec2(vU.x * 0.814 + vU.y * 0.581, vU.y * 0.814 - vU.x * 0.581);
+    float across = (q.y + 0.035 * sin(q.x * 1.3 + 0.8 * sin(q.y * 0.9))) * 64.0;
+    // Too fine to draw (a few blocks off on a phone, or a facet with no pattern of its own, as the lone piece's): the
+    // pile's mean colour, calm, with nothing in it that could crawl as you move.
+    float fwRaw = fwidth(across), fwA = max(fwRaw, 1e-5), keep = down(0.22, 0.6, fwA) * step(1e-6, fwRaw);
+    float lane = floor(across), fa = fract(across) - 0.5;
+    float along = q.x * 8.0 + mossHash(vec2(lane, 1.5)) * 7.0, a = fract(along), hair = mossHash(vec2(lane, floor(along) + 7.0));
+    float wide = 0.06 + 0.42 * (1.0 - a);
+    float body = down(wide - fwA * 0.7, wide + fwA * 0.7, abs(fa + (hair - 0.5) * 0.35 * a)) * down(0.96, 1.0, a) * keep;
+    float tipness = smoothstep(0.5, 0.92, a);
+    // Dark seen face on, bright at a glance, brighter looking against the brush; each tip glints at an angle of its own, so a wall shimmers as you turn.
+    float face = max(dot(side, v), 0.0), sheen = (1.0 - face) * (1.0 - face);
+    float vb = dot(v, tU) * 0.814 + dot(v, tV) * 0.581, vc = dot(v, tV) * 0.814 - dot(v, tU) * 0.581;
+    float tw = 0.5 + 0.5 * sin(6.283 * hair + 9.0 * vb + 7.0 * vc); tw *= tw; tw *= tw;
+    vec3 bed = vec3(0.001, 0.02, 0.008), mint = vec3(0.205, 1.0, 0.623);
+    vec3 green = vec3(0.0, 0.4, 0.125) * (0.06 + 1.4 * sheen) * (1.0 + 0.35 * vb);
+    vec3 tips = mint * (0.05 + 1.55 * sheen);
+    tint = mix(mix(bed, green, 0.3) + tips * 0.07, mix(bed, green * (0.55 + 0.9 * hair), body * (0.15 + 0.85 * a)) + tips * body * tipness * (0.25 + 0.9 * tw), keep);
+    rough = 0.95;
+#ifdef FIELD
+    // Your footfalls stay lit a few seconds, and a ring shows where you stand: the tips there, not a band of light.
+    // The ring is a gentle lift over the floor, still seen (owner, 2026-12-25: softened a little: three quarters of what it was).
+    vec3 fromYou = chunkRel + vLocal;
+    float foot = 0.0;
+    for (int i = 0; i < 8; i++) { vec3 d = fromYou - uSteps[i].xyz; foot += down(0.025, 0.06, dot(d, d)) * down(0.0, 4.0, uSteps[i].w); }
+    float ring = uStand.w * down(0.0, 0.045, abs(length(fromYou - uStand.xyz) - 0.5));
+    line = mint * (ring * (body * smoothstep(0.3, 0.8, a) * 0.34 + 0.015 * (1.0 - keep)) + min(foot, 1.0) * (body * tipness * 0.6 + 0.012 + 0.05 * (1.0 - keep)));
+#endif
   } else if (mode == 4) {
     // A winding: fine round turns, a helix round the part, each catching the light along its crown.
     float t = vU.x * 34.0 + vU.y * 2.0, ft = fract(t) - 0.5, fwt = fwU * 34.0, keep = down(0.25, 0.7, fwt);
@@ -290,14 +316,19 @@ void main() {
   }
   rough = clamp(rough, 0.03, 1.0);
   vec3 r = reflect(-v, n);
-  float ndv = max(dot(n, v), 0.0);
-  vec3 f0 = tint * 0.82;
-  vec3 fres = f0 + (vec3(1.0) - f0) * pow5(1.0 - ndv) * (1.0 - rough * 0.7);
-  vec3 mir, amb;
-  // Chrome is a true mirror; everything else takes most of the colour out of what it mirrors.
-  if (vF.z > 0.6) { mir = chrome(seen(r)); amb = vec3(0.0); }
-  else { mir = env(seen(r), rough); amb = env(seen(n), 1.0); mir = mix(vec3(gray(mir)), mir, vF.z); amb = mix(vec3(gray(amb)), amb, vF.z); }
-  vec3 col = mir * fres + amb * tint * 0.22;
+  vec3 col;
+  // A pile is no mirror: it is its own colour by the light that reaches it, a little more on a face turned up. Nothing of the sky is read for it.
+  if (mode == 3) col = tint * (0.82 + 0.18 * side.y);
+  else {
+    float ndv = max(dot(n, v), 0.0);
+    vec3 f0 = tint * 0.82;
+    vec3 fres = f0 + (vec3(1.0) - f0) * pow5(1.0 - ndv) * (1.0 - rough * 0.7);
+    vec3 mir, amb;
+    // Chrome is a true mirror; everything else takes most of the colour out of what it mirrors.
+    if (vF.z > 0.6) { mir = chrome(seen(r)); amb = vec3(0.0); }
+    else { mir = env(seen(r), rough); amb = env(seen(n), 1.0); mir = mix(vec3(gray(mir)), mir, vF.z); amb = mix(vec3(gray(amb)), amb, vF.z); }
+    col = mir * fres + amb * tint * 0.22;
+  }
 #ifdef FIELD
   col *= lit(side);
 #endif

@@ -20,8 +20,27 @@
  * shipDef.ts. A new ship is one entry in each and a folder of its own.
  */
 
-import { registerShipLook, shipFlight, type ShipFlight } from './flight'
-import { SAILFIN, SHIP_KINDS, SKIFF, type ShipKind } from './shipDef'
+import { registerShipLook, shipFlight, type ShipFlight, type ShipLook } from './flight'
+import { BRAWLER, HORNET_KINDS, SAILFIN, SHIP_KINDS, SKIFF, type ShipKind } from './shipDef'
+import { buildBrawlerCockpit } from './brawler/brawlerCockpit'
+import { brawlerData, loadBrawler } from './brawler/data'
+import { brawlerLaunch, brawlerSeat } from './brawler/launch'
+import { holdSplay, resetSplay } from './brawler/splay'
+import { lastTube } from './brawler/tubeRack'
+import { noteSeatLaunch } from './seatWeapon'
+import { BRAWLER_SCALE, brawlerToyGeometry } from './brawler/model'
+import brawlerIcon from './brawler/brawler.png'
+import { BRAWLER_VOICE } from './sound/brawlerVoice'
+import { buildHornetCockpit } from './hornet/hornetCockpit'
+import { hornetModule, loadHornet } from './hornet/data'
+import { chevronSvg } from './hornet/hud'
+import { hornetColourOf } from './hornet/colour'
+import { hornetKindId, type HornetColour } from './hornet/palette'
+import { hornetToyGeometry } from './hornet/item'
+import hornetIcon from './hornet/hornet.png'
+/** Each colorway's hotbar picture, taken in the ship bay (scripts/ship-icon.mjs, INTO=src/lib/ships/hornet/paint), by its kind's id. */
+const HORNET_PAINT_ICONS: Readonly<Record<string, string>> = Object.fromEntries(Object.entries(import.meta.glob<string>('./hornet/paint/*.png', { eager: true, import: 'default' })).map(([path, url]) => [path.replace(/^.*\/(\w+)\.png$/, '$1'), url]))
+import { hornetSound } from './hornet/hornetVoice'
 import { buildSailfinCockpit } from './sailfin/sailfinCockpit'
 import { sailfinToyGeometry } from './sailfin/sailfinItem'
 import sailfinIcon from './sailfin/sailfin.png'
@@ -37,19 +56,57 @@ import type { ShipVoiceDef } from './sound/shipVoice'
 
 /** What a kind of ship brings of its own. */
 export interface ShipParts {
-  /** Its voice. */
-  voice: ShipVoiceDef
+  /** Its voice: a definition on the one voice graph (sound/shipVoice.ts). */
+  voice?: ShipVoiceDef
+  /** Or a sound of its own altogether (the Cyber Hornet's recordings: hornet/hornetVoice.ts). */
+  sound?: Voice
   /** Its cockpit, with its display and its lights. */
   cockpit: () => Cockpit
   /** The hotbar's picture, and its toy as a model made in code. */
   icon: string
   geometry: () => { positions: Float32Array; colors: Float32Array; index: number[] }
+  /** A model in a chunk of its own, and where its WEAPON's LAUNCH leaves from (flight.ts ShipLook). */
+  model?: ShipLook['model']
+  launchFrom?: ShipLook['launchFrom']
+  /** A display drawn on the screen over the scene from the seat (flight.ts ShipLook screenHud). */
+  screenHud?: ShipLook['screenHud']
 }
 
 /** Each kind's own parts, by its id (lib/ships/shipDef.ts). */
 export const SHIP_PARTS: Record<string, ShipParts> = {
   [SKIFF.id]: { voice: FIRST_SHIP_VOICE, cockpit: buildSkiffCockpit, icon: skiffIcon, geometry: skiffToyGeometry },
   [SAILFIN.id]: { voice: SAILFIN_VOICE, cockpit: buildSailfinCockpit, icon: sailfinIcon, geometry: sailfinToyGeometry },
+  // The Brawler's model comes in a chunk of its own (brawler/data.ts).
+  [BRAWLER.id]: {
+    voice: BRAWLER_VOICE, cockpit: buildBrawlerCockpit, icon: brawlerIcon, geometry: brawlerToyGeometry,
+    model: { load: loadBrawler, loaded: () => brawlerData() !== null },
+    // Its tubes go round in a fixed order, the sides one after another; each missile slides out of its tube as it is
+    // drawn, flipped up (brawler/launch.ts brawlerLaunch, brawler/tubeRack.ts, brawler/splay.ts), and flies the swarm
+    // pod's own peel-back sweep the way the tube points before it turns for its target (round 9: 'sweep'). Its volley
+    // spreads half again as wide as the pod's (round 9, owner: the missiles grouped too closely).
+    // Its launchers flip up while LAUNCH is held (brawler/splay.ts); its missiles are drawn through the cockpit at its
+    // own size over their first ship units (brawler/launch.ts brawlerSeat, scene/SwarmFx.tsx).
+    launchFrom: {
+      at: (eye, f, side, _shot, out, dir) => brawlerLaunch(eye, f, side, performance.now(), out, dir), lead: 'sweep', scatter: 1.6, fired: (side) => noteSeatLaunch(side, lastTube(side)),
+      near: { scale: BRAWLER_SCALE, order: () => brawlerSeat.order, hand: (h) => { brawlerSeat.hand = h } },
+      held: holdSplay,
+      reset: resetSplay,
+    },
+  },
+  // The Cyber Hornet: its body comes in a chunk of its own (hornet/data.ts), its engine is recordings (hornet/hornetVoice.ts,
+  // the owner's pick of 2026-12-29, "Turbine"), and its display is the Chevron, on the screen (hornet/hud.ts).
+  // Each colorway (shipDef.ts HORNET_KINDS) the same bike in its own color, its own picture from the bay (hornet/paint/).
+  ...Object.fromEntries(HORNET_KINDS.map((k) => [k.id, hornetParts(k.paint)])),
+}
+
+/** The Cyber Hornet's parts in the color of `paint` (none: the yellow one's, hornet/colour.ts hornetColourOf). */
+function hornetParts(paint: number | undefined): ShipParts {
+  const colour = (): HornetColour => hornetColourOf(paint)
+  return {
+    sound: hornetSound, cockpit: () => buildHornetCockpit(colour()), icon: (paint ? HORNET_PAINT_ICONS[hornetKindId(paint)] : undefined) ?? hornetIcon, geometry: () => hornetToyGeometry(colour()),
+    model: { load: loadHornet, loaded: () => hornetModule() !== null },
+    screenHud: (o) => chevronSvg({ ...o, colour: colour() }),
+  }
 }
 
 const clamp01 = (n: number): number => (Number.isFinite(n) ? Math.min(1, Math.max(0, n)) : 0)
@@ -94,6 +151,9 @@ function wire(kind: ShipKind, parts: ShipParts, sound: Voice): void {
     state,
     icon: parts.icon,
     geometry: parts.geometry,
+    model: parts.model,
+    launchFrom: parts.launchFrom,
+    screenHud: parts.screenHud,
     sound: {
       enter: () => sound.enter(toLookState(state, shipFlight, kind.steps)),
       update: (f) => sound.update(toLookState(state, f, kind.steps)),
@@ -106,8 +166,13 @@ function wire(kind: ShipKind, parts: ShipParts, sound: Voice): void {
 // The Skiff's sound is the one the first ship always had (sound/shipSound.ts shipSound); every other kind's is its own.
 for (const kind of SHIP_KINDS) {
   const parts = SHIP_PARTS[kind.id]
-  if (parts) wire(kind, parts, kind.id === SKIFF.id ? shipSound : makeShipSound(parts.voice))
+  if (parts) wire(kind, parts, kind.id === SKIFF.id ? shipSound : parts.sound ?? makeShipSound(parts.voice))
 }
+
+// A model in a chunk of its own is fetched only when wanted (review of 2026-12-29, minor 11), never for everyone: for a
+// player who owns one of the kind, once the page has settled (scene/ShipCockpitLayer.tsx); on the bar in WALK, sat in
+// or parked (ready.ts prepareShip); for its blueprint card's pictures (gameBlueprint.ts drawShip) and its prize toy
+// (lib/blueprint/toyModel.ts toyGeometryLater), each of which waits for it.
 
 /** The Skiff's flight as its cockpit and its voice read it. */
 export const skiffLookState: ShipFlightState = shipLookState(SKIFF.id)!

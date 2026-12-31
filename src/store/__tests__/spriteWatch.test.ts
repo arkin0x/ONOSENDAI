@@ -36,6 +36,8 @@ import { useTerrain } from '../useTerrain'
 import { fixtureBlocks, hash, MOVERS, spriteVectors as V, time } from '../../lib/sprites/__tests__/spritesFixture'
 import { clearSpriteOffer, offerSprite } from '../../hud/spriteOffer'
 import { useCyberspace } from '../useCyberspace'
+import { STIR_COLOURS_PREFIX, rarestStirColour, resetStirColours } from '../stirColours'
+import { TRAIL_SEEN_ID } from '../../lib/sprites/constants'
 import {
   NOT_KEPT, OLD_SPRITES_PREFIX, PASS_MS, PASS_TURNS, SPRITES_PREFIX, firstSpriteTravel, idleBudget, lastSpritePass, loadSprites, noteSpritesSeen, resetSpriteWatchForTest, setSpriteWatchBlocks, showSpriteTravel, spriteTrails, spritesFor, startSpriteWatch, stepSpriteTravel,
   unseenSprite, unwatchSprite, useSpriteTravel, useSpriteWatch, wantSpriteTrails, watchSprite,
@@ -471,5 +473,21 @@ describe('the page started', () => {
     expect(spritesFor(ME).seen[idOf(4)]).toBeDefined()
     clearSpriteOffer()
     expect(Object.keys(spritesFor(ME).seen)).toEqual([idOf(4)])
+  })
+
+  it('a tapped Stirring\'s colour is kept, for the identity on screen, for the CODEX\'s picture', () => {
+    startSpriteWatch()
+    resetStirColours()
+    localStorage.removeItem(STIR_COLOURS_PREFIX + ME)
+    expect(rarestStirColour(ME)).toBe('white')
+    offerSprite({ id: TRAIL_SEEN_ID, family: 'trail', kindId: 'lifeship', side: 'pale', hardness: 6, hue: 0, stir: { colour: 'cyan', own: false } })
+    expect(rarestStirColour(ME)).toBe('cyan')
+    offerSprite({ id: TRAIL_SEEN_ID, family: 'trail', kindId: 'lifeship', side: 'pale', hardness: 6, hue: 0, stir: { colour: 'green', own: true } })
+    expect(rarestStirColour(ME)).toBe('green')
+    // On this device: read again from storage, it is still there.
+    resetStirColours()
+    expect(rarestStirColour(ME)).toBe('green')
+    expect(localStorage.getItem(STIR_COLOURS_PREFIX + ME)).toContain('green')
+    clearSpriteOffer()
   })
 })

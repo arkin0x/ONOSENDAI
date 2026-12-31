@@ -50,7 +50,9 @@ import { blastSound, fuseBeeps, pickupSound } from '../lib/blueprint/smashSound'
 import { sfx } from '../lib/sfx'
 import { RARE_TIERS, rareTierOf } from '../lib/sfxFiles'
 import { noteMining } from './miningStats'
-import { untied, type Tied } from './inventorySync'
+import { inventoryRecordFor, untied, type Tied } from './inventorySync'
+import { salvageCounting } from '../lib/salvage/salvage'
+import { salvageGranted } from '../lib/salvage/salvageGrant'
 import { withoutDelta, type InventoryDelta } from '../lib/inventoryRecord'
 import { holdName, letGoOf, namesTell } from '../lib/claimRow'
 import type { Inventory } from '../lib/terrain/terrainDb'
@@ -702,7 +704,7 @@ function take(match: (d: Drop) => boolean, flying: boolean): number {
     let inv = before
     for (const [id, count] of got) inv = carriedInto(inv, id, count)
     // Recorded for sync as every carry is (store/inventorySync.ts): the counts back as the totals across your devices.
-    // Salvaged blocks of natural ground count toward the next Salvage recipe (lib/salvage/salvage.ts).
+    // Blocks of natural ground count toward the next Salvage recipe, whatever broke them loose (lib/salvage/salvage.ts).
     inv = noteBag(s, before, inv, !rowed, drops.flatMap(salvagedCells), tied)
     useTerrain.setState({ inventory: inv })
     return inv
@@ -860,40 +862,67 @@ function take(match: (d: Drop) => boolean, flying: boolean): number {
  * `stored`: told once, when the first of it is stored (at once where nothing of it goes to storage), and never where none is.
  */
 export function blastAt(s: TerrainSession, centre: [number, number, number], box: BlastBox, from: ArmedCharge['from'], spends?: StepRow, never?: () => void, stored?: () => void): boolean {
-  // Its drops go into storage with its holes: worked out below, before storage asks for them.
-  let rows: ReturnType<typeof dropRows> | undefined
   // Counted as it is stored, so a charge that burns again (none of its blast stored) is counted once, when it is: the
   // blocks it took, for the identity whose layer it wrote, as a smash counts the blocks it cleared. A field with no
   // storage counts them at once, and a write that comes later counts nothing again.
-  const atOnce = !s.db
-  let told = false
-  const tell = (): void => { if (!told) { told = true; stored?.() } }
-  const taken = useTerrain.getState().blast(blastCells(centre, box), from, (meta, places) => {
-    const done = rows?.(meta, places)
-    if (atOnce) return done
-    return () => { done?.(); noteMining({ type: 'blast', blocks: places.length }, s.owner); tell() }
-  }, spends)
+  const { taken, going } = floatTaken(s, blastCells(centre, box), from, { spends, never, stored, counted: (n) => noteMining({ type: 'blast', blocks: n }, s.owner) })
   // The smash's shatter and sound, scaled to the whole box (store/useSmashFx.ts minRadius).
   const fx = useSmashFx.getState()
   const show = fx.start({ blocks: taken.map((t) => ({ at: t.at, id: t.id })), centre: blastMiddle(centre, box), struck: performance.now(), minRadius: (box.side + 1) / 2 })
   fx.resolve(show, 'match')
   blastSound(taken.length)
   try { navigator.vibrate?.([40, 30, 80]) } catch { /* no buzz here */ }
-  const { drops: made, blocks } = blastDrops(taken, s.world.origin, s.plane, Date.now())
+  const st = useQuarry.getState()
+  useQuarry.setState({ tally: { ...st.tally, quarried: st.tally.quarried + taken.length } })
+  return going
+}
+
+/**
+ * Blocks taken as mining would from `from`, and what mining would have carried floating where each was: the charge's
+ * drops, stored in the step that stores the holes. The blast above, and a placed block struck loose by the Hammer or
+ * the Compiler (owner, 2026-12-26: "the block is supposed to go away and produce a floating block or material just like
+ * the quarry charge produces"; looseAt below), are both this, so the drop looks, floats, comes to you and sounds the same.
+ * `counted`: told how many blocks each step stored (at once, where nothing of it goes to storage); `stored`: told once,
+ * when the first of it is (at once where nothing goes to storage), and never where none is; `spends`, `never`: as blastAt.
+ */
+function floatTaken(s: TerrainSession, cells: ReadonlyArray<readonly [number, number, number]>, from: ArmedCharge['from'], opts: { spends?: StepRow; never?: () => void; stored?: () => void; counted?: (n: number) => void } = {}): { taken: ReturnType<ReturnType<typeof useTerrain.getState>['blast']>; going: boolean } {
+  // Its drops go into storage with its holes: worked out below, before storage asks for them.
+  let rows: ReturnType<typeof dropRows> | undefined
+  const atOnce = !s.db
+  let told = false
+  const tell = (): void => { if (!told) { told = true; opts.stored?.() } }
+  const taken = useTerrain.getState().blast(cells, from, (meta, places) => {
+    const done = rows?.(meta, places)
+    if (atOnce) return done
+    return () => { done?.(); opts.counted?.(places.length); tell() }
+  }, opts.spends)
+  // Natural ground counts toward the next Salvage recipe once picked up, whatever broke it loose (owner, 2026-12-25),
+  // while there is one to come; the preview's granted Salvage counts for nothing, as with a smash (smashRun.ts).
+  const counts = !salvageGranted() && salvageCounting(inventoryRecordFor(s.owner))
+  const { drops: made, blocks } = blastDrops(taken.map((t) => ({ at: t.at, carry: t.carry, salvaged: counts && t.natural })), s.world.origin, s.plane, Date.now())
   if (s.db) rows = dropRows(s.owner, made, blocks)
   showDropsOf(s.owner)
   const st = useQuarry.getState()
-  useQuarry.setState({ drops: [...st.drops, ...made], version: st.version + 1, tally: { ...st.tally, quarried: st.tally.quarried + taken.length } })
+  useQuarry.setState({ drops: [...st.drops, ...made], version: st.version + 1 })
   const going = !!alreadyTaken(taken)
   if (atOnce || !going) {
-    if (taken.length) noteMining({ type: 'blast', blocks: taken.length }, s.owner)
+    if (taken.length) opts.counted?.(taken.length)
     tell()
   }
   schedulePrune()
   // Standing in the blast: what is round you now is collected at once.
   collectWhereYouAre(null)
-  takeBackBlast(s, taken, made, blocks, never)
-  return going
+  takeBackBlast(s, taken, made, blocks, opts.never)
+  return { taken, going }
+}
+
+/**
+ * A placed block or material struck loose by the Hammer or the Compiler (store/useTerrain.ts mine, at the blow): gone
+ * from its cell, floating there as a Quarry Charge's drop does, carried when picked up, with the pickup's sound. How
+ * many blocks it took (none where mining could not take it from `from`).
+ */
+export function looseAt(s: TerrainSession, cell: readonly [number, number, number], from: ArmedCharge['from']): number {
+  return floatTaken(s, [cell], from).taken.length
 }
 
 /** Charges gone off whose blast is on its way to storage, by key (blastAt `stored`): still to be counted, as those burning are. */
@@ -1191,6 +1220,7 @@ useCyberspace.subscribe((c, prev) => {
 })
 
 quarryHooks.arm = (cell, price, kind) => useQuarry.getState().arm(cell, price, kind)
+quarryHooks.loose = looseAt
 quarryHooks.burning = () => {
   const me = onScreen()
   const out: Array<Spot & { box: BlastBox }> = []

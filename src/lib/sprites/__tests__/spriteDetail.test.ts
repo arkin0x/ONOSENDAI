@@ -9,6 +9,7 @@ import { bytesToHex } from '@noble/hashes/utils.js'
 import { describe, expect, it } from 'vitest'
 import { HABITAT, ODDS_SHIFT } from '../constants'
 import { spriteClassName, spriteDetail, spriteFamilyName, spriteGroundName, spriteRangeWords, type SpriteDetailCtx } from '../detail'
+import { kindById } from '../kinds'
 import { spriteOfId } from '../id'
 import { homeAt, positionAt, targetWork } from '../motion'
 import { rhoOf, type Resident } from '../resident'
@@ -43,7 +44,7 @@ describe('spriteDetail: the engine\'s own values, for every vector sprite', () =
       expect(d.body).toBe(rhoOf(s))
       expect([s.reachQ, s.pref, s.lineage]).toEqual([v.reach_q, v.pref, v.lineage])
       expect([s.amp, s.phase, s.freq]).toEqual([v.amp, v.phase, v.freq])
-      expect(d.name).toBe(spriteFamilyName(s.family))
+      expect(d.name).toBe(kindById(s.kindId)!.name)
       expect(d.className).toBe(spriteClassName(v.class))
       expect(d.rangeWords).toBe(spriteRangeWords(v.class))
       expect(d.ground.name).toBe(spriteGroundName(v.hardness))
@@ -101,7 +102,7 @@ describe('spriteDetail: the single values DECK-0011 §11 prints', () => {
     const [near, far, other] = v.sightings
     const d = spriteDetail(ID, readerAt(near), ctx(T))!
     expect(d.digest).toBe('000005e1b094e8034d084ab71e2d06ac6c01f6245d8c9fed25b62bb928614ff0')
-    expect([d.name, d.family, d.cls, d.className, d.range, d.rangeWords]).toEqual(['Drifter', 'drifter', 3, 'Homebody', 8, '1 cube'])
+    expect([d.name, d.family, d.cls, d.className, d.range, d.rangeWords]).toEqual(['Wire jelly', 'drifter', 3, 'Homebody', 8, '1 cube'])
     // roll 1505 under 4096 = 2^12 = 2^32 / 2^(3 + 17): one region in 1,048,576 on ordinary ground.
     expect(d.ground).toEqual({ k: 5, hardness: 3, name: 'ordinary ground', multiplier: 1, oneIn: 1048576, roll: 1505, threshold: 4096 })
     const s = d.sprite as Resident
@@ -159,7 +160,7 @@ describe('spriteDetail: what it will not say', () => {
   it('no clock yet, or a header missing: who it is still, where it is not yet', () => {
     for (const c of [ctx(1791502986000, { clock: null }), ctx(1791502986000, { time: () => undefined }), ctx(1791502986000, { hash: () => undefined })]) {
       const d = spriteDetail(ID, { position: { x: 20n, y: 745026n, z: 5n }, plane: 0 }, c)!
-      expect([d.name, d.cls, d.ground.k]).toEqual(['Drifter', 3, 5])
+      expect([d.name, d.cls, d.ground.k]).toEqual(['Wire jelly', 3, 5])
       expect([d.now, d.home, d.step, d.away]).toEqual([null, null, null, null])
     }
   })

@@ -29,7 +29,9 @@ import { OrbitControls } from '@react-three/drei'
 import { EffectComposer } from '@react-three/postprocessing'
 import { WorldBloom, resolveColourOnly } from './worldBloom'
 import { memo, useEffect, useLayoutEffect, useMemo, useRef } from 'react'
-import { useFrame } from '@react-three/fiber'
+import { flushSync, useFrame } from '@react-three/fiber'
+import { sceneFov } from '../store/portraitFov'
+import { chaseRise } from '../lib/ships/ground/ride'
 import { BackSide, Quaternion, Spherical, Vector3, type Fog, type Mesh, type PerspectiveCamera } from 'three'
 import { lockShift } from './lockFrame'
 import { applyLensShift, lensShift, stepShift, uncoveredBand, type Cover } from '../lib/coverBand'
@@ -50,12 +52,17 @@ import { takeCameraSnap } from '../lib/cameraSnap'
 import { setWalkFacing, walkBody, walkEye, walkFacing, walkFall, walkFallUp, walkGlide, walkRide, walkRise } from '../lib/walkEye'
 import { WalkEyeRig } from './walkEyeRig'
 import { followCam, FreeGlide } from './followCam'
+import { trackFrame, trackRestore } from './trackRide'
+import { TrackCourse } from './TrackCourse'
+import { trackOn } from '../lib/track/switch'
+import { rideLookAbout, rideLookFrame, rideLookRestore } from '../lib/ships/rideLook'
 import { FollowRoom } from './followRoom'
 import { FollowDrag } from '../lib/followDrag'
 import { FOLLOW_RECALL_GLIDE, FOLLOW_STEER_DEG_S } from '../lib/followSettings'
 import { avatarReach } from '../lib/avatar'
 import { followRecall, following, followZoom, steerNow, useFollowView, zoomFollow } from '../store/followView'
 import { letGo, letGoLanded } from '../store/viewToggle'
+import { useSpriteFollow } from '../store/spriteFollow'
 import { followLook } from '../lib/followLook'
 import { holding } from '../store/walkHold'
 import { lockWanted, mouseLocked, recapture } from '../hooks/useMouseLock'
@@ -67,7 +74,14 @@ import { tickWalkClock } from '../lib/stallDt'
 import { tickFall, tickRide, useWalk, walkDown } from '../store/useWalk'
 import { groundFluid, stepFloor, tickFluid } from '../store/walkFluid'
 import { rollCamera, walkerUp, unrollCamera, wellTurn, wellUp } from './wellRoll'
+import { steerCamera, turnCamera, unturnCamera } from './mossTurn'
 import { GravityWells } from './GravityWells'
+import { WildWells } from './WildWells'
+import { MirrorOut } from './MirrorOut'
+import { WildLens } from './WildLens'
+import { WildOrbit } from './WildOrbit'
+import { WellProbe, wellProbeAsked } from './WellProbe'
+import { wildWellsOn } from '../lib/wildWells/switch'
 import { footstepFrame } from '../store/footsteps'
 import { STEP_UP_MAX } from '../store/walkStep'
 import { orbitOffset } from '../workshop/benchAxes'
@@ -117,6 +131,7 @@ import { DOT_LOOK } from './dotLooks'
 import { TerrainNebula } from './TerrainNebula'
 import { Sprites } from './Sprites'
 import { SpriteTrails } from './SpriteTrails'
+import { SpriteRoute } from './SpriteRoute'
 import { SecretRegions } from './SecretRegions'
 import { SpawnMarker } from './SpawnMarker'
 import { TutorialBoxMark, TutorialTarget } from './TutorialTarget'
@@ -124,12 +139,17 @@ import { TargetAvatars } from './TargetAvatars'
 import { PresenceAvatars } from './PresenceAvatars'
 import { LiveCarried, LiveSelf, LiveStep } from './live/LiveScene'
 import { PortalMirrors } from './PortalMirrors'
+import { CursorTagAnchor } from './CursorTagAnchor'
 import { WorldShards } from './WorldShards'
 import { TerrainLayer } from './TerrainLayer'
 import { ShipCockpitLayer } from './ShipCockpitLayer'
 import { shipThumb, useShip } from '../store/useShip'
-import { shipReach, shipViewShare } from '../lib/ships/outside'
+import { rearShare, shipReach, shipViewShare } from '../lib/ships/outside'
+import { atFullReverse, rearMaySwing, rearSwing } from '../lib/ships/rearView'
+import { shipFlight } from '../lib/ships/flight'
+import { shipDrive } from '../lib/ships/drive'
 import { FarTerrain } from './FarTerrain'
+import { BlockStars } from './BlockStars'
 import { HxWall } from './HxWall'
 import { PrizeToys } from './PrizeToys'
 import { Flares } from './Flares'
@@ -141,6 +161,7 @@ import { BuildOccluders } from './BuildOccluders'
 import { HiddenAudio } from './HiddenAudio'
 import { AudioSpheres } from './AudioSpheres'
 import { StarredMarks } from './StarredMarks'
+import { SkullMarks } from './SkullMarks'
 import { ShardGhost } from './ShardGhost'
 import { DeployRegionBox } from './DeployRegionBox'
 import { ScanRegionBox } from './ScanRegionBox'
@@ -234,13 +255,16 @@ function TerrainField({ axes, idle, dots, nebulas, sprites }: { axes: ViewAxes; 
   if (idle && !sprites) return null
   return (
     <>
-      {!idle && dots && (DOT_LOOK ? <FollowDots axes={axes} look={DOT_LOOK} /> : <ShaderPointField volume={volume} win={win} />)}
+      {/* The terrain dots are the protocol's picture of K: never in a well's reflection (MirrorOut). */}
+      {!idle && dots && <MirrorOut name="mirror-out-dots">{DOT_LOOK ? <FollowDots axes={axes} look={DOT_LOOK} /> : <ShaderPointField volume={volume} win={win} />}</MirrorOut>}
       {/* Clouds where K is extreme (Settings > Nebulas). */}
       {!idle && nebulas && <NebulaField axes={axes} />}
       {/* The wildlife of cyberspace (Settings > Sprites; DECK-0011). They read no terrain volume, so they stay with the dots and the nebulas off. */}
       {sprites && <Sprites axes={axes} />}
       {/* Where each watched sprite has been since its WATCH (store/spriteWatch.ts): one faint line, with the sprites. */}
       {sprites && <SpriteTrails axes={axes} />}
+      {/* A sprite's route, from ROUTE on its card (store/spriteFollow.ts): traced, with where it is now marked. */}
+      {sprites && <SpriteRoute axes={axes} />}
     </>
   )
 }
@@ -314,7 +338,8 @@ export function World(): JSX.Element {
       <FrameCommit />
       {/* Runs before anything that reads travelOffset. */}
       <Travel axes={axes} />
-      <TargetMarkers axes={axes} />
+      {/* The protocol's own pictures stay out of the wells' reflections (MirrorOut; owner, 2026-12-26). */}
+      <MirrorOut name="mirror-out-targets"><TargetMarkers axes={axes} /></MirrorOut>
       {/* Hidden audio sounding where it is hidden, heard at the camera (DECK-0007). */}
       <HiddenAudio axes={axes} />
       {/* At infinity, so it draws behind everything regardless of tree order. */}
@@ -322,33 +347,39 @@ export function World(): JSX.Element {
       {/* The Aurora's sky over the room you stand in, behind everything (AuroraSky.tsx; DECK-0010 §8.8.9). */}
       <AuroraSky axes={axes} />
       <TerrainField axes={axes} idle={fieldIdle} dots={dotsOn} nebulas={nebulasOn} sprites={spritesOn} />
-      {boxesOn && <Rooms axes={axes} />}
-      <SectorBox axes={axes} />
+      <MirrorOut name="mirror-out-boxes">
+        {boxesOn && <Rooms axes={axes} />}
+        <SectorBox axes={axes} />
+      </MirrorOut>
       <Earth axes={axes} />
       {/* Hides what is past Earth's horizon from outside the planet, from 2^40 up (EarthHorizon.tsx). */}
       <EarthHorizon axes={axes} />
-      <CyberspaceLattice axes={axes} />
+      <MirrorOut name="mirror-out-lattice"><CyberspaceLattice axes={axes} /></MirrorOut>
       <EarthPatch axes={axes} />
-      <SphereOfInterest axes={axes} />
+      <MirrorOut name="mirror-out-interest"><SphereOfInterest axes={axes} /></MirrorOut>
       <EarthPin axes={axes} />
       {/* The hyperspace line's stops, placed true-size like the cage and the
           planet: ports in ideaspace, landfalls on Earth's surface. */}
-      <StopField axes={axes} />
-      <StopCubes axes={axes} />
-      <StopBurst axes={axes} />
-      <TourLine axes={axes} />
+      <MirrorOut name="mirror-out-line">
+        <StopField axes={axes} />
+        <StopCubes axes={axes} />
+        <StopBurst axes={axes} />
+        <TourLine axes={axes} />
+      </MirrorOut>
       <TransitAvatar axes={axes} />
-      <RidePath axes={axes} />
-      <CoveringBox axes={axes} />
-      <CrossingFlash axes={axes} />
-      <PathTrail axes={axes} scaleExp={scaleExp} />
-      <GameRegionBox axes={axes} />
-      <PrefixRegionBox axes={axes} />
-      <RegionSelectBox axes={axes} />
-      <SpawnMarker pubkey={pubkey} axes={axes} />
-      {/* The tutorial's hop target over the course's start, while the tutorial runs (owner, 2026-11-13). */}
-      <TutorialTarget axes={axes} />
-      <TutorialBoxMark axes={axes} />
+      <MirrorOut name="mirror-out-chain">
+        <RidePath axes={axes} />
+        <CoveringBox axes={axes} />
+        <CrossingFlash axes={axes} />
+        <PathTrail axes={axes} scaleExp={scaleExp} />
+        <GameRegionBox axes={axes} />
+        <PrefixRegionBox axes={axes} />
+        <RegionSelectBox axes={axes} />
+        <SpawnMarker pubkey={pubkey} axes={axes} />
+        {/* The tutorial's hop target over the course's start, while the tutorial runs (owner, 2026-11-13). */}
+        <TutorialTarget axes={axes} />
+        <TutorialBoxMark axes={axes} />
+      </MirrorOut>
       <TargetAvatars axes={axes} />
       <PresenceAvatars axes={axes} />
       {/* What the people drawn live hold, and the ships they are in. */}
@@ -358,12 +389,14 @@ export function World(): JSX.Element {
       <PortalMirrors axes={axes} />
       {/* The blocks of the chunks you surveyed, in every mode, and TERRAIN's marks (TerrainLayer). */}
       <TerrainLayer axes={axes} />
+      {/* The Bitcoin blocks nearest you as stars on a far sky, unless Settings has them off (BlockStars). */}
+      <BlockStars axes={axes} />
       {/* The cockpit of the ship you sit in (store/useShip.ts), drawn last, over the world. */}
       <ShipCockpitLayer />
       {/* A far focus (spectating someone, or VIEW away from your field): the blocks round it as of now, where your own field holds none (FarTerrain). */}
       <FarTerrain axes={axes} />
       {/* In first person, a wall at each nearby 2^X line above h12, in its hX box's colour and named by its height (Settings > hX boundaries). */}
-      <HxWall axes={axes} />
+      <MirrorOut name="mirror-out-hx-walls"><HxWall axes={axes} /></MirrorOut>
       {/* What a smash compiled, waiting where the build stood (PrizeToys). */}
       <PrizeToys axes={axes} />
       {/* Beacon flares: the fuse while one is lit, then its plume (Flares.tsx). */}
@@ -371,6 +404,15 @@ export function World(): JSX.Element {
       <AuroraStones axes={axes} />
       {/* Each gravity well's dark core and faint ring, and the placing card's ghost (GravityWells.tsx; DECK-0010 §8.12). */}
       <GravityWells axes={axes} />
+      {/* The test course, on a preview's ?track=1 only, drawn on this device and never published (TrackCourse.tsx). */}
+      {trackOn() && <TrackCourse />}
+      {/* Wild gravity wells, moving through space (WildWells.tsx): for everyone unless turned off (lib/wildWells/switch.ts). */}
+      {wildWellsOn() && <WildWells axes={axes} />}
+      {wildWellsOn() && <WildLens />}
+      {/* A watched wild well's whole path, while its ORBIT is open (store/wildOrbit.ts). */}
+      {wildWellsOn() && <WildOrbit axes={axes} />}
+      {/* ?wellprobe=1: the wells' frame times with the mirror and the lens on and off, in the console only (WellProbe.tsx). */}
+      {wellProbeAsked() && <WellProbe />}
       <Flares axes={axes} />
       {/* Each seed's bloom, grown here from its DNA and the blocks since it was planted (DECK-0008). */}
       <WorldSeeds axes={axes} />
@@ -378,24 +420,31 @@ export function World(): JSX.Element {
       <FarShardDots />
       <WorldMessages axes={axes} />
       {/* Each hidden sound's full-volume sphere, behind the Settings switch (AudioSpheres). */}
-      <AudioSpheres axes={axes} />
+      <MirrorOut name="mirror-out-audio"><AudioSpheres axes={axes} /></MirrorOut>
       <ChestLooks axes={axes} />
       {/* In build mode, dims the shards and looks above that stand between the camera and the build cursor. */}
       <BuildOccluders axes={axes} />
-      <StarredMarks axes={axes} />
-      <ShardGhost axes={axes} />
-      <DeployRegionBox axes={axes} />
-      {/* SCAN mode's purple cube at the cursor (store/useScan.ts). */}
-      <ScanRegionBox axes={axes} />
+      <MirrorOut name="mirror-out-marks">
+        <StarredMarks axes={axes} />
+        <SkullMarks axes={axes} />
+        <ShardGhost axes={axes} />
+        <DeployRegionBox axes={axes} />
+        {/* SCAN mode's purple cube at the cursor (store/useScan.ts). */}
+        <ScanRegionBox axes={axes} />
+      </MirrorOut>
       <DoorRooms axes={axes} />
-      {/* A room you opened: one breath as its door opens or on SHOW, faint in VIEW while you stand in it. */}
-      <RoomOutline axes={axes} />
-      <StepBox axes={axes} />
-      <ChatRoomBox axes={axes} />
-      <SecretRegions axes={axes} />
-      <Cursor axes={axes} />
-      {/* VIEW's tap on a touch screen: the grid patch and the ghost cursor while a finger is down (ViewTapLayer). */}
-      <ViewTapLayer />
+      <MirrorOut name="mirror-out-cursor">
+        {/* A room you opened: one breath as its door opens or on SHOW, faint in VIEW while you stand in it. */}
+        <RoomOutline axes={axes} />
+        <StepBox axes={axes} />
+        <ChatRoomBox axes={axes} />
+        <SecretRegions axes={axes} />
+        <Cursor axes={axes} />
+        {/* VIEW's cursor readout, words in the page moved beside the cursor each frame; draws nothing here (CursorTagAnchor). */}
+        <CursorTagAnchor axes={axes} />
+        {/* VIEW's tap on a touch screen: the grid patch and the ghost cursor while a finger is down (ViewTapLayer). */}
+        <ViewTapLayer />
+      </MirrorOut>
       <Avatar />
       {import.meta.env.DEV && <WalkProbe axes={axes} />}
     </group>
@@ -425,6 +474,8 @@ function ScreenAxes(): null {
   const right = useRef(new Vector3())
   const up = useRef(new Vector3())
   const out = useRef(new Vector3())
+  const steerRight = useRef(new Vector3())
+  const steerOut = useRef(new Vector3())
 
   useFrame((state) => {
     // The third basis vector is the camera's +Z, which points out of the screen
@@ -440,8 +491,17 @@ function ScreenAxes(): null {
     // WALK's facing, unsnapped, for a forward or backward press's diagonal
     // and wall slide (lib/walkSlide.ts); read before levelScreenAxes lays
     // the basis flat in place.
-    const walking = useCyberspace.getState().walking
-    if (walking) setWalkFacing(right.current, out.current, axes)
+    const live = useCyberspace.getState()
+    const walking = live.walking
+    // While the view comes round onto a Mossweave face the camera on screen is held back (mossTurn.ts): the walk goes by
+    // the rig's own camera, in the view as it now is, and for the frame before the rig has one, by the view's own axes.
+    const steer = walking ? steerCamera(performance.now()) : null
+    if (steer?.wait) walkFacing.valid = false
+    else if (steer?.own) {
+      steerRight.current.set(1, 0, 0).applyQuaternion(steer.own)
+      steerOut.current.set(0, 0, 1).applyQuaternion(steer.own)
+      setWalkFacing(steerRight.current, steerOut.current, live.view === view ? axes : live.axes())
+    } else if (walking) setWalkFacing(right.current, out.current, live.view === view ? axes : live.axes())
     else walkFacing.valid = false
     // The permutation itself is claimScreenAxes, in space.ts, so the property
     // that makes it correct (three different axes for any camera angle) can be
@@ -780,6 +840,9 @@ const ROCK_FAR = 60
 const noTap = (): void => {}
 
 /** Exported for the test that the black sun stands on the reticle at load (scene/__tests__/blackSunCentred.test.tsx). */
+/** Whether the chase camera has widened the view (Rig's frame, lib/ships/ground/ride.ts chaseStep), to give the lens its own angle back. */
+let chaseWidened = false
+
 export function Rig(): JSX.Element {
   const view = useCyberspace((s) => s.view)
   const genesisId = useCyberspace((s) => s.genesisId)
@@ -1165,6 +1228,10 @@ export function Rig(): JSX.Element {
   const steerSph = useMemo(() => new Spherical(), [])
 
   useFrame((state, dt) => {
+    // LOOK's turn round a ground vehicle undone first, as it was applied last (lib/ships/rideLook.ts); then the test
+    // course's camera (scene/trackRide.ts, ?track=1 on a preview): the rig's frame is its own.
+    rideLookRestore(state.camera)
+    trackRestore(state.camera)
     const c = controls.current
     if (!c) return
     // Your eye's camera, from behind you in VIEW (followCam.ts), then as the rig left it, before a gravity well's
@@ -1173,6 +1240,7 @@ export function Rig(): JSX.Element {
     drawn.valid = followCam.applied
     if (drawn.valid) { drawn.pos.copy(state.camera.position).sub(smooth.current); drawn.quat.copy(state.camera.quaternion) }
     followCam.restore(state.camera)
+    unturnCamera(state.camera)
     unrollCamera(state.camera)
     if (following()) {
       // Two fingers dragging the scene let go of you as one does; spreading or closing, they set how far behind you the
@@ -1235,12 +1303,18 @@ export function Rig(): JSX.Element {
     // every moving object is drawn by (scene/animMotion.ts AnimGroups reads
     // the same reading, kept for the frame): the walls and the drawn never
     // stand at two moments.
+    const viewWas = useCyberspace.getState().view
     tickRide(readClock(state.clock, state.clock.elapsedTime).t)
     tickFluid()
     tickFall()
     groundFluid()
     // A footstep, if one is due: WALK under GRAVITY, on the ground, moving (store/footsteps.ts).
     footstepFrame()
+    // The view turned in this frame (a Mossweave face took you, a corner rolled you: store/mossCaught.ts). The camera
+    // below is the new view's, so the scene must be too, in this very frame: left to React's own time it is drawn once
+    // more as the old view had it, and for one frame the whole world is seen a quarter turn off, from far away (the
+    // owner, 2026-12-26: "i feel like the camera freaks out because of the collision").
+    if (useCyberspace.getState().view !== viewWas) flushSync(() => {})
     // So does the camera's offset from its orbit (ViewFly.ts): VIEW's fly
     // glides the view along the line of sight while the cursor waits, the
     // pan takes its frame, and a fly at rest long enough lands the cursor,
@@ -1499,7 +1573,7 @@ export function Rig(): JSX.Element {
     // (lib/cameraFollow.ts followTau): a step of a cell or two is crisp, a
     // jump of tens or hundreds of cells that came without a fly (a portal, a
     // far tap) glides there instead of whipping across in a third of a second.
-    const tau = glideLeft.current > 0 ? GLIDE_TAU : followTau(Math.hypot(tx - smooth.current.x, ty - smooth.current.y, tz - smooth.current.z))
+    const tau = glideLeft.current > 0 ? GLIDE_TAU : followTau(Math.hypot(tx - smooth.current.x, ty - smooth.current.y, tz - smooth.current.z), useSpriteFollow.getState().follow !== null)
     const k = 1 - Math.exp(-handDt / tau)
     let dx = (tx - smooth.current.x) * k
     let dy = (ty - smooth.current.y) * k
@@ -1799,6 +1873,8 @@ export function Rig(): JSX.Element {
     if (s.walking) (walkLook.current ??= new Vector3()).copy(c.object.position).sub(c.target).normalize()
     // Under gravity wells the camera follows the walker's up (DECK-0010 §8.12.7), turned about its point: display only.
     rollCamera(state.camera, smooth.current, s.axes(), walkBody, s.walking ? walkLook.current : null)
+    // The view coming round onto a Mossweave face, or back (mossTurn.ts): display only, undone before the next frame.
+    turnCamera(state.camera, smooth.current, performance.now())
     // VIEW behind you, last of all (followCam.ts): a picture of the frame above, nothing more.
     const b = behind.current
     const ship = useShip.getState().seated
@@ -1816,6 +1892,10 @@ export function Rig(): JSX.Element {
       }
       const body = Math.max(ship ? shipReach(ship.id) : 0, avatarReach(tryEyeFor(s.focusPubkey()) ?? useAvatars.getState().shards[s.focusPubkey()] ?? null) / 2 ** s.scaleExp)
       room.frame(s.axes(), s.plane, s.cursor, [gx, gy, gz])
+      // The rear view (lib/ships/rearView.ts): seated, behind the ship, at full reverse for a moment, the camera swings
+      // round in front of it; the same for every ship. Never in first person: only here, with VIEW behind you. Never with
+      // the ship held by its WORK PAD (shipDrive.frozen), nor stood on the pad (not seated).
+      const swing = rearSwing.frame(handDt, !!ship && atFullReverse(ship, shipFlight, shipDrive.cap), rearMaySwing(!!ship, on, shipDrive.seated && shipDrive.frozen))
       followCam.apply(state.camera, {
         on,
         dt: handDt,
@@ -1824,11 +1904,39 @@ export function Rig(): JSX.Element {
         body,
         // Seated, on a screen taller than wide, the camera comes in until the ship fills about half the width, and eases
         // back on the afterburner (lib/ships/outside.ts shipViewShare). 1 on foot and on a wide screen.
-        zoom: followZoom.value * (ship ? shipViewShare(ship.id, state.size.width / Math.max(1, state.size.height), Math.tan((rigCamera.fov * Math.PI) / 360)) : 1),
+        // A ground vehicle's chase camera comes in close at rest and eases back with speed instead (lib/ships/ground/ride.ts chaseStep).
+        zoom: followZoom.value * (ship ? shipViewShare(ship.id, state.size.width / Math.max(1, state.size.height), Math.tan((sceneFov() * Math.PI) / 360), ship.ground?.chase?.near !== undefined ? 0 : undefined) * (ship.ground ? shipFlight.chase ?? 1 : 1) * rearShare(ship.id, swing) : 1),
+        swing,
+        // A ground vehicle's lean, the camera's share of it (lib/ships/ground/ride.ts camRoll).
+        roll: ship ? shipFlight.camRoll ?? 0 : 0,
+        // A ground vehicle's chase camera stands higher, the road open over it (lib/ships/ground/ride.ts chase).
+        rise: ship?.ground ? chaseRise(ship.ground, shipFlight.fans ?? 0) : undefined,
+        nearest: ship?.ground?.chase?.nearest,
+        level: ship?.ground?.chase?.level,
+        glide: ship?.ground?.chase?.glide,
         // Only a ship may slide into first person where it is tight (owner, 2026-12-21).
         slidesIn: ship !== null,
         free: room.free,
       })
+      // A ground vehicle's chase camera widens with speed (lib/ships/ground/ride.ts chaseStep): only from behind, never
+      // in the saddle, by how far along the way between them the camera is (followCam share): the lens's own angle in the
+      // saddle, the chase's behind, blended on the way.
+      const wide = followCam.applied && ship?.ground ? (shipFlight.chaseFov ?? 0) * followCam.share : 0
+      const lens = state.camera as PerspectiveCamera
+      if (lens.isPerspectiveCamera && (wide > 0.01 || chaseWidened)) {
+        const want = sceneFov() + wide
+        if (Math.abs(lens.fov - want) > 1e-3) { lens.fov = want; lens.updateProjectionMatrix() }
+        chaseWidened = wide > 0.01
+      }
+      // What LOOK turns round on a ground vehicle (lib/ships/rideLook.ts): the bike's eye from behind, the head in the seat.
+      rideLookAbout.valid = !!ship?.ground
+      rideLookAbout.orbit = followCam.applied
+      // The saddle's feel (its roll into a lean, its nod and buzz) by how near the seat the camera is: all of it there,
+      // none behind, faded on the way (lib/ships/rideLook.ts seatFeel).
+      rideLookAbout.seat = followCam.applied ? 1 - followCam.share : 1
+      rideLookAbout.own = false
+      if (followCam.applied) { rideLookAbout.pivot.copy(followCam.eye); rideLookAbout.up.copy(followCam.up) }
+      else rideLookAbout.up.set(0, 1, 0).applyQuaternion(state.camera.quaternion)
       if (followCam.applied && followUp.y > 0.999) {
         b.valid = true
         b.distance = followCam.distance
@@ -1843,7 +1951,10 @@ export function Rig(): JSX.Element {
     // The whole of you is drawn once the camera is clear of you, and only then (scene/Avatar.tsx).
     const reach = 0.6 * Math.max(ship ? shipReach(ship.id) : 0, avatarReach(useAvatars.getState().shards[s.focusPubkey()] ?? null)) + 0.25
     const was2 = useFollowView.getState().outside
-    const outside = followCam.applied && followCam.distance > (was2 ? reach * 0.85 : reach)
+    // A ground vehicle that glides between the seat and behind (lib/ships/ground/ride.ts chase.glide): seen from outside
+    // from where the camera leaves the canopy (`cross`), so the parts only the seat hides switch where the glass is.
+    const cross = ship?.ground?.chase?.glide?.cross
+    const outside = followCam.applied && (cross !== undefined ? followCam.offset > cross : followCam.distance > (was2 ? reach * 0.85 : reach))
     // Away from your eye as drawn: the tools, which aim through the camera, rest till it is home (store/followView.ts toolsRest).
     if (outside !== was2 || followCam.applied !== useFollowView.getState().away) useFollowView.setState({ outside, away: followCam.applied })
     const nearNow = followCam.applied ? followCam.near : near
@@ -1858,6 +1969,10 @@ export function Rig(): JSX.Element {
       rock.visible = followCam.applied && room.inBlock(state.camera.position)
       if (rock.visible) rock.position.copy(state.camera.position)
     }
+    // Riding the test course (scene/trackRide.ts): the ride's frame, and the camera on the course.
+    trackFrame(state.camera, handDt)
+    // LOOK on a ground vehicle (lib/ships/rideLook.ts): the view turned round the bike, last of the frame's camera.
+    rideLookFrame(state.camera, handDt, !!useShip.getState().seated?.ground, useShip.getState().seated?.ground?.seat)
   })
 
   return (

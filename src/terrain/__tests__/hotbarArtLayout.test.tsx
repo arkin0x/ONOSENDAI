@@ -208,7 +208,8 @@ beforeAll(async () => {
     htmlSeed = `<div class="terrainview">${renderToString(createElement(HotbarSlots))}</div>`
     useTerrain.setState({ inventory: inv })
   }
-  // MINING with the Compiler off the bar (emptied by hand), its tile up and dragged towards slot 1 (#1156's TOOLS).
+  // MINING with the Compiler off the bar (emptied by hand), and the drag's ghost towards slot 1 (#1156's TOOLS). MINING's
+  // tiles are never picked up now (owner, 2026-12-25: a hold shows their card), so none is dimmed under it.
   useTerrain.setState({ sheet: true, inventory: { ...useTerrain.getState().inventory, hotbar: [0, QUARRY_ID, 1, 5, 0, 0, 0, 0, 0], slot: 2 } })
   useBagOpen.setState({ tab: 'resources', forSlot: false, pick: null })
   useBagDrag.setState({ ...IDLE, phase: 'dragging', load: { kind: 'compiler' }, moved: true, over: 0 }, true)
@@ -384,9 +385,9 @@ describe.skipIf(!HAVE_CHROMIUM)('the hotbar\'s pictures in a real browser', () =
   }
 })
 
-describe.skipIf(!HAVE_CHROMIUM)('MINING with the Compiler off the bar, its tile dragged onto slot 1, in a real browser', () => {
+describe.skipIf(!HAVE_CHROMIUM)('MINING with the Compiler off the bar, the drag\'s ghost over slot 1, in a real browser', () => {
   for (const [name, w, h, touch] of SIZES) {
-    it(`at ${name}: TOOLS shows the Compiler to equip and the charges; the ghost stands clear above the lit slot 1`, async () => {
+    it(`at ${name}: TOOLS shows the Compiler to equip and the charges, neither dimmed; the ghost stands clear above the lit slot 1`, async () => {
       const ctx = await browser!.newContext({ viewport: { width: w, height: h }, hasTouch: touch, isMobile: touch, deviceScaleFactor: 2 })
       try {
         const tab = await ctx.newPage()
@@ -411,7 +412,7 @@ describe.skipIf(!HAVE_CHROMIUM)('MINING with the Compiler off the bar, its tile 
           return { tools, slotEmpty: !slot.querySelector('svg, img, .terrain-swatch, .terrain-slot__art'), ghostBottom: gb.bottom, slotTop: r.top, ghostOverSlot: gb.left < r.right && gb.right > r.left, ghostWhole: gb.left >= 0 && gb.right <= innerWidth }
         }, GHOST_CLEAR_PX)
         expect(seen.tools).toEqual([
-          { label: 'The Compiler: equip it', lifted: true, disabled: false, visible: true },
+          { label: 'The Compiler: equip it', lifted: false, disabled: false, visible: true },
           { label: 'Quarry Charges, 17: choose them', lifted: false, disabled: false, visible: true },
         ])
         expect(seen.slotEmpty).toBe(true)

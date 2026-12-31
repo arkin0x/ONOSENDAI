@@ -20,7 +20,7 @@
  * you follow, then everyone else, newest first).
  */
 
-import { BLUEPRINT_SHIPS } from '../ships/shipDef'
+import { BLUEPRINT_SHIPS, shipBuildsOf, shipKind } from '../ships/shipDef'
 import { shipOpen } from '../ships/released'
 import type { BlueprintCard } from './blueprintDb'
 import { arrangementFrom } from './arrangement'
@@ -33,9 +33,11 @@ import { flareOf } from '../flare/flareRecipe'
 import { AURORA_RECIPE } from '../aurora/auroraRecipe'
 import { VOIDSIREN_LOOKUP, VOIDSIREN_NAME, VOIDSIREN_RECIPE } from '../voidsiren/recipe'
 import { MATERIAL_RECIPES } from '../materials/materialRecipes'
+import { WELL_CORES, coreBox, wellCoreTurns, wellCoresOpen } from '../gravityWell/wellCore'
 import { materialsOn } from '../materials/released'
 import { isMade } from '../terrain/blocks'
 import { hiddenRecipeOf } from './hiddenRecipes'
+import { AMMO_CAN_CARD_ID, AMMO_CAN_COUNT, AMMO_CAN_LOOKUP, AMMO_CAN_NAME, AMMO_CAN_RECIPE } from '../ships/ammoCan'
 
 /** One known build: its arrangement and the name the preview gives it. */
 export interface KnownBuild {
@@ -88,11 +90,15 @@ const MATERIAL_BUILDS: ReadonlyArray<GameBuild> = MATERIAL_RECIPES.map((m) => ({
 
 /** A ship's, one per kind whose recipe the code holds and that is out (lib/ships/released.ts): a ship not out yet is no build the game knows. */
 // Known where its kind is open and the materials it is built of exist (as its blueprint: gameBlueprint.ts shipGifts).
-const shipBuilds = (): GameBuild[] => !materialsOn() ? [] : BLUEPRINT_SHIPS.filter((k) => shipOpen(k.id)).map((k) => ({ name: k.name, one: k.name.replace(/^The /, ''), arrangement: k.recipe }))
+const shipBuilds = (): GameBuild[] => !materialsOn() ? [] : BLUEPRINT_SHIPS.filter((k) => shipOpen(k.id)).flatMap((k) => shipBuildsOf(k).map((b) => { const name = shipKind(b.ship)?.name ?? k.name; return { name, one: name.replace(/^The /, ''), arrangement: b.arrangement } }))
+
+/** The Well Cores' (lib/gravityWell/wellCore.ts), each box every way it stands, where they are open. */
+const WELL_CORE_BUILDS: ReadonlyArray<GameBuild> = WELL_CORES.flatMap((w) => wellCoreTurns(w).map((box) => ({ name: w.name, makes: w.name, one: w.name, arrangement: coreBox(box) })))
+const wellCoreBuilds = (): ReadonlyArray<GameBuild> => (materialsOn() && wellCoresOpen() ? WELL_CORE_BUILDS : [])
 
 /** Every build the game knows on this page, all of them public: its recipes, a ship's once it is out, and the materials' where they can be made. */
 export const gameBuilds = (): ReadonlyArray<GameBuild> => {
-  const more = [...shipBuilds(), ...(materialsOn() ? MATERIAL_BUILDS : [])]
+  const more = [...shipBuilds(), ...(materialsOn() ? MATERIAL_BUILDS : []), ...wellCoreBuilds()]
   // With nothing more it is the game's own list, itself.
   return more.length ? [...GAME_BUILDS, ...more] : GAME_BUILDS
 }
@@ -100,7 +106,8 @@ export const gameBuilds = (): ReadonlyArray<GameBuild> => {
 /**
  * The game's recipes that are told only once their own card is held: Salvage's three, which come one at a time
  * (gameBlueprint.ts SALVAGE_GIFTS), the Voidsiren's, which comes with a Voidpearl (VOIDSIREN_GIFT), and the Quarry
- * Charge+'s, which comes with the hundredth charge placed (QUARRY_PLUS_GIFT). The smash
+ * Charge+'s, which comes with the hundredth charge placed (QUARRY_PLUS_GIFT), and the Ammo Can's, which comes with a ship
+ * with a gatling (AMMO_CAN_GIFT). The smash
  * compiles them for anyone (smash.ts), but nothing names one or warns about one until its card is held
  * (cardBuildsOf): a build of one not found yet looks like any build at all. `prize` is what it makes, under `lookup`.
  */
@@ -111,6 +118,8 @@ export const CARD_BUILDS: ReadonlyArray<GameBuild & { cardId: string; lookup: st
   })),
   { name: VOIDSIREN_NAME, one: 'Voidsiren', cardId: VOIDSIREN_CARD_ID, arrangement: VOIDSIREN_RECIPE, lookup: VOIDSIREN_LOOKUP, prize: { type: 'tool', tool: 'voidsiren' } },
   { name: QUARRY_PLUS_NAME, makes: QUARRY_PLUS_NAME, one: QUARRY_PLUS_NAME, cardId: QUARRY_PLUS_CARD_ID, arrangement: QUARRY_PLUS_RECIPE, lookup: QUARRY_PLUS_LOOKUP, prize: { type: 'tool', tool: 'quarry-charge-plus', count: QUARRY_PLUS_COUNT } },
+  // The Ammo Can's, which comes once you own a ship with a gatling (gameBlueprint.ts AMMO_CAN_GIFT).
+  { name: AMMO_CAN_NAME, makes: 'an Ammo Can', one: AMMO_CAN_NAME, cardId: AMMO_CAN_CARD_ID, arrangement: AMMO_CAN_RECIPE, lookup: AMMO_CAN_LOOKUP, prize: { type: 'tool', tool: 'ammo-can', count: AMMO_CAN_COUNT } },
 ]
 
 /** The ones of CARD_BUILDS whose card the player holds, as builds they know. */

@@ -10,19 +10,68 @@
  * Pure: runs in the blocks worker.
  */
 
-import { Cells, CHROME, COIL, crafted, GLASS, HULL, LENS, RUN_REACH, STRUT, THRUSTER, type CraftField, type Shape } from './cells'
+import { Cells, CHROME, COIL, crafted, GLASS, HULL, isWellCell, LENS, MOSS, RUN_REACH, STRUT, THRUSTER, WELL_LO, type CraftField, type Shape } from './cells'
 import { CORNERS_HARD, cubeAt, planOf, sealed } from './limit'
 import {
   add, along, AMBER, AX, axisOf, bead, BLACK, cross, DIRS, DULL, FACETS, FIRE, GLASSM, GUN, H, Kit, LAMP_REACH, light, MIRROR, mul, neg, ngon, norm, PANELS, perp, SMOOTH,
-  ringXY, spar, spike, STEEL, sub, toward, vary, WINDING, type CraftFacets, type Frame, type Lamp, type Mat, type V,
+  ringXY, spar, spike, STEEL, sub, toward, vary, VELVET, WINDING, type CraftFacets, type Frame, type Lamp, type Mat, type V,
 } from './kit'
+import { VINE_FLOATS, VINE_PAD, VINE_THICK, vinePoint, vinesOf } from './vines'
 import { chromeBlade, coilSpool, glassCube, hullAlone, SKIRT_HOLE, thrusterSkirt } from './forms'
 
 /** What a field's crafted cells are drawn as, or 'blocks' where there is more than a chunk may ask for even in sealed blocks: draw them as any other block (limit.ts). */
-export interface CraftPiece { solid: CraftFacets; glass: CraftFacets }
+export interface CraftPiece { solid: CraftFacets; glass: CraftFacets; /** Mossweave's vines, grown from its faces open to the air (vines.ts vinesOf: VINE_FLOATS numbers a vine), worked out here with the build, in the blocks worker, so the page only draws them (terrain/mossVines.ts). */ vines?: Float32Array }
 
+/** The vine faces of the build in hand (buildCraft is never run twice at once). */
+let vineFaces: number[] | null = null
+/** A face of Mossweave that vines may grow from: open air before it, near enough to be drawn fine. */
+function vineFace(g: Cells, c: V, n: V, at: V, pad = false): void {
+  if (!vineFaces || g.solid(add(c, n))) return
+  const d = DIRS.findIndex((e) => e[0] === n[0] && e[1] === n[1] && e[2] === n[2])
+  vineFaces.push(at[0], at[1], at[2], d + (pad ? VINE_PAD : 0), Math.floor(H(...g.place(c), 60 + d) * 16777216))
+}
+
+/** A loose piece's vines from foot to tip: emerald, paler as they rise, and lit at the tip (the bright tips the old points gave the icon). */
+const vineMat = (t: number): Mat => { const q = t * t; return { c: [0.04 + 0.5 * q, 0.5 + 0.5 * t, 0.24 + 0.5 * q], rough: 0.5, emit: 0.16 + 0.6 * q, sat: 1 } }
+/** How much thicker than the world's a loose piece's vine is, to hold at the size of a hotbar slot; and the most a length of it may turn (radians) or run (blocks) before the next ring, so a loop is a curve and never corners. */
+const VINE_LOOSE = 1.35, VINE_TURN = 0.2, VINE_RUN = 0.05
+/**
+ * The loose piece's vines (the owner: "the new model should have loopies on it"): the loose piece's own vines as real shapes, fine
+ * three-sided tubes along the same curves the world's vines are drawn on (vines.ts), so the icon, the piece in your
+ * hand and the prize have them with no shader of their own. Placed in the world the pad's vines are the instanced
+ * ones instead, and sway.
+ */
+function padVines(k: Kit, at: V, seed: number): void {
+  const v = vinesOf([at[0], at[1], at[2], 2 + VINE_PAD, seed]), r = VINE_THICK * 0.5 * VINE_LOOSE
+  for (let o = 0; o < v.length; o += VINE_FLOATS) {
+    // Walked finely, and a ring put down wherever it has turned or run enough.
+    const fine: V[] = Array.from({ length: 321 }, (_, i) => vinePoint(v, o, i / 320))
+    const pts: V[] = [fine[0]], at: number[] = [0]
+    let turned = 0, run = 0
+    for (let i = 1; i < 320; i++) {
+      const d0 = norm(sub(fine[i], fine[i - 1])), d1 = norm(sub(fine[i + 1], fine[i]))
+      turned += Math.acos(Math.min(1, Math.max(-1, d0[0] * d1[0] + d0[1] * d1[1] + d0[2] * d1[2]))); run += Math.hypot(...sub(fine[i], fine[i - 1]))
+      if (turned > VINE_TURN || run > VINE_RUN) { pts.push(fine[i]); at.push(i / 320); turned = 0; run = 0 }
+    }
+    pts.push(fine[320]); at.push(1)
+    const n = pts.length - 1
+    let nrm = perp(pts[0], pts[1])[0]
+    const rings: V[][] = []
+    for (let i = 0; i < n; i++) {
+      // The ring's frame carried on from the last, so the tube never twists shut.
+      const tan = norm(sub(pts[i + 1], pts[Math.max(i - 1, 0)])), al = nrm[0] * tan[0] + nrm[1] * tan[1] + nrm[2] * tan[2]
+      nrm = norm(sub(nrm, mul(tan, al)))
+      const b = cross(tan, nrm), w = r * (1 - 0.45 * Math.max(0, (at[i] - 0.8) / 0.2))
+      rings.push([0, 1, 2].map((j) => { const a = (j * Math.PI * 2) / 3; return add(pts[i], add(mul(nrm, Math.cos(a) * w), mul(b, Math.sin(a) * w))) }))
+    }
+    k.loft(rings, (ring) => vineMat(at[Math.min(n, Math.max(0, ring)) ] ), null, pts[n], true)
+  }
+}
+
+/** A Well Core's light: the violet of its points. */
+const WELL_VIOLET: V = [0.62, 0.32, 1.0]
 /** The light glowing blocks throw on the pieces beside them. */
-const GLOW: Readonly<Record<number, V>> = { 8: [0.64, 0.3, 1.0], 12: [1.0, 0.35, 0.0], 13: [0.49, 1.0, 0.81], 42: [0.0, 0.9, 1.0], 43: [1.0, 0.0, 1.0], 192: [1.0, 0.23, 0.42], 193: [0.62, 0.3, 1.0], 194: [0.43, 1.0, 0.85], 195: [1.0, 0.88, 0.54], 196: [1, 1, 1], 197: [1.0, 0.76, 0.23] }
+const GLOW: Readonly<Record<number, V>> = { 8: [0.64, 0.3, 1.0], 12: [1.0, 0.35, 0.0], 13: [0.49, 1.0, 0.81], 42: [0.0, 0.9, 1.0], 43: [1.0, 0.0, 1.0], 192: [1.0, 0.23, 0.42], 193: [0.62, 0.3, 1.0], 194: [0.43, 1.0, 0.85], 195: [1.0, 0.88, 0.54], 196: [1, 1, 1], 197: [1.0, 0.76, 0.23], 72: WELL_VIOLET, 73: WELL_VIOLET, 74: WELL_VIOLET, 75: WELL_VIOLET, 76: WELL_VIOLET, 77: WELL_VIOLET }
 const marked = (test: (id: number) => boolean): Uint8Array => Uint8Array.from({ length: 256 }, (_, id) => Number(test(id)))
 const CRAFTED = marked(crafted), LIGHTS = marked((id) => !!GLOW[id] || id === THRUSTER || id === LENS || id === STRUT)
 /** Lamps are looked for this far past the field's own cells. */
@@ -42,7 +91,8 @@ export function buildCraft(field: CraftField, see: Uint8Array, only?: (p: V) => 
   if (plan === 'blocks') return plan
   const lamps = new LampField(g), near = (c: V): readonly Lamp[] => lamps.near(c), solid = new Kit(near), glass = new Kit(near)
   let any = false, over = false
-  if (plan) { sealed(field, plan, (id) => id !== 0 && !crafted(id) && see[id] === 0, solid, (p, na, plane) => uvOf(g, p, na, plane)); if (solid.corners > CORNERS_HARD) return 'blocks' }
+  vineFaces = fine && !only ? [] : null
+  if (plan) { sealed(field, plan, (id) => id !== 0 && !crafted(id) && see[id] === 0, solid, (p, na, plane) => uvOf(g, p, na, plane)); if (solid.corners > CORNERS_HARD) { vineFaces = null; return 'blocks' } }
   g.each(0, CRAFTED, (p) => {
     if (over || (only && !only(p))) return
     any = true
@@ -51,8 +101,9 @@ export function buildCraft(field: CraftField, see: Uint8Array, only?: (p: V) => 
     cellOf(g, p, solid, glass, fine)
     over = !only && solid.corners + glass.corners > CORNERS_HARD
   })
+  const vines = vineFaces; vineFaces = null
   if (!any) return null
-  return over ? 'blocks' : { solid: solid.done(), glass: glass.done() }
+  return over ? 'blocks' : { solid: solid.done(), glass: glass.done(), ...(vines?.length ? { vines: vinesOf(vines) } : {}) }
 }
 
 /** Whether a cell of a plain cube stands in a row that runs on into one that is not: a length of a row is its first cell's, so it is made all the same and no gap shows. */
@@ -136,6 +187,57 @@ function cellOf(g: Cells, p: V, k: Kit, gk: Kit | null, fine: boolean): void {
     case COIL: coil(g, p, k, fine); break
     case THRUSTER: thruster(g, p, k, fine); break
     case LENS: lens(g, p, k, gk, fine); break
+    case MOSS: moss(g, p, k, fine); break
+    default: if (isWellCell(g.id(p))) wellCore(p, g.id(p) - WELL_LO, k, fine)
+  }
+}
+
+/** Mossweave's bed and its lit seam (owner, 2026-12-25: needle velvet; and later that day, no points: "i dont like the polygonal spikes"). */
+const PILE: Mat = { c: [0.02, 0.3, 0.17], rough: 0.92, mode: VELVET, sat: 1 }
+const SEAM: Mat = { c: [0.0, 0.9, 0.34], rough: 0.5, emit: 0.1, sat: 1 }
+/** How far a sheet's panel stops short of its edge. */
+const MOSS_IN = 0.03
+
+/**
+ * Mossweave. A sheet of it is flat panels, one for each face that shows, and the pile on them is the shader's
+ * (terrain/craftMaterial.ts, VELVET): no needle is a shape. Only where the sheet ends does it have a shape of its own,
+ * a narrow lit bevel. One alone is a low six-sided pad of the pile, the same lit bevel round its foot. No points anywhere.
+ */
+function moss(g: Cells, c: V, k: Kit, fine: boolean): void {
+  const C = centre(c), alone = g.mossAlone(c)
+  if (alone) {
+    const up = neg(alone), o = add(C, mul(alone, 0.5)), [x, y] = perp(o, add(o, up))
+    const hex = (r: number, h: number): V[] => ngon(6, r, 0).map(([a, b]) => add(add(add(o, mul(x, a)), mul(y, b)), mul(up, h)))
+    // The lit bevel round its foot, then the pile rising to a low crown.
+    k.loft([hex(0.34, 0), hex(0.3, MOSS_IN)], SEAM, null, null, true)
+    k.loft([hex(0.3, MOSS_IN)], PILE, null, add(o, mul(up, 0.09)), true)
+    // One piece on its own (one.ts): its vines are shapes. In the world: the instanced ones.
+    if (g.field.side === 1) padVines(k, add(o, mul(up, 0.05)), Math.floor(H(...g.place(c), 62) * 16777216))
+    else vineFace(g, c, up, add(o, mul(up, 0.05)), true)
+    return
+  }
+  for (const n of DIRS) {
+    if (g.mossHid(add(c, n))) continue
+    const na = axisOf(n), [t1, t2] = [0, 1, 2].filter((q) => q !== na).map((q) => AX[q])
+    const P = (s: number, t: number, h = 0): V => add(add(add(C, mul(n, 0.5 - h)), mul(t1, s)), mul(t2, t))
+    const uv = (q: V[]): [number, number][] => q.map((w) => uvOf(g, w, na, C[na] + n[na] * 0.5))
+    // An edge where the sheet goes on (flat or round a corner) is no rim; anywhere else it ends.
+    const rim = (e: V): boolean => !fine ? false : !(g.id(add(c, e)) === MOSS && !g.mossAlone(add(c, e))) && !g.mossHid(add(add(c, e), n))
+    const E = [rim(t1), rim(neg(t1)), rim(t2), rim(neg(t2))]
+    const s1 = 0.5 - (E[0] ? MOSS_IN : 0), s0 = -0.5 + (E[1] ? MOSS_IN : 0), T1 = 0.5 - (E[2] ? MOSS_IN : 0), T0 = -0.5 + (E[3] ? MOSS_IN : 0)
+    const face = [P(s0, T0), P(s1, T0), P(s1, T1), P(s0, T1)]
+    k.fan(face, PILE, uv(face))
+    const edge = (i: number, sgn: number, isS: boolean): void => {
+      if (!E[i]) return
+      const lo = isS ? T0 : s0, hi = isS ? T1 : s1, inner = sgn * (0.5 - MOSS_IN), outer = sgn * 0.5
+      const Q = (a: number, b: number, h: number): V => (isS ? P(a, b, h) : P(b, a, h))
+      const q = [Q(inner, lo, 0), Q(inner, hi, 0), Q(outer, hi, MOSS_IN), Q(outer, lo, MOSS_IN)]
+      // Wound to face outward on either side.
+      if ((sgn > 0) !== isS) q.reverse()
+      k.fan(q, SEAM)
+    }
+    vineFace(g, c, n, P(0, 0))
+    edge(0, 1, true); edge(1, -1, true); edge(2, 1, false); edge(3, -1, false)
   }
 }
 
@@ -637,4 +739,65 @@ function chromeRow(g: Cells, c: V, a: number, k: Kit): void {
     else if (fb) k.loft([at(0, 1), at(0.5, 0.66)], MIRROR, null, tip(0.98))
     else k.loft([at(0, 1), at(1, 1)], MIRROR)
   })
+}
+
+// ---- The Well Cores (owner's design, 2026-12-31: onosendai/well-blueprint-2026-12-31/items.png) ----
+// "A dense, glowing singularity seed: a black heart with a bright rim that bends the light round it, in a crown of dark
+// violet shards. It grows in presence with x." Each size its own count of points (2, 4, 6, then 8, 10, 12) and rings (one
+// for 1, 2 and 4, two from 8 up, as the far-off well sign has them: lib/gravityWell/farSize.ts). Always a piece alone.
+
+/** The heart's radius for the Well Core `s` steps up from Well Core 1 (0 to 5). */
+export const wellHeart = (s: number): number => 0.085 + 0.014 * s
+const WELL_POINTS = [2, 4, 6, 8, 10, 12], WELL_RINGS = [1, 1, 1, 2, 2, 2]
+/** The heart: black glass that mirrors next to nothing. */
+const HEART: Mat = { c: [0.012, 0.01, 0.018], rough: 0.015, sat: 0.3 }
+/** The bright rim round it, and its ring. */
+const RIM_LIGHT: Mat = { c: [1.0, 0.94, 1.0], rough: 0.4, emit: 1.55, sat: 1 }
+const RING_LIGHT: Mat = { c: [0.86, 0.72, 1.0], rough: 0.4, emit: 1.3, sat: 1 }
+/** A point's facets, dark violet at the root and lit toward the tip, every other facet the brighter. */
+const pointMat = (ring: number, side: number): Mat => {
+  const lit = side % 2 === 0 ? 1 : 0.7
+  if (ring <= 0) return { c: [0.3 * lit, 0.1 * lit, 0.72 * lit], rough: 0.25, emit: 0.45, sat: 1 }
+  return { c: [0.5 * lit, 0.26 * lit, 1.0 * lit], rough: 0.25, emit: 0.85, sat: 1 }
+}
+
+/** A ring about c, `R` across, `w` thick, its plane square to `n`. */
+function wellRing(k: Kit, c: V, n: V, R: number, w: number, m: Mat, segs: number): void {
+  const [a, b] = perp([0, 0, 0], n), rings: V[][] = []
+  for (let i = 0; i <= segs; i++) {
+    const t = (i / segs) * Math.PI * 2, out = add(mul(a, Math.cos(t)), mul(b, Math.sin(t))), at = add(c, mul(out, R))
+    rings.push([0, 1, 2, 3].map((j) => { const q = (j / 4) * Math.PI * 2 + Math.PI / 4; return add(at, add(mul(out, Math.cos(q) * w), mul(n, Math.sin(q) * w))) }))
+  }
+  k.loft(rings, m)
+}
+
+/** One violet point from the heart's skin out along d, `L` from the middle. */
+function wellPoint(k: Kit, c: V, d: V, r: number, L: number, w: number): void {
+  const [x, y] = perp([0, 0, 0], d), root = add(c, mul(d, r * 0.9)), mid = add(c, mul(d, r + (L - r) * 0.3))
+  const sq4 = (o: V, s: number): V[] => [add(o, mul(x, s)), add(o, mul(y, s)), add(o, mul(x, -s)), add(o, mul(y, -s))]
+  k.loft([sq4(root, w), sq4(mid, w * 0.62)], pointMat, null, add(c, mul(d, L)))
+}
+
+/** A Well Core alone in its cell. */
+function wellCore(p: V, s: number, k: Kit, fine: boolean): void {
+  const c = centre(p), r = wellHeart(s), points = WELL_POINTS[s], lat = fine ? 7 : 4, lon = fine ? 14 : 8
+  // The heart: a ball of rings, closed at the poles.
+  const rings: V[][] = []
+  for (let i = 1; i < lat; i++) { const v = (i / lat) * Math.PI, y = Math.cos(v) * r, q = Math.sin(v) * r; rings.push(Array.from({ length: lon }, (_, j) => { const u = (j / lon) * Math.PI * 2; return add(c, [Math.cos(u) * q, y, Math.sin(u) * q]) })) }
+  k.loft(rings, HEART, add(c, [0, r, 0]), add(c, [0, -r, 0]))
+  // The rim that bends the light round it, a little tipped; and the ring (two from 8 up) farther out.
+  const tip = (deg: number, turn: number): V => { const a = (deg * Math.PI) / 180, t = (turn * Math.PI) / 180; return [Math.sin(a) * Math.cos(t), Math.cos(a), Math.sin(a) * Math.sin(t)] }
+  wellRing(k, c, tip(16, 20), r * 1.1, 0.014, RIM_LIGHT, fine ? 24 : 12)
+  wellRing(k, c, tip(22, 200), r * 1.9, 0.007 + 0.001 * s, RING_LIGHT, fine ? 28 : 14)
+  if (WELL_RINGS[s] > 1) wellRing(k, c, tip(34, 110), r * 2.3, 0.006 + 0.001 * s, RING_LIGHT, fine ? 28 : 14)
+  // The crown: the long pair up and down, then the rest round it, tipped up and down in turn, long and short in turn.
+  const w = 0.024 + 0.002 * s
+  wellPoint(k, c, [0, 1, 0], r, 0.49, w)
+  wellPoint(k, c, [0, -1, 0], r, 0.49, w)
+  const rest = points - 2
+  for (let i = 0; i < rest; i++) {
+    const u = (i / rest) * Math.PI * 2 + 0.35, up = rest <= 2 ? 0 : (i % 2 === 0 ? 0.38 : -0.38)
+    const d = norm([Math.cos(u) * Math.cos(up), Math.sin(up), Math.sin(u) * Math.cos(up)])
+    wellPoint(k, c, d, r, (i % 2 === 0 ? 0.43 : 0.34) + 0.008 * s, w * 0.85)
+  }
 }

@@ -30,6 +30,7 @@
  * effect does. Module state, read every frame; nothing re-renders for it.
  */
 
+import { shipDrive } from '../lib/ships/drive'
 import { type Position } from '../lib/space'
 import { preloadSfx, sfx } from '../lib/sfx'
 import { useCyberspace } from './useCyberspace'
@@ -39,6 +40,10 @@ import { wellHold, wellWalker } from './wellHold'
 import { levelPushed } from './walkHold'
 import { fluidNudge } from './fluidSwitch'
 import { walkNow } from '../lib/stallDt'
+import { footPoint, mossStand, noteMossStep } from '../lib/materials/mossSteps'
+import { MOSSWEAVE } from '../lib/materials/materialRecipes'
+import { headNow, offsetOf, terrainSession } from './useTerrain'
+import { mossCaughtFrame } from './mossCaught'
 
 /**
  * Steps of the zoom walked between two footsteps. A gibson is about 15 cm
@@ -153,6 +158,8 @@ export function readFootstepFrame(now: number): FootstepFrame {
   lastZoom = cs.scaleExp
   // atHead: no history, no spectating, no free view of someone else's, no transit.
   if (!cs.walking || !cs.atHead() || !w.gravity || w.falling || w.riding || fallState() !== null) return OFF
+  // In a seat (a ground vehicle rides with GRAVITY on: lib/ships/ground/ride.ts) nothing walks: no footsteps.
+  if (shipDrive.seated) return OFF
   // Held by gravity wells: on foot only standing (on a core, or a face the pull presses it against), never floating in
   // the field; the walk measured across the walker's own up, away from the pull (owner, 2026-12-18: "footsteps play
   // while moving in the air").
@@ -185,16 +192,48 @@ export function readFootstepFrame(now: number): FootstepFrame {
   return onFoot(moved, moved > 0)
 }
 
+/** How loud a footfall on Mossweave is, of an ordinary one: it is soft underfoot. */
+export const MOSS_STEP = 0.35
+
+/** The point your foot is on now when the block under you is Mossweave (cs offsets, as the blocks are drawn); null on anything else. */
+function onMoss(): [number, number, number] | null {
+  const s = terrainSession
+  if (!s) return null
+  const down = wellHold.active ? null : walkDown()
+  if (!down) return null
+  const cell = offsetOf(s, headNow())
+  const a = down.axis === 'x' ? 0 : down.axis === 'y' ? 1 : 2
+  const under: [number, number, number] = [cell[0], cell[1], cell[2]]
+  under[a] += down.dir
+  if (s.world.blockCs(under[0], under[1], under[2]) !== MOSSWEAVE) return null
+  const fluid = fluidState()
+  return footPoint(cell, fluid.anchor ? [fluid.frac.x, fluid.frac.y, fluid.frac.z] : [0, 0, 0], down)
+}
+
 /**
  * The frame's footstep, if one is due (scene/Scene.tsx Rig). Fails silent.
  * In WALK (TERRAIN included) it also has the recordings fetched, the first
  * frame sound may be heard: never under MUTE ALL, Sound effects off or TV.
  */
 export function footstepFrame(now: number = performance.now()): void {
+  let stood = false
   try {
     if (!preloaded && useCyberspace.getState().walking) preloaded = preloadSfx()
-    if (footstepDue(st, readFootstepFrame(now), now)) sfx.play('step', 1, now)
-  } catch { /* never in the frame's way */ }
+    const frame = readFootstepFrame(now)
+    // Whether Mossweave has you (store/mossCaught.ts): asked every frame, in the air too.
+    mossCaughtFrame()
+    // On Mossweave: where you stand is lit, each footfall is soft and leaves its print (lib/materials/mossSteps.ts).
+    const foot = frame.onFoot ? onMoss() : null
+    mossStand(foot)
+    stood = true
+    if (!footstepDue(st, frame, now)) return
+    if (foot) noteMossStep(foot, now / 1000)
+    sfx.play('step', foot ? MOSS_STEP : 1, now)
+  } catch {
+    // Never in the frame's way. A frame that could not say where you stand says nowhere: the walk is only slowed on
+    // Mossweave it knows is underfoot (store/walkFluid.ts), never by a stand left over from an earlier frame.
+    if (!stood) mossStand(null)
+  }
 }
 
 /** For tests: forget the counter and the last frame. */

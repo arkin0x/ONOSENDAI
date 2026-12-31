@@ -1,8 +1,9 @@
 /**
  * featsTerrain.test.ts: FEATS' events at TERRAIN's real code paths (store/useTerrain.ts survey, mine; store/useQuarry.ts
  * detonate): a survey says how many different rare blocks the chunk's ground holds; a Quarry Charge that goes off is
- * heard once; a chunk whose ground you mine out to the last block is heard as swept once, never for a block placed and
- * taken down again, and never during a tutorial run. IndexedDB is fake-indexeddb; the relay is mocked.
+ * heard once; a chunk whose ground you mine out to the last block (by taking, a smash with the Compiler or the Hammer,
+ * a charge or a missile, over holes you did not dig too) is heard as swept once, never for a block placed and taken
+ * down again, and never during a tutorial run; a chunk mined out before is heard when it is drawn. IndexedDB is fake-indexeddb; the relay is mocked.
  */
 
 import 'fake-indexeddb/auto'
@@ -19,6 +20,24 @@ if (typeof localStorage === 'undefined') {
 }
 
 const publishMany = vi.fn(async () => ({ ok: true }))
+// A chunk far east of where these tests stand has thin ground (a 4 by 4 column of it), so a test can dig one out to its
+// last block in a few hundred changes (CLEAN SWEEP).
+vi.mock('../../lib/terrain/generate', async (orig) => {
+  const real = await orig<typeof import('../../lib/terrain/generate')>()
+  return {
+    ...real,
+    generate: (...a: Parameters<typeof real.generate>) => {
+      const g = real.generate(...a)
+      if (a[0].x - 0x1234567890abcdef12350n < 0x8000n) return g
+      const blocks = g.blocks.slice()
+      for (let c = 0; c < blocks.length; c++) { const x = c & 31, z = (c >> 5) & 31; if (x < 12 || x > 15 || z < 12 || z > 15) blocks[c] = 0 }
+      return { ...g, blocks }
+    },
+  }
+})
+// Taking a placed block is the subject elsewhere (store/__tests__/hammerTake.test.ts): here every block is taken as
+// ground is, as before the Hammer (owner, 2026-12-26).
+vi.mock('../../lib/hammer/hammerRules', async (orig) => ({ ...(await orig<typeof import('../../lib/hammer/hammerRules')>()), takeRule: () => 'take' }))
 vi.mock('../../lib/relay', () => ({
   publishMany: (...a: unknown[]) => publishMany(...(a as [])),
   query: vi.fn(async () => []),
@@ -27,7 +46,8 @@ vi.mock('../../lib/relay', () => ({
 
 import { useCyberspace } from '../useCyberspace'
 import { useWalk } from '../useWalk'
-import { setTerrainSession, terrainSession, useTerrain } from '../useTerrain'
+import { setTerrainSession, terrainSession, terrainShareHost, useTerrain } from '../useTerrain'
+import { baseShown } from '../terrainShare'
 import { miningRecordFor, onMining, resetMiningStats, setMiningDeps, type MiningEvent } from '../miningStats'
 import { featsFor, resetFeatsForTest, startFeats } from '../useFeats'
 import { chunkKey, chunkOf } from '../../lib/terrain/coords'
@@ -47,9 +67,13 @@ const hitAt = (dx: number, dy: number, dz: number): RayHit => ({ cell: [dx, dy, 
 const heard: MiningEvent[] = []
 let stop: (() => void) | null = null
 
-async function openSurveyed(): Promise<string> {
+/** Where the thin ground is (the generate mock above). */
+const THIN = { ...HEAD, x: HEAD.x + 0x10000n }
+
+async function openSurveyed(at = HEAD): Promise<string> {
+  if (at !== HEAD) useCyberspace.setState({ position: { ...at }, cursor: { ...at }, anchor: { ...at } })
   await T().enter()
-  const key = chunkKey(chunkOf(HEAD.x, HEAD.y, HEAD.z, 0))
+  const key = chunkKey(chunkOf(at.x, at.y, at.z, 0))
   if (!terrainSession!.world.slotByKey(key)?.surveyed) await T().survey(key)
   return key
 }
@@ -160,20 +184,101 @@ describe('FEATS hears TERRAIN', () => {
     expect(sweptBy({ ...g, own: [0, 0, 7, 0] }, 2, 7)).toBe(false)
   })
 
-  it('a missile that takes the last ground block is a sweep; a smash, which mines nothing, is not', async () => {
+  it('a smash (the Compiler, the Hammer) that takes the last ground block is a sweep', async () => {
     const key = await openSurveyed()
     const slot = terrainSession!.world.slotByKey(key)!
     const keep = aGroundBlock(key)
-    const ground = slot.generated![keep.cell]
     for (let i = 0; i < slot.own!.length; i++) if (i !== keep.cell) { slot.own![i] = EMPTY; slot.blocks![i] = EMPTY }
-    // A smash clears the last block: spent, not mined.
     expect(T().clear([keep.at])).toBeNull()
-    expect(heard.some((e) => e.type === 'sweep')).toBe(false)
-    expect(featsFor(A).n.sweeps).toBe(0)
-    // The block back where the ground put it, and a missile takes it.
-    slot.blocks![keep.cell] = ground; slot.own![keep.cell] = ground
+    expect(heard.filter((e) => e.type === 'sweep')).toEqual([{ type: 'sweep', chunk: key }])
+    expect(featsFor(A).n.sweeps).toBe(1)
+  })
+
+  it('a missile that takes the last ground block is a sweep', async () => {
+    const key = await openSurveyed()
+    const slot = terrainSession!.world.slotByKey(key)!
+    const keep = aGroundBlock(key)
+    for (let i = 0; i < slot.own!.length; i++) if (i !== keep.cell) { slot.own![i] = EMPTY; slot.blocks![i] = EMPTY }
     expect(T().strike([{ at: keep.at, loose: true }])).toHaveLength(1)
     expect(heard.filter((e) => e.type === 'sweep')).toEqual([{ type: 'sweep', chunk: key }])
+    expect(featsFor(A).n.sweeps).toBe(1)
+  })
+
+  it('taking and smashing mixed: the chunk is swept by whichever takes its last ground block', async () => {
+    const key = await openSurveyed()
+    const slot = terrainSession!.world.slotByKey(key)!
+    // Some taken by hand, some smashed, as they come.
+    const a = aGroundBlock(key)
+    expect(T().mine(hitAt(...a.at))).toBe(true)
+    const b = aGroundBlock(key)
+    expect(T().clear([b.at])).toBeNull()
+    expect(slot.own![b.cell]).toBe(EMPTY)
+    expect(heard.some((e) => e.type === 'sweep')).toBe(false)
+    // The rest dug before, but for two; one smashed, then the last taken.
+    const keep = aGroundBlock(key)
+    let other = -1
+    for (let i = 0; i < slot.own!.length; i++) if (i !== keep.cell && slot.generated![i] !== EMPTY && other < 0 && i !== a.cell && i !== b.cell) other = i
+    for (let i = 0; i < slot.own!.length; i++) if (i !== keep.cell) { slot.own![i] = EMPTY; slot.blocks![i] = EMPTY }
+    slot.own![other] = slot.generated![other]; slot.blocks![other] = slot.generated![other]
+    expect(T().mine(hitAt(...keep.at))).toBe(true)
+    expect(heard.some((e) => e.type === 'sweep')).toBe(false)
+    const x = other & 31, z = (other >> 5) & 31, y = other >> 10
+    const origin = terrainSession!.world.locate(...keep.at)
+    expect(origin.slot).toBe(slot)
+    const at: [number, number, number] = [keep.at[0] - (keep.cell & 31) + x, keep.at[1] - (keep.cell >> 10) + y, keep.at[2] - ((keep.cell >> 5) & 31) + z]
+    expect(terrainSession!.world.locate(...at).cell).toBe(other)
+    expect(T().clear([at])).toBeNull()
+    expect(heard.filter((e) => e.type === 'sweep')).toEqual([{ type: 'sweep', chunk: key }])
+    expect(featsFor(A).n.sweeps).toBe(1)
+  })
+
+  it('holes someone else dug count as dug: the last block taken over them is a sweep', async () => {
+    const key = await openSurveyed()
+    const slot = terrainSession!.world.slotByKey(key)!
+    expect(baseShown(key)).not.toBeNull()
+    const keep = aGroundBlock(key)
+    // Every other cell stands empty, yet the player's own blocks still hold the ground there: none of it was theirs to dig.
+    for (let i = 0; i < slot.blocks!.length; i++) if (i !== keep.cell) slot.blocks![i] = EMPTY
+    expect(T().mine(hitAt(...keep.at))).toBe(true)
+    expect(heard.filter((e) => e.type === 'sweep')).toEqual([{ type: 'sweep', chunk: key }])
+    expect(featsFor(A).n.sweeps).toBe(1)
+  })
+
+  it('a chunk mined out before is counted when it is first drawn on the next visit', async () => {
+    const key = await openSurveyed(THIN)
+    const slot = terrainSession!.world.slotByKey(key)!
+    const [ox, oy, oz] = slot.off
+    const all: Array<[number, number, number]> = []
+    for (let c = 0; c < slot.generated!.length; c++) if (slot.generated![c] !== EMPTY && slot.blocks![c] !== EMPTY) all.push([32 * ox + (c & 31), 32 * oy + (c >> 10), 32 * oz + ((c >> 5) & 31)])
+    expect(all.length).toBeGreaterThan(0)
+    expect(all.length).toBeLessThan(600)
+    expect(T().clear(all)).toBeNull()
+    expect(heard.filter((e) => e.type === 'sweep')).toEqual([{ type: 'sweep', chunk: key }])
+    await T().exit()
+    // A new visit, its field made afresh from what this device kept.
+    setTerrainSession(null)
+    useTerrain.setState({ active: false, loading: false })
+    heard.length = 0
+    // Back: the chunk is built from what was kept, with no ground left in it, and told as swept (counted once still).
+    await T().enter()
+    await vi.waitFor(() => expect(terrainSession!.world.slotByKey(key)?.own).toBeTruthy(), { timeout: 20_000 })
+    expect(heard.filter((e) => e.type === 'sweep')).toEqual([{ type: 'sweep', chunk: key }])
+    expect(featsFor(A).n.sweeps).toBe(1)
+  }, 60_000)
+
+  it('a chunk mined out before is counted when it is drawn, once; one with ground left is not', async () => {
+    const key = await openSurveyed()
+    const slot = terrainSession!.world.slotByKey(key)!
+    // Drawn with ground in it: nothing.
+    terrainShareHost.redisplay(key)
+    expect(heard.some((e) => e.type === 'sweep')).toBe(false)
+    // Dug out to the last block before (its last one smashed, say, which an earlier version never counted).
+    for (let i = 0; i < slot.own!.length; i++) slot.own![i] = EMPTY
+    terrainShareHost.redisplay(key)
+    expect(heard.filter((e) => e.type === 'sweep')).toEqual([{ type: 'sweep', chunk: key }])
+    expect(featsFor(A).n.sweeps).toBe(1)
+    terrainShareHost.redisplay(key)
+    expect(heard.filter((e) => e.type === 'sweep')).toHaveLength(1)
     expect(featsFor(A).n.sweeps).toBe(1)
   })
 

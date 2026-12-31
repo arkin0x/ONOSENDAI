@@ -440,7 +440,7 @@ describe('leaving the bag for the world', () => {
     expect(m.says('Tap an item')).toBe(false)
     await tapRow(rowsOf(m.all(), true)[0])
     expect(m.buttons(/^PLACE$/)).toHaveLength(1)
-    expect(m.buttons(/^PLACE$/)[0]!.props.disabled).toBe(false)
+    expect(m.buttons(/^PLACE$/)[0]!.props.disabled).toBeFalsy()
     expect(m.buttons(/^EQUIP$/)).toHaveLength(1)
     await m.press(/^PLACE$/)
     expect(useShards.getState().pending).not.toBeNull()

@@ -11,7 +11,7 @@
 
 import { useEffect, useRef, type CSSProperties } from 'react'
 import { KEEPS_LOOK, useEscape } from '../hooks/useEscape'
-import { spriteFamilyName } from '../lib/sprites/detail'
+import { spriteFamilyName, spriteKindName } from '../lib/sprites/detail'
 import { useCyberspace } from '../store/useCyberspace'
 import { useTv } from '../store/useTv'
 import { SHARD_OFFER_KEY } from './shardOffer'
@@ -25,7 +25,7 @@ export function SpriteOfferChip(): JSX.Element | null {
   useEffect(() => (drawn ? noteSpriteChipDrawn() : undefined), [drawn])
   if (!offer) return null
   // The card's own title (hud/SpriteModal.tsx): the chip and the card name it alike.
-  const words = `Open ${spriteFamilyName(offer.family).toLowerCase()}`
+  const words = `Open ${(offer.kindId !== undefined ? spriteKindName({ kindId: offer.kindId, family: offer.family }) : spriteFamilyName(offer.family)).toLowerCase()}`
   return (
     <button
       type="button"

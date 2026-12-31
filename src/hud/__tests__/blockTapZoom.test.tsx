@@ -27,9 +27,10 @@ vi.mock('../../store/useHyperspace', async (o) => {
 })
 
 import { createElement } from 'react'
-import { mount } from '../../test/elementRoot'
+import { mount, settled, type Mounted } from '../../test/elementRoot'
 import { useCyberspace } from '../../store/useCyberspace'
 import { getStopByHeight, stopScale, useHyperspace } from '../../store/useHyperspace'
+import { CITY_SCALE_EXP, cityPlace } from '../../lib/hyperspace/city'
 import { selectStopInScene, stopPosition, viewStop } from '../HyperspacePanel'
 import { setRecallBehind, viewToAvatar } from '../../store/padMode'
 import { LineScrubber } from '../LineScrubber'
@@ -75,10 +76,20 @@ describe('RECALL after a block tapped in the scene (review of #1230)', () => {
     useCyberspace.setState({ scaleExp: 0 })
     cs().focusOn(cs().position, cs().plane, 'VIEW', undefined, true, false, { view: true })
     cs().adjustScale(40)
-    const stop = getStopByHeight(500000)!
+    const stop = getStopByHeight(500001)!
     viewStop(stop)
     expect(cs().scaleExp).toBe(stopScale(stop))
     expect(cs().farLook).toBe(stopScale(stop) !== 40 ? 40 : null)
+    viewToAvatar()
+    expect(cs().scaleExp).toBe(40)
+  })
+
+  it('and so is the Cyber City, block 500,000, at its own zoom (2026-12-30)', () => {
+    useCyberspace.setState({ scaleExp: 0 })
+    cs().focusOn(cs().position, cs().plane, 'VIEW', undefined, true, false, { view: true })
+    cs().adjustScale(40)
+    viewStop(getStopByHeight(500000)!)
+    expect(cs().scaleExp).toBe(CITY_SCALE_EXP)
     viewToAvatar()
     expect(cs().scaleExp).toBe(40)
   })
@@ -125,6 +136,55 @@ describe('54b: a tap on a block keeps the zoom', () => {
     useHyperspace.setState({ scrubHeight: 500001 })
     await settle()
     expect(cs().scaleExp).toBe(stopScale({ kind: 'port' }))
+    await m.unmount()
+  })
+})
+
+describe('the scrubber on the Cyber City (launch, 2026-12-31)', () => {
+  const open = async (height: number): Promise<Mounted> => {
+    const m = await mount(createElement(LineScrubber))
+    useHyperspace.setState({ scrubHeight: height })
+    await settled()
+    return m
+  }
+  /** # and a number, then GO. */
+  const goTo = async (m: Mounted, height: number): Promise<void> => {
+    const hash = m.all().find((h) => h.props['aria-label'] === 'Type a block number to go to')!
+    ;(hash.props.onPointerDown as (e: object) => void)({ preventDefault: () => {}, stopPropagation: () => {} })
+    await settled()
+    const box = m.all().find((h) => h.props['aria-label'] === 'Block number')!
+    ;(box.props.onChange as (e: object) => void)({ target: { value: String(height) } })
+    await settled()
+    const form = m.all().find((h) => h.type === 'form')!
+    ;(form.props.onSubmit as (e: object) => void)({ preventDefault: () => {} })
+    await settled()
+  }
+
+  it('# 500000 with the mark already parked there shows the city, and any other block its own view', async () => {
+    let m = await open(500000)
+    expect(cs().focus).toBeNull()
+    await goTo(m, 500000)
+    expect(cs().focus?.position).toEqual(cityPlace().position)
+    expect(cs().scaleExp).toBe(CITY_SCALE_EXP)
+    await m.unmount()
+    cs().clearFocus()
+    useHyperspace.setState({ scrubHeight: null })
+    m = await open(500001)
+    await goTo(m, 500001)
+    expect(hs().viewedStop).toBe(500001)
+    expect(cs().scaleExp).toBe(stopScale({ kind: 'port' }))
+    await m.unmount()
+  })
+
+  it('a new block coming in leaves the zoom the player made on the city', async () => {
+    const m = await open(500001)
+    await goTo(m, 500000)
+    expect(cs().scaleExp).toBe(CITY_SCALE_EXP)
+    useCyberspace.setState({ scaleExp: 9 })
+    useHyperspace.setState((s) => ({ indexVersion: s.indexVersion + 1, tipHeight: 900001 }))
+    await settled()
+    expect(cs().scaleExp).toBe(9)
+    expect(hs().viewedStop).toBe(500000)
     await m.unmount()
   })
 })

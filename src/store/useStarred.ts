@@ -23,6 +23,7 @@ import { addPlace, cleanNickname, cleanPlaces, isStarred, legacyPlaces, placeKey
 import { personalList } from './personalLists'
 import type { RecentView } from '../lib/viewAt'
 import { UNDO_MS, setPlaceTarget, useStarredChunks } from './starredChunks'
+import { noteAdded, noteRemoved } from './listLedger'
 
 type PlaceRef = Pick<RecentView, 'input' | 'plane'>
 
@@ -68,10 +69,15 @@ export const useStarred = create<StarredState>((set, get) => {
       if (scaleExp !== undefined) place.scaleExp = scaleExp
       // A place's cairn is the place's, whenever it was starred: starred again, it keeps the one it had.
       const had = find(get().places, place)?.glyph
-      commit(addPlace(get().places, had ? withGlyph(place, had) : place))
+      const next = had ? withGlyph(place, had) : place
+      commit(addPlace(get().places, next))
+      // Kept as starred now, over any removal before (store/listLedger.ts: the player record on every device).
+      noteAdded(STARRED_LIST, starredList.owner(), placeKey(next), next)
     },
     remove: (entry) => {
       commit(removePlace(get().places, entry))
+      // Taken off for good, the moment it is (store/listLedger.ts): no later star, sync or full list brings it back.
+      noteRemoved(STARRED_LIST, starredList.owner(), placeKey(entry))
       // The HUD target on a place that left the list ends, as a removed chunk's does: nothing would be left to switch it off.
       setPlaceTarget(placeKey(entry), false)
       const { selected } = get()
@@ -111,6 +117,7 @@ export const useStarred = create<StarredState>((set, get) => {
       set({ removed: null })
       if (find(get().places, r.place)) return false
       commit([...get().places, r.place].sort((a, b) => b.at - a.at))
+      noteAdded(STARRED_LIST, starredList.owner(), placeKey(r.place), r.place)
       return true
     },
     expireUndo: (now = Date.now()) => {

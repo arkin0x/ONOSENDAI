@@ -25,7 +25,8 @@ describe('SpriteEngine', () => {
     const p = v0.positions[1]
     const first = engine.frame(p.t_ms)
     expect(first.state).toBe('waiting')
-    expect(first.count).toBe(0)
+    // No resident before the worker's answer (wall dwellers near the view are placed at once: wallDwellers.test.ts).
+    expect(first.sprites.slice(0, first.count).filter((x) => x.kind !== 'wall').length).toBe(0)
     await tick()
     const f = engine.frame(p.t_ms)
     // The frame's arrays are allocated when an answer brings more residents than they hold, then reused.
@@ -186,14 +187,16 @@ describe('SpriteEngine', () => {
     expect(engine.frame(t).count).toBeGreaterThan(0)
     engine.setView({ ...view0, plane: 1 })
     const f = engine.frame(t)
-    expect([f.state, f.count, f.sprites.length]).toEqual(['waiting', 0, 0])
+    const notWalls = f.sprites.slice(0, f.count).filter((x) => x.kind !== 'wall')
+    expect([f.state, notWalls.length, f.sprites.filter((x) => x.kind !== 'wall').length]).toEqual(['waiting', 0, 0])
     // And an answer that comes back after the view has left its plane is not shown: plane 1's, back on plane 0.
     expect(compute).toHaveBeenCalledTimes(2)
     engine.setView(view0)
     engine.frame(t)
     done[1]()
     await tick()
-    expect(engine.frame(t).count).toBe(0)
+    const back = engine.frame(t)
+    expect(back.sprites.slice(0, back.count).filter((x) => x.kind !== 'wall').length).toBe(0)
     expect(compute).toHaveBeenCalledTimes(3)
     done[2]()
     await tick()

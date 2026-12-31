@@ -23,6 +23,7 @@
 
 import type { Plane } from 'cyberspace-core'
 import type { Position } from '../space'
+import { stateAt, type Orbit } from '../wildWells/wildWells'
 import { coreRadiusOf, radiusOf, UP_HOLD } from './wellRules'
 
 /** A ramp's length, ms (§8.12.6). */
@@ -45,7 +46,21 @@ export interface AppliedWell {
   strength: number
   /** Applied at once, no ramp: a well of a room whose wells the reader already held, entered again (§8.12.6). */
   instant?: boolean
+  /**
+   * A wild well (lib/wildWells, behind `?wildwells=1`): its centre moves along `orbit`, member `member` of it, from
+   * `at`, its region's base corner, by the clock tick gives. No room holds it: its pull is a plain sphere that crosses
+   * rooms (WILD-WELLS-PLAN.md §4).
+   */
+  move?: WildMove
 }
+
+/** How a wild well's centre moves: its orbit, and which of a pair (0 for one alone). */
+export interface WildMove { orbit: Orbit; member: 0 | 1 }
+
+/** Further than this from the anchor on any axis, gibsons, a wild well's region base is too far for its well to reach the walker. */
+const WILD_NEAR = 1n << 17n
+/** A tick this long after the last, ms, or longer, is a gap (a hidden tab): what the centre moved over it is not a frame's. */
+export const WILD_GAP_MS = 100
 
 /**
  * A small vector, written in place: x, y, z at 0, 1, 2. A Float64Array, not an object: V8 stores a double written to
@@ -90,6 +105,32 @@ export class WellField {
    * (store/wellPull.ts, scene/WellCurrent.tsx).
    */
   readonly pulls = new Float64Array(FIELD_SLOTS)
+  /** A wild well's motion, null for a placed well (still). */
+  private readonly mv = new Array<WildMove | null>(FIELD_SLOTS).fill(null)
+  /** A wild well's centre from its region's base corner, gibsons, as of the last tick; how far it moved in that tick; its velocity, gibsons a second. */
+  private readonly ox = new Float64Array(FIELD_SLOTS)
+  private readonly oy = new Float64Array(FIELD_SLOTS)
+  private readonly oz = new Float64Array(FIELD_SLOTS)
+  private readonly mx = new Float64Array(FIELD_SLOTS)
+  private readonly my = new Float64Array(FIELD_SLOTS)
+  private readonly mz = new Float64Array(FIELD_SLOTS)
+  private readonly wvx = new Float64Array(FIELD_SLOTS)
+  private readonly wvy = new Float64Array(FIELD_SLOTS)
+  private readonly wvz = new Float64Array(FIELD_SLOTS)
+  /** A wild well's region base less the anchor gibson, gibsons (setAnchor), when near. */
+  private readonly bx = new Float64Array(FIELD_SLOTS)
+  private readonly by = new Float64Array(FIELD_SLOTS)
+  private readonly bz = new Float64Array(FIELD_SLOTS)
+  /** Whether a wild well's centre has been placed once: its first placing moves it nowhere. */
+  private readonly placed = new Uint8Array(FIELD_SLOTS)
+  /** How many slots hold a wild well: none, and tick costs nothing. */
+  private moving = 0
+  /** The wild clock's last tick, Unix ms (NaN before the first), and how long since the one before. */
+  tickAt = NaN
+  tickGap = Infinity
+  /** The placed wells as last set, and the wild wells as last setWild: the field holds both. */
+  private placedList: readonly AppliedWell[] = []
+  private wildList: readonly AppliedWell[] = []
   private anchor: Position | null = null
   private ax = 0n
   private ay = 0n
@@ -116,6 +157,17 @@ export class WellField {
    * those gone ramp out from where they are. Not a frame's work: called when the store's wells change.
    */
   set(wells: readonly AppliedWell[], now: number, instant = false): void {
+    this.placedList = wells
+    this.applyAll(this.wildList.length > 0 ? wells.concat(this.wildList) : wells, now, instant)
+  }
+
+  /** The wild wells applied now (lib/wildWells): ramped in and out as set's are, the placed wells kept as they are. */
+  setWild(wells: readonly AppliedWell[], now: number): void {
+    this.wildList = wells
+    this.applyAll(wells.length > 0 ? this.placedList.concat(wells) : this.placedList, now, false)
+  }
+
+  private applyAll(wells: readonly AppliedWell[], now: number, instant: boolean): void {
     // The slots may move: a walker's lock on one is found again by its key (keyOf, slotOf).
     this.gen++
     const want = new Map<string, AppliedWell>()
@@ -154,7 +206,15 @@ export class WellField {
       this.to[i] = 1
       this.t0[i] = instant || w.instant ? now - RAMP_MS : now
       this.pulls[i] = 0
+      this.mv[i] = w.move ?? null
+      this.mx[i] = 0; this.my[i] = 0; this.mz[i] = 0
+      this.wvx[i] = 0; this.wvy[i] = 0; this.wvz[i] = 0
+      this.placed[i] = 0
+      // Where it is as of the last tick; before the first, the first tick places it (useWildWells ticks as it sets).
+      if (w.move && !Number.isNaN(this.tickAt)) this.place(i, this.tickAt, false)
     }
+    this.moving = 0
+    for (let i = 0; i < this.n; i++) if (this.mv[i] !== null) this.moving++
     // Every centre again against the anchor held.
     const a = this.anchor
     this.anchor = null
@@ -186,6 +246,11 @@ export class WellField {
   clear(): void {
     this.gen++
     this.n = 0
+    this.moving = 0
+    this.placedList = []
+    this.wildList = []
+    this.tickAt = NaN
+    this.tickGap = Infinity
     this.anchor = null
     this.pulls.fill(0)
   }
@@ -213,6 +278,15 @@ export class WellField {
    */
   coreFrom(i: number, p: Position, plane: number, out: Float64Array): boolean {
     if (i < 0 || i >= this.n || this.to[i] !== 1 || this.plane[i] !== plane) return false
+    if (this.mv[i] !== null) {
+      const dx = this.gx[i] - p.x, dy = this.gy[i] - p.y, dz = this.gz[i] - p.z
+      if (dx > WILD_NEAR || dx < -WILD_NEAR || dy > WILD_NEAR || dy < -WILD_NEAR || dz > WILD_NEAR || dz < -WILD_NEAR) return false
+      out[0] = Number(dx) + this.ox[i] - 0.5
+      out[1] = Number(dy) + this.oy[i] - 0.5
+      out[2] = Number(dz) + this.oz[i] - 0.5
+      out[3] = this.rc[i]
+      return true
+    }
     if ((this.gx[i] >> 12n) !== (p.x >> 12n) || (this.gy[i] >> 12n) !== (p.y >> 12n) || (this.gz[i] >> 12n) !== (p.z >> 12n)) return false
     out[0] = Number(this.gx[i] - p.x)
     out[1] = Number(this.gy[i] - p.y)
@@ -228,6 +302,62 @@ export class WellField {
     this.R[to] = this.R[from]; this.rc[to] = this.rc[from]; this.s[to] = this.s[from]
     this.from[to] = this.from[from]; this.to[to] = this.to[from]; this.t0[to] = this.t0[from]
     this.pulls[to] = this.pulls[from]
+    this.mv[to] = this.mv[from]
+    this.placed[to] = this.placed[from]
+    this.ox[to] = this.ox[from]; this.oy[to] = this.oy[from]; this.oz[to] = this.oz[from]
+    this.mx[to] = this.mx[from]; this.my[to] = this.my[from]; this.mz[to] = this.mz[from]
+    this.wvx[to] = this.wvx[from]; this.wvy[to] = this.wvy[from]; this.wvz[to] = this.wvz[from]
+    this.bx[to] = this.bx[from]; this.by[to] = this.by[from]; this.bz[to] = this.bz[from]
+  }
+
+  /**
+   * Wild well `i`'s centre at `t` (Unix ms) from its region's base, and its velocity; with `moved`, how far it went
+   * since the centre held before. Its centre from the anchor too, when near. Nothing allocated.
+   */
+  private place(i: number, t: number, moved: boolean): void {
+    const m = this.mv[i]
+    if (!m) return
+    stateAt(m.orbit, t, wildP, wildV)
+    const o = 3 * m.member
+    if (moved && this.placed[i] === 1) { this.mx[i] = wildP[o] - this.ox[i]; this.my[i] = wildP[o + 1] - this.oy[i]; this.mz[i] = wildP[o + 2] - this.oz[i] }
+    else { this.mx[i] = 0; this.my[i] = 0; this.mz[i] = 0 }
+    this.placed[i] = 1
+    this.ox[i] = wildP[o]; this.oy[i] = wildP[o + 1]; this.oz[i] = wildP[o + 2]
+    this.wvx[i] = wildV[o]; this.wvy[i] = wildV[o + 1]; this.wvz[i] = wildV[o + 2]
+    if (this.near[i] === 1) {
+      this.cx[i] = this.bx[i] + this.ox[i] - 0.5
+      this.cy[i] = this.by[i] + this.oy[i] - 0.5
+      this.cz[i] = this.bz[i] + this.oz[i] - 0.5
+    }
+  }
+
+  /**
+   * The wild wells' clock (Unix ms, the world clock): every moving centre to where it is at `t`, once a frame. The same
+   * `t` again does nothing. Nothing allocated; with no wild well in the field, nothing at all.
+   */
+  tick(t: number): void {
+    if (t === this.tickAt) return
+    this.tickGap = Number.isNaN(this.tickAt) ? Infinity : t - this.tickAt
+    this.tickAt = t
+    if (this.moving === 0) return
+    for (let i = 0; i < this.n; i++) if (this.mv[i] !== null) this.place(i, t, true)
+  }
+
+  /** Whether slot `i` is a wild well, whose centre moves. */
+  isMoving(i: number): boolean {
+    return i >= 0 && i < this.n && this.mv[i] !== null
+  }
+
+  /** How far wild well `i`'s centre moved in the last tick, gibsons, into `out` (zero for a placed well). */
+  movedBy(i: number, out: V3): void {
+    const m = i >= 0 && i < this.n && this.mv[i] !== null
+    out[0] = m ? this.mx[i] : 0; out[1] = m ? this.my[i] : 0; out[2] = m ? this.mz[i] : 0
+  }
+
+  /** Wild well `i`'s velocity, gibsons a second, into `out` (zero for a placed well). */
+  velocityOf(i: number, out: V3): void {
+    const m = i >= 0 && i < this.n && this.mv[i] !== null
+    out[0] = m ? this.wvx[i] : 0; out[1] = m ? this.wvy[i] : 0; out[2] = m ? this.wvz[i] : 0
   }
 
   /**
@@ -240,6 +370,18 @@ export class WellField {
     this.ax = at.x; this.ay = at.y; this.az = at.z
     this.roomX = at.x >> 12n; this.roomY = at.y >> 12n; this.roomZ = at.z >> 12n
     for (let i = 0; i < this.n; i++) {
+      if (this.mv[i] !== null) {
+        // A wild well: no room holds it; near when its region is near enough to reach.
+        const dx = this.gx[i] - at.x, dy = this.gy[i] - at.y, dz = this.gz[i] - at.z
+        const near = dx <= WILD_NEAR && dx >= -WILD_NEAR && dy <= WILD_NEAR && dy >= -WILD_NEAR && dz <= WILD_NEAR && dz >= -WILD_NEAR
+        this.near[i] = near ? 1 : 0
+        if (!near) continue
+        this.bx[i] = Number(dx); this.by[i] = Number(dy); this.bz[i] = Number(dz)
+        this.cx[i] = this.bx[i] + this.ox[i] - 0.5
+        this.cy[i] = this.by[i] + this.oy[i] - 0.5
+        this.cz[i] = this.bz[i] + this.oz[i] - 0.5
+        continue
+      }
       const same = (this.gx[i] >> 12n) === this.roomX && (this.gy[i] >> 12n) === this.roomY && (this.gz[i] >> 12n) === this.roomZ
       this.near[i] = same ? 1 : 0
       if (!same) continue
@@ -493,6 +635,10 @@ export class WellField {
     return false
   }
 }
+
+/** A wild well's state, written by place: both members of its pair. */
+const wildP = new Float64Array(6)
+const wildV = new Float64Array(6)
 
 /** What easeUp reads besides the up and G: the frame's length and the time constant, seconds. */
 export interface UpEase { dt: number; tau: number }

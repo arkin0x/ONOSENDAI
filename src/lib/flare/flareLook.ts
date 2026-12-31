@@ -41,6 +41,7 @@ const MADE: Readonly<Record<number, FlareLook>> = {
   68: { color: '#3f74ff', rare: false }, // Coil
   69: { color: '#ff6a1f', rare: false }, // Thruster
   70: { color: '#ffb52e', rare: false }, // Lens
+  71: { color: '#1fd68a', rare: false }, // Mossweave
 }
 
 /** Every block's flare, by DECK-0009 block id. */

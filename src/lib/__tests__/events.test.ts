@@ -286,7 +286,8 @@ describe('buildChain (§8.7.3: the newest spawn wins)', () => {
     const late = link(b1, spawnB, 230, 2n)
     const chain = buildChain([spawnB, b1, late, early])
     expect(chain.map((e) => e.id)).toEqual([spawnB.id, b1.id])
-    expect(chain[0].fork).toEqual({ previousId: b1.id, branchIds: [early.id, late.id] })
+    // It came to be when the later branch was signed (review of #1582).
+    expect(chain[0].fork).toEqual({ previousId: b1.id, branchIds: [early.id, late.id], at: 230 })
     expect(chain[1].coordHex).toBe(spawnB.pubkey)
   })
 

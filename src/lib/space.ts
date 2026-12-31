@@ -616,14 +616,22 @@ export function viewAxes(q: Quaternion): ViewAxes {
   // is kept: nine vectors and five objects a call, at 144 Hz, for the same three
   // axes. It is frozen because every caller now shares it.
   if (lastAxes && lastX === q.x && lastY === q.y && lastZ === q.z && lastW === q.w) return lastAxes
-  const toCs = (v: Vector3) => snapToAxis(flipHandedness(v.applyQuaternion(q)))
   lastX = q.x; lastY = q.y; lastZ = q.z; lastW = q.w
-  lastAxes = Object.freeze({
+  lastAxes = axesOfView(q)
+  return lastAxes
+}
+
+/**
+ * viewAxes for a view that is not the one on screen (Cyberspace TV asks what a walker's own view would be: lib/facing.ts
+ * standingTurn), worked out fresh: asking it never puts by the answer every caller of viewAxes shares.
+ */
+export function axesOfView(q: Quaternion): ViewAxes {
+  const toCs = (v: Vector3) => snapToAxis(flipHandedness(v.applyQuaternion(q)))
+  return Object.freeze({
     right: Object.freeze(toCs(new Vector3(1, 0, 0))),
     up: Object.freeze(toCs(new Vector3(0, 1, 0))),
     out: Object.freeze(toCs(new Vector3(0, 0, 1))),
   })
-  return lastAxes
 }
 let lastAxes: ViewAxes | null = null
 let lastX = 0, lastY = 0, lastZ = 0, lastW = 0

@@ -127,8 +127,9 @@ describe('where it is wired (ShardMesh and the avatar)', () => {
   })
 
   it('an avatar, and its parts, ignore their opacity (§3.3)', () => {
-    // Its own opacity is ignored; only the build dim (BuildOccluders, in BUILD alone) sees through it.
-    expect(avatar).toMatch(/<ShardMesh shard=\{shard\} world cull=\{firstPerson\} still ignoreOpacity dim=\{dim\} \/>/)
+    // Its own opacity is ignored; only the build dim (BuildOccluders, in BUILD alone) and a proven break's fade
+    // (scene/verdictFade.ts, the move back to spawn) see through it.
+    expect(avatar).toMatch(/<ShardMesh shard=\{shard\} world cull=\{firstPerson\} still ignoreOpacity dim=\{dim \* fade\} \/>/)
     expect(readFileSync('src/hud/PersonModal.tsx', 'utf8')).toMatch(/<Preview shard=\{shard\} ignoreOpacity \/>/)
     expect(readFileSync('src/hud/TvSegments.tsx', 'utf8')).toMatch(/ignoreOpacity=\{item\?\.kind !== 'object'\}/)
   })

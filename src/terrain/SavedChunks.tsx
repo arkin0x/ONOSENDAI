@@ -79,10 +79,10 @@
 
 import { useEffect, useMemo, useState, type CSSProperties } from 'react'
 import { ChevronLeft, Check, Crosshair, Eye, MapPin, Navigation2, Pencil, RadioTower, ScrollText, SquareAsterisk, Star, Trash2, Undo2, X, Zap } from 'lucide-react'
-import type { LucideIcon } from 'lucide-react'
 import type { Plane } from 'cyberspace-core'
 import { ModalClose } from '../hud/ui/ModalClose'
 import { Chamfer } from '../hud/ui/Chamfer'
+import { ActButton } from '../hud/ui/ActButton'
 import { Stacked, useModalStack } from '../hud/modalStack'
 import { useCyberspace, ownStand } from '../store/useCyberspace'
 import {
@@ -182,24 +182,8 @@ function useHead(): { head: { x: bigint; y: bigint; z: bigint }; plane: number }
   return { head, plane }
 }
 
-/** One of SAVED's actions: on a row, a 44px column, its icon over its word (on a phone, a short share of a row under it, its icon beside its word); in a chunk's view, half the row. */
-function Act({ icon: Icon, word, label, title, row, on, kept, expanded, busy, disabled, onPress }: { icon: LucideIcon; word: string; label: string; title: string; row?: boolean; on?: boolean; kept?: boolean; expanded?: boolean; busy?: boolean; disabled?: boolean; onPress: () => void }): JSX.Element {
-  return (
-    <button
-      type="button"
-      className={`cham-btn saved-act ${row ? 'saved-act--row' : 'saved-act--main'}${on ? ' is-on' : ''}${kept ? ' is-kept' : ''}${busy ? ' is-busy' : ''}`}
-      onClick={onPress}
-      disabled={disabled}
-      aria-busy={busy || undefined}
-      aria-pressed={on === undefined || expanded !== undefined ? undefined : on}
-      aria-expanded={expanded}
-      aria-label={label}
-      title={title}
-    >
-      <Icon size={row ? 16 : 18} strokeWidth={2.25} aria-hidden /><span className="saved-act__word">{word}</span>
-    </button>
-  )
-}
+/** One of SAVED's actions (hud/ui/ActButton.tsx, shared with a blueprint row's buttons). */
+const Act = ActButton
 
 /** TARGET, the reticle: the marker on screen with the distance, on and off; a chunk's row and a place's wear the same one. */
 export function TargetAct({ name, on, row, onPress }: { name: string; on: boolean; row?: boolean; onPress: () => void }): JSX.Element {

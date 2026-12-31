@@ -34,10 +34,13 @@ import { FUSE_FINAL_MS, FUSE_MS, blinkLit, secondsLeft, type ChargeKind } from '
 import { bodyPoint, flights, homing, idleHoming, tickHoming } from '../store/quarryHoming'
 import { ITEM_ORANGE } from '../lib/blueprint/itemMark'
 import { QUARRY_FRAMES, useQuarryModel } from '../lib/blueprint/quarryModel'
-import { DropField } from './quarryDrops'
+import { DropField, type DropLight } from './quarryDrops'
+import { shineInto } from '../lib/terrain/light'
+import { EYE_GLIMMER, EYE_LAMP } from '../terrain/terrainMaterial'
+import { useLayers } from '../store/useLayers'
 import { ShardMesh } from './ShardMesh'
 import { AnimClock, type ClockOverride } from './animMotion'
-import { MAX_SCALE, drawnScale, fieldMatrix } from './TerrainLayer'
+import { MAX_SCALE, chunkLights, chunkLightsEpoch, drawnScale, fieldMatrix } from './TerrainLayer'
 import type { ViewAxes } from '../lib/space'
 
 /** A digit for the countdown: white with a dark edge, as text over the scene is (owner's taste). */
@@ -223,7 +226,10 @@ export function QuarryFx({ axes }: { axes: ViewAxes }): JSX.Element {
     const st = useQuarry.getState()
     // The drops: written again only when they change, one sets off, or the field changes; a frame moves only their time
     // and the body's middle they fly to.
-    drops.update(s, st.owner === s.owner ? drawnDrops(st) : NO_DROPS, st.version, flights, homing.version)
+    drops.update(s, st.owner === s.owner ? drawnDrops(st) : NO_DROPS, st.version, flights, homing.version, DROP_LIGHT)
+    // The lamp at your eye lights them as it lights the blocks (terrainMaterial.ts setView).
+    const eye = useLayers.getState().headlamp ? EYE_LAMP : EYE_GLIMMER
+    drops.lamp.value.set(eye.light, eye.reach)
     drops.tick(now, bodyPoint.valid ? bodyPoint : undefined)
   })
 
@@ -243,3 +249,18 @@ export function shownCharges<C extends Pick<ArmedCharge, 'owner' | 'plane'>>(cha
 
 /** None, the same every frame. */
 const NO_DROPS: readonly never[] = []
+
+/**
+ * The drops' light (scene/quarryDrops.ts DropLight): the light of the chunk a cell is in, as the blocks there are lit
+ * (scene/TerrainLayer.tsx chunkLights), full where none is worked out (Block shading off, or not yet).
+ */
+export const DROP_LIGHT: DropLight = {
+  epoch: () => chunkLightsEpoch.n,
+  shine: (x, y, z, out) => {
+    const s = terrainSession
+    const slot = s?.world.slotAtCs(x, y, z)
+    const light = slot ? chunkLights.get(slot) : undefined
+    if (!slot || !light) return out.set(1, 1, 1)
+    return shineInto(light, x - 32 * slot.off[0], y - 32 * slot.off[1], z - 32 * slot.off[2], out)
+  },
+}

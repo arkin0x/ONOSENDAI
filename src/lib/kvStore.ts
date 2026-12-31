@@ -133,6 +133,8 @@ export const MOVED_PREFIXES: readonly string[] = [
   'onosendai:people-pointers:',
   'onosendai:no-hud:',
   'onosendai:xor-bits:',
+  // The wild gravity wells you WATCH per player (store/wildWatch.ts): each one's id and when.
+  'onosendai:wildwatch:',
   // Settings > Protocol visualization > Chunk outlines and Chunk walls up close per player (store/hudSwitches.ts): on or off, on when unset.
   'onosendai:chunk-outlines:',
   'onosendai:chunk-walls:',
@@ -158,12 +160,18 @@ export const MOVED_PREFIXES: readonly string[] = [
   'onosendai:sprites2:',
   // The BAG's SHARDS tab as each player left it (terrain/shardsKept.ts): MINE or FEED, the search, the folder.
   'onosendai:bag-shards:',
+  // The workshop's MENU as each player left it (workshop/menuKept.ts): the search, and the folders folded under it.
+  'onosendai:workshop-menu:',
   // What your earlier chains proved for the CODEX, per player (store/codexPast.ts): each find's first time, each block arrived at.
   'onosendai:codex-past:',
   // The melodies you made or played open, per player (store/melodyKept.ts): each lock's key, and the notes of your own.
   'onosendai:melodies:',
   // When your melodies next go to your other devices, per player (store/melodySync.ts): a time, the locks it was set for, the record last seen whole.
   'onosendai:melodies-out:',
+  // When each private record of yours (store/selfRecordSync.ts: the player record) was last written from this device, per player.
+  'onosendai:self-sync:',
+  // When each entry of a list with no times of its own was changed or taken off, per list and player (store/playerLists.ts).
+  'onosendai:list-ledger:',
 ]
 
 /**

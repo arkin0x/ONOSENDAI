@@ -7,11 +7,11 @@
  * two chips, the search and its clear, the folder chips. This keeps them in step with one record per pubkey,
  * `onosendai:bag-shards:<pubkey>`, in IndexedDB through lib/kvStore.ts (the prefix is in its MOVED_PREFIXES), read
  * synchronously from memory. Another identity finds its own, or a plain tab when it has none, and nothing is deleted.
- * A folder that is gone goes back to ALL once the folders are read (hud/FolderChips.tsx).
+ * A folder that is gone goes back to ALL once the folders are read (hud/FolderChips.tsx). The keeping itself is
+ * lib/keptAsLeft.ts, shared with the workshop's MENU (workshop/menuKept.ts).
  */
 
-import { kvGet, kvSet } from '../lib/kvStore'
-import { useCyberspace } from '../store/useCyberspace'
+import { keepAsLeft } from '../lib/keptAsLeft'
 import { useBagOpen, type ShardsSource } from './bagOpen'
 
 /** The record's prefix; the pubkey follows. */
@@ -23,39 +23,26 @@ export interface ShardsKept {
   folder: string | null
 }
 
-const PLAIN: ShardsKept = { source: 'mine', query: '', folder: null }
+/** The settings a record held, or a plain tab's where it held none or something else. */
+function read(record: unknown): ShardsKept {
+  const r = record && typeof record === 'object' ? record as Partial<ShardsKept> : null
+  return {
+    source: r?.source === 'feed' ? 'feed' : 'mine',
+    query: typeof r?.query === 'string' ? r.query : '',
+    folder: typeof r?.folder === 'string' ? r.folder : null,
+  }
+}
+
+const kept = keepAsLeft<ShardsKept>({
+  prefix: SHARDS_KEPT_PREFIX,
+  read,
+  shown: () => useBagOpen.getState(),
+  show: (k) => useBagOpen.setState(k),
+  onChange: (changed) => { useBagOpen.subscribe(changed) },
+})
 
 /** What `pubkey` left, or a plain tab where there is no record or it does not read. */
-export function shardsKeptFor(pubkey: string): ShardsKept {
-  try {
-    const r = JSON.parse(kvGet(SHARDS_KEPT_PREFIX + pubkey) ?? 'null') as Partial<ShardsKept> | null
-    return {
-      source: r?.source === 'feed' ? 'feed' : 'mine',
-      query: typeof r?.query === 'string' ? r.query : '',
-      folder: typeof r?.folder === 'string' ? r.folder : null,
-    }
-  } catch { return { ...PLAIN } }
-}
-
-const me = (): string => useCyberspace.getState().identity.pubkey
-
-/** Whose the tab on screen is: a change is written under that pubkey and no other. */
-let owner = ''
+export const shardsKeptFor = kept.keptFor
 
 /** Show what the identity on screen left. */
-export function showShardsKept(): void {
-  owner = me()
-  useBagOpen.setState(shardsKeptFor(owner))
-}
-
-showShardsKept()
-
-useCyberspace.subscribe((s) => { if (s.identity.pubkey !== owner) showShardsKept() })
-
-useBagOpen.subscribe((s, prev) => {
-  if (s.source === prev.source && s.query === prev.query && s.folder === prev.folder) return
-  const now = JSON.stringify({ source: s.source, query: s.query, folder: s.folder })
-  if (now === JSON.stringify(shardsKeptFor(owner))) return
-  // Refused (storage full, private mode): it still stands for this page.
-  try { kvSet(SHARDS_KEPT_PREFIX + owner, now) } catch { /* as above */ }
-})
+export const showShardsKept = kept.show

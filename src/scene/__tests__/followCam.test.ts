@@ -62,6 +62,56 @@ describe('looking round yourself mid-ride or mid-jump (review of #1396)', () => 
   })
 })
 
+describe('diving and climbing straight (owner, 2026-12-25: "my sail fin seems to want to lean to the left or the right")', () => {
+  const X = new Vector3(1, 0, 0)
+  /** The look as the orbit makes it: `yaw` about up, then `pitch` up (radians). */
+  const lookAt = (q: Quaternion, yaw: number, pitch: number): Quaternion => q.setFromAxisAngle(UP, yaw).multiply(new Quaternion().setFromAxisAngle(X, pitch))
+  /** How far your heading (the ship drawn as you look: its up is the look's) is rolled in the picture, degrees. */
+  const rolled = (r: ReturnType<typeof rig>): number => {
+    const up = new Vector3(0, 1, 0).applyQuaternion(r.look)
+    const inv = r.cam.quaternion.clone().invert()
+    up.applyQuaternion(inv)
+    return (Math.atan2(up.x, up.y) * 180) / Math.PI
+  }
+  /** Most roll over a steady turn of `rate` radians a second for a second at `pitch`, at 60 frames a second. */
+  const mostRoll = (pitch: number, rate: number): number => {
+    const r = rig()
+    let yaw = 0.4
+    lookAt(r.look, yaw, pitch)
+    for (let i = 0; i < 40; i++) r.step({ dt: 1 / 60 })
+    let most = 0
+    for (let i = 0; i < 60; i++) { yaw += rate / 60; lookAt(r.look, yaw, pitch); r.step({ dt: 1 / 60 }); most = Math.max(most, Math.abs(rolled(r))) }
+    return most
+  }
+  const POLE = Math.PI / 2 - 0.006
+
+  it('straight down, turning the look leaves the ship level in the picture', () => {
+    for (const pitch of [-POLE, -1.55, -1.5]) for (const rate of [1, -3]) expect(mostRoll(pitch, rate), `pitch ${pitch} rate ${rate}`).toBeLessThan(1)
+  })
+
+  it('straight up, the same', () => {
+    for (const rate of [1, -3]) expect(mostRoll(POLE, rate)).toBeLessThan(1)
+  })
+
+  it('held still straight down, level, and the camera still behind you', () => {
+    const r = rig()
+    lookAt(r.look, 0.4, -POLE)
+    for (let i = 0; i < 40; i++) r.step({ dt: 1 / 60 })
+    expect(Math.abs(rolled(r))).toBeLessThan(0.1)
+    expect(r.cam.position.y).toBeGreaterThan(r.eye.y + FOLLOW_DISTANCE * 0.9)
+  })
+
+  it('level, a turn still swings the camera out behind you as it lags, with no roll', () => {
+    const r = rig()
+    let yaw = 0
+    for (let i = 0; i < 40; i++) r.step({ dt: 1 / 60 })
+    for (let i = 0; i < 30; i++) { yaw += 1.2 / 60; lookAt(r.look, yaw, 0); r.step({ dt: 1 / 60 }) }
+    const drawn = new Vector3(0, 0, -1).applyQuaternion(r.cam.quaternion)
+    expect(yaw - Math.atan2(-drawn.x, -drawn.z)).toBeGreaterThan(0.05)
+    expect(Math.abs(rolled(r))).toBeLessThan(0.1)
+  })
+})
+
 describe('the glide into the free camera near a gravity well', () => {
   it('starts where the camera was drawn, ends on the free one, and leaves that one alone', () => {
     const cam = new PerspectiveCamera()
@@ -286,5 +336,52 @@ describe('the camera behind you', () => {
     for (let i = 0; i < 120; i++) r.step({ slidesIn: true, free: () => 0.4 })
     expect(r.f.applied).toBe(false)
     expect(r.cam.position.toArray()).toEqual(r.eye.toArray())
+  })
+})
+
+describe("a ground vehicle's glide between the seat and behind (chase.glide; owner, 2026-12-31: \"not smooth\")", () => {
+  const glide = { ms: 450, arc: 0.6 }
+  /** The camera from the eye, after each frame of `n` at `dt`, VIEW `on`. */
+  const run = (r: ReturnType<typeof rig>, n: number, on: boolean, up = UP, dt = 1 / 60): Vector3[] => {
+    const out: Vector3[] = []
+    for (let i = 0; i < n; i++) { r.step({ on, dt, glide, up, level: 0, nearest: 2.6, slidesIn: true }); out.push(r.cam.position.clone().sub(r.eye)) }
+    return out
+  }
+  it('takes its time, eased at both ends, and arcs up and over: always over the straight way, highest at its middle', () => {
+    const r = rig()
+    const way = run(r, 40, true)
+    const end = way[way.length - 1]
+    // 0.45 s: 27 frames at 60 a second; there by then, moving until then.
+    expect(way[26].distanceTo(end)).toBeLessThan(1e-3)
+    expect(way[20].distanceTo(end)).toBeGreaterThan(0.05)
+    // Eased: the first and last steps the shortest.
+    const steps = way.slice(0, 27).map((p, i) => p.distanceTo(i ? way[i - 1] : new Vector3()))
+    expect(steps[0]).toBeLessThan(steps[13] / 5)
+    expect(steps[26]).toBeLessThan(steps[13] / 5)
+    // Over the straight line from the eye to the end, by up to the arc, at its middle; it rises before it goes back.
+    const over = way.slice(0, 27).map((p) => { const t = Math.max(0, Math.min(1, p.dot(end) / end.lengthSq())); return p.y - end.y * t })
+    for (const h of over) expect(h).toBeGreaterThanOrEqual(-1e-6)
+    expect(Math.max(...over)).toBeGreaterThan(0.4)
+    // Steeply up from the eye: more than half as far up as back, the first frames.
+    for (const p of way.slice(1, 4)) expect(p.y).toBeGreaterThan(0.5 * Math.abs(p.z))
+    expect(r.f.share).toBe(1)
+  })
+  it('pressed again on the way, it turns back from where the camera is, with no jump', () => {
+    const r = rig()
+    const out = run(r, 12, true)
+    const most = Math.max(...out.map((p, i) => (i ? p.distanceTo(out[i - 1]) : 0)))
+    const back = run(r, 30, false)
+    // No step back longer than the longest step out was.
+    expect(back[0].distanceTo(out[out.length - 1])).toBeLessThan(most * 1.05)
+    for (let i = 1; i < back.length; i++) expect(back[i].distanceTo(back[i - 1])).toBeLessThan(most * 1.05)
+    expect(back[back.length - 1].length()).toBeLessThan(1e-6)
+    expect(r.f.applied).toBe(false)
+  })
+  it('upside down (a loop, a tube) it lifts along your up, the bike\'s, never the world\'s', () => {
+    const r = rig()
+    r.look.setFromAxisAngle(new Vector3(0, 0, 1), Math.PI)
+    const down = new Vector3(0, -1, 0)
+    const way = run(r, 13, true, down)
+    expect(way[12].y).toBeLessThan(-0.3)
   })
 })

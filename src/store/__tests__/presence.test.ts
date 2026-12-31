@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 if (typeof localStorage === 'undefined') {
   const mem = new Map<string, string>()
@@ -14,6 +14,7 @@ import { finalizeEvent, generateSecretKey, getPublicKey } from 'nostr-tools/pure
 import { ACTION_KIND, hopTemplate, positionHex } from '../../lib/events'
 import { MAX_TAG_FILTERS, inNeighborhood, neighborhoodFilter, sectorKey, usePresence } from '../usePresence'
 import { useCyberspace } from '../useCyberspace'
+import { headCheckDeps, resetHeadChecks } from '../../lib/headCheck'
 
 const SECTOR = 1n << 30n
 const here = { x: 5n * SECTOR + 7n, y: 9n * SECTOR + 1n, z: 3n * SECTOR + 2n }
@@ -99,11 +100,14 @@ describe('taking people in', () => {
 })
 
 describe('arrivals', () => {
-  beforeEach(() => { usePresence.setState({ people: {}, sector: null, loading: false, arrivals: 0, lastArrivalAt: null }); useCyberspace.setState({ position: here }) })
+  // These hops' proofs are made up; whether a head holds up is presenceHeadCheck.test.ts's. Here every one does.
+  const realRun = headCheckDeps.run
+  beforeEach(() => { headCheckDeps.run = async () => 'pass'; resetHeadChecks(); usePresence.setState({ people: {}, sector: null, loading: false, arrivals: 0, lastArrivalAt: null }); useCyberspace.setState({ position: here }) })
+  afterEach(() => { headCheckDeps.run = realRun })
 
-  it('someone first seen after the backfill is an arrival', () => {
+  it('someone first seen after the backfill is an arrival, once their newest action holds up', async () => {
     usePresence.getState().ingest(spawnAt(here, 100))
-    expect(usePresence.getState().arrivals).toBe(1)
+    await vi.waitFor(() => expect(usePresence.getState().arrivals).toBe(1))
     expect(usePresence.getState().lastArrivalAt).not.toBeNull()
   })
 
@@ -113,10 +117,12 @@ describe('arrivals', () => {
     expect(usePresence.getState().arrivals).toBe(0)
   })
 
-  it('a later move by someone already here is not an arrival', () => {
+  it('a later move by someone already here is not an arrival', async () => {
     const sk = generateSecretKey()
     usePresence.getState().ingest(spawnAt(here, 100, sk))
+    await vi.waitFor(() => expect(usePresence.getState().arrivals).toBe(1))
     usePresence.getState().ingest(spawnAt({ ...here, x: here.x + 1n }, 200, sk))
+    await new Promise((r) => setTimeout(r, 10))
     expect(usePresence.getState().arrivals).toBe(1)
   })
 

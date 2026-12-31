@@ -19,6 +19,9 @@ if (typeof localStorage === 'undefined') {
   }
 }
 
+// Taking a placed block is the subject elsewhere (store/__tests__/hammerTake.test.ts): here every block is taken as
+// ground is, as before the Hammer (owner, 2026-12-26).
+vi.mock('../../lib/hammer/hammerRules', async (orig) => ({ ...(await orig<typeof import('../../lib/hammer/hammerRules')>()), takeRule: () => 'take' }))
 vi.mock('../../lib/relay', () => ({
   publishMany: vi.fn(async () => ({ ok: true })),
   query: vi.fn(async () => []),
@@ -84,7 +87,7 @@ describe('a block from a later version', () => {
 
   it('blasted, its drop carries it', () => {
     const [c] = yours(1, LATER)
-    expect(T().blast([c])).toEqual([{ at: c, id: LATER, carry: LATER }])
+    expect(T().blast([c])).toEqual([{ at: c, id: LATER, carry: LATER, natural: false }])
   })
 
   it('the extension marker is still carried as nothing', () => {

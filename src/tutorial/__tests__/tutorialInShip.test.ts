@@ -39,7 +39,6 @@ import { onFoot, ownEyes } from '../mainView'
 import '../terrainRoute'
 import { tutorialLayout } from '../layout'
 import { courseToWorld } from '../course'
-import type { Stage } from '../stage'
 import type { TutorialStep, TutorialWait } from '../types'
 
 const HEAD = { x: 0x1234567890abcdef12350n, y: 0xfedcba0987654321fed90n, z: 0x0f0f0f0f0f0f0f0f0f0f0n }
@@ -68,6 +67,29 @@ function main(): void {
 /** Out of the seat and out of WALK, for the same reason. */
 const out = (): void => { exitShip(); useCyberspace.setState({ walking: false }) }
 const seated = (): string | null => useShip.getState().seated?.id ?? null
+/** What the finish waits for (director.ts 'see-finish'), part by part, so a failure names the part that was missing. */
+function finishParts(): Record<string, unknown> {
+  const w = useWalk.getState()
+  const { stage, layout: at } = useTutorialStage.getState()
+  const cs = useCyberspace.getState()
+  return { done: tut().done, step: tut().active ? tut().index : 'not active', stage: !!stage, falling: w.falling, behind: w.behind, running: w.running, open: w.open, onFoot: onFoot(), onDeck: headOnDeck(cs, at), headPlane: cs.headPlane }
+}
+const FINISHED = { done: true, step: 0, stage: true, falling: false, behind: 0, running: null, open: null, onFoot: true, onDeck: true, headPlane: 0 }
+/**
+ * The run's own stage, once the director has laid it (director.ts stageFor, started by the run's start): its course is
+ * at the player's spawn, and it lands a few hundred ms after the start, later on a slow machine. Bounded: a stage that
+ * never comes fails with the director's own error. Under vitest's 5 s test timeout, so it is this error that is read.
+ */
+async function staged(ms = 4_000): Promise<NonNullable<ReturnType<typeof useTutorialStage.getState>['layout']>> {
+  const ready = (): boolean => { const st = useTutorialStage.getState(); return !!st.stage && !!st.layout }
+  if (!ready()) {
+    await new Promise<void>((resolve, reject) => {
+      const timer = setTimeout(() => { off(); reject(new Error(`the tutorial was not staged within ${ms} ms (error: ${useTutorialStage.getState().error})`)) }, ms)
+      const off = useTutorialStage.subscribe(() => { if (ready()) { clearTimeout(timer); off(); resolve() } })
+    })
+  }
+  return useTutorialStage.getState().layout!
+}
 function runOf(steps: TutorialStep[], opts?: { at?: string; restart?: boolean }): void {
   useTutorial.setState({ script: { steps } })
   tut().start(opts)
@@ -242,26 +264,30 @@ describe('a card about walking waits until you are on foot', () => {
     await sit()
     tut().goTo('one')
     await settle()
-    expect(ownEyes()).toBe(true)
-    expect(onFoot()).toBe(false)
-    expect(tut().done).toBe(false)
+    expect({ ownEyes: ownEyes(), onFoot: onFoot(), done: tut().done }).toEqual({ ownEyes: true, onFoot: false, done: false })
     exitShip()
     await settle()
-    expect(tut().done).toBe(true)
+    expect({ ownEyes: ownEyes(), onFoot: onFoot(), done: tut().done }).toEqual({ ownEyes: true, onFoot: true, done: true })
   })
 
   it('the finish: flown onto its deck, the card comes once you get out', async () => {
-    runOf([waits('see-finish', { stay: true })])
+    // A RESTART, so the run is laid out where the player stands (useTutorial hereAnchor), here at HEAD.
+    runOf([waits('see-finish', { stay: true })], { restart: true })
     await sit()
-    useTutorialStage.setState({ stage: { layout } as unknown as Stage, layout })
-    const deck = courseToWorld(layout.frame, [0, 10, 31])
+    // On the deck the run itself staged, as a player is: a layout only set by hand here was replaced when the staging
+    // landed, a few hundred ms in, which on a slow runner came inside this test (suite 51839042607).
+    const at = await staged()
+    expect(at.frame).toEqual(layout.frame)
+    const deck = courseToWorld(at.frame, [0, 10, 31])
     useCyberspace.setState({ events: [{ id: 'e', tags: [] } as never], position: deck, cursor: { ...deck } })
-    expect(headOnDeck(useCyberspace.getState(), layout)).toBe(true)
+    expect(headOnDeck(useCyberspace.getState(), at)).toBe(true)
     expect(seated()).toBe('sailfin')
     await settle()
-    expect(tut().done).toBe(false)
+    expect(finishParts()).toEqual({ ...FINISHED, done: false, onFoot: false })
     exitShip()
+    // Done in the same step as getting out (it waits on no timer): read at once, then again a moment later.
+    expect(finishParts()).toEqual(FINISHED)
     await settle()
-    expect(tut().done).toBe(true)
+    expect(finishParts()).toEqual(FINISHED)
   })
 })

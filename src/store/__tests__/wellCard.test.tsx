@@ -1,7 +1,7 @@
 /**
  * wellCard.test.tsx - the gravity well's placing card (hud/WellPlaceCard.tsx) and the touch pad (review of #1345):
  * the card's aim and ghost go when TERRAIN goes, by every way out, and when the hand changes; the pad steps aside only
- * while the card is drawn; PLACE with the Compiler or Pod never opens the card for cores it was not asked to place.
+ * while the card is drawn; PLACE never opens the card (owner, 2026-12-30: cores place as blocks).
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -156,12 +156,12 @@ describe('PLACE with the Compiler or the Pod in hand', () => {
   })
   afterEach(() => { useTerrain.setState({ say: real }); setTerrainSession(null) })
 
-  it('never opens the well card for cores that are only carried: cores are placed by choosing them', () => {
+  it('never opens the well card: carried cores are a block like any other, so the Compiler reaches for them (owner, 2026-12-30)', () => {
     const inv = useTerrain.getState().inventory
     useTerrain.setState({ say, inventory: { ...inv, hotbar: [COMPILER_ID, CORE_BLOCK, ...inv.hotbar.slice(2).map(() => 0)], counts: { [CORE_BLOCK]: 3 }, slot: 0 } })
-    expect(useTerrain.getState().place(null, { cell: [0, 0, -3], eye: null })).toBe(false)
+    useTerrain.getState().place(null, { cell: [0, 0, -3], eye: null })
     expect(placing()).toBeNull()
-    expect(say).toHaveBeenCalledWith('Nothing to place: mine a block.')
+    expect(say).not.toHaveBeenCalledWith('Nothing to place: mine a block.')
   })
 })
 
@@ -211,7 +211,7 @@ describe('the red triangle while a well pulls you (owner, 2026-12-20: "I want a 
   const one = (id: string, cores: number): Well => ({ owner: me, id, at: { ...AIM.at, x: AIM.at.x + BigInt(cores) }, plane: 0, cores, strength: '1', placed: 1, createdAt: 1, out: false })
   const wells = [one('a', 1), one('b', 2), one('c', 4)]
   const marks = (m: { all: () => Array<{ type: string; props: Record<string, unknown> }> }, cls: string): number => m.all().filter((h) => h.type === 'svg' && String(h.props.className).includes('pullmark') && String(h.props.className).includes(cls)).length
-  const pull = (by: Well[], warn = true): void => { const keys = new Set(by.map(wellKey)); useWellPull.setState({ wells: keys, warned: warn ? keys : new Set() }) }
+  const pull = (by: Well[], warn = true, on = true): void => { const keys = new Set(by.map(wellKey)); useWellPull.setState({ wells: keys, warned: warn ? keys : new Set(), on }) }
   const settle = (): Promise<void> => new Promise((r) => setTimeout(r, 5))
   // Names and pictures are the profiles' own, and would ask a relay.
   const ask = useProfiles.getState().request
@@ -222,14 +222,45 @@ describe('the red triangle while a well pulls you (owner, 2026-12-20: "I want a 
     const m = await mount(createElement(AuroraChip))
     const chip = (): string => String(m.all().find((h) => String(h.props.className).includes('statchip--aurora '))?.props['aria-label'])
     expect([marks(m, 'statchip__pull'), chip().includes('being pulled')]).toEqual([0, false])
+    // Its room is in the chip while a well is counted, nothing pulling: the same slot lit when one does, so whether the
+    // chip fits the row never changes as a pull starts.
+    const slot = (): string[] => m.all().filter((h) => String(h.props.className ?? '').split(' ')[0] === 'statchip__pullslot').map((h) => String(h.props.className))
+    expect(slot()).toEqual(['statchip__pullslot'])
     pull([wells[1]]); await settle()
     expect([marks(m, 'statchip__pull'), chip().includes('being pulled')]).toEqual([1, true])
-    // On a core: it still counts, and there is nothing to warn of (wellPull.ts).
+    expect(slot()).toEqual(['statchip__pullslot is-on'])
+    // Counted with nothing warned (a moment the store never holds now: wellPull.ts lights every well that pulls): no triangle.
     pull([wells[1]], false); await settle()
     expect([marks(m, 'statchip__pull'), chip().includes('being pulled')]).toEqual([0, false])
     pull([]); await settle()
     expect(marks(m, 'statchip__pull')).toBe(0)
     await m.unmount()
+  })
+
+  it('each placed well says its EFFECT, how far its pull reaches, in its facts line: yours and another\'s alike', async () => {
+    const m = await mount(createElement(AuroraChip))
+    setStatusPanel('auroras', true); await settle()
+    // The pull's own radius (wellRules radiusOf: 32 gibsons a core), spelled out as the rest of the row is.
+    const effects = m.all().filter((h) => h.props.className === 'welllist__effect-value').map((h) => textOf(h))
+    expect(effects).toEqual(['32 GIBSONS', '64 GIBSONS', '128 GIBSONS'])
+    // Each with its code first, from the id of the event that placed it (lib/wildWells/wellCode.ts).
+    expect(m.all().filter((h) => String(h.props.className ?? '').includes('welllist__code')).map((h) => textOf(h))).toEqual(['A000', 'B000', 'C000'])
+    await m.unmount()
+    // Another's row (whose switch needs a page to mount) says it the same way, after its strength.
+    const src = readFileSync(new URL('../../hud/AuroraChip.tsx', import.meta.url), 'utf8')
+    expect(src).toMatch(/<span className="welllist__facts">\s*<span className="welllist__size"><span className="wellcode welllist__code">\{placedCode\(w\.id\)\}<\/span>\{w\.cores === 1 \? '1 CORE' : `\$\{w\.cores\} CORES`\}<\/span>\s*<PlacedEffect cores=\{w\.cores\} \/>\s*<\/span>\s*<span className="welllist__wellacts">/)
+    expect(src).toMatch(/<PullShown s=\{w\.strength\} \/>\s*<PlacedEffect cores=\{w\.cores\} \/>/)
+    expect(src).toMatch(/<span className="welllist__facts">\s*<span className="welllist__size">[^\n]*\n\s*<PullShown s=\{w\.strength\} \/>\s*<PlacedEffect cores=\{w\.cores\} \/>\s*<\/span>/)
+  })
+
+  it('a dim dot between each two facts on a line, EFFECT\'s too, and none leading a line where the facts break', () => {
+    const css = readFileSync(new URL('../../styles.css', import.meta.url), 'utf8')
+    // Each fact after the first has a dot hung in the gap before it...
+    expect(css).toMatch(/\.welllist__facts \{ --facts-sep: (\d+)px; flex: 1 1 0; min-width: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 6px var\(--facts-sep\); overflow-x: clip; \}/)
+    expect(css).toMatch(/\.welllist__facts > \* \+ \*::before \{ content: '\\00b7'; position: absolute; top: 50%; left: calc\(var\(--facts-sep\) \/ -2\);/)
+    // ...so a fact that starts a line has its dot outside the run, clipped, and no fact brings a dot of its own.
+    expect(css).not.toMatch(/\.welllist__effect::before/)
+    expect(css).not.toMatch(/\.welllist__size::before/)
   })
 
   it('in the open chip, beside each well that pulls you and no other, in a place every well keeps', async () => {
@@ -255,6 +286,12 @@ describe('the red triangle while a well pulls you (owner, 2026-12-20: "I want a 
       pull(wells.slice(0, n)); await settle()
       expect(plus()).toEqual({ text, hidden })
     }
+    // Gravity off (owner, 2026-12-27): the triangle is an outline for the wells that would pull you, and the number counts
+    // only wells that pull you, as it always has: none, so turning gravity off or on never changes it.
+    pull(wells, true, false); await settle()
+    expect([plus(), marks(m, 'statchip__pull')]).toEqual([{ text: '+1', hidden: true }, 1])
+    pull(wells, true, true); await settle()
+    expect(plus()).toEqual({ text: '+2', hidden: false })
     // One well set to 2X, or picked up: as it was it still pulls while it eases out, and is not counted a second time.
     const strong: Well = { ...wells[0], strength: '2' }
     useGravityWells.setState({ owners: [{ owner: me, wells: [strong, wells[1], wells[2]] }] })
@@ -266,9 +303,21 @@ describe('the red triangle while a well pulls you (owner, 2026-12-20: "I want a 
     await m.unmount()
   })
 
-  it('takes no room of its own in the chip, and is still under reduced motion', () => {
+  it('the chip grows to hold it, after the marks and the count, and it is still under reduced motion (owner, 2026-12-27: "sized appropriately")', () => {
     const css = readFileSync(new URL('../../styles.css', import.meta.url), 'utf8')
-    expect(css).toMatch(/\.statchip__pull \{ position: absolute;/)
+    expect(css).toMatch(/\.statchip__pullslot \{ display: none; flex: none; width: 18px;/)
+    expect(css).toMatch(/\.statchip__pullslot\.is-on, \.statchip-wrap--measure \.statchip__pullslot \{ display: inline-flex; \}/)
+    expect(css).not.toMatch(/\.statchip__pull \{[^}]*position: absolute/)
+    expect(css).not.toContain('statchip__plus--under')
+    const chip = readFileSync(new URL('../../hud/AuroraChip.tsx', import.meta.url), 'utf8')
+    expect(chip.indexOf('className="statchip__plus"')).toBeGreaterThan(chip.indexOf('<CircleLetterG size={14}'))
+    expect(chip.indexOf('<PullTriangle on={pullOn} size={18} chip />')).toBeGreaterThan(chip.indexOf('className="statchip__plus"'))
+    // Whether it fits the row is measured with the triangle's room in, so pulling never takes the chip off the row.
+    expect(chip).toContain("el.classList.add('statchip-wrap--measure')")
+    expect(chip).toContain('}, [shown, active.length, wellCount > 0 || pulled])')
+    // The row's last chip: growing moves nothing after it.
+    const app = readFileSync(new URL('../../App.tsx', import.meta.url), 'utf8')
+    expect(app).toContain('<AuroraChip /></>}')
     expect(css).toMatch(/prefers-reduced-motion: reduce\) \{ \.pullmark \{ animation: none; \} \}/)
   })
 })

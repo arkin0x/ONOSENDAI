@@ -37,6 +37,7 @@ import { findGlide, glideF, type GlideClock } from './motion'
 import type { SpriteBlocks } from './engine'
 import type { TravellersRequest, TravellersResponse } from './job'
 import type { Traveller } from './traveller'
+import { hereAt, seasonAt } from './visitor'
 
 /** How far ahead the currents' ways are looked along, ms: asked again when half of it is used. */
 export const LOOK_AHEAD_MS = 8000
@@ -54,8 +55,8 @@ type Compute = (req: Omit<TravellersRequest, 'id' | 'type'>) => Promise<Travelle
 /** The glide every current is in: from the offsets A to B over sprite time m0 to m1; at rest at A with no B. */
 interface Way { k: number; kLo: number; m0: number; m1: number; A: Float64Array; B: Float64Array | null }
 
-/** What a look covered: where from, how far, and until when it need not be asked again. */
-interface Look { at: Position; plane: Plane; reach: number; renew: number }
+/** What a look covered: where from, how far, until when it need not be asked again, and the seasons whose visitors it looked for. */
+interface Look { at: Position; plane: Plane; reach: number; renew: number; seasons: number[] }
 
 export class TravellerEngine {
   /** Who is listed: everyone who can be in reach, and a few who pass near. A new array only when they change. */
@@ -124,7 +125,8 @@ export class TravellerEngine {
         const g = P / 65536
         if (g < -this.ends[i * 6 + a] || g >= this.ends[i * 6 + 3 + a]) inside = false
       }
-      this.show[i] = inside && !leaving ? 1 : 0
+      // A visitor out of its season is not here: it goes out, or never comes in (visitor.ts).
+      this.show[i] = inside && !leaving && hereAt(t, w.k) ? 1 : 0
     }
     return true
   }
@@ -186,7 +188,7 @@ export class TravellerEngine {
   private lookOut(w: Way, s: number, clock: number): void {
     const at = this.at as Position
     const l = this.look
-    if (l && l.plane === this.plane && l.reach >= this.reach && s < l.renew && within(l.at, at, LOOK_ROOM / 2)) return
+    if (l && l.plane === this.plane && l.reach >= this.reach && s < l.renew && within(l.at, at, LOOK_ROOM / 2) && l.seasons.includes(seasonAt(w.k))) return
     if (this.inFlight) return
     // Where each current goes: from now, to the glide's end if that is sooner than the look ahead, and into the next.
     const ends: Array<{ way: Way; s: number }> = [{ way: w, s }]
@@ -198,11 +200,13 @@ export class TravellerEngine {
     }
     const offsets = new Float64Array(CURRENTS * ends.length * 3)
     for (let i = 0; i < CURRENTS; i++) for (let p = 0; p < ends.length; p++) for (let a = 0; a < 3; a++) offsets[(i * ends.length + p) * 3 + a] = offsetIn(ends[p].way, ends[p].s, i * 3 + a)
-    const look: Look = { at: { x: at.x, y: at.y, z: at.z }, plane: this.plane, reach: this.reach, renew: w.B ? s + LOOK_AHEAD_MS / 2 : Infinity }
+    // Visitors of the season the glides are in, and of the next if a glide of the look heads into it.
+    const seasons = [...new Set(ends.map((e) => seasonAt(e.way.k)))]
+    const look: Look = { at: { x: at.x, y: at.y, z: at.z }, plane: this.plane, reach: this.reach, renew: w.B ? s + LOOK_AHEAD_MS / 2 : Infinity, seasons }
     const epoch = this.epoch
     this.inFlight = true
     let job: Promise<TravellersResponse | null>
-    try { job = this.compute({ plane: this.plane, at: look.at, reach: this.reach + LOOK_ROOM, points: ends.length, offsets }).catch(() => null) } catch { job = Promise.resolve(null) }
+    try { job = this.compute({ plane: this.plane, at: look.at, reach: this.reach + LOOK_ROOM, points: ends.length, offsets, seasons }).catch(() => null) } catch { job = Promise.resolve(null) }
     void job.then((answer) => {
       this.inFlight = false
       // Asked for another plane, or before a jump: the next frame asks again. So it does after a worker that failed.

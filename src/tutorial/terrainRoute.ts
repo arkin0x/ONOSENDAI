@@ -37,9 +37,8 @@
 import { onTutorialLifecycle, registerTutorialEffect, registerTutorialWatcher, tutorialRunFor, useTutorial } from '../store/useTutorial'
 import { guardClaims, hereSurveyedBy, terrainSession, useTerrain } from '../store/useTerrain'
 import { parseChunkKey } from '../lib/terrain/coords'
-import { CORE_BLOCK } from '../lib/gravityWell/wellRules'
 import { useCyberspace } from '../store/useCyberspace'
-import { exitShip, gravityChoice, setGravityChoice, useShip } from '../store/useShip'
+import { exitShip, gravityChoice, setGravityChoice, shipGravityHolds, useShip } from '../store/useShip'
 import { loadGravity } from '../store/walkGravity'
 import { OPEN_TERRAIN, TERRAIN_BLOCKS, TO_CHUNK } from './script'
 import { CROSS, MINE_KEY } from './controls'
@@ -90,8 +89,8 @@ export function inTerrainRoute(step: TutorialStep | undefined): boolean {
 }
 
 type Hand = { hotbar: readonly number[]; counts: Readonly<Record<number, number>>; slot: number }
-/** Whether a slot holds a block PLACE sets down. Singularity cores are carried as blocks are, but PLACE opens the GRAVITY WELL card for them. */
-const carries = (inv: Hand, i: number): boolean => { const id = inv.hotbar[i]; return !!id && id !== CORE_BLOCK && (inv.counts[id] ?? 0) > 0 }
+/** Whether a slot holds a block PLACE sets down: Singularity cores among them (owner, 2026-12-30). */
+const carries = (inv: Hand, i: number): boolean => { const id = inv.hotbar[i]; return !!id && (inv.counts[id] ?? 0) > 0 }
 
 /** The hotbar slot to pick: the one in hand when it holds a block, else the first that does; -1 for none. */
 export function slotToPick(inv: Hand): number {
@@ -320,6 +319,8 @@ export function holdsGravity(step: TutorialStep | undefined): boolean {
  * In a ship, which holds gravity off itself, it is what getting out gives back (store/useShip.ts setGravityChoice).
  */
 let gravityHeld = false
+// Held, gravity never comes back by itself on getting out of a ship beside a gravity well (store/useShip.ts exitShip).
+shipGravityHolds.held = () => gravityHeld
 function holdGravity(on: boolean): void {
   if (on && !gravityHeld && gravityChoice()) {
     gravityHeld = true

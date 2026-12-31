@@ -12,6 +12,9 @@
  *   KEEP=1        write nothing into src/, only into OUT (for trying a change)
  *   TRY='rim=2;rim=3&wall=0.5'   with OUT: the sheet gets a row for each of these changes to the bay's lights, to compare
  *   BACK=1        with OUT: <id>-bay.png too, the bay's light drawn behind the ship, to see what the metal mirrors
+ *   CAM='cx=40&cy=6&cz=-8'   added to every picture's address: the camera elsewhere (cx cy cz), for a look at one side (use with KEEP=1)
+ *   INTO=<folder>  write each picture to <folder>/<id>.png instead: the Cyber Hornet's colorways (lib/ships/shipDef.ts HORNET_PAINTED),
+ *                 INTO=src/lib/ships/hornet/paint node scripts/ship-icon.mjs hornetglow hornetvoid ... (lib/ships/looks.ts reads that folder)
  */
 import { chromium } from 'playwright'
 import { createServer } from 'vite'
@@ -44,12 +47,12 @@ async function take(id, query, size) {
   page.on('console', (m) => { if (m.type() === 'error' && !/favicon|ReadPixels|\[vite\]|WebSocket/.test(m.text())) { bad++; console.log(`[${id}] console: ${m.text().slice(0, 300)}`) } })
   try {
     // ?skiff=full: the full metal whatever this machine's pace (lib/ships/skiff/quality.ts).
-    await page.goto(`${BASE}__ship-icon?ship=${encodeURIComponent(id)}&skiff=full&size=${size}&${query}`)
+    await page.goto(`${BASE}__ship-icon?ship=${encodeURIComponent(id)}&skiff=full&size=${size}&${query}${process.env.CAM ? `&${process.env.CAM}` : ''}`)
     await page.waitForFunction(() => window.__ready === true, null, { timeout: 240_000 })
     const got = await page.evaluate(() => ({ error: window.__error, stats: window.__stats, png: window.__png }))
     if (got.error) throw new Error(got.error)
     if (got.stats.parts.some((p) => p.includes(':SIMPLE:'))) throw new Error('the ship was drawn in the simple metal, not the full one')
-    if (!/calm=0/.test(query) && !got.stats.calmed) throw new Error('the hull panels were not left out: the metal shader no longer has the line the bay looks for (ship-icon.entry.ts PANELS)')
+    if (!/calm=0/.test(query) && got.stats.skyMetal > 0 && !got.stats.calmed) throw new Error('the hull panels were not left out: the metal shader no longer has the line the bay looks for (ship-icon.entry.ts PANELS)')
     return { png: Buffer.from(got.png.split(',')[1], 'base64'), stats: got.stats }
   } finally { await ctx.close() }
 }
@@ -60,11 +63,12 @@ if (ids.length === 1 && ids[0] === 'all') {
 for (const id of ids) {
   try {
     const { png, stats } = await take(id, 'ss=4', 192)
-    const dir = join(ROOT, 'src/lib/ships', id)
+    const dir = process.env.INTO ? join(ROOT, process.env.INTO) : join(ROOT, 'src/lib/ships', id)
+    if (process.env.INTO) mkdirSync(dir, { recursive: true })
     if (!existsSync(dir)) throw new Error(`no folder ${dir}`)
     if (!process.env.KEEP) writeFileSync(join(dir, `${id}.png`), png)
     made[id] = png
-    console.log(`[${id}] ${png.length} bytes, lens ${stats.fov} degrees, ship ${stats.box.join(' x ')}, ${process.env.KEEP ? 'not written to src' : `written to src/lib/ships/${id}/${id}.png`}`)
+    console.log(`[${id}] ${png.length} bytes, lens ${stats.fov} degrees, ship ${stats.box.join(' x ')}, ${process.env.KEEP ? 'not written to src' : `written to ${dir.slice(ROOT.length + 1)}/${id}.png`}`)
     if (OUT) {
       writeFileSync(join(OUT, `${id}.png`), png)
       writeFileSync(join(OUT, `${id}-large.png`), (await take(id, `ss=2&calm=0&pool=0&glow=0&thin=0&${LARGE}`, 768)).png)

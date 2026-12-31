@@ -39,7 +39,7 @@
    tall the pads stand. */
 .terrain-held--voidsiren, .voidsiren__play { --rows: 34px 46px 2px 34px 46px; --pads: 186px; --pads-foot: max(4px, env(safe-area-inset-bottom, 0px)); --void-top: calc(env(safe-area-inset-top, 0px) + 12px); }
 .terrain-held.terrain-held--voidsiren.is-raised { z-index: 100; }
-.voidsiren__mark--room { --w: min(100vw - 20px, (100dvh - var(--void-top) - var(--line, 0px) - var(--pads-foot) - var(--pads) - 12px) * 0.5); top: calc(var(--past) + var(--void-top) + var(--line, 0px)); bottom: calc(var(--past) + var(--pads-foot) + var(--pads) + 12px); height: auto; width: var(--w); left: calc((100% - var(--w)) / 2); }
+.voidsiren__mark--room { --w: min(100vw - 20px, (100dvh - var(--void-top) - var(--line, 0px) - var(--pads-foot) - var(--pads) - var(--free, 0px) - 12px) * 0.5); top: calc(var(--past) + var(--void-top) + var(--line, 0px)); bottom: calc(var(--past) + var(--pads-foot) + var(--pads) + var(--free, 0px) + 12px); height: auto; width: var(--w); left: calc((100% - var(--w)) / 2); }
 /* Close up: how wide the row of points is, and how far the lowest is from the screen's foot: where two thumbs rest. */
 .voidsiren__mark--near { width: min(100vw - 22px, 95dvh, 560px); bottom: calc(var(--past) + max(16px, 10dvh)); }
 
@@ -62,6 +62,39 @@
   .terrain-held--voidsiren.is-lock { --line: 0px; }
   .voidsiren__play > .mline { width: min(290px, 29vw); }
 }
+/* Played for itself: the notes so far as the locks' marks, left to right just over the pads, then a small dim ✕ that
+   clears them and SAVE, both right after the last mark, part of the row (hud/melody/FreeMelodyLine.tsx). Its room (--free) is kept whether or not anything is
+   played, so nothing moves as the first note comes. Close up it goes with the pads. */
+.terrain-held--voidsiren.is-raised:not(.is-lock), .voidsiren__play.is-free { --free: 34px; }
+.voidsiren__free { position: absolute; left: 50%; translate: -50% 0; bottom: calc(var(--pads-foot) + var(--pads) + 4px); width: min(440px, calc(100vw - 8px)); height: 30px; display: flex; align-items: center; gap: 2px; padding-left: 9px; pointer-events: none; }
+.voidsiren__tune { position: relative; flex: 0 1 auto; min-width: 0; display: flex; align-items: center; }
+.voidsiren__tune > .mmarks { justify-content: flex-start; filter: drop-shadow(0 0 3px rgba(0, 0, 0, 0.85)); }
+/* A melody played again: a gold line draws itself once round its marks, then settles, faintly filled. Drawn once; after
+   that nothing moves. */
+.voidsiren__gold { position: absolute; left: -7px; top: calc(50% - 16px); overflow: visible; pointer-events: none; filter: drop-shadow(0 0 4px rgba(226, 190, 106, 0.4)); }
+.voidsiren__gold-line { fill: none; stroke: #e2be6a; stroke-width: 1; stroke-dasharray: 1; stroke-dashoffset: 1; opacity: 0.7; animation: voidsiren-gold-draw 620ms cubic-bezier(0.45, 0, 0.2, 1) forwards, voidsiren-gold-settle 480ms ease-out 620ms forwards; }
+.voidsiren__gold-fill { fill: rgb(226 190 106 / 0); stroke: none; animation: voidsiren-gold-fill 560ms ease-out 540ms forwards; }
+@keyframes voidsiren-gold-draw { to { stroke-dashoffset: 0; } }
+@keyframes voidsiren-gold-settle { to { opacity: 1; stroke-width: 1.2; } }
+@keyframes voidsiren-gold-fill { to { fill: rgb(226 190 106 / 0.09); } }
+/* Its title, after it is saved, if you give it one. */
+.voidsiren__name { pointer-events: auto; flex: 0 1 260px; min-width: 0; display: flex; align-items: center; gap: 2px; }
+.voidsiren__title-box { flex: 1 1 auto; min-width: 0; display: flex; --chamfer: 6px; --border-c: rgba(200, 245, 255, 0.35); --fill: rgba(3, 10, 16, 0.6); animation: voidsiren-free-act 200ms ease-out; }
+.voidsiren__title-box:focus-within { --border-c: rgba(200, 245, 255, 0.75); }
+.voidsiren__title { flex: 1 1 auto; min-width: 0; height: 26px; padding: 0 9px; font: inherit; font-size: 12px; letter-spacing: 0.04em; color: #fff; background: none; border: 0; border-radius: 0; outline: none; }
+.voidsiren__title::placeholder { color: rgba(255, 255, 255, 0.42); }
+/* "You played <title>": a lock's name line, just over the marks it names. */
+.voidsiren__play > .mline.voidsiren__played { top: auto; left: 50%; translate: -50% 0; bottom: calc(var(--pads-foot) + var(--pads) + var(--free) + 2px); width: min(440px, calc(100vw - 8px)); min-height: 0; padding: 0 9px; animation: voidsiren-free-act 320ms ease-out; }
+.voidsiren__played > .mbar__name { justify-self: start; max-width: 100%; }
+.voidsiren__free-act { pointer-events: auto; flex: none; width: 32px; height: 30px; display: grid; place-items: center; padding: 0; border: 0; background: none; color: rgba(255, 255, 255, 0.5); filter: drop-shadow(0 0 2px #000) drop-shadow(0 0 6px rgba(0, 0, 0, 0.8)); cursor: pointer; transition: color 140ms ease-out; animation: voidsiren-free-act 180ms ease-out; }
+.voidsiren__tune + .voidsiren__free-act { margin-left: 6px; }
+.voidsiren__free-act--clear { width: 26px; color: rgba(255, 255, 255, 0.38); }
+.voidsiren__free-act:hover:not(:disabled), .voidsiren__free-act:focus-visible { color: #fff; }
+.voidsiren__free-act:disabled { cursor: default; }
+.voidsiren__free-act--save.is-saved { color: #fff; }
+.voidsiren__full { flex: none; font-size: 10px; letter-spacing: 0.08em; color: #fff; text-shadow: 0 0 4px #000, 0 0 10px #000; padding-right: 4px; }
+@keyframes voidsiren-free-act { from { opacity: 0; } }
+.is-near > .voidsiren__free { visibility: hidden; }
 /* The light goes quietly; and raised with something else in the hand, it is gone before it gets there. */
 .terrain-held--voidsiren.is-over .voidsiren__light { opacity: 0; transition: opacity 850ms ease-in-out; }
 .terrain-held.terrain-held--voidsiren.is-going { opacity: 0; transition: opacity 260ms ease-in; }
@@ -70,6 +103,7 @@
 @media (min-width: 600px) {
   .terrain-held--voidsiren, .voidsiren__play { --rows: 40px 56px; --pads: 111px; }
   .voidsiren__pads.mbar { width: min(840px, calc(100vw - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px) - 8px)); }
+  .voidsiren__free, .voidsiren__play > .mline.voidsiren__played { width: min(840px, calc(100vw - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px) - 8px)); }
   .voidsiren__pads .vpads { grid-template-columns: repeat(30, minmax(0, 1fr)); }
   .voidsiren__pads .vpads > .mpad.vpad { grid-area: var(--one); }
   .voidsiren__pads .vpads > .mpad.vpad--again { display: none; }
@@ -86,8 +120,8 @@
 }
 @media (hover: hover) and (pointer: fine) and (min-width: 860px) {
   /* By the pads, where the melody locks' own is. */
-  .voidsiren__close { right: calc(50% - 420px); top: auto; bottom: calc(var(--pads-foot) + var(--pads) + 12px); }
-  .voidsiren__nearer { right: calc(50% - 420px + 48px); top: auto; bottom: calc(var(--pads-foot) + var(--pads) + 12px); }
+  .voidsiren__close { right: calc(50% - 420px); top: auto; bottom: calc(var(--pads-foot) + var(--pads) + var(--free, 0px) + 12px); }
+  .voidsiren__nearer { right: calc(50% - 420px + 48px); top: auto; bottom: calc(var(--pads-foot) + var(--pads) + var(--free, 0px) + 12px); }
   .voidsiren__play > .mline { left: max(14px, calc(50% - 420px)); top: auto; bottom: calc(var(--pads-foot) + var(--pads) + 12px); width: 215px; }
   /* A mouse has no thumbs to reach with: all of the tines, bridge and points. */
   .voidsiren__mark--near { width: min(54dvh, 600px); bottom: calc(var(--past) + 40px); }
@@ -97,6 +131,9 @@
 @media (prefers-reduced-motion: reduce) {
   .terrain-held.terrain-held--voidsiren, .terrain-held--voidsiren .voidsiren__sway, .terrain-held--voidsiren.is-walking .voidsiren__sway, .voidsiren__pads.mbar { animation: none; }
   .voidsiren__pads.mbar, .is-near > .voidsiren__pads.mbar { transition: none; }
+  .voidsiren__free-act, .voidsiren__title-box, .voidsiren__played { animation: none; transition: none; }
+  .voidsiren__gold-line { animation: none; stroke-dashoffset: 0; opacity: 1; stroke-width: 1.2; }
+  .voidsiren__gold-fill { animation: none; fill: rgb(226 190 106 / 0.09); }
 }
 
 /* While it is played, everything else of the screen is out of sight in its place, so all of it is back as it was: but

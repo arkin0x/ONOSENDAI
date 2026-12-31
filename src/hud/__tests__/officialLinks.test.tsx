@@ -1,8 +1,7 @@
 /**
- * The Official panel's last two rows are arkinox's X account, then his nostr
- * profile under it, each with its mark (arkinox, 2026-11-21: "lets add my X
- * profile to the onosendai menu official links, as well as my nostr profile
- * under that. put an appropriate icon for each").
+ * The Official panel's last row is arkinox's nostr profile, with its mark. His
+ * X account is not listed (arkinox, 2026-12-28: "remove my X handle from the
+ * official links").
  */
 import { afterEach, describe, expect, it } from 'vitest'
 import { renderToStaticMarkup } from 'react-dom/server'
@@ -14,7 +13,7 @@ const NPUB = 'npub1arkn0xxxll4llgy9qxkrncn3vc4l69s0dz8ef3zadykcwe7ax3dqrrh43w'
 
 afterEach(() => { useProfileView.getState().close() })
 
-describe('Official links: arkinox on X and nostr', () => {
+describe('Official links: arkinox on nostr, no X', () => {
   const html = renderToStaticMarkup(<LinksPanel />)
   // Each link's href and inner markup, and whether it opens in a new tab with the panel's rel.
   const links = [...html.matchAll(/<a ([^>]*)>([\s\S]*?)<\/a>/g)].map((m) => {
@@ -24,21 +23,19 @@ describe('Official links: arkinox on X and nostr', () => {
     return [attrs, href, m[2], newTab] as const
   })
 
-  it('ends with X, then nostr under it, every row opening in a new tab', () => {
+  it('ends with nostr after the TV, has no X link, every row opening in a new tab', () => {
     expect(links).toHaveLength(OFFICIAL.length)
     expect(links.every((m) => m[3])).toBe(true)
-    expect(links.slice(-2).map((m) => m[1])).toEqual([
-      'https://x.com/arkinoxreturns',
-      `https://njump.me/${NPUB}`,
-    ])
-    expect(links.at(-3)?.[1]).toBe('https://www.youtube.com/@onosendaitv')
+    expect(links.at(-1)?.[1]).toBe(`https://njump.me/${NPUB}`)
+    expect(links.at(-2)?.[1]).toBe('https://www.youtube.com/@onosendaitv')
+    expect(links.some((m) => /x\.com|twitter\.com/.test(m[1]))).toBe(false)
+    expect(html).not.toContain('X logo')
   })
 
-  it('gives each of the two its labelled mark before the name', () => {
-    const [x, nostr] = links.slice(-2).map((m) => m[2])
-    expect(x).toMatch(/^<svg[^>]*aria-label="X logo"[\s\S]*<\/svg>arkinox on X$/)
+  it('gives the nostr row its labelled mark before the name, and no other row a mark', () => {
+    const nostr = links.at(-1)?.[2] ?? ''
     expect(nostr).toMatch(/^<svg[^>]*aria-label="nostr logo"[\s\S]*<\/svg>arkinox on nostr$/)
-    expect(links.slice(0, -2).every((m) => !m[2].includes('<svg'))).toBe(true)
+    expect(links.slice(0, -1).every((m) => !m[2].includes('<svg'))).toBe(true)
   })
 
   it('opens the nostr profile in the app on a plain tap, and keeps the link otherwise', () => {

@@ -11,7 +11,7 @@
  */
 
 import { clockAtAnchor } from '../seeds/seedClock'
-import { fetchSeedHeaders, headerBook, headersReady, refreshTrustedTip, trustedTip } from '../seeds/seedSources'
+import { fetchLandfalls, fetchSeedHeaders, headerBook, headersReady, refreshTrustedTip, trustedTip } from '../seeds/seedSources'
 import type { SpriteBlocks } from './engine'
 
 /** How often the trusted tip is nudged from a frame (refreshTrustedTip keeps its own, longer, pace). */
@@ -32,5 +32,7 @@ export function seedBlocks(now: () => number = Date.now): SpriteBlocks {
     hash: (h) => headerBook.hash(h),
     version: () => headerBook.version,
     want(heights) { void fetchSeedHeaders(heights) },
+    landfall: (h) => headerBook.landfall(h),
+    wantLandfalls(heights) { void fetchLandfalls(heights) },
   }
 }

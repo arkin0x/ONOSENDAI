@@ -20,7 +20,11 @@ import type { Plane } from 'cyberspace-core'
 import { fastCoordBytes } from '../terrain/coords'
 import { hardness as hardnessOf, kAt } from '../terrain/generate'
 import { CLASS_MAX, CLASS_MIN, HABITAT, LIGHTS, ODDS_SHIFT, RESIDENT_DOMAIN, SEASON, type SpriteFamily, type SpriteSide } from './constants'
+import { kindFamilyOf, kindOf } from './kinds'
 import type { Traveller } from './traveller'
+import type { Swarm } from './landfallSwarm'
+import type { WallDweller } from './wallDweller'
+import type { TrailFollower } from './trailFollower'
 
 /** Terrain K at a gibson: kAt by default, a cached reader where one is at hand. */
 export type KReader = (x: bigint, y: bigint, z: bigint, plane: Plane) => number
@@ -61,8 +65,10 @@ export interface SpriteBase {
   hue: number
   /** D[20..23], the start of its lights (look). */
   boidSeed: Uint8Array
-  /** D[24], reserved for subdividing families later (look). Today every lineage reads as its family. */
+  /** D[24], the pick of its kind within its family (look; kinds.ts). */
   lineage: number
+  /** Its kind's id (kinds.ts kindOf): what the CODEX lists it as and the body it is drawn with. A visitor's is its season's. */
+  kindId: string
 }
 
 /** A resident: the sprite of one aligned region (§3.2), which it never leaves. */
@@ -79,7 +85,7 @@ export interface Resident extends SpriteBase {
 }
 
 /** A sprite of either population. */
-export type Sprite = Resident | Traveller
+export type Sprite = Resident | Traveller | Swarm | WallDweller | TrailFollower
 
 /** byte(n) || coord_bytes(base, plane): 33 bytes (§3.2, §4). */
 export function regionBytes(n: number, bx: bigint, by: bigint, bz: bigint, plane: Plane): Uint8Array {
@@ -133,7 +139,7 @@ export function residentOf(n: number, bx: bigint, by: bigint, bz: bigint, plane:
     kind: 'resident',
     id: `${bytesToHex(idBytes.subarray(1))}:${n}`,
     n, bx, by, bz, plane, idBytes, digest: d, roll, threshold, habitatK, hardness: hard,
-    ...lookOf(d, habitatK, hard),
+    ...lookOf(d, habitatK, hard, n),
     pref: Math.min(8, Math.max(0, hard + (d[6] % 3) - 1)),
     amp: [d[8], d[9], d[10]],
     phase: [((d[11] << 8) | d[12]) % SEASON, ((d[13] << 8) | d[14]) % SEASON, ((d[15] << 8) | d[16]) % SEASON],
@@ -142,10 +148,12 @@ export function residentOf(n: number, bx: bigint, by: bigint, bz: bigint, plane:
 }
 
 /** The traits every genome reads the same way, whichever population it is of (§3.5, §3.8). */
-export function lookOf(d: Uint8Array, habitatK: number, hard: number): Pick<SpriteBase, 'side' | 'family' | 'lights' | 'reachQ' | 'size' | 'shy' | 'hue' | 'boidSeed' | 'lineage'> {
+export function lookOf(d: Uint8Array, habitatK: number, hard: number, n: number): Pick<SpriteBase, 'side' | 'family' | 'lights' | 'reachQ' | 'size' | 'shy' | 'hue' | 'boidSeed' | 'lineage' | 'kindId'> {
+  const side = sideOf(habitatK, hard)
+  const family = familyOf(hard)
   return {
-    side: sideOf(habitatK, hard),
-    family: familyOf(hard),
+    side,
+    family,
     lights: LIGHTS[d[4] >> 5],
     reachQ: 128 + (d[5] >> 1),
     size: d[7],
@@ -153,12 +161,15 @@ export function lookOf(d: Uint8Array, habitatK: number, hard: number): Pick<Spri
     hue: d[19],
     boidSeed: d.slice(20, 24),
     lineage: d[24],
+    kindId: kindOf(kindFamilyOf(family, n), d[24], { hardness: hard, side, n }).id,
   }
 }
 
 /**
  * Body radius in gibsons (§6, look): a resident's `2^(n - 3) x (128 + size) / 384`, a third of a gibson to two; a
- * traveller's `(128 + size) / 64`, 2 to 6 whatever its class, since its speed and its tail tell the class.
+ * traveller's `(128 + size) / 64`, 2 to 6 whatever its class, since its speed and its tail tell the class; a landfall
+ * swarm's `(128 + size) / 16`, 8 to 24, a cloud over its landfall; a wall dweller's a traveller's, half as large again for
+ * every height its wall stands above 8, to five times at 16.
  */
-export const rhoOf = (s: Pick<Sprite, 'kind' | 'n' | 'size'>): number =>
-  s.kind === 'traveller' ? (128 + s.size) / 64 : (2 ** (s.n - 3) * (128 + s.size)) / 384
+export const rhoOf = (s: Pick<Sprite, 'kind' | 'n' | 'size'> & { height?: number }): number =>
+  s.kind === 'swarm' ? (128 + s.size) / 16 : s.kind === 'trail' ? (128 + s.size) / 96 : s.kind === 'wall' ? ((128 + s.size) / 64) * (1 + Math.min(8, (s.height ?? 8) - 8) / 2) : s.kind === 'traveller' ? (128 + s.size) / 64 : (2 ** (s.n - 3) * (128 + s.size)) / 384

@@ -473,3 +473,23 @@ describe("the game's own blueprints say how to build them isolated (owner's lost
     for (const line of [GAME_NO_DEPLOY, QUARRY_NO_DEPLOY, GAME_CONSTRUCTION, GAME_CONSTRUCTION_SHEET, GAME_CONSTRUCTION_SHORT]) expect(line).not.toMatch(forbidden)
   })
 })
+
+describe('who drew it (owner, 2026-12-25: the game\'s own wear its logo, so no player can pass for the game)', () => {
+  const drawnBy = (m: { all: () => Host[] }): Host => m.all().find((h) => h.type === 'div' && textOf(h).startsWith('DRAWN BY') && h.children.length <= 2)!
+  const logos = (h: Host): Host[] => under(h, (n) => n.type === 'img' && n.props.className === 'bp-gamemark')
+  it('the game\'s blueprint: the logo under DRAWN BY, and by the note', async () => {
+    const m = await mount(createElement(ExamineSheet, { bp: { ...blueprint('render'), maker: 'ONOSENDAI', description: 'Build it alone.', game: true }, onClose: noop }))
+    expect(textOf(drawnBy(m))).toBe('DRAWN BY')
+    expect(logos(drawnBy(m)).map((n) => [n.props.src, n.props.alt])).toEqual([['/logo.png', 'ONOSENDAI']])
+    expect(logos(m.all().find((h) => h.props.className === 'bp-ex__note')!)).toHaveLength(1)
+    await m.unmount()
+  })
+  it('a player who calls themselves ONOSENDAI: the name in words, never the logo', async () => {
+    const m = await mount(createElement(ExamineSheet, { bp: { ...blueprint('render'), maker: 'ONOSENDAI', description: 'Build it alone.' }, onClose: noop }))
+    expect(textOf(drawnBy(m))).toBe('DRAWN BYONOSENDAI')
+    expect(logos(drawnBy(m))).toHaveLength(0)
+    expect(textOf(m.all().find((h) => h.props.className === 'bp-ex__note')!)).toContain('~ ONOSENDAI')
+    expect(logos(m.all().find((h) => h.props.className === 'bp-ex__note')!)).toHaveLength(0)
+    await m.unmount()
+  })
+})

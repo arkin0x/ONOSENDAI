@@ -8,7 +8,7 @@ import * as OLD from './fixtures/recordBeforeSalvage'
 import { MAX_RECORD_CHARS, decodeRecord, emptyRecord, encodeRecord, foldIdle, inventoryFrom, mergeRecords, planRecord, totalsOf, withDelta, type InventoryRecord } from '../../inventoryRecord'
 import { dropRowKey, emptyInventory } from '../../terrain/terrainDb'
 import { DROPS_MOST, dropBlocks, joinDrops, joinNear, packDrops, salvagedCells, tidyDrops, type Drop } from '../../terrain/quarry'
-import { CELLS_NEEDED, ROOMS_NEEDED, SALVAGE_SHARES, fitName, isSalvageCounter, madeName, nextFit, salvageAdds, salvagePick, salvageProgress, salvageState, type SalvagedAt } from '../salvage'
+import { CELLS_NEEDED, PICKED, ROOMS_NEEDED, SALVAGE_SHARES, fitName, isSalvageCounter, madeName, nextFit, salvageAdds, salvagePick, salvageProgress, salvageState, type SalvagedAt } from '../salvage'
 import { SALVAGE_KEYS, salvageWhat } from '../../blueprint/gameCard'
 import { SALVAGE_1_RECIPE, SALVAGE_2_RECIPE, SALVAGE_3_RECIPE, GIBSONITE } from '../../blueprint/recipes'
 import { keyOf } from '../../blueprint/keyClient'
@@ -139,16 +139,17 @@ describe('an app from before Salvage writing the record in between', () => {
     expect(folded.devices[A]).toBeUndefined()
     expect(state(folded)).toEqual(state(r))
     expect(salvageProgress(folded)).toEqual({ cells: 40, rooms: 10 })
-    const woke = pick(mergeRecords(folded, r), C, cells)
-    expect(salvageProgress(woke)).toEqual({ cells: 40, rooms: 10 })
+    expect(salvageProgress(mergeRecords(folded, r))).toEqual({ cells: 40, rooms: 10 })
+    // Another device picking them up again counts them again: a plain count.
+    expect(salvageProgress(pick(mergeRecords(folded, r), C, cells))).toEqual({ cells: 80, rooms: 10 })
   })
 })
 
 describe('what counts toward the next recipe', () => {
-  it('a cell counts once ever, on any device; its room once', () => {
+  it('every salvaged block picked up counts, on every device, the same cell picked up again too; its room once', () => {
     const r = pick(pick(emptyRecord(), A, [cell(1), cell(1), cell(2)]), B, [cell(1), cell(2), cell(3)])
-    expect(salvageProgress(r)).toEqual({ cells: 3, rooms: 1 })
-    expect(salvageAdds(r, C, ME, [cell(1), cell(3)])).toEqual({})
+    expect(salvageProgress(r)).toEqual({ cells: 6, rooms: 1 })
+    expect(salvageAdds(r, C, ME, [cell(1), cell(3)])).toEqual({ [PICKED]: 2 })
   })
 
   it('picked up in one handful or one by one, the count is the same, and merging copies of different ages never lowers it', () => {
@@ -156,25 +157,31 @@ describe('what counts toward the next recipe', () => {
     expect(salvageProgress(pick(emptyRecord(), A, cells, 50))).toEqual({ cells: 50, rooms: 4 })
     const early = pick(emptyRecord(), A, cells.slice(0, 20)), late = pick(early, A, cells.slice(20))
     const b = pick(early, B, cells.slice(10, 45))
-    for (const r of orders(early, late, b)) expect(salvageProgress(r)).toEqual({ cells: 50, rooms: 4 })
+    for (const r of orders(early, late, b)) expect(salvageProgress(r)).toEqual({ cells: 85, rooms: 4 })
   })
 
-  it('counts on two devices apart add up without counting a shared cell twice', () => {
-    const a = pick(emptyRecord(), A, Array.from({ length: 30 }, (_, i) => cell(i, i % 3)))
-    const b = pick(emptyRecord(), B, Array.from({ length: 30 }, (_, i) => cell(i + 20, (i + 20) % 3)))
-    for (const r of orders(a, b, emptyRecord())) expect(salvageProgress(r).cells).toBe(50)
+  it('what an earlier version counted block by block counts on, and the count goes on from there', () => {
+    // Three cells in one counter and one in the next, as the version before wrote them.
+    const marks = { [`sc${A.slice(0, 6)}_0`]: 1 + 2 * 2 ** 17 + 3 * 2 ** 34, [`sc${A.slice(0, 6)}_1`]: 4 }
+    const was = withDelta(emptyRecord(), A, { add: marks, spend: {}, compiler: false }, NOW)
+    expect(salvageProgress(was).cells).toBe(4)
+    const now = pick(was, B, Array.from({ length: 10 }, (_, i) => cell(i)))
+    expect(salvageProgress(now).cells).toBe(14)
+    expect(Object.keys(now.devices[B].a).filter((k) => k.startsWith('sc'))).toEqual([])
+    expect(salvageProgress(decodeRecord(encodeRecord(now))).cells).toBe(14)
   })
 
-  it('stops recording at 256 and 16, and stays small: 40,000 is the limit, and a full record adds under 2,000', () => {
+  it('stops at 10,000 and 16, and stays small: 40,000 is the limit, and a full record adds under 2,000', () => {
+    expect([CELLS_NEEDED, ROOMS_NEEDED]).toEqual([10_000, 16])
     let r = emptyRecord()
     for (let i = 0; i < 254; i++) r = withDelta(r, A, { add: { [String(i + 1)]: 123_456 }, spend: { [String(i + 1)]: 100_000 }, compiler: i === 0 }, NOW)
     const before = encodeRecord(r).length
     r = gain(r, A, { [madeName(1, 'a')]: NOW, [madeName(2, 'b')]: NOW, [madeName(2, 'c')]: NOW, [madeName(3, 'd')]: NOW, [madeName(3, 'e')]: NOW, [fitName(1, 'compiler')]: NOW, [fitName(2, 'compiler')]: NOW + 1, [fitName(2, 'pod')]: NOW + 2, [fitName(3, 'compiler')]: NOW + 3, [fitName(3, 'pod')]: NOW + 4 })
-    r = pick(r, A, Array.from({ length: 400 }, (_, i) => cell(i, i)), 5)
+    r = pick(r, A, Array.from({ length: 10_400 }, (_, i) => cell(i, i % 40)), 400)
     expect(salvageProgress(r)).toEqual({ cells: CELLS_NEEDED, rooms: ROOMS_NEEDED })
-    expect(salvageAdds(r, A, ME, [cell(5000, 5000)])).toEqual({})
+    expect(salvageAdds(r, A, ME, [cell(50_000, 5000)])).toEqual({})
     const counters = Object.keys(r.devices[A].a).filter(isSalvageCounter)
-    expect(counters.length).toBeLessThanOrEqual(Math.ceil(CELLS_NEEDED / 3) + ROOMS_NEEDED)
+    expect(counters.length).toBeLessThanOrEqual(1 + ROOMS_NEEDED)
     const after = encodeRecord(r).length
     expect(after - before).toBeLessThan(2000)
     expect(after).toBeLessThan(MAX_RECORD_CHARS / 10)
@@ -185,7 +192,7 @@ describe('what counts toward the next recipe', () => {
     expect(inv.hotbar.every((h) => Number.isInteger(h))).toBe(true)
   })
 
-  it('folding a device keeps its cells and rooms', () => {
+  it('folding a device keeps its count and rooms', () => {
     const r = pick(emptyRecord(), A, Array.from({ length: 31 }, (_, i) => cell(i, i % 3)))
     const f = foldIdle(r, B, NOW + 90 * 86_400, 10)
     expect(f.devices[A]).toBeUndefined()

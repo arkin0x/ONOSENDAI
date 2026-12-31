@@ -56,6 +56,7 @@ import { useScan } from '../store/useScan'
 import { useHopHold } from '../store/hopHold'
 import { AVATAR_REACH, avatarDrawnInView } from './avatarInView'
 import { useDrawReach } from './buildZoom'
+import { useCursorReadoutShown } from '../hud/CursorReadout'
 
 /** Steps drawn in full; past this the tether ends in one red leg. */
 
@@ -194,6 +195,9 @@ export function Cursor({ axes }: Props): JSX.Element | null {
   // is being placed (owner, 2026-11-29: "the Name of the room we are in shows
   // up on it over the message text too").
   const placing = useShards((s) => s.pending !== null)
+  // VIEW's cursor readout stands beside the cube and says its distance itself (hud/CursorReadout.tsx), so this label
+  // gives way to it rather than lie under it.
+  const readoutUp = useCursorReadoutShown()
 
   // In history there is no move being lined up, so no tether and no target
   // cell. The scale label stays, riding the anchor instead of the cursor.
@@ -370,7 +374,7 @@ export function Cursor({ axes }: Props): JSX.Element | null {
         cursor and the label rides the anchor, saying how far that link is
         from your head. The SCALE panel answers how big a cell is.
       */}
-      {!focused && (!home || active) && <WorldLabel
+      {!focused && !readoutUp && (!home || active) && <WorldLabel
         text={formatDistance(axisDistance(target, position))}
         color={active ? targetColor : ACCENT}
         offset={[1.5, 0.7, 0]}

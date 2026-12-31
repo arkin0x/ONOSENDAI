@@ -329,7 +329,7 @@ describe('Salvage on two devices (lib/salvage/salvage.ts)', () => {
     for (const d of [a, b]) expect(salvageState(d.inv.salvage)).toEqual({ tier: { compiler: 1, pod: 2 }, unused: { 1: 0, 2: 0, 3: 0 }, any: true })
   })
 
-  it('blocks salvaged on both, some of the same cells: each cell counts once, the bag adds them all, and a lost sync record gets its Salvages back from the bag', async () => {
+  it('blocks salvaged on both, some of the same cells: each one picked up counts, the bag adds them all, and a lost sync record gets its Salvages back from the bag', async () => {
     const a = await boot()
     const b = await boot()
     names(a, { [madeName(1, 'p1')]: now(), [fitName(1, 'compiler')]: now() })
@@ -337,7 +337,7 @@ describe('Salvage on two devices (lib/salvage/salvage.ts)', () => {
     salvaged(b, 4, 8)
     await vi.advanceTimersByTimeAsync(60_000)
     for (const d of [a, b]) {
-      expect(salvageProgress(d.sync.inventoryRecordFor(me)).cells).toBe(12)
+      expect(salvageProgress(d.sync.inventoryRecordFor(me)).cells).toBe(16)
       expect(d.inv.counts).toEqual({ 1: 16 })
     }
     // The device's sync record is wiped and the relay is empty; TERRAIN's row stays.

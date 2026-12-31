@@ -38,6 +38,11 @@ export interface VerifiedHeader {
   hash: string
   /** The header's `time` field, Unix seconds. */
   time: number
+  /**
+   * Whether the block is a landfall: its merkle root's plane bit is 0 (DECK-0001 v3 §1; a port's is 1). From the
+   * header's own merkle root, so as verified as its time. Absent on a header kept before this was read.
+   */
+  landfall?: boolean
 }
 
 const HEX64 = /^[0-9a-f]{64}$/
@@ -64,6 +69,15 @@ function leadingZeroBits(bytes: Uint8Array): number {
 /** A wire header's `time`: bytes 68 to 71, little-endian. */
 export function headerTimeOf(header: Uint8Array): number {
   return new DataView(header.buffer, header.byteOffset, header.byteLength).getUint32(68, true)
+}
+
+/**
+ * Whether a wire header's block is a landfall: the plane bit of its merkle root is 0 (lib/hyperspace/stops.ts
+ * planeOfMerkleRoot reads it as the last hex digit of the displayed root, which is the low bit of byte 36 here, the
+ * root's first byte in the header's own order).
+ */
+export function headerLandfallOf(header: Uint8Array): boolean {
+  return (header[36] & 1) === 0
 }
 
 /** A wire header's `bits`: bytes 72 to 75, little-endian. */
@@ -97,7 +111,7 @@ export function headerOfAnchor(ev: Pick<NostrEvent, 'kind' | 'pubkey' | 'tags'> 
   let signed = false
   try { signed = verify(ev as NostrEvent) } catch { signed = false }
   if (!signed) return null
-  return { height, hash: h, time: headerTimeOf(bytes) }
+  return { height, hash: h, time: headerTimeOf(bytes), landfall: headerLandfallOf(bytes) }
 }
 
 /** One header blob's times and block hashes (display order, 32 bytes a block), from `start`. */
@@ -105,6 +119,8 @@ export interface BlobHeaders {
   start: number
   times: Uint32Array
   hashes: Uint8Array
+  /** Each block's merkle-root plane bit, one byte a block: 0 a landfall, 1 a port (headerLandfallOf). Absent from a reader that did not read them. */
+  planes?: Uint8Array
 }
 
 /**
@@ -116,18 +132,20 @@ export interface BlobHeaders {
  * that checkpoint, so every time and hash in it is the real block's. Pure;
  * runs in the seeds worker.
  */
-export function blobChainTimes(bytes: Uint8Array, count: number, prevHashDisplay: string, finalHashDisplay: string): { times: Uint32Array; hashes: Uint8Array } | null {
+export function blobChainTimes(bytes: Uint8Array, count: number, prevHashDisplay: string, finalHashDisplay: string): { times: Uint32Array; hashes: Uint8Array; planes: Uint8Array } | null {
   if (bytes.byteLength !== count * HEADER_RECORD_SIZE || !HEX64.test(prevHashDisplay) || !HEX64.test(finalHashDisplay)) return null
   const times = new Uint32Array(count)
   const hashes = new Uint8Array(count * 32)
+  const planes = new Uint8Array(count)
   let prev = reverse32(hexToBytes(prevHashDisplay))
   for (let i = 0; i < count; i++) {
     const rec = readRecord(bytes, i)
     times[i] = rec.time
+    planes[i] = rec.merkleInternal[0] & 1
     prev = sha256d(wireHeader(rec, prev))
     hashes.set(reverse32(prev), i * 32)
   }
-  return bytesToHex(reverse32(prev)) === finalHashDisplay ? { times, hashes } : null
+  return bytesToHex(reverse32(prev)) === finalHashDisplay ? { times, hashes, planes } : null
 }
 
 /** How long a height asked for and not found stays absent before it is asked for again. */
@@ -139,6 +157,8 @@ export const UNANSWERED_MS = 30_000
 export class HeaderBook {
   private times = new Map<number, number>()
   private hashes = new Map<number, string>()
+  /** Whether each block NTH gave is a landfall, where its header said (VerifiedHeader landfall). */
+  private landfalls = new Map<number, boolean>()
   /** Whole blobs, kept as their arrays: 50,000 heights each, never 50,000 map entries. */
   private blobs: BlobHeaders[] = []
   private absent = new Map<number, number>()
@@ -169,6 +189,14 @@ export class HeaderBook {
 
   has(height: number): boolean { return this.times.has(height) || this.blobOf(height) !== undefined }
 
+  /** Whether the block at a height is a landfall (VerifiedHeader landfall), or undefined while this page has no header that says. */
+  landfall(height: number): boolean | undefined {
+    const l = this.landfalls.get(height)
+    if (l !== undefined) return l
+    const b = this.blobOf(height)
+    return b?.planes ? b.planes[height - b.start] === 0 : undefined
+  }
+
   /** The highest height with a header, or null: the trusted tip, when the book is fed NTH's newest anchors. */
   top(): number | null {
     let top: number | null = null
@@ -194,9 +222,13 @@ export class HeaderBook {
    * sinks are told either way it changed (seedSources keeps it in IndexedDB).
    */
   add(header: VerifiedHeader): void {
-    if (this.times.get(header.height) === header.time && this.hashes.get(header.height) === header.hash) return
+    // The same header again changes nothing, unless it says now whether it is a landfall and the one held did not.
+    const told = header.landfall !== undefined && this.landfalls.get(header.height) !== header.landfall
+    if (this.times.get(header.height) === header.time && this.hashes.get(header.height) === header.hash && !told) return
+    if (this.hashes.get(header.height) !== header.hash) this.landfalls.delete(header.height)
     this.times.set(header.height, header.time)
     this.hashes.set(header.height, header.hash)
+    if (header.landfall !== undefined) this.landfalls.set(header.height, header.landfall)
     this.absent.delete(header.height)
     for (const s of this.sinks) s(header)
     this.bump()
@@ -213,6 +245,7 @@ export class HeaderBook {
       if (this.times.has(h.height)) continue
       this.times.set(h.height, h.time)
       this.hashes.set(h.height, h.hash)
+      if (typeof h.landfall === 'boolean') this.landfalls.set(h.height, h.landfall)
       this.absent.delete(h.height)
       added++
     }
@@ -278,8 +311,9 @@ export interface AnchorRead { events: NostrEvent[]; answered: boolean }
  * than reading as waiting for blocks for five minutes after a slow start, and
  * no pass asks on every tick while a relay is down. What it did bring is kept.
  */
-export async function fetchAnchorHeaders(book: HeaderBook, heights: Iterable<number>, query: AnchorQuery, verify?: (ev: NostrEvent) => boolean): Promise<void> {
-  const want = [...new Set(heights)].filter((h) => h >= 0 && !book.has(h) && !book.isAbsent(h)).sort((a, b) => a - b)
+export async function fetchAnchorHeaders(book: HeaderBook, heights: Iterable<number>, query: AnchorQuery, verify?: (ev: NostrEvent) => boolean, again: (height: number) => boolean = () => false): Promise<void> {
+  // `again`: a height held already is asked for once more (one kept without saying whether it is a landfall).
+  const want = [...new Set(heights)].filter((h) => h >= 0 && (again(h) || !book.has(h)) && !book.isAbsent(h)).sort((a, b) => a - b)
   /** False when no relay answered. */
   const ask = async (chunk: number[]): Promise<boolean> => {
     let read: AnchorRead

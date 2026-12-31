@@ -20,14 +20,31 @@
  *
  * The drops blend without touching alpha (shardFaces.ts NO_BLOOM_BLEND): they
  * read as blocks, not as light.
+ *
+ * Lit as the blocks round them are (owner, 2026-12-29, round 10: "in a cave they are overwhelmingly bright"): each
+ * drop carries the light of its cell (the chunk's own, lib/terrain/light.ts shineInto, read again only when a chunk's
+ * light changes: DropLight), never darker than the lamp at your eye gives the blocks (terrain/terrainMaterial.ts
+ * EYE_LAMP), and a ship's glow (lib/ships/shipGlow.ts) lights them as it lights the blocks. In the open (or with Block
+ * shading off) the light is full and they look as they always did. Every kind of drop alike.
  */
 
-import { BoxGeometry, DataTexture, DynamicDrawUsage, Group, InstancedBufferAttribute, InstancedMesh, Matrix4, NearestFilter, RGBAFormat, ShaderMaterial, Vector3 } from 'three'
+import { BoxGeometry, DataTexture, DynamicDrawUsage, Group, InstancedBufferAttribute, InstancedMesh, Matrix4, NearestFilter, RGBAFormat, ShaderMaterial, Vector2, Vector3 } from 'three'
 import { DECK_TO_KIND, UNKNOWN_KIND, type BlockKind } from '../lib/terrain/blocks'
 import { makeTile } from '../lib/terrain/tiles'
 import { DROP_FADE_MS, DROP_SIZE, HOME_ACCEL, dropPlace, HOME_MAX_SPEED, HOME_REDUCED_MS, type Drop } from '../lib/terrain/quarry'
 import type { Flight } from '../store/quarryHoming'
 import { NO_BLOOM_BLEND } from './shardFaces'
+import { SHIP_GLOW_MOST, SHIP_GLOWS, shipGlowUniforms } from '../lib/ships/shipGlow'
+
+/** The faintest a drop is drawn, as the blocks' floor and a loose block's copy (scene/LooseFx.tsx SHINE_FLOOR), and the brightest its cell's light makes it. */
+export const DROP_SHINE = { floor: 0.05, most: 1.2 } as const
+
+/**
+ * Where the drops read the light of the cells they float in: `shine` writes a cell's (field cells, cs offsets) into
+ * `out`, 1 where none is worked out; `epoch` changes whenever any chunk's light does (scene/TerrainLayer.tsx
+ * chunkLightsEpoch), and only then is every drop's light read again.
+ */
+export interface DropLight { epoch: () => number; shine: (x: number, y: number, z: number, out: Vector3) => Vector3 }
 
 /** The page's clock for the shader, in seconds from when this loaded: small numbers, so a float keeps them exact. */
 const EPOCH = Date.now()
@@ -35,6 +52,14 @@ export const secondsOf = (wallMs: number): number => (wallMs - EPOCH) / 1000
 
 const DROP_VERTEX = /* glsl */ `
   attribute vec2 aDrop;
+  // The light of its cell (DropLight), 0 to DROP_SHINE.most a channel.
+  attribute vec3 aLight;
+  // The lamp at your eye (terrainMaterial.ts EYE_LAMP): its light and its reach in cells.
+  uniform vec2 uLamp;
+  uniform vec4 shipGlowPos[${SHIP_GLOWS}];
+  uniform vec4 shipGlowCol[${SHIP_GLOWS}];
+  uniform int shipGlowN;
+  varying vec3 vLight;
   // A flight: when it set off (seconds, -1 for none), how far it had to go (cells), its arc's lean, and 1 for reduced motion.
   attribute vec4 aHome;
   uniform float uTime;
@@ -86,7 +111,28 @@ const DROP_VERTEX = /* glsl */ `
     }
     vShade = n.y > 0.5 ? 1.0 : n.y < -0.5 ? 0.5 : abs(n.x) > 0.5 ? 0.78 : 0.66;
     vUv = uv;
-    gl_Position = projectionMatrix * modelViewMatrix * w;
+    vec4 wp = modelMatrix * w;
+    vec4 mv = viewMatrix * wp;
+    gl_Position = projectionMatrix * mv;
+    // Lit as the blocks round it: its cell's light, never under the lamp at your eye (cells from it: the field's own size).
+    float gib = length(mv.xyz) / max(length(modelMatrix[0].xyz), 1e-6);
+    float near = clamp(1.0 - gib / max(uLamp.y, 1e-3), 0.0, 1.0);
+    vec3 lit = max(aLight, vec3(max(${DROP_SHINE.floor.toFixed(3)}, uLamp.x * near * near)));
+    // And a ship's lights, as they light the blocks (terrainMaterial.ts).
+    if (shipGlowN > 0) {
+      vec3 wn = normalize(mat3(modelMatrix) * n);
+      vec3 sg = vec3(0.0);
+      for (int i = 0; i < ${SHIP_GLOWS}; i++) {
+        if (i >= shipGlowN) break;
+        vec3 d = shipGlowPos[i].xyz - wp.xyz;
+        float r = max(shipGlowPos[i].w, 1e-4);
+        float q = clamp(1.0 - dot(d, d) / (r * r), 0.0, 1.0);
+        float facing = clamp(dot(wn, d) * inversesqrt(max(dot(d, d), 1e-8)) * 0.8 + 0.2, 0.0, 1.0);
+        sg += shipGlowCol[i].rgb * (q * q * facing);
+      }
+      lit += sg * (${SHIP_GLOW_MOST.toFixed(3)} / max(${SHIP_GLOW_MOST.toFixed(3)}, max(sg.r, max(sg.g, sg.b))));
+    }
+    vLight = lit;
   }
 `
 
@@ -96,20 +142,22 @@ const DROP_FRAGMENT = /* glsl */ `
   varying vec2 vUv;
   varying float vShade;
   varying float vLevel;
+  varying vec3 vLight;
   void main() {
     if (vLevel <= 0.01) discard;
     vec4 t = texture2D(uMap, vUv);
-    // A bright edge, so a small block reads against the ground it floats over.
+    // A bright edge, so a small block reads against the ground it floats over: as dim as the drop in the dark.
     vec2 e = min(vUv, 1.0 - vUv);
     float rim = 1.0 - smoothstep(0.0, 0.09, min(e.x, e.y));
-    gl_FragColor = vec4(t.rgb * vShade * 1.2 + uEdge * rim * 0.55, vLevel);
+    float edgeLit = min(max(vLight.r, max(vLight.g, vLight.b)), 1.0);
+    gl_FragColor = vec4(t.rgb * vShade * 1.2 * vLight + uEdge * rim * 0.55 * edgeLit, vLevel);
   }
 `
 
 /** A kind's side tile as a texture, raw channels as the blocks' own (terrain/terrainMaterial.ts). */
-function tileTexture(kind: BlockKind): DataTexture {
+export function tileTexture(kind: BlockKind, face = 1): DataTexture {
   const data = new Uint8Array(16 * 16 * 4)
-  makeTile(kind, 1).forEach((p, i) => {
+  makeTile(kind, face).forEach((p, i) => {
     const g = 1 + p[3] * 0.6
     data[i * 4] = Math.min(255, Math.round(p[0] * g)); data[i * 4 + 1] = Math.min(255, Math.round(p[1] * g)); data[i * 4 + 2] = Math.min(255, Math.round(p[2] * g)); data[i * 4 + 3] = 255
   })
@@ -129,10 +177,11 @@ function raw(hex: string): Vector3 {
 }
 
 /** One kind's drops on the GPU. */
-export interface KindDrops { mesh: InstancedMesh; drop: InstancedBufferAttribute; home: InstancedBufferAttribute; material: ShaderMaterial; texture: DataTexture; capacity: number }
+export interface KindDrops { mesh: InstancedMesh; drop: InstancedBufferAttribute; home: InstancedBufferAttribute; light: InstancedBufferAttribute; material: ShaderMaterial; texture: DataTexture; capacity: number }
 
 const UNIT_BOX = new BoxGeometry(1, 1, 1)
 const scratch = new Matrix4()
+const shine = new Vector3()
 
 /** The drops of one scene: made once, updated when the drops change, ticked every frame. */
 export class DropField {
@@ -142,6 +191,13 @@ export class DropField {
   readonly time = { value: 0 }
   /** The body's middle in the field's cells, where a flying drop goes: every kind's shader reads it. */
   readonly body = { value: new Vector3() }
+  /** The lamp at your eye, its light and reach in cells (terrainMaterial.ts EYE_LAMP; EYE_GLIMMER with Headlamp off): every kind's shader reads it. */
+  readonly lamp = { value: new Vector2(0.18, 6) }
+  /** Where the cells' light is read (DropLight), and the epoch it was last read at. */
+  private lightOf: DropLight | null = null
+  private litEpoch = -1
+  /** How many times every drop's light was read again (for tests: only when a chunk's light changes). */
+  relights = 0
   /** What the instances were last written for. */
   private built: { version: number; field: unknown; origin: unknown; plane: number; homing: number } = { version: -1, field: null, origin: null, plane: -1, homing: -1 }
   /** How many times the instances were written (for tests: a frame that only draws writes none). */
@@ -173,10 +229,18 @@ export class DropField {
    * GPU (owner, 2026-12-03: picking up drops with thousands left over wrote
    * every one of them again at every pickup).
    */
-  update(field: { world: { origin: { x: bigint; y: bigint; z: bigint } }; plane: number }, drops: readonly Drop[], version: number, flights?: ReadonlyMap<Drop, Flight>, homingVersion = 0): boolean {
+  update(field: { world: { origin: { x: bigint; y: bigint; z: bigint } }; plane: number }, drops: readonly Drop[], version: number, flights?: ReadonlyMap<Drop, Flight>, homingVersion = 0, light?: DropLight): boolean {
     const b = this.built
     const origin = field.world.origin
-    if (b.version === version && b.field === field && b.origin === origin && b.plane === field.plane && b.homing === homingVersion) return false
+    // A chunk's light changed (or the reader did): every drop's light read again, and only that.
+    const lightOf = light ?? null
+    const epoch = lightOf ? lightOf.epoch() : -1
+    const relight = lightOf !== this.lightOf || epoch !== this.litEpoch
+    this.lightOf = lightOf; this.litEpoch = epoch
+    if (b.version === version && b.field === field && b.origin === origin && b.plane === field.plane && b.homing === homingVersion) {
+      if (relight) this.relightAll()
+      return false
+    }
     const whole = b.field !== field || b.origin !== origin || b.plane !== field.plane
     const dropsChanged = b.version !== version
     const homingChanged = b.homing !== homingVersion
@@ -185,9 +249,30 @@ export class DropField {
     else {
       if (dropsChanged) this.changeDrops(drops, flights)
       if (homingChanged) this.changeFlights(flights)
+      if (relight) this.relightAll()
     }
     this.writes++
     return true
+  }
+
+  /** One drop's light, from its cell (full light with no reader), into instance `i`. */
+  private putLight(k: KindDrops, i: number, at: { x: number; y: number; z: number }): void {
+    if (!this.lightOf) { k.light.setXYZ(i, 1, 1, 1); return }
+    this.lightOf.shine(Math.floor(at.x), Math.floor(at.y), Math.floor(at.z), shine)
+    const c = (v: number): number => (v >= DROP_SHINE.most ? DROP_SHINE.most : v > 0 ? v : 0)
+    k.light.setXYZ(i, c(shine.x), c(shine.y), c(shine.z))
+  }
+
+  /** Every drop's light read again, each kind's whole light array sent. */
+  private relightAll(): void {
+    for (const [id, list] of this.lists) {
+      const k = this.kinds.get(id)
+      if (!k) continue
+      for (let i = 0; i < list.length; i++) this.putLight(k, i, dropPlace(list[i], this.origin))
+      k.light.clearUpdateRanges()
+      k.light.needsUpdate = true
+    }
+    this.relights++
   }
 
   /** The frame: only the time moves, and the body flying drops go to (field cells). */
@@ -209,6 +294,7 @@ export class DropField {
       uniforms: {
         uTime: this.time, uFade: { value: DROP_FADE_MS / 1000 }, uMap: { value: texture }, uEdge: { value: raw(kind.edge) },
         uBody: this.body, uAccel: { value: HOME_ACCEL }, uVmax: { value: HOME_MAX_SPEED }, uReduced: { value: HOME_REDUCED_MS / 1000 },
+        uLamp: this.lamp, ...shipGlowUniforms,
       },
       transparent: true, depthWrite: true, toneMapped: false, ...NO_BLOOM_BLEND,
     })
@@ -219,6 +305,9 @@ export class DropField {
     const home = new InstancedBufferAttribute(new Float32Array(capacity * 4).fill(-1), 4)
     home.setUsage(DynamicDrawUsage)
     geometry.setAttribute('aHome', home)
+    const light = new InstancedBufferAttribute(new Float32Array(capacity * 3).fill(1), 3)
+    light.setUsage(DynamicDrawUsage)
+    geometry.setAttribute('aLight', light)
     const mesh = new InstancedMesh(geometry, material, capacity)
     mesh.instanceMatrix.setUsage(DynamicDrawUsage)
     // Its bounds are one box at the origin; where the drops float is the instances'.
@@ -229,7 +318,7 @@ export class DropField {
     mesh.count = 0
     mesh.visible = false
     this.group.add(mesh)
-    const k = { mesh, drop, home, material, texture, capacity }
+    const k = { mesh, drop, home, light, material, texture, capacity }
     this.kinds.set(id, k)
     return k
   }
@@ -250,6 +339,7 @@ export class DropField {
     k.mesh.setMatrixAt(i, scratch)
     // A phase from its cell, so neighbours never bob in step.
     k.drop.setXY(i, (((x * 12.9898 + y * 78.233 + z * 37.719) % 6.2832) + 6.2832) % 6.2832, secondsOf(d.expires))
+    this.putLight(k, i, at)
     this.putFlight(k, i, d, f)
     this.instancesWritten++
   }
@@ -264,9 +354,11 @@ export class DropField {
     k.mesh.instanceMatrix.addUpdateRange(i * 16, 16)
     k.drop.addUpdateRange(i * 2, 2)
     k.home.addUpdateRange(i * 4, 4)
+    k.light.addUpdateRange(i * 3, 3)
     k.mesh.instanceMatrix.needsUpdate = true
     k.drop.needsUpdate = true
     k.home.needsUpdate = true
+    k.light.needsUpdate = true
   }
 
   /** Every drop's instance written, the whole arrays sent: a new field (or its origin moved), or the first time. */
@@ -293,10 +385,11 @@ export class DropField {
     k.mesh.count = list.length
     k.mesh.visible = list.length > 0
     // The whole arrays: no ranges, so nothing of an earlier partial write is kept waiting.
-    k.mesh.instanceMatrix.clearUpdateRanges(); k.drop.clearUpdateRanges(); k.home.clearUpdateRanges()
+    k.mesh.instanceMatrix.clearUpdateRanges(); k.drop.clearUpdateRanges(); k.home.clearUpdateRanges(); k.light.clearUpdateRanges()
     k.mesh.instanceMatrix.needsUpdate = true
     k.drop.needsUpdate = true
     k.home.needsUpdate = true
+    k.light.needsUpdate = true
   }
 
   /** The drops changed in the same field: those gone leave their instances, those new take new ones. */
@@ -349,6 +442,7 @@ export class DropField {
       k.mesh.instanceMatrix.array.copyWithin(i * 16, last * 16, last * 16 + 16)
       ;(k.drop.array as Float32Array).copyWithin(i * 2, last * 2, last * 2 + 2)
       ;(k.home.array as Float32Array).copyWithin(i * 4, last * 4, last * 4 + 4)
+      ;(k.light.array as Float32Array).copyWithin(i * 3, last * 3, last * 3 + 3)
       this.instancesWritten++
       this.dirty(k, i)
     }

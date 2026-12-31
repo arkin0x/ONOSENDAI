@@ -19,6 +19,7 @@ import { fuseBurning, useQuarry } from '../store/useQuarry'
 import { flaresAnimating } from './flareFrames'
 import { useFlares } from '../store/useFlares'
 import { dropsFlying } from '../store/quarryHoming'
+import { utilityAnimating } from '../store/useSeatUtility'
 import { portalsAnimating } from './portalRegistry'
 import { useBlueprints } from '../store/useBlueprints'
 import { smashBusy } from '../lib/blueprint/shatter'
@@ -74,6 +75,8 @@ export function viewBusy(): boolean {
   if (fuseBurning()) return true
   // Quarry drops flying to you (store/quarryHoming.ts): they move every frame until carried.
   if (dropsFlying()) return true
+  // A ship's GATHER beam held, or ULTRASURVEY charging (store/useSeatUtility.ts): their light moves every frame.
+  if (utilityAnimating()) return true
   // A portal window near and on screen: its shimmer moves, and its live view with the world (scene/portalRegistry.ts).
   if (portalsAnimating()) return true
   // A beacon flare's fuse or plume near and on screen: it moves every frame (scene/flareFrames.ts; still under reduced

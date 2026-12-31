@@ -75,6 +75,7 @@ import { terrainKeys } from '../../terrain/TerrainView'
 import { closeSavedChunks, useSavedChunksUi } from '../../terrain/savedChunksUi'
 import { useBlueprintTool } from '../../store/useBlueprintTool'
 import { useTerrain } from '../../store/useTerrain'
+import { HAMMER_ID, withHammer } from '../../lib/terrain/terrainDb'
 import { useBagOpen } from '../../terrain/bagOpen'
 import { postProof } from '../../lib/workers'
 import { setFlyStopper, useViewFly } from '../../lib/viewFly'
@@ -805,6 +806,9 @@ describe('VIEW\'s keys past the tour (owner, 2026-12-04): W A S D, R, F and C fl
 
   it('leaving VIEW (Tab back to MAIN) with W held lets the fly go', () => {
     inView()
+    // The cursor home first: with it off you, Tab is RECALL's and VIEW stays (owner, 2026-12-27).
+    press('Tab')
+    expect(currentPadMode()).toBe('view')
     press('KeyW')
     expect(fly().key).toBe(1)
     press('Tab')
@@ -828,6 +832,9 @@ describe('VIEW\'s keys past the tour (owner, 2026-12-04): W A S D, R, F and C fl
     } finally {
       useCyberspace.setState({ cancel: real, proof: { ...S().proof, status: 'idle' } })
     }
+    expect(fly().key).toBe(1)
+    press('Tab')
+    expect(currentPadMode(), 'no proof, the cursor away: Tab brings it home and VIEW stays (owner, 2026-12-27)').toBe('view')
     expect(fly().key).toBe(1)
     press('Tab')
     expect(currentPadMode(), 'no proof: Tab leaves VIEW mid-fly').toBe('terrain')
@@ -1344,6 +1351,10 @@ describe('the keys behind you in VIEW (owner, 2026-12-21): the walk\'s, and none
       press('ArrowRight')
       expect(currentPadMode()).toBe('view')
       expect(S().cursor).not.toEqual(S().position)
+      // RECALL with the cursor off you brings it home and VIEW stays (owner, 2026-12-27); again, behind you.
+      press('KeyV')
+      expect(currentPadMode()).toBe('view')
+      expect(S().cursor).toEqual(S().position)
       press('KeyV')
       expect(following()).toBe(true)
       press('KeyQ')
@@ -1565,8 +1576,10 @@ describe('TERRAIN\'s own keys in MAIN (terrainKeys): T and Escape never leave MA
       expect(up).not.toBe(home)
       later()
       expect(tap('KeyC'), 'C steps down, back home').toBe(home)
-      // F held: SMASH, as R was. Nothing under the cross in a test: its swing at nothing (lib/blueprint/smashRun.ts).
+      // F held: SMASH, as R was. Nothing under the cross in a test: its swing at nothing (lib/blueprint/smashRun.ts), with
+      // the Hammer in hand (owner, 2026-12-26: SMASH needs the Hammer or the Compiler).
       useSmashHold.setState({ since: null, target: null, swingAt: null })
+      { const inv = withHammer(useTerrain.getState().inventory); useTerrain.setState({ inventory: { ...inv, slot: inv.hotbar.indexOf(HAMMER_ID) } }) }
       later()
       press('KeyF')
       expect(useSmashHold.getState().swingAt, 'F swings').not.toBeNull()

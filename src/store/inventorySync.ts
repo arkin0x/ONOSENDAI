@@ -88,7 +88,7 @@ import { bytesToHex, hexToBytes, type EventTemplate, type NostrEvent } from '../
 import { kvMode, kvStorage, kvUpdate } from '../lib/kvStore'
 import {
   INVENTORY_D, INVENTORY_KIND, collectedKinds, decodeRecord, deltaFromInventory, deltaOf, emptyDelta, emptyRecord, heldAfter, inventoryFrom, isDeviceId, isRetired,
-  mergeRecords, newDeviceId, newRecordKey, newestRecord, openRecord, planRecord, recordContent, recordTemplate, sameRecord, sealRecord, validDevice, validRecord, withDelta, VOIDSIREN,
+  mergeRecords, newDeviceId, newRecordKey, newestRecord, openRecord, planRecord, recordContent, recordTemplate, sameRecord, sealRecord, validDevice, validRecord, withDelta, HAMMER, VOIDSIREN,
   type DeviceInventory, type InventoryDelta, type InventoryRecord,
 } from '../lib/inventoryRecord'
 import { emptyInventory, type Inventory, type OwnEntry } from '../lib/terrain/terrainDb'
@@ -488,7 +488,7 @@ function tellMerged(me: string): void {
 }
 
 /** Whether a change gained something crafted: kept at once and sent sooner than a block mined. */
-const gainedCrafted = (delta: InventoryDelta): boolean => delta.compiler || !!delta.pod || !!delta.tools?.length || !!delta.salvage || !!delta.shipNames || (delta.add.charge ?? 0) > 0 || (delta.add.charge_plus ?? 0) > 0 || (delta.add.missile ?? 0) > 0 || (delta.add.aurora ?? 0) > 0 || Object.keys(delta.add).some((k) => k.startsWith('flare_') || isMade(Number(k)))
+const gainedCrafted = (delta: InventoryDelta): boolean => delta.compiler || !!delta.pod || !!delta.tools?.length || !!delta.salvage || !!delta.shipNames || (delta.add.charge ?? 0) > 0 || (delta.add.charge_plus ?? 0) > 0 || (delta.add.missile ?? 0) > 0 || (delta.add.ammo_can ?? 0) > 0 || (delta.add.aurora ?? 0) > 0 || Object.keys(delta.add).some((k) => k.startsWith('flare_') || isMade(Number(k)))
 
 /** `delta` on this device's entry: only ever raising its numbers. */
 function recordInto(l: InventoryLocal, delta: InventoryDelta, nowS: number, madeAt?: number, prize?: string | null): InventoryLocal {
@@ -641,7 +641,7 @@ export function loadedInventory(owner: string, kept: Inventory | null): Inventor
   if (own && (!l0.migrated || own.d === l0.device)) {
     // An entry with nothing in it is none: kept as one, it differed from the relay's record and was written for nothing.
     const counted = Object.keys(own.a).length + Object.keys(own.s).length > 0
-    const entry: InventoryRecord = { devices: counted ? { [own.d]: { a: own.a, s: own.s, u: own.u } } : {}, tools: { ...salvageOf(kept.salvage), ...shipNamesOf(kept.shipNames), ...(kept.compiler === 'made' ? { compiler: Math.min(crafted ?? nowS, nowS) } : {}), ...(kept.voidsiren === 'made' ? { [VOIDSIREN]: nowS } : {}) } }
+    const entry: InventoryRecord = { devices: counted ? { [own.d]: { a: own.a, s: own.s, u: own.u } } : {}, tools: { ...salvageOf(kept.salvage), ...shipNamesOf(kept.shipNames), ...(kept.compiler === 'made' ? { compiler: Math.min(crafted ?? nowS, nowS) } : {}), ...(kept.voidsiren === 'made' ? { [VOIDSIREN]: nowS } : {}), ...(kept.hammer === 'found' ? { [HAMMER]: nowS } : {}) } }
     // The prizes it was given come back with what they gave.
     const noted = (l: InventoryLocal): { given?: string[] } => (own.given?.length ? { given: withGiven(own.given, l.given ?? []) } : {})
     void change(owner, (l) => {

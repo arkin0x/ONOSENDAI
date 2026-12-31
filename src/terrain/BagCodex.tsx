@@ -3,10 +3,11 @@
  * living cyberspace page's codex section; rulings of 2026-12-14). What your own chain and your own records prove you
  * have found, filled in as you explore (lib/codex.ts).
  *
- * Four sections, as buttons that act as tabs (hud/ui/ChipTabs.tsx, the bag's one look for a row under its tabs):
+ * Five sections, as buttons that act as tabs (hud/ui/ChipTabs.tsx, the bag's one look for a row under its tabs):
  * - GROUND: the nebula tiers you have stood in, blue and red, faint haze to core (#1276), and the rare blocks you
  *   have mined, Glowcore to Genesis shard.
  * - SPRITES: the sprites you WATCH and those you have seen (terrain/BagCodexSprites.tsx; owner, 2026-12-19).
+ * - WELLS: the wild gravity wells you WATCH (terrain/BagCodexWells.tsx; owner, 2026-12-26).
  * - STATS: the menu's MINING stats, moved here whole (hud/MiningPanel.tsx MiningStats): the same numbers, the same
  *   store and sync (store/miningStats.ts). Named STATS so it is not a second MINING beside
  *   the bag's MINING tab (owner, 2026-12-16). The section shown is kept in memory only, so no saved state names it.
@@ -20,13 +21,17 @@
  * it on your profile, UNPIN takes it off (store/codexPins.ts: one signature, your kind 0, the main relay alone). PIN
  * is offered in LIVE alone, once your pins are read; in LOCAL it stands off, with nothing said.
  *
+ * Back from something a row showed in the world (a well's VIEW WELL or ORBIT, a sprite card's VIEW or ROUTE), the CODEX
+ * opens as it was: the same section, its list scrolled where it was (terrain/codexBack.ts).
+ *
  * LANDFALLS shows the LANDFALLS_SHOWN most recent, newest first, under the count of them all: a long chain may have
  * hundreds, and each is a globe drawn. While the chain is still being read, the tiles shown stay where they are and a
  * new one only joins at the end; they are put in order again once the read is done (heldLandfalls). Tiles are drawn
  * again only when what they show changed (memo).
  */
 
-import { memo, useEffect, useMemo, useRef, useState } from 'react'
+import { isWellCore, wellCoresOpen } from '../lib/gravityWell/wellCore'
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { ChartColumn, Landmark, Layers, Bird, Pin, PinOff } from 'lucide-react'
 import {
   CODEX_SECTIONS, FAMOUS_BLOCKS, MADE_ENTRIES, NEBULA_ENTRIES, RARE_ENTRIES, heightWords, landfallEntry, landfallsOf, madeFirstKey, rareFirstKey,
@@ -46,10 +51,18 @@ import { CodexArt } from '../hud/CodexArt'
 import { MiningStats, dateWords } from '../hud/MiningPanel'
 import { useEscape } from '../hooks/useEscape'
 import { CodexSprites } from './BagCodexSprites'
+import { CodexWells } from './BagCodexWells'
+import { CircleLetterG } from '../hud/ui/CircleLetterG'
+import type { LucideIcon } from 'lucide-react'
+import { wildWellsOn } from '../lib/wildWells/switch'
+import { codexList, codexPlaceWaiting, noteCodexSection, scrollCodexBack } from './codexBack'
 
-const ICONS = { ground: Layers, sprites: Bird, stats: ChartColumn, landmarks: Landmark } as const
+// The wells' circle-letter-g is drawn as lucide draws its icons (hud/ui/CircleLetterG.tsx), with the same props.
+const ICONS: Record<CodexSection, LucideIcon> = { ground: Layers, sprites: Bird, wells: CircleLetterG as unknown as LucideIcon, stats: ChartColumn, landmarks: Landmark }
 
 const SECTION_TABS: ReadonlyArray<ChipTab<CodexSection>> = CODEX_SECTIONS.map((s) => ({ id: s.id, label: s.word, icon: ICONS[s.id] }))
+/** With wild wells off on this device (?wildwells=0), no WELLS: the codex is as it was. */
+const NO_WELLS_TABS = SECTION_TABS.filter((t) => t.id !== 'wells')
 
 /** The section shown, kept for the page while the bag closes and opens. */
 let lastSection: CodexSection = 'ground'
@@ -66,7 +79,14 @@ export const LANDFALLS_SHOWN = 24
 interface Tile { entry: CodexEntry; first: number | null; found: boolean; coordHex?: string }
 
 export function BagCodex(): JSX.Element {
-  const [section, setSection] = useState<CodexSection>(lastSection)
+  // Back from something shown in the world (terrain/codexBack.ts): the section it was on, and its list where it was.
+  const [place] = useState(() => codexPlaceWaiting())
+  const [chosen, setSection] = useState<CodexSection>(() => {
+    if (place) lastSection = place.section
+    return lastSection
+  })
+  const wells = wildWellsOn()
+  const section: CodexSection = chosen === 'wells' && !wells ? 'ground' : chosen
   const [picked, setPicked] = useState<string | null>(null)
   const show = (s: CodexSection): void => { lastSection = s; setSection(s); setPicked(null) }
   const me = useCyberspace((s) => s.identity.pubkey)
@@ -91,22 +111,27 @@ export function BagCodex(): JSX.Element {
   // the record is read when STATS is shown, as before.
   useEffect(() => { if (me && useCyberspace.getState().signerKind === 'local') nudgeMining('panel') }, [me])
   useEscape('modal', picked !== null, () => setPicked(null))
+  useEffect(() => { noteCodexSection(section) }, [section])
+  // Its list where it was, once, as it opens: each section's list hands itself over as it mounts (codexList).
+  useLayoutEffect(() => { if (place) scrollCodexBack(place) }, [place])
   return (
     <div className="codex">
       <div className="codex__bar">
-        <ChipTabs tabs={SECTION_TABS} value={section} onChange={show} label="Codex sections" className="codex__sections" tabClass="bagshards__chip codex__section" dataName="section" />
+        <ChipTabs tabs={wells ? SECTION_TABS : NO_WELLS_TABS} value={section} onChange={show} label="Codex sections" className="codex__sections" tabClass="bagshards__chip codex__section" dataName="section" />
       </div>
       {section === 'stats'
-        ? <div className="codex__scroll codex__scroll--stats"><MiningStats /></div>
+        ? <div className="codex__scroll codex__scroll--stats" ref={codexList}><MiningStats /></div>
         : section === 'sprites'
           ? <CodexSprites />
-          : <EntriesSection section={section} picked={picked} onPick={setPicked} />}
+          : section === 'wells'
+            ? <CodexWells />
+            : <EntriesSection section={section} picked={picked} onPick={setPicked} />}
     </div>
   )
 }
 
 /** GROUND or LANDMARKS: the pin line, then the entries in their groups. */
-function EntriesSection({ section, picked, onPick }: { section: Exclude<CodexSection, 'stats' | 'sprites'>; picked: string | null; onPick: (id: string | null) => void }): JSX.Element {
+function EntriesSection({ section, picked, onPick }: { section: Exclude<CodexSection, 'stats' | 'sprites' | 'wells'>; picked: string | null; onPick: (id: string | null) => void }): JSX.Element {
   const me = useCyberspace((s) => s.identity.pubkey)
   const owner = useCodexFinds((s) => s.owner)
   const finds = useCodexFinds((s) => s.finds)
@@ -125,7 +150,7 @@ function EntriesSection({ section, picked, onPick }: { section: Exclude<CodexSec
     <>
       <PinLine pick={pick?.entry ?? null} />
       {/* Its own list per section (key): another section opens at its top, never at the last one's scroll. */}
-      <div className="codex__scroll" key={section}>
+      <div className="codex__scroll" key={section} ref={codexList}>
         {groups.map((g) => {
           const found = g.total === null ? g.count : g.tiles.filter((t) => t.found).length
           return (
@@ -169,7 +194,7 @@ export function heldLandfalls(held: Held, owner: string, all: readonly Arrival[]
 }
 
 /** A section's groups and their tiles: `finds` null when the chain read is not yours (yet). */
-function groupsOf(section: Exclude<CodexSection, 'stats' | 'sprites'>, me: string, finds: ChainFinds | null, landfalls: { shown: Arrival[]; count: number }): Group[] {
+function groupsOf(section: Exclude<CodexSection, 'stats' | 'sprites' | 'wells'>, me: string, finds: ChainFinds | null, landfalls: { shown: Arrival[]; count: number }): Group[] {
   const firsts = finds?.firsts ?? {}
   const groups: Group[] = []
   if (section === 'ground') {
@@ -187,11 +212,13 @@ function groupsOf(section: Exclude<CodexSection, 'stats' | 'sprites'>, me: strin
     })
     if (materialsOn()) {
       const had = collectedFor(me)
+      // The Well Cores (lib/gravityWell/wellCore.ts) only where they are open, as their blueprints are.
+      const made = wellCoresOpen() ? MADE_ENTRIES : MADE_ENTRIES.filter((e) => !isWellCore(e.block))
       groups.push({
         word: 'MATERIALS',
-        total: MADE_ENTRIES.length,
+        total: made.length,
         count: 0,
-        tiles: MADE_ENTRIES.map((e) => {
+        tiles: made.map((e) => {
           const first = rec.first[madeFirstKey(e.block)] ?? null
           return { entry: e, first, found: (had[e.block] ?? 0) > 0 || first !== null }
         }),

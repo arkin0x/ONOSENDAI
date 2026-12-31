@@ -43,6 +43,9 @@ const h = vi.hoisted(() => {
   }
 })
 
+// Taking a placed block is the subject elsewhere (store/__tests__/hammerTake.test.ts): here every block is taken as
+// ground is, as before the Hammer (owner, 2026-12-26).
+vi.mock('../../lib/hammer/hammerRules', async (orig) => ({ ...(await orig<typeof import('../../lib/hammer/hammerRules')>()), takeRule: () => 'take' }))
 vi.mock('../../lib/relay', async (orig) => {
   const real = await orig<typeof import('../../lib/relay')>()
   const url = real.CYBERSPACE_RELAY
@@ -54,6 +57,21 @@ vi.mock('../../lib/relay', async (orig) => {
     query: async (f: never) => h.ask(f), queryAny: async (_: string[], f: never) => h.ask(f),
     queryChecked: async (f: never) => ({ events: h.ask(f), trouble: null, whole: true }),
     queryEach: async (f: never) => [{ url, outcome: 'answered', events: h.ask(f) }],
+  }
+})
+// A chunk far east of where these tests stand has thin ground (a 4 by 4 column of it), so a test can dig one out to its
+// last block in a few hundred changes (CLEAN SWEEP).
+vi.mock('../../lib/terrain/generate', async (orig) => {
+  const real = await orig<typeof import('../../lib/terrain/generate')>()
+  return {
+    ...real,
+    generate: (...a: Parameters<typeof real.generate>) => {
+      const g = real.generate(...a)
+      if (a[0].x - 0x1234567890abcdef12350n < 0x8000n) return g
+      const blocks = g.blocks.slice()
+      for (let c = 0; c < blocks.length; c++) { const x = c & 31, z = (c >> 5) & 31; if (x < 12 || x > 15 || z < 12 || z > 15) blocks[c] = 0 }
+      return { ...g, blocks }
+    },
   }
 })
 vi.mock('../../lib/materials/released', async (orig) => ({ ...(await orig<object>()), MATERIALS_RELEASED: true, materialsOn: () => true, materialsSwitched: () => false }))
@@ -106,10 +124,14 @@ function pageOf(idb: IDBFactory): { idb: IDBFactory; full: Full; last: Last } {
 }
 
 /** The app loaded on a disk, standing in TERRAIN, its clock `ahead` seconds on; `only`: the block layers it hears of; `silent`: the relay does not answer it; `stored` false: its storage does not open. */
+/** Run on each boot's fresh modules before the app loads (a listener that must hear everything from the start). */
+let onBoot: (() => Promise<void>) | null = null
+
 async function boot(disk: Disk, ahead = 0, only: typeof h.events | null = null, silent = false, east = 0n, stored = true) {
   await shut?.()
   shut = null
   vi.resetModules()
+  await onBoot?.()
   h.state.ls = disk.ls
   h.state.only = only
   h.state.silent = silent
@@ -1542,8 +1564,9 @@ it.each(['missiles', 'a blast', 'a big blast'] as const)('ground dug by %s where
   await new Promise((r) => setTimeout(r, 1500))
   h.state.slow = 0
   await vi.waitFor(() => expect([a.unstored(), b.unstored(), a.session.open?.size ?? 0]).toEqual([0, 0, 0]), { timeout: 40_000, interval: 200 })
-  // With its own pickup recorded, this tab shows what the device has: the other tab's five are among them.
-  expect(whole(a, box)).toBe(had)
+  // With its own pickup recorded, this tab shows what the device has: the other tab's five are among them, once its
+  // bag has caught up with the device's (it does so after its changes are stored, not with them).
+  await vi.waitFor(() => expect(whole(a, box)).toBe(had), { timeout: 10_000, interval: 200 })
   await closeA(); await shut!(); shut = null
   const now = await after(box)
   expect([now.whole, now.stands, now.floats]).toEqual([had, 0, 0])
@@ -1585,3 +1608,38 @@ it.each([['at once', 0, 0, false], ['at once', 0, 0, true], ['before its pickup 
   app = await boot(two, 60); await app.hear()
   expect([app.held(GLOWCORE), app.quarry.useQuarry.getState().drops.length]).toEqual([had, 0])
 }, 180_000)
+
+describe('CLEAN SWEEP on two devices', () => {
+  /** The sweeps heard on the device booted last, from its first moment. */
+  let sweeps: string[] = []
+  beforeEach(() => { onBoot = async () => { sweeps = []; (await import('../miningStats')).onMining((ev) => { if (ev.type === 'sweep') sweeps.push(ev.chunk) }) } })
+  afterEach(() => { onBoot = null })
+  /** The cells of a chunk that still show their ground block, as cs offsets. */
+  const groundShown = (app: App): Cell[] => {
+    const slot = app.w.slotByKey(app.key)!
+    const [ox, oy, oz] = slot.off, out: Cell[] = []
+    for (let c = 0; c < slot.generated!.length; c++) if (slot.blocks![c] !== 0 && slot.blocks![c] === slot.generated![c]) out.push([32 * ox + (c & 31), 32 * oy + (c >> 10), 32 * oz + ((c >> 5) & 31)])
+    return out
+  }
+
+  it('dug on both, the last block taken on the other: counted there, and never again here', async () => {
+    // Where the ground is thin (the generate mock above).
+    const east = 0x10000n
+    let app = await boot(one, 0, null, false, east)
+    expect(groundShown(app).length).toBeLessThan(600)
+    const first = groundShown(app)[0]
+    expect(mine(app, first)).toBe(true)
+    app = await boot(two, 60, null, false, east)
+    await app.hear()
+    await shows(app, first, 0)
+    // The rest, to the last block, smashed on the second device: its sweep.
+    expect(app.T().clear(groundShown(app))).toBeNull()
+    expect(sweeps).toEqual([app.key])
+    app = await boot(one, 120, null, false, east)
+    await app.hear()
+    // Nothing of the ground stands here either, the second device's holes drawn over this one's own.
+    await vi.waitFor(() => expect(groundShown(app)).toHaveLength(0), { timeout: 20_000 })
+    await app.hear()
+    expect(sweeps).toEqual([])
+  }, 180_000)
+})

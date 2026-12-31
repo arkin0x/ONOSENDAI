@@ -258,6 +258,21 @@ describe('the TERRAIN rig', () => {
     expect(tvCutaway.uCutParams.value.z).toBe(0)
   })
 
+  it('writes its line from the eye to the avatar every frame, with no block in the way, for the vines to keep out of', () => {
+    const v = emptyVoxels()
+    floor(v)
+    const rig = new TvTerrainRig()
+    rig.frame(input(v, { cut: true, cam: { mode: 'chase', establish: false, firstPerson: null } }))
+    run(rig, v, 0, 1, { cam: { mode: 'chase', establish: false, firstPerson: null } })
+    // Nothing hides the avatar: no block is cut, yet the line is there.
+    expect(tvCutaway.uCutParams.value.z).toBe(0)
+    expect(tvCutaway.uCutLine.value).toBe(1)
+    expect(tvCutaway.uCutEye.value.distanceTo(rig.eye)).toBeLessThan(1e-9)
+    expect(tvCutaway.uCutTarget.value.distanceTo(rig.eye)).toBeGreaterThan(0.5)
+    rig.idle()
+    expect(tvCutaway.uCutLine.value).toBe(0)
+  })
+
   it('in a corridor one block wide, the shoulder stays out of the walls, so the view is clear without a cut', () => {
     const v = emptyVoxels()
     floor(v)

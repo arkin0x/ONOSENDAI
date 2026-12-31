@@ -31,6 +31,12 @@ vi.mock('../../lib/relay', () => ({
   queryAny: vi.fn(async () => []),
   relaySet: () => ['wss://relay.test'],
 }))
+/** Display names by pubkey, for a player who calls themselves ONOSENDAI; everyone else as the app looks them up. */
+const names = vi.hoisted(() => new Map<string, string>())
+vi.mock('../../hooks/useProfile', async (orig) => {
+  const real = await orig<typeof import('../../hooks/useProfile')>()
+  return { ...real, useProfile: (pubkey: string | null) => (pubkey && names.has(pubkey) ? { name: names.get(pubkey) } : real.useProfile(pubkey)) }
+})
 vi.mock('../blueprint/BlueprintModel', async () => {
   const { createElement } = await import('react')
   return {
@@ -43,7 +49,7 @@ vi.mock('../blueprint/ExamineSheet', async (importOriginal) => {
   return {
     ...(await importOriginal<typeof import('../blueprint/ExamineSheet')>()),
     ExamineSheet: ({ bp, maker }: { bp: { name: string }; maker?: unknown }) =>
-      createElement('div', { role: 'dialog', 'aria-label': `Examine blueprint ${bp.name}`, 'data-maker': maker ? 'yes' : 'no', 'data-item': (bp as { mark?: string | null }).mark === 'tool' ? 'yes' : 'no' }, `by ${(bp as { maker?: string }).maker}`),
+      createElement('div', { role: 'dialog', 'aria-label': `Examine blueprint ${bp.name}`, 'data-maker': maker ? 'yes' : 'no', 'data-item': (bp as { mark?: string | null }).mark === 'tool' ? 'yes' : 'no', 'data-game': (bp as { game?: boolean }).game ? 'yes' : 'no' }, `by ${(bp as { maker?: string }).maker}`),
   }
 })
 const placed = vi.hoisted(() => ({ calls: [] as Array<[string, string]>, refuse: null as string | null }))
@@ -171,14 +177,17 @@ describe('the BLUEPRINT tool\'s first page', () => {
     await m.unmount()
   })
 
-  it('the game\'s Compiler blueprint: by ONOSENDAI, NEW when it arrives, no DEPLOY or PUT IN A CHEST but the plain line, and the item mark', async () => {
+  it('the game\'s Compiler blueprint: the game\'s logo for its maker, NEW when it arrives, no DEPLOY or PUT IN A CHEST but the plain line, and the item mark', async () => {
     const compiler = await gameCard()
     const shrine = made('Sky Shrine', SEEN_SINCE + 5, { prizeKind: 'sno' })
     useBlueprints.setState({ owner: me, cards: [compiler, shrine], toys: [], fresh: new Set([compiler.rowKey]) })
     const m = await mount(createElement(BlueprintLanding, { onCreate: () => {} }))
     const [game, mine] = tiles(m)
     expect(game!.props['data-landing-tile']).toBe(compiler.rowKey)
-    expect(textOf(game!)).toContain('The Compilerby ONOSENDAI')
+    expect(textOf(game!)).toContain('The Compiler')
+    expect(textOf(game!)).not.toContain('by ONOSENDAI')
+    const logo = under(game!, (n) => n.type === 'img' && n.props.className === 'bp-gamemark')
+    expect(logo.map((n) => [n.props.src, n.props.alt])).toEqual([['/logo.png', 'ONOSENDAI']])
     expect(textOf(game!)).toContain('NEW')
     expect(textOf(game!)).toContain(GAME_NO_DEPLOY)
     expect(under(game!, (n) => n.type === 'button').map(textOf)).toEqual(['NEW'])
@@ -215,14 +224,29 @@ describe('the BLUEPRINT tool\'s first page', () => {
     await m.unmount()
   })
 
-  it('EXAMINE on the game\'s blueprint: by ONOSENDAI, marked as an item, all of it shown', async () => {
+  it('EXAMINE on the game\'s blueprint: the game\'s own (its logo for the maker), marked as an item, all of it shown', async () => {
     const compiler = await gameCard()
     useBlueprints.setState({ owner: me, cards: [compiler], toys: [] })
     const m = await mount(createElement(BlueprintLanding, { onCreate: () => {} }))
     await press(under(tiles(m)[0]!, (n) => n.type === 'button' && String(n.props['aria-label']).startsWith('Examine The Compiler'))[0]!)
     const sheet = m.all().find((h) => h.props['aria-label'] === 'Examine blueprint The Compiler')!
     expect(sheet.props['data-item']).toBe('yes')
-    expect(textOf(sheet)).toBe('by ONOSENDAI')
+    expect(sheet.props['data-game']).toBe('yes')
     await m.unmount()
+  })
+
+  it('a player who calls themselves ONOSENDAI: "by ONOSENDAI" in words, never the game\'s logo', async () => {
+    const theirs = found('Sky Shrine', SEEN_SINCE + 5)
+    names.set(theirs.record.pubkey, 'ONOSENDAI')
+    try {
+      useBlueprints.setState({ owner: me, cards: [theirs], toys: [] })
+      const m = await mount(createElement(BlueprintLanding, { onCreate: () => {} }))
+      const tile = tiles(m)[0]!
+      expect(textOf(tile)).toContain('by ONOSENDAI')
+      expect(under(tile, (n) => n.type === 'img' && n.props.className === 'bp-gamemark')).toHaveLength(0)
+      await press(under(tile, (n) => n.type === 'button' && String(n.props['aria-label']).startsWith('Examine Sky Shrine'))[0]!)
+      expect(m.all().find((h) => h.props['aria-label'] === 'Examine blueprint Sky Shrine')!.props['data-game']).toBe('no')
+      await m.unmount()
+    } finally { names.clear() }
   })
 })

@@ -64,7 +64,7 @@ const GAP = 6
 const ME = 'a'.repeat(64)
 const here: Position = { x: 5n, y: 5n, z: 5n }
 const person = (pubkey: string, lastActive: number): Person => ({
-  pubkey, position: { ...here, x: here.x + 1n }, plane: 0, lastActive, type: 'hop', checkedAt: lastActive, actionId: pubkey.slice(0, 8), frozen: false,
+  pubkey, position: { ...here, x: here.x + 1n }, plane: 0, lastActive, type: 'hop', checkedAt: lastActive, actionId: pubkey.slice(0, 8), frozen: false, head: 'pass',
 } as Person)
 
 let openChip = ''

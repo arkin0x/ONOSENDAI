@@ -44,6 +44,7 @@ import { forgetPins, setPinDeps, useCodexPins } from '../../store/codexPins'
 import { localFor, miningRecordFor, noteMining, nudgeMining, setMiningDeps } from '../../store/miningStats'
 import { totalsOf } from '../../lib/miningRecord'
 import { emptyFinds, readFinds, PIN_FIELD, type Arrival, type ChainFinds } from '../../lib/codex'
+import { setWildWellsSwitchForTest } from '../../lib/wildWells/switch'
 import type { ActionEvent, NostrEvent } from '../../lib/events'
 
 const ME = useCyberspace.getInitialState().identity.pubkey
@@ -114,10 +115,28 @@ afterEach(() => {
   bagClosed()
   setMiningDeps(null)
   setPinDeps(null)
+  setWildWellsSwitchForTest(null)
 })
 
 describe('the CODEX', () => {
-  it('is an icon button on the title line, left of BADGES, CREW and ADVANCED (owner, 2026-12-19), not a worded tab, lit while shown, and opens on GROUND with its four sections as chips (SPRITES since 2026-12-19)', async () => {
+  it('has no WELLS with wild wells off on this device, and a WELLS left chosen opens as GROUND', async () => {
+    setWildWellsSwitchForTest(true)
+    const on = await mount(createElement(InventorySheet))
+    try { await on.press('WELLS'); expect(on.says('WATCHING')).toBe(true) } finally { await on.unmount() }
+    setWildWellsSwitchForTest(false)
+    useTerrain.setState({ sheet: true })
+    useBagOpen.setState({ tab: 'codex' })
+    const m = await mount(createElement(InventorySheet))
+    try {
+      const chips = m.all().filter((h) => h.type === 'button' && has(h, 'codex__section'))
+      expect(chips.map(textOf)).toEqual(['GROUND', 'SPRITES', 'STATS', 'LANDMARKS'])
+      expect(chips.filter((h) => has(h, 'is-on')).map(textOf)).toEqual(['GROUND'])
+      expect(m.says('WATCHING')).toBe(false)
+    } finally { await m.unmount() }
+  })
+
+  it('is an icon button on the title line, left of BADGES, CREW and ADVANCED (owner, 2026-12-19), not a worded tab, lit while shown, and opens on GROUND with its five sections as chips (SPRITES since 2026-12-19, WELLS since 2026-12-26)', async () => {
+    setWildWellsSwitchForTest(true)
     const m = await mount(createElement(InventorySheet))
     try {
       const worded = m.all().filter((h) => h.type === 'button' && has(h, 'terrain-sheet__tab')).map((h) => [h.props.children].flat().filter((c) => typeof c === 'string').join(''))
@@ -128,7 +147,7 @@ describe('the CODEX', () => {
       expect(icons.filter((h) => has(h, 'is-on')).map(textOf)).toEqual(['CODEX'])
       expect(icons[0]!.props['aria-selected']).toBe(true)
       const chips = m.all().filter((h) => h.type === 'button' && has(h, 'codex__section'))
-      expect(chips.map(textOf)).toEqual(['GROUND', 'SPRITES', 'STATS', 'LANDMARKS'])
+      expect(chips.map(textOf)).toEqual(['GROUND', 'SPRITES', 'WELLS', 'STATS', 'LANDMARKS'])
       // A lucide icon on each, no emoji anywhere.
       for (const c of chips) expect(c.children.some((k) => typeof k !== 'string' && k.type === 'svg')).toBe(true)
       expect(chips.filter((h) => has(h, 'is-on')).map(textOf)).toEqual(['GROUND'])
@@ -139,8 +158,9 @@ describe('the CODEX', () => {
   it('GROUND: NEBULAS, RARE BLOCKS and MATERIALS with how many of each are found; found ones by picture, name and first date', async () => {
     const m = await mount(createElement(InventorySheet))
     try {
-      expect(heads(m)).toEqual(['NEBULAS2 / 8', 'RARE BLOCKS1 / 8', 'MATERIALS0 / 7'])
-      expect(tiles(m)).toHaveLength(23)
+      // MATERIALS: the eight, and the six Well Cores since they are out (lib/gravityWell/wellCore.ts).
+      expect(heads(m)).toEqual(['NEBULAS2 / 8', 'RARE BLOCKS1 / 8', 'MATERIALS0 / 14'])
+      expect(tiles(m)).toHaveLength(30)
       const words = found(m).map((h) => textOf(h))
       expect(words).toEqual(['Light blue hazeDec 14, 2026', 'Red nebula coreDec 15, 2026', 'GlowcoreDec 14, 2026'])
       // Every found tile has the 80px chamfered picture.
@@ -152,7 +172,7 @@ describe('the CODEX', () => {
   it('an unfound entry is a silhouette: no name, no date, nothing to press, and its name said nowhere', async () => {
     const m = await mount(createElement(InventorySheet))
     try {
-      expect(dark(m)).toHaveLength(20)
+      expect(dark(m)).toHaveLength(27)
       for (const t of dark(m)) {
         expect(textOf(t)).toBe('')
         expect(t.props['aria-label']).toBe('Not found yet')

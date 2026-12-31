@@ -190,6 +190,7 @@ function walk(gravity = false): void {
 import { wellField, wellHold, wellView, wellWalker, resetWellHold } from '../wellHold'
 import { sameRoom } from '../../lib/gravityWell/wellRules'
 import { noPull, tellPull, useWellPull } from '../wellPull'
+import { shipDrive } from '../../lib/ships/drive'
 import { NOW } from '../../lib/gravityWell/wellField'
 import inspector from 'node:inspector'
 import { afterFirst } from '../../test/leastOf'
@@ -259,17 +260,18 @@ describe('which wells are pulling you, for the chip (owner, 2026-12-20: "I want 
     expect(changes).toBeLessThanOrEqual(2)
     useWalk.getState().setGravity(false)
     frames(200)
-    expect(told()).toEqual([])
+    // Gravity off: it would pull you, so it is still told, as one that would (store/wellPull.ts on).
+    expect([told(), useWellPull.getState().on]).toEqual([['near'], false])
     useWalk.getState().setGravity(true)
     frames(200)
-    expect(told()).toEqual(['near'])
+    expect([told(), useWellPull.getState().on]).toEqual([['near'], true])
     useWalk.getState().exit()
     frames(50)
     expect(told()).toEqual([])
     stop()
   })
 
-  describe('the warning of it: out on a core, where you have arrived', () => {
+  describe('the warning of it: lit for as long as a well pulls you, landed too (owner, 2026-12-27)', () => {
     const warned = (): string[] => [...useWellPull.getState().warned].sort()
     const land = (strength: 0.5 | 1 | 2): void => {
       world(start, [boxes('Floor', 'all', [FLOOR]), [0, -1, 0]])
@@ -279,12 +281,13 @@ describe('which wells are pulling you, for the chip (owner, 2026-12-20: "I want 
       frames(64)
       expect(warned()).toEqual([`a|${strength}`])
       frames(4000)
-      expect([wellWalker.onCore, told(), warned()]).toEqual([true, [`a|${strength}`], []])
+      // Landed on its core, still pulled: still lit.
+      expect([wellWalker.onCore, told(), warned()]).toEqual([true, [`a|${strength}`], [`a|${strength}`]])
     }
-    for (const strength of [0.5, 1, 2] as const) it(`a jump or a double jump from a core of ${strength}X never lights it`, () => {
+    for (const strength of [0.5, 1, 2] as const) it(`landed on a core of ${strength}X, and through a jump and a double jump from it, it never goes out`, () => {
       land(strength)
-      let lit = 0, air = 0
-      const stop = useWellPull.subscribe((s) => { if (s.warned.size) lit++ })
+      let out = 0, air = 0
+      const stop = useWellPull.subscribe((s) => { if (s.warned.size === 0) out++ })
       // The second press early, late, and as late as it goes: just before landing (a weaker core lets a jump last longer).
       let latest = 0
       for (const share of [0, 0.4, 0.7, 0.95]) {
@@ -296,70 +299,129 @@ describe('which wells are pulling you, for the chip (owner, 2026-12-20: "I want 
         }
         if (share === 0) latest = n
         expect(wellWalker.onCore).toBe(true)
+        expect(warned()).toEqual([`a|${strength}`])
       }
       stop()
       expect(air).toBeGreaterThan(30)
-      expect(lit).toBe(0)
+      expect(out).toBe(0)
     })
 
-    for (const strength of [1, 2] as const) for (const other of [false, true]) it(`a core of ${strength}X picked up under your feet eases out ${other ? 'and another, pulling harder, is lit' : 'unlit'}`, () => {
+    for (const strength of [1, 2] as const) for (const other of [false, true]) it(`a core of ${strength}X picked up under your feet goes out as its pull does${other ? ', and another pulling you is lit' : ''}`, () => {
       land(strength)
-      const lit = new Set<string>()
-      const stop = useWellPull.subscribe((s) => { for (const k of s.warned) lit.add(k) })
       const plane = useCyberspace.getState().plane as 0 | 1
       wellField.set(other ? [{ key: 'b|2', at: { ...start, y: start.y + 24n }, plane, cores: 4, strength: 2 }] : [], clock)
       frames(2500)
-      stop()
-      expect(lit.has('b|2')).toBe(other)
-      if (!other) expect([lit.size, told()]).toEqual([0, []])
+      expect(warned()).toEqual(other ? ['b|2'] : [])
+      if (!other) expect(told()).toEqual([])
     })
 
-    it('never a blink: once lit it stays for 0.6 s, landed or let go, and no longer', () => {
-      for (const how of ['landed', 'let go'] as const) {
-        useWalk.getState().exit(); resetFluid(); frames(700)
-        expect(warned()).toEqual([])
-        wellField.set([{ key: 'a|1', at: { ...start, y: start.y + 8n }, plane: useCyberspace.getState().plane as 0 | 1, cores: 1, strength: 1 }], clock, true)
-        wellField.pulls[0] = 1
-        wellWalker.onCore = false; tellPull(0.016)
-        expect(warned()).toEqual(['a|1'])
-        for (let t = 0; t < 0.5; t += 0.05) {
-          if (how === 'landed') { wellWalker.onCore = true; wellWalker.core = 0; tellPull(0.05) } else { noPull(); vi.advanceTimersByTime(50) }
-          expect(warned()).toEqual(['a|1'])
-        }
-        for (let t = 0; t < 0.2; t += 0.05) { if (how === 'landed') tellPull(0.05); else { noPull(); vi.advanceTimersByTime(50) } }
-        expect(warned()).toEqual([])
-      }
+    it('never a blink: once lit it stays for 0.6 s after the last pull, and no longer', () => {
+      useWalk.getState().exit(); resetFluid(); frames(700)
+      expect(warned()).toEqual([])
+      wellField.set([{ key: 'a|1', at: { ...start, y: start.y + 8n }, plane: useCyberspace.getState().plane as 0 | 1, cores: 1, strength: 1 }], clock, true)
+      wellField.pulls[0] = 1
+      tellPull(0.016)
+      expect(warned()).toEqual(['a|1'])
+      for (let t = 0; t < 0.5; t += 0.05) { noPull(); vi.advanceTimersByTime(50); expect(warned()).toEqual(['a|1']) }
+      for (let t = 0; t < 0.2; t += 0.05) { noPull(); vi.advanceTimersByTime(50) }
+      expect(warned()).toEqual([])
     })
 
-    it('lit again when you stay off the core, and at once when another well pulls you harder; ordinary ground keeps it lit', () => {
+    it('never a blink inside the walk either: a frame with nothing pulling keeps it lit until 0.6 s, then out', () => {
+      useWalk.getState().exit(); resetFluid(); frames(700)
+      wellField.set([{ key: 'a|1', at: { ...start, y: start.y + 8n }, plane: useCyberspace.getState().plane as 0 | 1, cores: 1, strength: 1 }], clock, true)
+      wellField.pulls[0] = 1
+      tellPull(0.016)
+      expect(warned()).toEqual(['a|1'])
+      wellField.pulls[0] = 0
+      for (let t = 0; t < 0.5; t += 0.05) { tellPull(0.05); expect(warned()).toEqual(['a|1']) }
+      for (let t = 0; t < 0.2; t += 0.05) tellPull(0.05)
+      expect(warned()).toEqual([])
+    })
+
+    it('every well pulling you is lit, on its core, on ground that is no core, or off it', () => {
       land(1)
       const own = { key: 'a|1', at: { ...start, y: start.y + 8n }, plane: useCyberspace.getState().plane as 0 | 1, cores: 1, strength: 1 as const }
-      // Off it and held there: not within half a second, and then lit.
-      const off = (s: number): void => { wellWalker.onCore = false; for (let t = 0; t < s; t += 0.016) tellPull(0.016) }
-      off(0.5)
-      expect(warned()).toEqual([])
-      off(3)
-      expect(warned()).toEqual(['a|1'])
-      // Back on it, and out; set to 2X while you hop: the same well, nothing to warn of.
-      wellWalker.onCore = true; wellWalker.core = wellField.slotOf('a|1'); tellPull(0.016)
-      expect(warned()).toEqual([])
-      wellField.set([own, { ...own, key: 'a|2', strength: 2 }], clock, true)
-      wellField.pulls[wellField.slotOf('a|1')] = 0.1; wellField.pulls[wellField.slotOf('a|2')] = 1.8
-      off(0.016)
-      expect(warned()).toEqual([])
-      // Another one, weaker, then stronger.
       wellField.set([own, { ...own, key: 'b|2', strength: 2 }], clock, true)
       wellField.pulls.fill(0); wellField.pulls[wellField.slotOf('a|1')] = 0.9; wellField.pulls[wellField.slotOf('b|2')] = 0.4
-      off(0.016)
-      expect(warned()).toEqual([])
-      wellField.pulls[wellField.slotOf('b|2')] = 1.1
-      off(0.016)
-      expect(warned()).toEqual(['a|1', 'b|2'])
-      // Standing on ground that is no core.
-      wellWalker.grounded = true
-      off(2)
-      expect(warned()).toEqual(['a|1', 'b|2'])
+      for (const [onCore, grounded] of [[true, true], [false, true], [false, false]] as const) {
+        wellWalker.onCore = onCore; wellWalker.grounded = grounded
+        tellPull(0.016)
+        expect(warned()).toEqual(['a|1', 'b|2'])
+      }
+      // One stops pulling: it goes, the other stays.
+      wellField.pulls[wellField.slotOf('b|2')] = 0
+      tellPull(0.016)
+      expect(warned()).toEqual(['a|1'])
     })
+  })
+})
+
+describe('with gravity off, the wells that would pull you (owner, 2026-12-27: "it indicates when if you turn on gravity you will be affected")', () => {
+  const state = (): [string[], boolean] => [[...useWellPull.getState().warned].sort(), useWellPull.getState().on]
+  const plane = (): 0 | 1 => useCyberspace.getState().plane as 0 | 1
+
+  it('inside a pull, gravity on: pulling you; off: would pull you, and nothing moves you or streaks; out of reach: none', () => {
+    world(start, [boxes('Floor', 'all', [FLOOR]), [0, -1, 0]])
+    walk(false)
+    frames(200)
+    expect(state()).toEqual([[], true])
+    wellField.set([{ key: 'near', at: { ...start, y: start.y + 14n }, plane: plane(), cores: 1, strength: 1 }], clock, true)
+    const at = { ...useCyberspace.getState().cursor }
+    frames(1000)
+    expect(state()).toEqual([['near'], false])
+    // Nothing more than the warning: not held, not moved, no pull in the field for the streaks.
+    expect(wellHold.active).toBe(false)
+    expect(rel(at)).toEqual([0, 0, 0])
+    expect([...wellField.pulls].every((x) => x === 0)).toBe(true)
+    // Gravity on: it takes hold, solid.
+    useWalk.getState().setGravity(true)
+    frames(1000)
+    expect(wellHold.active).toBe(true)
+    expect(state()).toEqual([['near'], true])
+    // Off again: let go, an outline again at once.
+    useWalk.getState().setGravity(false)
+    frame(16)
+    expect(wellHold.active).toBe(false)
+    expect(state()).toEqual([['near'], false])
+    // The well goes: out of every pull, none (after the 0.6 s it always stays lit).
+    wellField.set([], clock, true)
+    frames(800)
+    expect(state()).toEqual([[], true])
+  })
+
+  it('seated in a ship, nothing: wells do not pull ships, and turning gravity on would not change that', () => {
+    world(start, [boxes('Floor', 'all', [FLOOR]), [0, -1, 0]])
+    walk(false)
+    shipDrive.seated = true
+    try {
+      wellField.set([{ key: 'near', at: { ...start, y: start.y + 14n }, plane: plane(), cores: 1, strength: 1 }], clock, true)
+      frames(1000)
+      expect(state()).toEqual([[], true])
+    } finally { shipDrive.seated = false }
+    // Out of it, walking with gravity off: the outline again (lit long enough that nothing lingers into the next test).
+    frames(1000)
+    expect(state()).toEqual([['near'], false])
+  })
+
+  it('a well out of reach with gravity off lights nothing', () => {
+    world(start, [boxes('Floor', 'all', [FLOOR]), [0, -1, 0]])
+    walk(false)
+    const x = start.x + 60n > (start.x | 4095n) ? start.x - 60n : start.x + 60n
+    wellField.set([{ key: 'far', at: { ...start, x }, plane: plane(), cores: 1, strength: 1 }], clock, true)
+    frames(1000)
+    expect(state()).toEqual([[], true])
+  })
+
+  it('out of WALK, nothing would pull you: none', () => {
+    world(start, [boxes('Floor', 'all', [FLOOR]), [0, -1, 0]])
+    walk(false)
+    wellField.set([{ key: 'near', at: { ...start, y: start.y + 14n }, plane: plane(), cores: 1, strength: 1 }], clock, true)
+    frames(500)
+    expect(state()).toEqual([['near'], false])
+    useWalk.getState().exit()
+    frames(800)
+    expect(state()).toEqual([[], true])
   })
 })
 

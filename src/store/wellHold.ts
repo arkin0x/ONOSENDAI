@@ -22,6 +22,8 @@ export const wellField = new WellField()
  */
 export const wellHold = {
   active: false,
+  /** Wells pull the ship you sit in, this frame (store/shipWells.ts): never with that switched off, and never together with `active`, which is the walker's. */
+  ship: false,
   /**
    * The way the pull presses the walker into the face it stands on, the ground's own down (walkFluid.ts standOn), or
    * null in the air and on a core. A step across that ground goes up a riser and down one as an ordinary step does
@@ -41,6 +43,11 @@ export const wellHold = {
    * onto. Null until it is set.
    */
   reaches: null as (() => boolean) | null,
+  /**
+   * Whether a well's field reaches where the walker is, the walk fluid just now or not (walkFluid.ts wellsReachHere):
+   * asked on getting out of a ship (store/useShip.ts exitShip). Null until it is set.
+   */
+  reachesHere: null as (() => boolean) | null,
   /**
    * Whether the wells of the room the point is in have been read, from the relays as from this device
    * (store/useGravityWells.ts). Null until it is set: nothing reads wells, so there is nothing to wait for.
@@ -71,6 +78,7 @@ export const wellView = { turned: false, up: vec3(0, 1, 0) }
 /** Forget the walker's state: out of WALK, or a test's start. The field is the wells' store's. */
 export function resetWellHold(): void {
   wellHold.active = false
+  wellHold.ship = false
   wellHold.stand = null
   const b = wellWalker
   b.p.fill(0)

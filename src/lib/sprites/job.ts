@@ -24,12 +24,13 @@
 import type { Plane } from 'cyberspace-core'
 import { kAt } from '../terrain/generate'
 import type { Position } from '../space'
-import { CURRENTS, HOME_BITS } from './constants'
+import { CURRENTS, HOME_BITS, V_CLASS } from './constants'
 import { classOfCurrent, laneOfCurrent } from './currents'
 import { homeCells, regionCount, type CellBox, type RegionBox } from './near'
 import { residentOf, type KReader, type Resident } from './resident'
 import { targetAt, type Units } from './motion'
 import { travellerOf, type Traveller } from './traveller'
+import { visitorOf } from './visitor'
 
 export interface SpritesRequest {
   type: 'sprites'
@@ -66,6 +67,8 @@ export interface TravellersRequest {
    */
   points: number
   offsets: Float64Array
+  /** The seasons whose visitors are looked for too, on the class-10 currents they ride (visitor.ts, §3.9): the one the look's glides are in, and the next when it starts within the look. None: no visitors. */
+  seasons?: number[]
 }
 
 export interface TravellersResponse {
@@ -160,6 +163,17 @@ export class SpritesCache {
     return t
   }
 
+  /** Season p's visitor on lane j whose home is the cell numbered (x, y, z), its key made by the caller. */
+  visitorAt(key: string, j: number, p: number, x: bigint, y: bigint, z: bigint, plane: Plane): Traveller | null {
+    const hit = this.cells.get(key)
+    if (hit !== undefined) return hit
+    const side = BigInt(HOME_BITS)
+    const t = visitorOf(j, p, x << side, y << side, z << side, plane, this.k)
+    this.cells.set(key, t)
+    this.rolled++
+    return t
+  }
+
   target(s: Resident, h: number, hash: string): Units {
     const key = `${s.id}@${h}:${hash}`
     const hit = this.targets.get(key)
@@ -226,8 +240,11 @@ export function handleTravellers(req: TravellersRequest, cache: SpritesCache): {
   let cells = 0
   const way = (i: number, p: number, a: number): number => req.offsets[(i * req.points + p) * 3 + a]
   const from: Units = [0, 0, 0], to: Units = [0, 0, 0]
+  const seasons = req.seasons ?? []
   for (let i = 0; i < CURRENTS; i++) {
     const head = `${i}:${req.plane}:`
+    // The visitors of each season asked, on the class-10 currents: the same cells, rolled with their own dice.
+    const visits = classOfCurrent(i) === V_CLASS ? seasons.map((p) => `v${p}.${head}`) : []
     let was: CellBox | null = null
     for (let p = 0; p < Math.max(1, req.points - 1); p++) {
       const q = Math.min(p + 1, req.points - 1)
@@ -254,8 +271,13 @@ export function handleTravellers(req: TravellersRequest, cache: SpritesCache): {
               if (inY && inside(z + dz, was!.nz)) continue
               cells++
               const Z = b.z0 + BigInt(z)
-              const t = cache.travellerAt(ky + Z.toString(36), i, X, Y, Z, req.plane)
+              const zk = Z.toString(36)
+              const t = cache.travellerAt(ky + zk, i, X, Y, Z, req.plane)
               if (t) found.set(t.id, t)
+              for (let v = 0; v < visits.length; v++) {
+                const w = cache.visitorAt(`${visits[v]}${X.toString(36)},${Y.toString(36)},${zk}`, laneOfCurrent(i), seasons[v], X, Y, Z, req.plane)
+                if (w) found.set(w.id, w)
+              }
             }
           }
         }

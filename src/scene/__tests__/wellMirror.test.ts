@@ -39,9 +39,12 @@ const off: Array<() => void> = []
 afterEach(() => { while (off.length) off.pop()!() })
 
 describe('how strongly a well reflects', () => {
-  it('nothing when small on screen or with the camera at its core; whole when big', () => {
+  it('nothing when small on screen or with the camera in its core; whole when big', () => {
     expect(mirrorWeight(4, 3, 70, 900)).toBe(0)
-    expect(mirrorWeight(4, 4.1, 70, 900)).toBe(0)
+    expect(mirrorWeight(4, 4, 70, 900)).toBe(0)
+    // Whole right down to the surface: standing on the largest core your eye is at 1.027 of its radius.
+    expect(mirrorWeight(4, 4.01, 70, 900)).toBe(1)
+    expect(mirrorWeight(32, 32.875, 70, 900)).toBe(1)
     expect(mirrorWeight(4, 2000, 70, 900)).toBe(0)
     expect(mirrorWeight(4, 16, 70, 900)).toBe(1)
     const mid = mirrorWeight(4, 75, 70, 900)

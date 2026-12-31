@@ -2,8 +2,9 @@
  * salvage.ts - Salvage I, II and III (owner, approved 2026-12-21): an upgrade fitted to the Compiler or the Swarm Pod.
  * When the tool blasts, a share of the blocks it takes comes back as pickups: 25%, 50% and 75%. The Swarm Pod has
  * Salvage I out of the box. Each tier is its own recipe with its own Gibsonite (recipes.ts SALVAGE_*_RECIPE) and goes
- * on in order. The recipes come one at a time: I when you make the Compiler, II once 256 salvaged blocks were picked
- * up, III once that happened in 16 different rooms.
+ * on in order. The recipes come one at a time: I when you make the Compiler, II once 10,000 salvaged blocks were
+ * picked up (owner, 2026-12-25: "cant we just keep a count of how many little floating blocks weve picked up?"; it was
+ * 256), III once that happened in 16 different rooms.
  *
  * HOW IT IS KEPT. In the synced inventory record (lib/inventoryRecord.ts), only in shapes a client from before Salvage
  * already merges and carries through, so an old one writing in between loses nothing:
@@ -17,8 +18,11 @@
  *   back in the bag. A fitting counts from when it could first hold (the tier under it on, one made for it), so another
  *   Salvage made later never takes one off the tool it is on.
  * - What counts toward the next recipe is in the picking device's own numbers (`a`), which only that device raises:
- *   the cells as hashes, CELLS_PER_ITEM to an item (`sc<device>_<n>`), and the rooms, one item each (`sr<hash>`).
- *   A cell counts once ever, on any device, so a block put back in its hole and blasted again counts for nothing.
+ *   how many salvaged blocks it picked up, one plain number (PICKED, an item like `charge`, so every client from
+ *   before carries it through and shows nothing for it), and the rooms, one item each (`sr<hash>`). Only blocks of
+ *   natural ground are salvaged blocks (smashRun.ts), so a block you placed never counts; one put back in its hole is
+ *   natural ground again, and counts again (owner, 2026-12-25). Before that ruling each cell counted once ever, as a
+ *   hash, three to an item (`sc<device>_<n>`): those still count, one block each, and none are written now.
  *   Nothing is added once CELLS_NEEDED and ROOMS_NEEDED are reached.
  *
  * Pure: nothing here reads a store.
@@ -36,7 +40,7 @@ export const SALVAGE_SHARES: readonly [number, number, number, number] = [0, 0.2
 /** The tier a tool has before anything is fitted: the Swarm Pod's Salvage I is its own. */
 export const BUILT_IN: Readonly<Record<SalvageTool, 0 | 1>> = { compiler: 0, pod: 1 }
 /** Salvaged blocks picked up before Salvage II's recipe comes. */
-export const CELLS_NEEDED = 256
+export const CELLS_NEEDED = 10_000
 /** Different rooms salvaged in before Salvage III's recipe comes. */
 export const ROOMS_NEEDED = 16
 
@@ -132,18 +136,18 @@ export function salvagePick(n: number, share: number, rand: () => number = Math.
 /** A salvaged block's cell in cyberspace, decimal strings (lib/terrain/quarry.ts Drop has them). */
 export interface SalvagedAt { x: string; y: string; z: string; plane: number }
 
-/** A cell's hash is this many bits, never 0; CELLS_PER_ITEM of them fit one safe whole number. */
+/** The item that counts a device's salvaged blocks picked up: a plain number, as `charge` counts charges. */
+export const PICKED = 'salvage_picked'
+/** How the version before counted: a cell's hash, this many bits, never 0, three of them in one safe whole number. */
 const CELL_BITS = 17
 const CELL_BASE = 2 ** CELL_BITS
-const CELLS_PER_ITEM = 3
 /** A room is a cube of 2^12 gibsons (lib/aurora/auroraEntry.ts AURORA_HEIGHT); its other plane is the same room. */
 const ROOM_BITS = 12n
 const CELL_ITEM = /^sc([0-9a-f]{6})_([0-9a-z]{1,3})$/
 const ROOM_ITEM = /^sr[0-9a-f]{8}$/
 /** Whether an item of the record is one of Salvage's counters, never a thing carried. */
-export const isSalvageCounter = (k: string): boolean => CELL_ITEM.test(k) || ROOM_ITEM.test(k)
+export const isSalvageCounter = (k: string): boolean => k === PICKED || CELL_ITEM.test(k) || ROOM_ITEM.test(k)
 
-const cellMark = (me: string, c: SalvagedAt): number => 1 + (parseInt(hashHex(`${me}|cell|${c.x},${c.y},${c.z},${c.plane}`).slice(0, 8), 16) % (CELL_BASE - 1))
 const roomOf = (c: SalvagedAt): string => `${BigInt(c.x) >> ROOM_BITS},${BigInt(c.y) >> ROOM_BITS},${BigInt(c.z) >> ROOM_BITS}`
 const roomItem = (me: string, room: string): string => `sr${hashHex(`${me}|room|${room}`).slice(0, 8)}`
 
@@ -157,15 +161,17 @@ function marksOf(n: number): number[] {
 /** What every device and every fold of a record added (its `a` maps). */
 interface Adds { devices: Readonly<Record<string, { a: Readonly<Record<string, number>> }>>; retired?: Readonly<Record<string, { a: Readonly<Record<string, number>> }>> }
 
-/** Every cell and room counted so far, on any device. */
-export function salvagedSets(r: Adds): { cells: Set<number>; rooms: Set<string> } {
-  const cells = new Set<number>(), rooms = new Set<string>()
+/** Every room counted so far, on any device, and how many blocks: those picked up (PICKED) and the cells the version before counted. */
+export function salvagedSets(r: Adds): { cells: number; rooms: Set<string> } {
+  const marks = new Set<number>(), rooms = new Set<string>()
+  let picked = 0
   for (const { a } of [...Object.values(r.devices), ...Object.values(r.retired ?? {})]) for (const k in a) {
     if (k.charCodeAt(0) !== 115) continue
-    if (ROOM_ITEM.test(k)) rooms.add(k)
-    else if (CELL_ITEM.test(k)) for (const m of marksOf(a[k])) cells.add(m)
+    if (k === PICKED) { const n = a[k]; if (Number.isSafeInteger(n) && n > 0) picked += n }
+    else if (ROOM_ITEM.test(k)) rooms.add(k)
+    else if (CELL_ITEM.test(k)) for (const m of marksOf(a[k])) marks.add(m)
   }
-  return { cells, rooms }
+  return { cells: marks.size + picked, rooms }
 }
 
 /** Whether anything is still counted: all there is to ask for is reached at CELLS_NEEDED and ROOMS_NEEDED. */
@@ -177,48 +183,32 @@ export function salvageProgress(r: Adds): { cells: number; rooms: number } {
   let p = progress.get(r)
   if (!p) {
     const s = salvagedSets(r)
-    p = { cells: Math.min(CELLS_NEEDED, s.cells.size), rooms: Math.min(ROOMS_NEEDED, s.rooms.size) }
+    p = { cells: Math.min(CELLS_NEEDED, s.cells), rooms: Math.min(ROOMS_NEEDED, s.rooms.size) }
     progress.set(r, p)
   }
   return p
 }
 
 /**
- * What device `id` adds to its own numbers for the salvaged blocks `picked` up by `me`: the cells and rooms not counted
- * yet, none past what is asked. A cell goes in the next free part of this device's last item, above the parts there,
- * so an item only ever grows and the larger of two copies is the fuller one.
+ * What device `_id` adds to its own numbers for the salvaged blocks `picked` up by `me`: the rooms not counted yet, and
+ * the blocks to its PICKED, none past what is asked.
  */
-export function salvageAdds(r: Adds, id: string, me: string, picked: readonly SalvagedAt[]): Record<string, number> {
+export function salvageAdds(r: Adds, _id: string, me: string, picked: readonly SalvagedAt[]): Record<string, number> {
   const add: Record<string, number> = {}
   if (!picked.length) return add
   if (!salvageCounting(r)) return add
   const { cells, rooms } = salvagedSets(r)
-  const mine = r.devices[id]?.a ?? {}
-  const name = (n: number): string => `sc${id.slice(0, 6)}_${n.toString(36)}`
-  let n = 0
-  while (mine[name(n + 1)] !== undefined) n++
-  let held = mine[name(n)] ?? 0
   // A big smash is thousands of cells of one room: each room's hash is worked out once.
   const roomsSeen = new Set<string>()
   for (const c of picked) {
-    if (rooms.size < ROOMS_NEEDED) {
-      const at = roomOf(c)
-      if (!roomsSeen.has(at)) {
-        roomsSeen.add(at)
-        const room = roomItem(me, at)
-        if (!rooms.has(room)) { rooms.add(room); add[room] = 1 }
-      }
-    } else if (cells.size >= CELLS_NEEDED) break
-    if (cells.size >= CELLS_NEEDED) continue
-    const mark = cellMark(me, c)
-    if (cells.has(mark)) continue
-    cells.add(mark)
-    let part = 0
-    while (part < CELLS_PER_ITEM && held >= CELL_BASE ** part) part++
-    if (part === CELLS_PER_ITEM) { n++; held = 0; part = 0 }
-    const more = mark * CELL_BASE ** part
-    held += more
-    add[name(n)] = (add[name(n)] ?? 0) + more
+    if (rooms.size >= ROOMS_NEEDED) break
+    const at = roomOf(c)
+    if (roomsSeen.has(at)) continue
+    roomsSeen.add(at)
+    const room = roomItem(me, at)
+    if (!rooms.has(room)) { rooms.add(room); add[room] = 1 }
   }
+  const more = Math.min(picked.length, CELLS_NEEDED - cells)
+  if (more > 0) add[PICKED] = more
   return add
 }

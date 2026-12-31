@@ -8,6 +8,7 @@ import { startCodexFinds } from './store/codexFinds'
 import { startSpriteWatch } from './store/spriteWatch'
 import { startSeekTraveller } from './scene/sprites/seekTraveller'
 import { NextChip } from './hud/NextChip'
+import { TargetChip } from './hud/TargetChip'
 import { useRevealClass, useRevealState, watchNewcomer } from './newcomer/useNewcomer'
 import { rootVeil } from './newcomer/reveal'
 import { BitReadout } from './hud/BitReadout'
@@ -26,6 +27,7 @@ import { StashModals } from './hud/StashModals'
 import { ThumbHost } from './scene/ThumbStage'
 import { PublicShardModal, SecretModal } from './hud/SecretModal'
 import { FocusBar } from './hud/FocusBar'
+import { CodexBackButton } from './hud/CodexBackButton'
 import { BuildBar } from './hud/BuildBar'
 import { ChipFold, useChipFoldPhase, useChipStops } from './hud/ChipFold'
 import { RoomChip } from './hud/RoomChip'
@@ -43,6 +45,7 @@ import { useShardOffer } from './hud/shardOffer'
 import { useSpriteOfferWatch } from './hud/SpriteOfferChip'
 import { useSpriteOffer } from './hud/spriteOffer'
 import { SpriteModal } from './hud/SpriteModal'
+import { SkullModal } from './hud/SkullCard'
 import { MutedChip, NowPlayingChip, SoundChip } from './hud/NowPlaying'
 import { watchNearbyReturn } from './lib/nearbyReturn'
 import { watchDoorReturn } from './lib/doorReturn'
@@ -118,6 +121,7 @@ import { useDiscovery } from './hooks/useDiscovery'
 import { Hud } from './hud/Hud'
 import { KeyLockGate } from './hud/KeyLock'
 import { Targets } from './hud/Targets'
+import { WatchedWellMarks } from './hud/WatchedWellMarks'
 import { PersonModal } from './hud/PersonModal'
 import { ProfileView } from './hud/ProfileView'
 import { ProfileModal } from './hud/ProfileModal'
@@ -132,6 +136,7 @@ import { ViewFlyButtons } from './hud/ViewFlyButtons'
 import { ScanControls } from './hud/ScanControls'
 import { SyncWarning } from './hud/SyncWarning'
 import { RouteOverlay } from './hud/RouteOverlay'
+import { CursorReadout } from './hud/CursorReadout'
 import { ViewMenu } from './hud/ViewMenu'
 import { MenuButton } from './hud/MenuButton'
 import { Compass3D } from './scene/Compass3D'
@@ -166,6 +171,8 @@ import { startHidesSync } from './store/hidesSyncLive'
 import { startMiningStats } from './store/miningStatsLive'
 import { startInventorySync } from './store/inventorySyncLive'
 import { startStarredChunks } from './store/starredChunksLive'
+import { startPlayerSync } from './store/playerSyncLive'
+import { startSavedMelodies } from './store/savedMelodiesLive'
 import { SavedChunks } from './terrain/SavedChunks'
 import { watchBlockedSpectation } from './lib/spectator'
 import { startTracker } from './lib/tracker'
@@ -216,7 +223,7 @@ export default function App(): JSX.Element {
   useProofListener()
   // The chain drains to the relay from here on, whenever Live is on, and the
   // targets' positions are kept current.
-  useEffect(() => { startVersionGate(); startPublisher(); startTracker(); startPresence(); startLiveState(); startSelfSync(); startMutes(); startHidesSync(); startMiningStats(); startStarredChunks(); startInventorySync(); startFeats(); watchBlockedSpectation(); startCalibration(); void useCyberspace.getState().initSigner(); useHyperspace.getState().startSync(); watchMyAvatar(); void useSecrets.getState().load(); void useInventory.getState().load(); void useBlueprints.getState().load(); void import('./lib/blueprint/smashRun').then((m) => m.startSmashes(), () => { /* asked again when the app next opens */ }); startCompilerGrant(); startLadder(); startSpriteWatch(); startCodexFinds(); void useShardFolders.getState().load(); void useFound.getState().load(); watchComeBack(); startPersonalLists(); watchFocus(); watchNearbyReturn(); watchDoorReturn(); watchNearbyOpen() }, [])
+  useEffect(() => { startVersionGate(); startPublisher(); startTracker(); startPresence(); startLiveState(); startSelfSync(); startMutes(); startHidesSync(); startMiningStats(); startStarredChunks(); startSavedMelodies(); startInventorySync(); startFeats(); watchBlockedSpectation(); startCalibration(); void useCyberspace.getState().initSigner(); useHyperspace.getState().startSync(); watchMyAvatar(); void useSecrets.getState().load(); void useInventory.getState().load(); void useBlueprints.getState().load(); void import('./lib/blueprint/smashRun').then((m) => m.startSmashes(), () => { /* asked again when the app next opens */ }); startCompilerGrant(); startLadder(); startSpriteWatch(); startCodexFinds(); startPlayerSync(); void useShardFolders.getState().load(); void useFound.getState().load(); watchComeBack(); startPersonalLists(); watchFocus(); watchNearbyReturn(); watchDoorReturn(); watchNearbyOpen() }, [])
   // onosendai.tech/C/<hex>: a place or a region to open on, and Back and
   // Forward over the ones the View box opens (store/useCoordRoute.ts).
   useEffect(() => {
@@ -226,6 +233,8 @@ export default function App(): JSX.Element {
   }, [])
   // ?traveller on a preview build: the view is taken to one passing (scene/sprites/seekTraveller.ts).
   useEffect(() => { startSeekTraveller() }, [])
+  // PREVIEW ONLY: the Mossweave test course laid where you stand, on a page opened with ?mosscourse=1 (lib/materials/mossCourse.ts). Nothing elsewhere.
+  useEffect(() => { void import('./lib/materials/mossCourse').then((m) => m.startMossCourse(), () => { /* no course this visit */ }) }, [])
   // onosendai.tech/G/<hex>: a cairn's glyphs, looked up in the View panel's
   // GLYPHS (store/useCairns.ts); the address goes back to the root.
   useEffect(() => { startGlyphRoute() }, [])
@@ -647,6 +656,8 @@ export default function App(): JSX.Element {
           shows why, over the rest of the screen, instead of a black page. */}
       <SceneGuard />
       {!crowded && !offerUp && <TargetsHere />}
+      {/* Over each wild well you watch, its code (hud/WatchedWellMarks.tsx), under the panels as the markers are. */}
+      {!crowded && !offerUp && <WatchedWellMarks />}
       {!crowded && !secretOpen && !offerUp && !deploying && (
         <div ref={chipsRef} className={`instruments instruments--${chipPhase}`}>
           {/* Grouped, not ordered by hand (InstrumentStack.tsx): chips with a
@@ -672,6 +683,8 @@ export default function App(): JSX.Element {
             return: <>
               <HyperspaceViewBar />
               <FocusBar />
+              {/* Back to the CODEX from what one of its rows showed (hud/CodexBackButton.tsx). */}
+              <CodexBackButton />
               {/* BUILD mode, where the free view's bar would be: it rides that view. */}
               <BuildBar />
               {/* Region mode's readout, under RETURN (hud/RegionChip.tsx):
@@ -739,6 +752,9 @@ export default function App(): JSX.Element {
             <div className="foldrow">
               {chipPhase !== 'hidden' && <NextChip />}
               <ChipFold phase={chipPhase} folded={chipsFolded} />
+              {/* The HUD target's chip, right of the arrow, while a target is set: a tap takes it off (hud/TargetChip.tsx;
+                  owner, 2026-12-28). Nothing after it, so its coming and going moves nothing; it fades with the chips. */}
+              {chipPhase !== 'hidden' && <TargetChip />}
             </div>
           )}
           {/* A ride of yours: how far it is, or RIDE PAID, with its ways out (hud/HyperspaceBar.tsx). Folded or not. */}
@@ -791,6 +807,9 @@ export default function App(): JSX.Element {
             (arkinox, 2026-10-12), and placing moves no avatar, so there is
             no route to show. */}
         {shows('route') && showPad && !offerUp && !deploying && <RouteOverlay />}
+        {/* VIEW's cursor readout beside the cursor: DISTANCE, OPS, K and LCA while it is off your avatar; not while the bag, the
+            phone's menu or the view menu is open (hud/CursorReadout.tsx). */}
+        {showPad && !offerUp && !deploying && <CursorReadout hidden={viewMenuOpen || crowded} />}
         {/* WALK's look ball, in the bottom right over JUMP and DOWN
             (WalkLookSphere.tsx). It folds away with the pad, which a tap on
             the scene folds; not while the menu covers the scene or while placing. */}
@@ -870,6 +889,8 @@ export default function App(): JSX.Element {
         <StarredPlaceCard />
         {/* A sprite's card, from its chip after a tap on it in the scene (hud/SpriteModal.tsx). */}
         <SpriteModal />
+        {/* A skull's card, from a tap on it in the scene (hud/SkullCard.tsx). */}
+        <SkullModal />
         {/* SAVED CHUNKS: the chunks you starred, each one's card and where it is (terrain/SavedChunks.tsx). */}
         <SavedChunks />
         <PersonModal />

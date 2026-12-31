@@ -5,18 +5,21 @@
  * over the list it acts on (SHARDS, ITEMS and BLUEPRINTS draw it there); MINING has none, since a tap on a block or a
  * tool equips it.
  *
- * - Nothing picked: EQUIP and PLACE, both disabled.
+ * - EQUIP and PLACE are drawn only when they can act (owner, 2026-12-25: "i dont like how the EQUIP and PLACE buttons
+ *   are disabled here. i dont even want them to show unless they are available"). The line keeps its height either way,
+ *   so the list under it never moves when they come.
+ * - Nothing picked: neither.
  * - A tile or row picked: EQUIP puts it in the first free slot (or the one it is in), or the hotbar slot tapped under
  *   the bag (terrain/SlotStrip.tsx ToSlotButton); the slot's outline closes in on it (terrain/SlotPulse.tsx), so no
  *   words say which. PLACE closes the bag and lines it up where its own PLACE always did (terrain/bagPlace.ts).
- * - Picked but neither placeable nor equippable (found, not made by you; archived; the game's own blueprint): both
- *   disabled, the reason in their tooltip. The row already says who made it, so no words repeat it here.
+ * - Picked but neither placeable nor equippable (found, not made by you; archived; the game's own blueprint): neither.
+ *   The row already says who made it, so no words repeat it here.
  * - On FEED (SHARDS' and KEY ITEMS'), whose rows are listings with buttons of their own: no line and no space kept
  *   for one, so FEED's list starts right under its tabs and search (owner, 2026-12-05 evening: no "Tap a ___ to ..."
  *   line on any tab; review of #1156: a kept space reads as something missing). A refusal from there (a copy that
  *   could not be placed) floats over the top of the list for its moment, taking no room, so nothing moves.
  * - What is picked counts only while its row is in the list shown (`shown`): a search, a folder, a kind or a view that
- *   hides it lets go of it (the panels drop it as they change), and the buttons go off here too, so EQUIP and PLACE
+ *   hides it lets go of it (the panels drop it as they change), and the buttons go here too, so EQUIP and PLACE
  *   never act on a row that is not on screen.
  * - A refusal (the hotbar still loading, a placement already lined up, the tour) for a moment, in its place.
  * - `equip` false (SHARDS, owner, 2026-12-10): no EQUIP, since a tap on a tile equips it, as MINING's blocks go.
@@ -31,9 +34,6 @@ import { useEscape } from '../hooks/useEscape'
 import { ToSlotButton } from './SlotStrip'
 import { noteFilled, noteRefused, pickInBag, useBagOpen, type FillTab } from './bagOpen'
 import { placeEntryFromBag } from './bagPlace'
-
-/** EQUIP's and PLACE's tooltip with nothing picked. */
-export const NOTHING_PICKED = 'Choose something in the list first'
 
 /** PLACE's tooltip when it can be pressed. */
 export const PLACE_TITLE = 'Put it in the world where you aim: the cards open there'
@@ -54,20 +54,18 @@ export function BagPick({ tab, shown, feed: feedList = false, lead, equip = true
   if (said) body = <span className="bagpick__words">{said}</span>
   else {
     const entry = pick?.entry ?? null
-    // Why both are off: nothing picked, or what is picked cannot be either (in plain words, from bagPlace.ts).
-    const why = pick ? pick.why ?? NOTHING_PICKED : NOTHING_PICKED
+    // Nothing picked, or what is picked can be neither: no buttons at all, the line's height kept.
     body = (
       <span className="bagpick__acts">
-        {!equip ? null : entry
-          ? <ToSlotButton entry={entry} className="bagpick__btn bagpick__equip" onEquipped={() => noteFilled(tab)} />
-          : <button type="button" className="toslot chamfered bagpick__btn bagpick__equip" disabled title={why}>EQUIP</button>}
-        <button
-          type="button"
-          className="bagpick__btn bagpick__place chamfered"
-          disabled={!entry}
-          title={entry ? PLACE_TITLE : why}
-          onClick={(ev) => { ev?.currentTarget?.blur?.(); if (entry) noteRefused(placeEntryFromBag(tab, entry)) }}
-        >PLACE</button>
+        {entry && equip && <ToSlotButton entry={entry} className="bagpick__btn bagpick__equip" onEquipped={() => noteFilled(tab)} />}
+        {entry && (
+          <button
+            type="button"
+            className="bagpick__btn bagpick__place chamfered"
+            title={PLACE_TITLE}
+            onClick={(ev) => { ev?.currentTarget?.blur?.(); noteRefused(placeEntryFromBag(tab, entry)) }}
+          >PLACE</button>
+        )}
       </span>
     )
   }

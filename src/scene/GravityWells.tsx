@@ -7,20 +7,22 @@
  *
  * | Part | Look |
  * |---|---|
- * | the core | a solid sphere of the core's radius (r_c = cores gibsons) of polished silver, the hyperjump blocks' metal in silver (scene/silverEnv.ts; owner, 2026-12-18: "a silver metallic look, akin to the bitcoin blocks"); the one well that covers the most of the screen also shows a low resolution live reflection of all that is round it, as a mirror ball does, your avatar included (scene/wellMirror.ts) |
+ * | the core | a solid sphere of the core's radius (r_c = cores gibsons) of polished silver, with small marks set in the metal that pass underfoot as fast as you walk (scene/wellSurface.ts; none on the ghost), the hyperjump blocks' metal in silver (scene/silverEnv.ts; owner, 2026-12-18: "a silver metallic look, akin to the bitcoin blocks"); the one well that covers the most of the screen also shows a low resolution live reflection of all that is round it, as a mirror ball does, your avatar included (scene/wellMirror.ts) |
  * | inside the core | you inside a core (owner, 2026-12-18: "we need to know if we are inside a gravity well - right now it just disappears"): a dark slow swirl over the whole picture, darkest at the screen's edges and thin at its centre, so you still see yourself. It goes by where you are in every view, never by VIEW's camera, which may be under the surface while you stand on it (wellDepth); faded in and out over the first hundredths of the radius under the surface. One draw, under the HUD (a page layer over the scene) |
  * | the current | while a well pulls you and you are moving, a few faint streaks from behind you, faster and faster into it (scene/WellCurrent.tsx) |
  * | the ring | a thin pale ring about it, facing you, faint: light bent round the core. No glow, no pulse, no text |
+ * | from far off | the ring's own quad tells the well's size (lib/gravityWell/farSize.ts; owner, 2026-12-27): a larger well's ring is brighter and wider with fainter rings beyond it, and from 8 cores up a soft violet halo reaches many core radii out, fading to nothing with no edge. Within about a third of its range nothing of this shows |
  *
  * Both come in as the camera comes within about twice the well's radius, fade with the well's own 2 s ramp
- * (lib/gravityWell/wellField.ts), and never bloom (shardFaces.ts CRISP_LINE_BLEND, NO_BLOOM_BLEND).
+ * (lib/gravityWell/wellField.ts), and never bloom (shardFaces.ts CRISP_LINE_BLEND; from far off the ring's quad
+ * keeps the alpha under it, as NO_BLOOM_BLEND, so whatever glows behind the halo keeps its glow).
  *
  * Every frame reads the camera and writes a few numbers in place: nothing allocated in a frame.
  */
 
 import { useEffect, useMemo, useRef } from 'react'
 import { useFrame } from '@react-three/fiber'
-import { BackSide, Group, Matrix4, Mesh, PlaneGeometry, ShaderMaterial, SphereGeometry, Vector3 } from 'three'
+import { BackSide, OneFactor, ZeroFactor, Group, Matrix4, Mesh, PlaneGeometry, ShaderMaterial, Vector2, Vector3, Vector4, type PerspectiveCamera } from 'three'
 import { useThree } from '@react-three/fiber'
 import type { Position, ViewAxes } from '../lib/space'
 import { eyePoint } from './followCam'
@@ -32,83 +34,46 @@ import { useGravityWells, wellPlaceChoice } from '../store/useGravityWells'
 import { wellField } from '../store/wellHold'
 import { coreRadiusOf, radiusOf, wellKey, type Well } from '../lib/gravityWell/wellRules'
 import { CRISP_LINE_BLEND } from './shardFaces'
+import { RING_FAINT, RING_OUT, RING_SOFT, farShare, farSign, floorScale, grandeur, type FarSign } from '../lib/gravityWell/farSize'
 import { WellCurrent } from './WellCurrent'
 import { drawnAnchor, drawnScale, originMatrix } from './TerrainLayer'
-import { SILVER_FUNCTIONS, silverUniforms } from './silverEnv'
+import { silverUniforms } from './silverEnv'
+import { CORE_VERTEX, coreFragment, coreGeometry, surfaceAmount } from './wellCore'
+import { WELL_SURFACE, latticeOf } from './wellSurface'
 import { setGoldSkyAxes } from './goldEnv'
 import { makeMirrorKit, mirrorFrame, registerMirrorWell, type MirrorWell } from './wellMirror'
+import { wildWellsOn } from '../lib/wildWells/switch'
 
 /** How far a well is seen from, in its radii: about twice its range (decision 5 A). */
 export const SEEN_FROM_R = 2
 /** Its fade in, over the last share of that: fully drawn from SEEN_FROM_R x (1 - FADE_SHARE) in. */
 const FADE_SHARE = 0.25
 /** Within NEAR_TO core radii of the centre the ring fades, gone by NEAR_FROM: standing on the core, the bent light is not seen. */
-const NEAR_FROM = 1.6
-const NEAR_TO = 3
+export const NEAR_FROM = 1.6
+export const NEAR_TO = 3
 /** The ring's middle and width, in core radii. */
-const RING_AT = 2.2
-const RING_WIDTH = 0.12
+export const RING_AT = 2.2
+export const RING_WIDTH = 0.12
 /** How faint the ring is at its brightest: over the dark, about a fifteenth of white. */
-const RING_ALPHA = 0.07
+export const RING_ALPHA = 0.07
 /** The ghost's share of a well's look while the card is open. */
 const GHOST = 0.45
 
-const CORE_GEOMETRY = new SphereGeometry(1, 40, 20)
-const RING_GEOMETRY = new PlaneGeometry(2, 2)
+export const RING_GEOMETRY = new PlaneGeometry(2, 2)
 
-const CORE_VERTEX = `
-varying vec3 vWorld;
-varying vec3 vN;
-void main() {
-  vec4 w = modelMatrix * vec4(position, 1.0);
-  vWorld = w.xyz;
-  vN = normalize(mat3(modelMatrix) * normal);
-  gl_Position = projectionMatrix * viewMatrix * w;
-}`
-/**
- * The silver (silverAt), and for the well the mirror picked (uReflOn above 0) its live view, all the way round
- * (scene/wellMirror.ts): the reflected ray, from the point of the ball it leaves, out to a sphere as far off as you are
- * (uReflD), and what stands that way from the well's centre, so you show at your true size and place and the ground
- * meets the ball where it does. A thin sheen of the silver stays over it: dark space in it is grey metal, never a hole.
- * The view is sampled on every pixel and weighed by uReflOn (no branch round a texture read).
- */
-const CORE_FRAGMENT = `
-uniform float uFade;
-uniform float uReflOn;
-uniform samplerCube uRefl;
-uniform float uReflD;
-uniform vec3 uCentre;
-varying vec3 vWorld;
-varying vec3 vN;
-${SILVER_FUNCTIONS}
-void main() {
-  vec3 N = normalize(vN);
-  vec3 I = normalize(vWorld - cameraPosition);
-  vec3 R = reflect(I, N);
-  float w = max(length(fwidth(normalize(goldSkyFrame * R))), 1e-5);
-  vec3 c = silverAt(I, N, w);
-  vec3 P = vWorld - uCentre;
-  float along = dot(P, R);
-  float out2 = max(uReflD * uReflD - dot(P, P), 0.0);
-  vec3 way = P + R * (sqrt(along * along + out2) - along);
-  vec3 view = textureLod(uRefl, way, 0.0).rgb;
-  float lum = dot(view, vec3(0.299, 0.587, 0.114));
-  vec3 mirror = mix(vec3(lum), view, 0.8) * vec3(0.93, 0.95, 0.99);
-  c = mix(c, min(c * 0.3 + mirror, vec3(0.95)), uReflOn);
-  gl_FragColor = vec4(c, uFade);
-  #include <colorspace_fragment>
-}`
+/** The core's shader: the silver, the live reflection, and over both the marks set in the metal (scene/wellCore.ts, scene/wellSurface.ts). */
+const CORE_FRAGMENT = coreFragment(WELL_SURFACE)
 /**
  * The inside: drawn round the camera wherever it is, over the whole picture: a dark swirl in screen space round the
  * view's centre (two sets of spiral arms turning slowly against each other), darkest at the edges, thin over the middle
  * so the walker still shows.
  */
-const INSIDE_VERTEX = `
+export const INSIDE_VERTEX = `
 void main() {
   vec4 p = projectionMatrix * vec4(position, 1.0);
   gl_Position = vec4(p.xy, 0.0, p.w);
 }`
-const INSIDE_FRAGMENT = `
+export const INSIDE_FRAGMENT = `
 uniform float uInside;
 uniform float uTime;
 uniform vec2 uRes;
@@ -128,8 +93,8 @@ void main() {
   #include <colorspace_fragment>
 }`
 /** Under the surface the swirl fades in, over INSIDE_FROM down to INSIDE_TO of the core's radius from its centre: none while you stand on it, on the largest too. */
-const INSIDE_FROM = 1
-const INSIDE_TO = 0.92
+export const INSIDE_FROM = 1
+export const INSIDE_TO = 0.92
 /** How far your eye may be from the centre of the gibson you stand in, further out: past its corners, so nobody left standing on a core counts as in it. */
 const EYE_OUT = 0.875
 
@@ -149,27 +114,103 @@ export function wellDepth(was: WellDepth, stand: Position | null, eye: number | 
   const t = (INSIDE_FROM - was.from / coreRadiusOf(cores)) / (INSIDE_FROM - INSIDE_TO)
   return t <= 0 ? 0 : t >= 1 ? 1 : t * t * (3 - 2 * t)
 }
-const RING_VERTEX = `
+export const RING_VERTEX = `
 varying vec2 vP;
 void main() {
   vP = position.xy;
   gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
 }`
-// The quad spans -1..1; the ring sits at uAt (a share of the quad's half width) with a soft edge each side.
-const RING_FRAGMENT = `
+/** The ring's quad reaches past the ring by a little, so its soft edge is whole: this far from the centre, core radii. */
+export const RING_HALF = RING_AT + RING_WIDTH * 4
+/** The far sign's colours: the halo's violet at its heart and at its rim, a placed well's cool heart and a wild one's ember. */
+export const HALO_VIOLET: readonly [number, number, number] = [0.5, 0.3, 0.98]
+export const HALO_RIM: readonly [number, number, number] = [0.2, 0.12, 0.62]
+export const HEART_COOL: readonly [number, number, number] = [0.62, 0.86, 1]
+export const HEART_EMBER: readonly [number, number, number] = [1, 0.44, 0.13]
+/** The thinnest a far ring's line is drawn, pixels. */
+const LINE_PX = 1.1
+
+const v3 = (c: readonly number[]): string => `vec3(${c.map((x) => x.toFixed(3)).join(', ')})`
+/**
+ * The ring's quad, for placed and wild wells alike. The quad spans -1..1 and uHalf core radii each way. Near (uFar 0)
+ * it is the one faint pale ring at RING_AT core radii, as ever. From far off (uFar up to 1; lib/gravityWell/farSize.ts)
+ * the same quad carries the well's size: the ring brighter and wider (uGain, uWide), one or two ripples beyond it
+ * (uRings in all; each further out, fainter and softer: RING_OUT, RING_FAINT, RING_SOFT), a soft violet halo out to uHalo.x core radii that fades to nothing with no edge (a little
+ * noise in it, so the gradient never shows as bands), and where the core itself is too small to see a soft warm or
+ * cool glow at its heart (uHeart). uBlock brightens the ring alone after a new block (wild wells).
+ *
+ * A pixel pays for three rings, one gradient and one more exponential: no loop, no texture, and nothing where
+ * the far sign is off. No pow, no trigonometry, every division held off zero (BUILDER-RULES, black squares).
+ */
+export const WELL_RING_FRAGMENT = `
 uniform float uFade;
-uniform float uAt;
-uniform float uWidth;
+uniform float uHalf;
+uniform float uFar;
+uniform float uRings;
+uniform float uGain;
+uniform float uWide;
+uniform float uBlock;
+uniform vec2 uHalo;
+uniform vec4 uHeart;
 varying vec2 vP;
 void main() {
-  float r = length(vP);
-  float d = abs(r - uAt) / uWidth;
-  float band = exp(-d * d * 2.5);
-  float inner = smoothstep(uAt * 0.55, uAt, r) * (1.0 - smoothstep(uAt, 1.0, r)) * 0.1;
-  float a = (band + inner) * ${RING_ALPHA.toFixed(3)} * uFade;
+  float r = length(vP) * uHalf;
+  float w = max(mix(${RING_WIDTH.toFixed(3)}, uWide, uFar), 1e-4);
+  float d0 = (r - ${RING_AT.toFixed(3)}) / w;
+  float d1 = (r - ${(RING_AT + RING_OUT[1]).toFixed(3)}) / (w * ${RING_SOFT[1].toFixed(3)});
+  float d2 = (r - ${(RING_AT + RING_OUT[2]).toFixed(3)}) / (w * ${RING_SOFT[2].toFixed(3)});
+  float ripples = step(1.5, uRings) * ${RING_FAINT[1].toFixed(3)} * exp(-min(d1 * d1 * 2.5, 40.0)) + step(2.5, uRings) * ${RING_FAINT[2].toFixed(3)} * exp(-min(d2 * d2 * 2.5, 40.0));
+  float band = exp(-min(d0 * d0 * 2.5, 40.0)) + uFar * ripples;
+  float inner = smoothstep(${(RING_AT * 0.55).toFixed(3)}, ${RING_AT.toFixed(3)}, r) * (1.0 - smoothstep(${RING_AT.toFixed(3)}, ${RING_HALF.toFixed(3)}, r)) * 0.1;
+  float ringA = (band + inner) * mix(${RING_ALPHA.toFixed(3)}, uGain, uFar) * uFade * uBlock;
+  float far = uFar * uFade * (1.0 + 0.12 * (uBlock - 1.0));
+  float h = clamp(1.0 - r / max(uHalo.x, 1e-3), 0.0, 1.0);
+  float haloA = h * (0.22 + 0.78 * h) * uHalo.y * far;
+  float heartA = exp(-min(r * r * 0.28, 40.0)) * uHeart.a * far;
+  float n = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) - 0.5;
+  haloA = max(haloA + n * (1.5 / 255.0) * step(0.0005, haloA), 0.0);
+  float a = clamp(ringA + haloA + heartA, 0.0, 1.0);
   if (a < 0.002) discard;
-  gl_FragColor = vec4(vec3(0.86, 0.9, 0.96), a);
+  vec3 col = (vec3(0.86, 0.9, 0.96) * ringA + mix(${v3(HALO_RIM)}, ${v3(HALO_VIOLET)}, h) * haloA + uHeart.rgb * heartA) / max(ringA + haloA + heartA, 1e-4);
+  gl_FragColor = vec4(col, a);
 }`
+
+/** The ring's uniforms, as a well near at hand has them: the far sign off. */
+export function ringUniforms(heart: readonly [number, number, number]): Record<string, { value: unknown }> {
+  return {
+    uFade: { value: 0 }, uHalf: { value: RING_HALF }, uFar: { value: 0 }, uRings: { value: 1 }, uGain: { value: RING_ALPHA }, uWide: { value: RING_WIDTH },
+    uBlock: { value: 1 }, uHalo: { value: new Vector2(0, 0) }, uHeart: { value: new Vector4(heart[0], heart[1], heart[2], 0) },
+  }
+}
+
+/**
+ * The far sign for this frame, written into the ring's uniforms: `away` is how many core radii off the camera is,
+ * `truePx` the core's radius on screen, pixels. Returns how many core radii (as drawn) the quad's half side must be:
+ * RING_HALF near, where nothing is changed. A few numbers, nothing allocated.
+ *
+ * The blend goes with it (coordinator's ruling, 2026-12-27: close up exactly as it was): near, the ring is the crisp
+ * line it always was (CRISP_LINE_BLEND: never bloomed whatever lies under it); far off it keeps the alpha under it
+ * (NO_BLOOM_BLEND), so whatever glows behind the wide halo keeps its glow.
+ */
+export interface RingMaterial { uniforms: Record<string, { value: unknown }>; blendDstAlpha: number | null }
+export function ringFar(mat: RingMaterial, sign: FarSign, core: number, away: number, truePx: number): number {
+  const u = mat.uniforms
+  const far = farShare(away)
+  u.uFar.value = far
+  // Blend state alone, read at each draw: no program is made again.
+  mat.blendDstAlpha = far > 0 ? OneFactor : ZeroFactor
+  if (far <= 0) { u.uHalf.value = RING_HALF; return RING_HALF }
+  const grow = 1 + (floorScale(truePx, core) - 1) * far
+  const px = Math.max(truePx * grow, 1e-3)
+  u.uHalf.value = sign.half
+  u.uRings.value = sign.rings
+  u.uGain.value = sign.ringAlpha
+  u.uWide.value = Math.max(sign.ringWidth, LINE_PX / px)
+  ;(u.uHalo.value as Vector2).set(sign.haloReach, sign.haloAlpha)
+  // The heart only where the core is drawn smaller than its sign: at its true size the core itself is there.
+  ;(u.uHeart.value as Vector4).w = (0.26 + 0.22 * grandeur(core)) * (1 - 1 / grow)
+  return sign.half * grow
+}
 
 /** One well's look: its core and ring, placed and faded each frame. */
 function WellLook({ at, cores, axes, rampKey, ghost = false }: { at: Position; cores: number; axes: ViewAxes; rampKey: string | null; ghost?: boolean }): JSX.Element {
@@ -178,7 +219,7 @@ function WellLook({ at, cores, axes, rampKey, ghost = false }: { at: Position; c
   const ring = useRef<Mesh>(null)
   const coreMat = useMemo(() => new ShaderMaterial({
     vertexShader: CORE_VERTEX, fragmentShader: CORE_FRAGMENT,
-    uniforms: { uFade: { value: 0 }, uReflOn: { value: 0 }, uRefl: { value: null }, uReflD: { value: 1 }, uCentre: { value: new Vector3() }, ...silverUniforms() },
+    uniforms: { uFade: { value: 0 }, uReflOn: { value: 0 }, uRefl: { value: null }, uReflD: { value: 1 }, uCentre: { value: new Vector3() }, uGib: { value: 1 }, uDetail: { value: 0 }, uLattice: { value: new Vector4(1, 1, 1, 0) }, ...silverUniforms() },
     transparent: ghost, depthWrite: !ghost, toneMapped: false, fog: false, ...CRISP_LINE_BLEND,
   }), [ghost])
   const insideMat = useMemo(() => new ShaderMaterial({
@@ -197,18 +238,22 @@ function WellLook({ at, cores, axes, rampKey, ghost = false }: { at: Position; c
     mirror.group = group.current
     return registerMirrorWell(mirror)
   }, [ghost, mirror])
-  // The ring's quad reaches past the ring by a little, so its soft edge is whole: the ring at RING_AT core radii.
-  const half = RING_AT + RING_WIDTH * 4
+  // The ring's quad, and from far off the sign of the well's size in it (lib/gravityWell/farSize.ts).
   const ringMat = useMemo(() => new ShaderMaterial({
-    vertexShader: RING_VERTEX, fragmentShader: RING_FRAGMENT,
-    uniforms: { uFade: { value: 0 }, uAt: { value: RING_AT / half }, uWidth: { value: RING_WIDTH / half } },
-    // Never bloomed (CRISP_LINE_BLEND tags it so): a faint ring, no glow.
+    vertexShader: RING_VERTEX, fragmentShader: WELL_RING_FRAGMENT,
+    uniforms: ringUniforms(HEART_COOL),
+    // Never bloomed (CRISP_LINE_BLEND tags it so); from far off ringFar lets what glows behind the halo keep its glow.
     transparent: true, depthWrite: false, toneMapped: false, fog: false, ...CRISP_LINE_BLEND,
-  }), [half])
+  }), [])
+  const sign = useMemo(() => farSign(coreRadiusOf(cores), RING_AT, RING_HALF), [cores])
   useEffect(() => () => { coreMat.dispose(); ringMat.dispose(); insideMat.dispose() }, [coreMat, ringMat, insideMat])
   const m = useMemo(() => new Matrix4(), [])
   const centre = useMemo(() => new Vector3(), [])
+  // The mesh it mounts with; each frame sets the one its size asks for (the ghost's size changes on the card).
+  const first = useMemo(() => coreGeometry(coreRadiusOf(cores)), [cores])
   // Where the centre is drawn, worked out again only when the drawing's anchor or zoom changes: none in a frame.
+  /** The cores the shader's lattice numbers were last worked out for (scene/wellSurface.ts latticeOf). */
+  const latticeFor = useRef(NaN)
   const placedFor = useRef<{ anchor: Position | null; zoom: number; at: Position | null; axes: ViewAxes | null }>({ anchor: null, zoom: NaN, at: null, axes: null })
   useFrame((state) => {
     const g = group.current
@@ -250,6 +295,14 @@ function WellLook({ at, cores, axes, rampKey, ghost = false }: { at: Position; c
     mirror.centre.copy(centre)
     mirror.rc = rc
     ;(coreMat.uniforms.uCentre.value as Vector3).copy(centre)
+    // The marks in the metal are measured in gibsons: how many to a drawing unit at this zoom. None on the ghost, and
+    // fewer on a core too small to carry them.
+    coreMat.uniforms.uGib.value = 1 / k
+    coreMat.uniforms.uDetail.value = ghost ? 0 : surfaceAmount(coreRadiusOf(n))
+    if (latticeFor.current !== n) { (coreMat.uniforms.uLattice.value as Vector4).fromArray(latticeOf(coreRadiusOf(n))); latticeFor.current = n }
+    // The ball's mesh, finer for a larger core, so what is drawn is what you stand on (scene/wellCore.ts coreGeometry).
+    const ball = coreGeometry(coreRadiusOf(n))
+    if (c.geometry !== ball) c.geometry = ball
     // Inside the core: the swirl, faded as you go under the surface, and with the well as the camera goes far from it.
     const ins = inside.current
     if (ins) {
@@ -271,15 +324,18 @@ function WellLook({ at, cores, axes, rampKey, ghost = false }: { at: Position; c
     const outside = away >= NEAR_TO ? 1 : away <= NEAR_FROM ? 0 : (away - NEAR_FROM) / (NEAR_TO - NEAR_FROM)
     c.scale.setScalar(rc)
     ;(coreMat.uniforms.uFade as { value: number }).value = ghost ? GHOST : Math.min(1, seen * 1.5)
-    r.scale.setScalar(rc * half)
+    // From far off the ring's quad carries the well's size; the ghost never does.
+    const cam = state.camera as PerspectiveCamera
+    const truePx = ((rc / Math.max(d, 1e-6)) / Math.tan((cam.fov * Math.PI) / 360)) * (state.size.height / 2)
+    r.scale.setScalar(rc * (ghost ? RING_HALF : ringFar(ringMat, sign, coreRadiusOf(n), away, truePx)))
     r.quaternion.copy(state.camera.quaternion)
     ;(ringMat.uniforms.uFade as { value: number }).value = seen * outside
     if (r.visible !== outside > 0) r.visible = outside > 0
   })
   return (
     <group ref={group} visible={false}>
-      <mesh ref={core} geometry={CORE_GEOMETRY} material={coreMat} raycast={() => {}} />
-      <mesh ref={inside} geometry={CORE_GEOMETRY} material={insideMat} raycast={() => {}} renderOrder={9} visible={false} frustumCulled={false} />
+      <mesh ref={core} geometry={first} material={coreMat} raycast={() => {}} />
+      <mesh ref={inside} geometry={first} material={insideMat} raycast={() => {}} renderOrder={9} visible={false} frustumCulled={false} />
       <mesh ref={ring} geometry={RING_GEOMETRY} material={ringMat} raycast={() => {}} renderOrder={2} />
     </group>
   )
@@ -290,8 +346,9 @@ function touch(): boolean {
   try { return typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches } catch { return false }
 }
 
-/** The one live reflection (scene/wellMirror.ts): mounted while any well is listed here, its target made once. */
-function WellMirror(): null {
+/** The one live reflection (scene/wellMirror.ts): mounted while any well is listed here, its target made once. With the
+ * wild wells on, scene/WildWells.tsx mounts it instead, for placed and wild cores alike, so one mirror serves both. */
+export function WellMirror(): null {
   const gl = useThree((s) => s.gl)
   const kit = useMemo(() => makeMirrorKit(touch()), [])
   useEffect(() => () => { kit.target.dispose() }, [kit])
@@ -315,7 +372,7 @@ export function GravityWells({ axes }: { axes: ViewAxes }): JSX.Element | null {
   if (shown.length === 0 && !placing) return null
   return (
     <>
-      {shown.length > 0 && <WellMirror />}
+      {shown.length > 0 && !wildWellsOn() && <WellMirror />}
       {shown.length > 0 && <WellCurrent axes={axes} />}
       {shown.map((w) => <WellLook key={wellKey(w)} at={w.at} cores={w.cores} axes={axes} rampKey={wellKey(w)} />)}
       {placing && placing.plane === plane && <WellLook key="ghost" at={placing.at} cores={1} axes={axes} rampKey={null} ghost />}

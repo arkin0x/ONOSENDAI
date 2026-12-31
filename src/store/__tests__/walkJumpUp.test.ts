@@ -381,3 +381,67 @@ describe('under GRAVITY nothing changes: Space jumps, against gravity, and comes
     expect(rel()).toEqual([0, 0, 0])
   })
 })
+
+describe('what a fall remembers of its rise (store/mossCaught.ts reads it: a Mossweave ceiling met between two frames)', () => {
+  /** A ceiling four over where you stand, and the floor. */
+  function floorAndCeiling(): void {
+    const plane = useCyberspace.getState().plane as WorldItem['plane']
+    const floor = boxes('Floor', 'all', [[[-40, -1, -40], [40, 0, 40]]])
+    const ceiling = boxes('Ceiling', 'all', [[[-40, 0, -40], [40, 1, 40]]])
+    const items: WorldItem[] = [
+      { key: 'floor', type: 'shard', at: { x: start.x, y: start.y - 1n, z: start.z }, plane, height: 84, mine: false, shard: floor },
+      { key: 'ceiling', type: 'shard', at: { x: start.x, y: start.y + 4n, z: start.z }, plane, height: 84, mine: false, shard: ceiling },
+    ]
+    useShards.setState({ worldItems: () => items })
+  }
+
+  it('a jump under a ceiling, the first frame long after it met it: it rose, it is at rest, and it says where it met the ceiling', () => {
+    floorAndCeiling()
+    walk(canonicalQuaternion(), true)
+    look(0)
+    tap('Space')
+    const began = fallState()!
+    expect(began.rose).toBe(true)
+    expect(began.met).toBeNull()
+    expect(began.v0).toBeGreaterThan(0)
+    // The ceiling cuts the rise short of a whole jump.
+    const top = began.top
+    expect(Number(top)).toBeGreaterThan(0)
+    expect(Number(top)).toBeLessThan(JUMP_HEIGHT)
+    // One frame, well after the rise reached the ceiling, and before the fall back has landed.
+    frame(400)
+    const f = fallState()!
+    expect(f).not.toBeNull()
+    expect(f.rose).toBe(true)
+    expect(f.v0).toBe(0)
+    expect(f.met).toEqual({ x: start.x, y: start.y + top, z: start.z })
+    frames(2000)
+    expect(fallState()).toBeNull()
+    expect(rel()).toEqual([0, 0, 0])
+  })
+
+  it('a jump with nothing overhead rose and met nothing; a fall from rest neither rose nor met anything', () => {
+    floorUnder()
+    walk(canonicalQuaternion(), true)
+    look(0)
+    tap('Space')
+    frame(400)
+    expect(fallState()).toMatchObject({ rose: true, met: null })
+    frames(2000)
+    expect(fallState()).toBeNull()
+    useWalk.getState().exit()
+    // Three over a floor with GRAVITY off; turned on, you fall from rest.
+    const plane = useCyberspace.getState().plane as WorldItem['plane']
+    const low = boxes('Floor', 'all', [[[-40, -1, -40], [40, 0, 40]]])
+    useShards.setState({ worldItems: () => [{ key: 'floor', type: 'shard', at: { x: start.x, y: start.y - 4n, z: start.z }, plane, height: 84, mine: false, shard: low }] })
+    clearWalls()
+    walk(canonicalQuaternion(), false)
+    useWalk.getState().setGravity(true)
+    tap('KeyW')
+    frame(16)
+    const f = fallState()
+    expect(f).not.toBeNull()
+    expect(f).toMatchObject({ rose: false, met: null })
+  })
+})
+

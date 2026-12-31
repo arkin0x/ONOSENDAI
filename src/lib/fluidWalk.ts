@@ -79,6 +79,21 @@ export function capFor(blend: number): number {
   return FLUID_WALK_SPEED + (FLUID_RUN_SPEED - FLUID_WALK_SPEED) * b * b * (3 - 2 * b)
 }
 
+/**
+ * How fast you walk on Mossweave at most, in steps per second (the owner, 2026-12-26: "can we reduce the Max walk speed
+ * while walking on mossweave to like 6?"): on its floors, walls and ceilings, walking or running. There is no run on it.
+ */
+export const MOSS_WALK_SPEED = 6
+
+/**
+ * The speed cap `cap` as Mossweave underfoot has it, for its share `blend` (0 off it, 1 on it; easeRun moves it):
+ * `cap` at 0, no more than MOSS_WALK_SPEED at 1, eased (smoothstep) in between, so stepping on or off is no snap.
+ */
+export function mossCap(cap: number, blend: number): number {
+  const b = Math.max(0, Math.min(1, blend))
+  return cap + (Math.min(cap, MOSS_WALK_SPEED) - cap) * b * b * (3 - 2 * b)
+}
+
 /** How fast the walk picks up, in steps per second per second: a full run in 0.2 s, a walk in 0.15 s. */
 export const FLUID_ACCEL = FLUID_RUN_SPEED / 0.2
 

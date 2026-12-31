@@ -22,6 +22,12 @@ const flat = (c: Rgb, k = 1, glow = 0): Px => [Math.min(255, c[0] * k), Math.min
 /** How far a pixel is from the tile's edge: 0 on it. */
 const inset = (x: number, y: number): number => Math.min(x, y, 15 - x, 15 - y)
 
+/** A Well Core's tile: a black heart, a lit violet ring round it, violet-black beyond. */
+function wellTile(x: number, y: number): Px {
+  const d = Math.hypot(x - 7.5, y - 7.5)
+  return d < 3.2 ? flat([4, 2, 8]) : d < 4.6 ? flat([200, 160, 255], 1, 0.9) : flat([22, 11, 42])
+}
+
 const TILES: Readonly<Record<number, (x: number, y: number) => Px>> = {
   64: (x) => (x === 9 ? flat([14, 17, 21]) : x < 9 ? flat([74, 83, 94]) : flat([104, 114, 126])),
   // A mirror's bands: sky over a dark horizon over ground.
@@ -31,6 +37,10 @@ const TILES: Readonly<Record<number, (x: number, y: number) => Px>> = {
   68: (_x, y) => (y % 5 === 2 ? flat([79, 128, 255], 1, 0.3) : y % 5 === 0 ? flat([12, 18, 40]) : flat([30, 52, 120])),
   69: (x, y) => { const d = inset(x, y); return d >= 6 ? flat([255, 206, 150], 1, 1) : d >= 4 ? flat([255, 106, 31], 1, 0.8) : d === 3 ? flat([20, 14, 12]) : flat([58, 50, 48]) },
   70: (x, y) => (inset(x, y) >= 3 ? flat([255, 190, 80], 1, 0.9) : inset(x, y) === 2 ? flat([20, 15, 8]) : flat([66, 58, 46])),
+  // Fine needles brushed one way: slanted hairlines of mint on deep green.
+  71: (x, y) => ((x + 2 * y) % 5 === 0 ? flat([70, 190, 140]) : (x + 2 * y) % 5 === 1 ? flat([4, 40, 24]) : flat([6, 78, 46])),
+  // The Well Cores: a black heart in a lit violet ring, on violet-black.
+  ...Object.fromEntries([72, 73, 74, 75, 76, 77].map((id) => [id, wellTile])),
 }
 
 /** A material's tile, row by row, or null: lit from the top left, a bevel on every edge. */

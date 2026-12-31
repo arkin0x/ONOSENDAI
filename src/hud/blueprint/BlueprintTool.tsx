@@ -27,8 +27,9 @@ import { useInventory } from '../../store/useInventory'
 import { useCyberspace } from '../../store/useCyberspace'
 import { useToast, BRIEF_TOAST_MS } from '../../store/useToast'
 import { enterTerrainMode } from '../../store/padMode'
-import { KINDS, blockKind, blockName, isMade } from '../../lib/terrain/blocks'
-import { MATERIALS_RELEASED, materialsOn } from '../../lib/materials/released'
+import { KINDS, blockKind, blockName, isMade, type BlockKind } from '../../lib/terrain/blocks'
+import { isWellCore, wellCoresOpen } from '../../lib/gravityWell/wellCore'
+import { MATERIALS_RELEASED } from '../../lib/materials/released'
 import { tileUrl } from '../../lib/terrain/tiles'
 import { materialTint } from '../../lib/materials/materialTints'
 import { MAX_SIDE, PRIZE_VIEWS_SHOWN, fullView, type PrizeReveal, type PrizeView } from '../../lib/blueprint/format'
@@ -206,6 +207,36 @@ export function ClearAll(): JSX.Element {
   )
 }
 
+/** One kind to compose with (0: ERASE): picked, it is the block in hand. */
+function PaletteKind({ id, name }: { id: number; name: string }): JSX.Element {
+  const on = useBlueprintTool((t) => t.brush === id)
+  return <button className={`bpt-pal${on ? ' is-on' : ''}`} onClick={() => useBlueprintTool.getState().set({ brush: id })} aria-label={name} title={name}>{id ? <Swatch id={id} size={22} /> : 'ERASE'}</button>
+}
+
+/**
+ * The materials, where there are any on this page (lib/materials/released.ts): KINDS has them only then. The Well Cores
+ * only where they are open (lib/gravityWell/wellCore.ts wellCoresOpen): their kinds are always known, their names not.
+ */
+const madeHere = (): BlockKind[] => KINDS.filter((k) => isMade(k.id) && (!isWellCore(k.id) || wellCoresOpen()))
+
+/** The blocks to compose with: ERASE and the blocks the ground gives, then the materials apart from them (owner, 2026-12-25), each kind in one group. */
+export function BlockPicker(): JSX.Element {
+  const made = madeHere()
+  return (
+    <div className="bpt-palette" role="listbox" aria-label="Block to place">
+      <div className="bpt-palette__group" role="group" aria-label="Blocks">
+        <PaletteKind id={0} name="Erase" />
+        {KINDS.filter((k) => !isMade(k.id)).map((k) => <PaletteKind key={k.id} id={k.id} name={k.name} />)}
+      </div>
+      {made.length > 0 && (
+        <div className="bpt-palette__group bpt-palette__group--made" role="group" aria-label="Materials">
+          {made.map((k) => <PaletteKind key={k.id} id={k.id} name={k.name} />)}
+        </div>
+      )}
+    </div>
+  )
+}
+
 function Compose(): JSX.Element {
   const st = useBlueprintTool()
   const cageRef = usePixelSnap()
@@ -227,12 +258,7 @@ function Compose(): JSX.Element {
   }, [view])
   return (
     <div className="bpt-compose">
-      <div className="bpt-palette" role="listbox" aria-label="Block to place">
-        <button className={`bpt-pal${st.brush === 0 ? ' is-on' : ''}`} onClick={() => st.set({ brush: 0 })} aria-label="Erase" title="Erase">ERASE</button>
-        {KINDS.filter((k) => !isMade(k.id) || materialsOn()).map((k) => (
-          <button key={k.id} className={`bpt-pal${st.brush === k.id ? ' is-on' : ''}`} onClick={() => st.set({ brush: k.id })} aria-label={k.name} title={k.name}><Swatch id={k.id} size={22} /></button>
-        ))}
-      </div>
+      <BlockPicker />
       <div className="bpt-layer">
         <button className="bpt-mini" onClick={() => st.set({ layer: Math.max(0, st.layer - 1) })} aria-label="Layer down"><Minus size={14} aria-hidden /></button>
         <span>LAYER Y{st.layer}</span>

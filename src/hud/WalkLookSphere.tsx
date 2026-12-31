@@ -21,22 +21,48 @@
  * (owner, 2026-11-26: "look should disappear when the controls are
  * collapsed"). It used to stay up alone, dropped into the gap JUMP and DOWN
  * left (store/usePad.ts).
+ *
+ * In TERRAIN the ball's picture stands under what you hold (owner, 2026-12-27: "I like the position, but I don't like
+ * them being covered"): the Compiler, the Hammer or whatever is in hand is drawn over it, in the same place. The button
+ * stays where it is, over everything as before, and takes the drag as ever; it only draws nothing of its own there, and
+ * a copy of the ball with no touch of its own (LookBallPicture) is drawn under the hand's layers (styles.css
+ * .walklook--picture).
  */
 
 import { useCyberspace } from '../store/useCyberspace'
 import { useLayers } from '../store/useLayers'
 import { usePad } from '../store/usePad'
-import { walkLookSphereBy } from '../lib/walkLook'
+import { sphereRadPerPx, walkLookSphereBy } from '../lib/walkLook'
+import { rideLookBy, rideLookLet } from '../lib/ships/rideLook'
+import { useShip } from '../store/useShip'
 import { OrbitSphere } from './ui/OrbitSphere'
 import { backToLatest, useMainHistory } from '../store/mainHistory'
 import { useFollowView } from '../store/followView'
 import { useRideFrom, useRideScreen } from '../store/rideScreen'
 import { useFingerInput } from '../hooks/useFingerInput'
+import { useTerrain } from '../store/useTerrain'
 
 /** A turn of the ball: in MAIN's history it first comes back to the latest (store/mainHistory.ts), then turns as ever. */
 function lookTurn(dx: number, dy: number, ballPx: number): void {
   backToLatest()
   walkLookSphereBy(dx, dy, ballPx)
+}
+
+/** A turn of the ball in a ground vehicle's seat: the view round the bike, never the bike (lib/ships/rideLook.ts). */
+function rideTurn(dx: number, dy: number, ballPx: number): void {
+  const k = sphereRadPerPx(ballPx)
+  rideLookBy(dx * k, -dy * k)
+}
+
+/** The ball as it is drawn, touching nothing: under the hand's layers in TERRAIN, in the button's own place. */
+export function LookBallPicture({ riding = false }: { riding?: boolean }): JSX.Element {
+  return (
+    <span className={`orbsquare walklook walklook--picture${riding ? ' is-riding' : ''}`} aria-hidden>
+      <span className="benchorb benchorb--inside">
+        <span className="benchorb__sub">LOOK</span>
+      </span>
+    </span>
+  )
 }
 
 export function WalkLookSphere(): JSX.Element | null {
@@ -51,16 +77,27 @@ export function WalkLookSphere(): JSX.Element | null {
   // Mid-ride it stands at rest in its place, as the rest of GO's controls (hud/RideDock.tsx).
   const resting = useRideScreen() === 'home'
   const rideBehind = useRideFrom((s) => s.from !== 'go')
-  if (resting && (on || (rideBehind && finger)) && padOpen) return <OrbitSphere className="walklook is-riding" square onTurn={() => {}} label="LOOK" title="" ariaLabel="Look around" />
-  if (!walking || !(on || (behind && finger)) || !padOpen) return null
-  return (
+  // In TERRAIN the hand's layers are drawn over the ball's picture (LookBallPicture): after the button, so it stays the one found first.
+  const under = useTerrain((s) => s.active)
+  // On a ground vehicle (owner, 2026-12-31: "The look sphere does not work and I think it should when I'm on the bike").
+  const riding = useShip((s) => !!s.seated?.ground)
+  const tag = under ? ' is-under' : ''
+  if (resting && (on || (rideBehind && finger)) && padOpen) {
+    const ball = <OrbitSphere className={`walklook is-riding${tag}`} square onTurn={() => {}} label="LOOK" title="" ariaLabel="Look around" />
+    return under ? <>{ball}<LookBallPicture riding /></> : ball
+  }
+  // Riding, on a touch screen, LOOK is always there, in the saddle as behind (owner, 2026-12-31).
+  if (!walking || !(on || ((behind || riding) && finger)) || !padOpen) return null
+  const ball = (
     <OrbitSphere
-      className="walklook"
+      className={`walklook${tag}`}
       square
-      onTurn={mainBack ? lookTurn : walkLookSphereBy}
+      onTurn={riding ? rideTurn : mainBack ? lookTurn : walkLookSphereBy}
+      onEnd={riding ? rideLookLet : undefined}
       label="LOOK"
       title="Drag to look around; keep dragging past the ball."
       ariaLabel="Look around. Drag to turn your view."
     />
   )
+  return under ? <>{ball}<LookBallPicture /></> : ball
 }

@@ -34,7 +34,7 @@ export const HEADERS_KEPT = 30_000
 export const PLANTED_KEPT = 5_000
 
 /** One verified header as kept: the shape HeaderBook.add takes. */
-export interface HeaderRow { height: number; hash: string; time: number }
+export interface HeaderRow { height: number; hash: string; time: number; /** Whether it is a landfall (headerBook VerifiedHeader); absent on a row kept before this was read. */ landfall?: boolean }
 
 let dbOpen: Promise<IDBDatabase | null> | null = null
 /** When an open last failed: none is tried again for REOPEN_AFTER_MS, so an old tab holding the database does not pile up requests. */

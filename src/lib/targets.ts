@@ -30,6 +30,11 @@ export interface CyberTarget {
   color: string
   /** Absolute cyberspace coordinate. */
   at: Position
+  /**
+   * A target that moves (a wild well on its orbit: lib/wildWells): where it is now, asked by the projector every frame,
+   * so its marker and a ship's pointer follow it. `at` is where it was when the list was made.
+   */
+  track?: () => Position
   /** Drawn as a ring of this many gibsons, when it has a real extent. */
   radius?: bigint
   /** Someone in the sector you have not targeted: the same marker, dimmer. */
@@ -39,6 +44,13 @@ export interface CyberTarget {
    * thin line with sparks that stands for its plume when the plume is out of reach (lib/flare/flareView.ts).
    */
   flare?: { pubkey: string; plane: number; color: string; line: boolean; onTarget?: boolean }
+  /** Whose marker this is when its id is not their pubkey: the tag left where a proven break took them from. */
+  pubkey?: string
+  /**
+   * A proven break's move (store/usePresence.ts `fading`, Person `verdictAt`): the marker fades out where they were
+   * and in at their spawn with the avatar (scene/verdictFade.ts verdictFadeAt), never snapping ahead of it.
+   */
+  fade?: { mode: 'out' | 'in'; at: number }
 }
 
 /**
@@ -51,7 +63,7 @@ export interface CyberTarget {
 export function withoutHidden(targets: CyberTarget[], hidden: (pubkey: string) => boolean, any = true): CyberTarget[] {
   // A flare's marker stands for its lighter as a presence marker does: hidden with them (review of #1250). One on a
   // target's own marker is the target's, and stays.
-  const standIn = (t: CyberTarget): string | null => (t.presence ? t.id : t.flare && !t.flare.onTarget ? t.flare.pubkey : null)
+  const standIn = (t: CyberTarget): string | null => (t.presence ? t.pubkey ?? t.id : t.flare && !t.flare.onTarget ? t.flare.pubkey : null)
   return any ? targets.filter((t) => { const pk = standIn(t); return pk === null || !hidden(pk) }) : targets
 }
 
@@ -88,20 +100,25 @@ export interface TargetScreen {
    */
   avatar?: LabelAnchor
   /**
-   * Set only on what the player chose to be pointed at: the saved chunk or the saved place set as the HUD target, or
-   * a player on their targets list (chosenKind). Earth, YOU, a stranger in the sector and a flare have none. A ship's
+   * Set only on what the player chose to be pointed at: the saved chunk, the saved place or the gravity well set as the
+   * HUD target, or a player on their targets list (chosenKind). Earth, YOU, a stranger in the sector and a flare have none. A ship's
    * target mark reads only these (lib/ships/look/senses.ts).
    */
   chosen?: Chosen
 }
 
-/** What the player chose to be pointed at: the saved chunk or the saved place set as the HUD target (one of the two at most), or a player. */
-export type Chosen = 'chunk' | 'place' | 'player'
+/** What the player chose to be pointed at: the saved chunk, the saved place or the well set as the HUD target (one of the three at most), or a player. */
+export type Chosen = 'chunk' | 'place' | 'well' | 'player'
+
+/** Whether it is the HUD target (a saved chunk, a saved place or a gravity well), not a player: there is one at most. */
+export const hudChosen = (c: Chosen | undefined): boolean => c === 'chunk' || c === 'place' || c === 'well'
 
 /** The id of the saved chunk set as the HUD target, as a target (hooks/useTargets.ts). */
 export const STARRED_CHUNK_TARGET = 'starred-chunk'
 /** The id of the saved place set as the HUD target, as a target: the same marker, at the coordinate itself. */
 export const STARRED_PLACE_TARGET = 'starred-place'
+/** The id of the gravity well set as the HUD target (store/starredChunks.ts `well`), placed or wild: the same marker. */
+export const WELL_TARGET = 'starred-well'
 
 /** A chunk's edge in gibsons, and the most chunks a distance is still told in ("131,072 chunks": lib/terrain/starredChunk.ts PLAIN_COUNT_MAX). */
 const CHUNK_EDGE = 32n, CHUNKS_TOLD = 1n << 17n
@@ -134,13 +151,14 @@ export function placeReached(was: boolean, from: { x: bigint; y: bigint; z: bigi
 }
 
 /**
- * Whether the player chose this target, and as what: the saved chunk or place they set as the HUD target, or a player on their
+ * Whether the player chose this target, and as what: the saved chunk, place or well they set as the HUD target, or a player on their
  * targets list (the only targets whose id is a pubkey and that are not a `presence` marker). Everything else the HUD
  * marks was not chosen: Earth, YOU, someone in the sector, a flare standing for its lighter.
  */
 export function chosenKind(t: Pick<CyberTarget, 'id' | 'presence'>): Chosen | undefined {
   if (t.id === STARRED_CHUNK_TARGET) return 'chunk'
   if (t.id === STARRED_PLACE_TARGET) return 'place'
+  if (t.id === WELL_TARGET) return 'well'
   if (t.presence) return undefined
   return /^[0-9a-f]{64}$/.test(t.id) ? 'player' : undefined
 }

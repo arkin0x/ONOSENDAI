@@ -17,13 +17,23 @@
  */
 
 import { shipGranted } from './shipGrant'
+import { HORNET_COLOURS, hornetKindId } from './hornet/palette'
 
 /** The Sailfin, the starter ship: out. */
 export const SAILFIN_RELEASED: boolean = true
 /** The Skiff, the one that is found: off until it has its hiding place. */
 export const SKIFF_RELEASED: boolean = false
+/** The Brawler, the third ship: out, its blueprint the game's own like the Sailfin's (owner, 2026-12-28). */
+export const BRAWLER_RELEASED: boolean = true
 
-const RELEASED: Readonly<Record<string, boolean>> = { sailfin: SAILFIN_RELEASED, skiff: SKIFF_RELEASED }
+/** The Cyber Hornet (owner, 2026-12-29): out, with its eight colorways (owner: "ship the hornet when it's ready"). */
+export const HORNET_RELEASED: boolean = true
+
+// Each of the Hornet's colorways (shipDef.ts HORNET_PAINTED) is out when the Hornet is.
+const RELEASED: Readonly<Record<string, boolean>> = {
+  sailfin: SAILFIN_RELEASED, skiff: SKIFF_RELEASED, brawler: BRAWLER_RELEASED, hornet: HORNET_RELEASED,
+  ...Object.fromEntries(Object.keys(HORNET_COLOURS).map((b) => [hornetKindId(Number(b)), HORNET_RELEASED])),
+}
 let forTest: Record<string, boolean> = {}
 
 /** Whether this kind is out for everyone. */

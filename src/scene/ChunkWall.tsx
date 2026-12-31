@@ -43,6 +43,7 @@ import { useStayLock } from '../terrain/stayLock'
 import { parseChunkKey } from '../lib/terrain/coords'
 import { CHUNK_SIDE, PATCH_RADIUS, PATCH_SOFT_FROM, makeFaces, nearFaces } from '../lib/terrain/chunkWall'
 import type { Position } from '../lib/space'
+import { keepOutOfMirror } from './wellMirror'
 
 /** TERRAIN's mint (holdProgress.ts, SurveyGlow). */
 export const WALL_COLOUR = '#7cffc4'
@@ -228,6 +229,8 @@ export function ChunkWall({ session = () => terrainSession }: ChunkWallProps): J
   const wallsShown = useRef(wallsOn)
   wallsShown.current = wallsOn
   const mesh = useRef<Mesh>(null)
+  // A protocol picture: never in a gravity well's reflection (MirrorOut.tsx; owner, 2026-12-26).
+  useEffect(() => (mesh.current ? keepOutOfMirror(mesh.current) : undefined), [])
   const geometry = useMemo(() => wallGeometry(), [])
   const material = useMemo(() => makeWallMaterial(), [])
   useEffect(() => () => { geometry.dispose(); material.dispose() }, [geometry, material])

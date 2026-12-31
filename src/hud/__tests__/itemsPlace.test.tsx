@@ -49,7 +49,7 @@ async function tapIn(items: HeldItem[], me: string, chip: 'loot' | 'keys', name:
   const row = m.all().find((h: Host) => h.type === 'li' && h.props['data-actions-row'] !== undefined && (h.props['data-actions-row'] === name || textOf(h).includes(name)))!
   await tapRow(row)
   const line = textOf(m.all().find((h: Host) => String(h.props.className ?? '').split(' ').includes('bagpick'))!)
-  // PLACE is always there; it can be pressed only for what can be placed, and says why not in its tooltip.
+  // PLACE is there only for what can be placed (owner, 2026-12-25: "i dont even want them to show unless they are available").
   const btn = m.buttons(/^PLACE$/)[0]
   const place = !!btn && !btn.props.disabled
   const title = String(btn?.props.title ?? '')
@@ -82,10 +82,10 @@ describe('PLACE in ITEMS', () => {
       // The rule (useShards placeCopyOf): what you made, never what someone else made, nor a coin.
       expect(items.map((it) => itemEntry(it, me).entry !== null)).toEqual([true, false, true, false, false])
       expect(itemEntry({ ...forged, archived: 1 }, me)).toMatchObject({ entry: null, why: expect.stringContaining('Unarchive') })
-      // In the bag: PLACE for yours, beside EQUIP; for the rest PLACE is off, why in its tooltip, and the line says no
-      // words (owner, 2026-12-05 evening: the name again and "You didn't make this" are gone; the row says who made it).
+      // In the bag: PLACE for yours, beside EQUIP; for the rest neither is drawn, and the line says no words (owner,
+      // 2026-12-05 evening: the name again and "You didn't make this" are gone; the row says who made it).
       expect(await tapIn(items, me, 'keys', 'My Key')).toMatchObject({ place: true, line: 'EQUIPPLACE' })
-      expect(await tapIn(items, me, 'keys', 'Their Key')).toMatchObject({ place: false, line: 'EQUIPPLACE', title: "You didn't make this." })
+      expect(await tapIn(items, me, 'keys', 'Their Key')).toMatchObject({ place: false, line: '', title: '' })
       expect(await tapIn(items, me, 'loot', 'my own words')).toMatchObject({ place: true })
       expect((await tapIn(items, me, 'loot', 'their words')).place).toBe(false)
       expect((await tapIn(items, me, 'loot', coin.id)).place).toBe(false)

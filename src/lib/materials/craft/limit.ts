@@ -8,9 +8,9 @@
  * Pure: runs in the blocks worker, and on the page for WALK.
  */
 
-import { CHROME, COIL, crafted, fieldSide, GLASS, HULL, LENS, PAD, STRUT, THRUSTER, type CraftField } from './cells'
+import { CHROME, COIL, crafted, fieldSide, GLASS, HULL, isWellCell, LENS, MOSS, PAD, STRUT, THRUSTER, WELL_LO, type CraftField } from './cells'
 import type { Kit, Mat, V } from './kit'
-import { BLACK, GUN, MIRROR, PANELS, STEEL, mul } from './kit'
+import { BLACK, GUN, MIRROR, PANELS, STEEL, VELVET, mul } from './kit'
 
 /**
  * The most corners a chunk's shapes may be priced at, 48 bytes each: over twice a hall of 4,000 pieces. The price
@@ -47,7 +47,21 @@ function price(b: Uint8Array, i: number, n: number): number {
     case COIL: return same > 1 ? 220 : same ? 110 : 660
     case THRUSTER: return 230
     case LENS: return same ? 110 : 370
+    case MOSS: {
+      // A panel for each face that shows, and at each edge of it where the sheet ends a bevel and two points.
+      if (!same) return 140
+      const side = [x0, x1, y0, y1, z0, z1]
+      let n = 0
+      for (let f = 0; f < 6; f++) {
+        if (side[f] === MOSS) continue
+        n += 12
+        for (let e = 0; e < 6; e++) if (e >> 1 !== f >> 1 && side[e] !== MOSS) n += 28
+      }
+      return n
+    }
   }
+  // A Well Core: its heart, its rings and its points (build.ts wellCore), more of each as it grows.
+  if (isWellCell(v)) return 760 + 110 * (v - WELL_LO)
   return 0
 }
 
@@ -91,6 +105,8 @@ export function planOf(field: CraftField, see: Uint8Array): Plan {
 const SEALED: Readonly<Record<number, Mat>> = {
   [HULL]: { ...BLACK, mode: PANELS }, [CHROME]: MIRROR, [GLASS]: { c: [0.05, 0.08, 0.15], rough: 0.06, sat: 0.6 },
   [STRUT]: { ...BLACK, c: mul(BLACK.c, 0.75), rough: 0.2 }, [COIL]: { ...STEEL, c: mul(STEEL.c, 0.55) }, [THRUSTER]: GUN, [LENS]: { c: [0.05, 0.08, 0.15], rough: 0.06, sat: 0.6 },
+  [MOSS]: { c: [0.02, 0.3, 0.17], rough: 0.92, mode: VELVET, sat: 1 },
+  ...Object.fromEntries([72, 73, 74, 75, 76, 77].map((id) => [id, { c: [0.04, 0.03, 0.07], rough: 0.06, sat: 0.6 }])),
 }
 
 /**

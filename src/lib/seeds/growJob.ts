@@ -79,7 +79,7 @@ export type SeedsResponse =
   | { type: 'bloom'; id: number; key: string; growth: BloomGrowth; buffers: BloomBuffers }
   | { type: 'partial'; id: number; key: string; generation: number; targetGeneration: number }
   | { type: 'error'; id: number; key: string; error: string }
-  | { type: 'blob-times'; id: number; startHeight: number; times: Uint32Array | null; hashes?: Uint8Array; error?: string }
+  | { type: 'blob-times'; id: number; startHeight: number; times: Uint32Array | null; hashes?: Uint8Array; planes?: Uint8Array; error?: string }
 
 /**
  * Grown strings kept, least recently used first out: as many as the page
@@ -197,7 +197,7 @@ export async function handleBlobTimes(req: BlobTimesRequest, load: BlobLoader): 
     const bytes = await load(req.url, req.sha256)
     const read = blobChainTimes(bytes, req.count, req.prevHash, req.finalHash)
     if (!read) return { answer: { type: 'blob-times', id: req.id, startHeight: req.startHeight, times: null, error: 'The blob does not chain to its checkpoint.' }, transfer: [] }
-    return { answer: { type: 'blob-times', id: req.id, startHeight: req.startHeight, times: read.times, hashes: read.hashes }, transfer: [read.times.buffer as ArrayBuffer, read.hashes.buffer as ArrayBuffer] }
+    return { answer: { type: 'blob-times', id: req.id, startHeight: req.startHeight, times: read.times, hashes: read.hashes, planes: read.planes }, transfer: [read.times.buffer as ArrayBuffer, read.hashes.buffer as ArrayBuffer, read.planes.buffer as ArrayBuffer] }
   } catch (e) {
     return { answer: { type: 'blob-times', id: req.id, startHeight: req.startHeight, times: null, error: e instanceof Error ? e.message : String(e) }, transfer: [] }
   }

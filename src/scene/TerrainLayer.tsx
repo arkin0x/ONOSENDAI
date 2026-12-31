@@ -44,6 +44,9 @@
  * and a press waiting from the HUD is done here, where the camera is.
  */
 
+import { ParkedShip } from './ships/ParkedShip'
+import { PadBlocks } from './PadBlocks'
+import { padAimAt } from '../lib/ships/workPad'
 import { useEffect, useMemo, useRef } from 'react'
 import { useFrame } from '@react-three/fiber'
 import {
@@ -56,9 +59,9 @@ import { AIM_COLORS, aimAt, sceneDraws, sharedKeys } from '../store/terrainShare
 import { useCyberspace, ownStand } from '../store/useCyberspace'
 import { useLayers } from '../store/useLayers'
 import { aimTest, raycast, type RayHit } from '../lib/terrain/raycast'
-import { mainCell, terrainCursor } from '../lib/terrain/terrainCursor'
-import { toolsRest } from '../store/followView'
-import { eyePoint } from './followCam'
+import { mainCell, terrainCursor, trackEye } from '../lib/terrain/terrainCursor'
+import { following, seatAimOf, toolsRest } from '../store/followView'
+import { eyePoint, followCam } from './followCam'
 import { CURSOR_REACH, stampOf, TerrainWorld, type ChunkSlot } from '../lib/terrain/world'
 import { borderSlab, FLOATS_PER_VERTEX, type Borders } from '../lib/terrain/mesh'
 import { lightChunkAsync, meshChunkAsync } from '../lib/terrain/blocksClient'
@@ -75,8 +78,9 @@ import { terrainInput } from '../terrain/terrainInput'
 import { blockDropped, chunkDrawn, chunkNear, lightTexture, makeTerrainMaterial, seamsHeld, type ChunkMaterials, type FieldReach, type SeamWatch } from '../terrain/terrainMaterial'
 import { craftMark, craftMeshes, craftStruggles } from '../terrain/craftMaterial'
 import { craftLooks, type CraftAsk } from '../terrain/craftBudget'
+import { vineFrame, vinesOn, type ChunkVines } from '../terrain/mossVines'
 import { comesIn, fieldRing, setAheadEdge } from '../terrain/fieldRing'
-import { ahead, beside, chunkMode, chunkRank, drawnFull, fullEnd, keepRank, noteAhead } from '../terrain/ahead'
+import { ahead, beside, chunkMode, chunkRank, drawnFull, fullEnd, meshWanted, noteAhead, noteSeen, noteView, onScreen } from '../terrain/ahead'
 import { dropFaces, faceTo, keepFaces, type Faces } from './chunkFaces'
 import { headlampUniforms } from './headlamp'
 import { NO_BLOOM_BLEND } from './shardFaces'
@@ -89,7 +93,12 @@ import { spriteTakesPress } from './sprites/spriteTap'
 import { spritePressTook } from './sprites/spritePress'
 import { SmashFx } from './SmashFx'
 import { QuarryFx } from './QuarryFx'
+import { LooseFx } from './LooseFx'
+import { HammerPickup } from './HammerPickup'
 import { SwarmFx } from './SwarmFx'
+import { SeatMarks } from './SeatMarks'
+import { GatlingFx } from './GatlingFx'
+import { UtilityFx } from './UtilityFx'
 import { SmashKick } from './SmashKick'
 import { LaunchKick } from './LaunchKick'
 import { SmashPreview } from './SmashPreview'
@@ -118,6 +127,8 @@ import { tvIsOn } from '../store/tvOn'
 import { lockSwallowedPress } from '../hooks/useMouseLock'
 import { ChunkOutlines } from './ChunkOutlines'
 import { shipDrive } from '../lib/ships/drive'
+import { useShip } from '../store/useShip'
+import { keepOutOfMirror } from './wellMirror'
 
 /** Chunks meshing at once. */
 const meshInFlight = (): number => Math.max(2, workersNow())
@@ -173,6 +184,8 @@ const lookAt = new Vector3()
 const eyeAtV = new Vector3()
 /** The way the camera looks, in the field's frame. */
 const aheadDir = new Vector3()
+const viewRight = new Vector3()
+const viewUp = new Vector3()
 /** The time share at which three's smoothstep is `v`: where a fade broken off half way goes on from. */
 const backTo = (v: number): number => 0.5 - Math.sin(Math.asin(1 - 2 * Math.min(1, Math.max(0, v))) / 3)
 /** Your own eye in cs offsets, not the camera behind you (scene/followCam.ts): what crafted pieces are near is judged from it. */
@@ -200,6 +213,14 @@ interface ChunkLight { tex: Data3DTexture; mats: ChunkMaterials }
 
 /** Past this zoom a chunk (32 gibsons) is a few pixels at most: not drawn. */
 export const MAX_SCALE = 6
+
+/**
+ * Each drawn chunk's light, its stored bytes (lib/terrain/light.ts), for what is drawn over the blocks and must look lit
+ * as they are (scene/LooseFx.tsx). None for a chunk drawn in full light (Block shading off, or not worked out yet).
+ */
+export const chunkLights = new WeakMap<object, Uint8Array>()
+/** Counts every change to chunkLights (a chunk's light set, worked out again or let go): what reads it again only on a change (scene/quarryDrops.ts). */
+export const chunkLightsEpoch = { n: 0 }
 
 /**
  * What the cursor points at now, for the HUD and the buttons (MINE and PLACE
@@ -370,6 +391,8 @@ function Chunks({ axes }: { axes: ViewAxes }): JSX.Element {
     const full = fullNow.current
     for (const slot of s.world.chunks.values()) {
       if (!slot.blocks) continue
+      // On the screen now: it keeps its place in the budget a while after it leaves (terrain/ahead.ts SEEN_HOLD_MS).
+      if (onScreen(slot.off)) noteSeen(slot.off, now)
       const was = full.has(slot), is = drawnFull(slot.off, was)
       if (is === was) continue
       // Its mesh or its light may be owed from while it was not wanted.
@@ -396,6 +419,8 @@ function Chunks({ axes }: { axes: ViewAxes }): JSX.Element {
   /** The chunks that hold crafted pieces: what each asks for and how it is drawn (terrain/craftBudget.ts); `craftSeen`, the eye's cell and the field's version that was last worked out for. */
   const crafts = useRef(new Map<ChunkSlot, CraftAsk>())
   const craftSeen = useRef('')
+  /** Each chunk's Mossweave vines (terrain/mossVines.ts), one instanced draw, none drawn past VINE_FADE. */
+  const vines = useRef(new Map<ChunkSlot, ChunkVines>())
   /** Chunks whose mesh or light failed, and when each may be asked for again. */
   const missed = useRef({ mesh: new Retries<ChunkSlot>(), light: new Retries<ChunkSlot>() })
   /** Each chunk's `appear` (terrain/terrainMaterial.ts), shared by every pair of materials it is drawn with. */
@@ -434,6 +459,8 @@ function Chunks({ axes }: { axes: ViewAxes }): JSX.Element {
     if (!l) return
     l.tex.dispose(); l.mats.dispose()
     lights.current.delete(slot)
+    chunkLights.delete(slot)
+    chunkLightsEpoch.n++
   }
   /**
    * A chunk's materials with no light of its own (full light: Block shading
@@ -590,6 +617,15 @@ function Chunks({ axes }: { axes: ViewAxes }): JSX.Element {
     // The way ahead, while you walk or fly in first person or follow behind yourself: what is drawn in full leans that way (terrain/ahead.ts).
     const nowMs = performance.now()
     state.camera.getWorldDirection(aheadDir).transformDirection(lookInverse)
+    // The screen as it is, to every corner (terrain/ahead.ts onScreen): only the order chunks are made in and who keeps a place in the budget, never their detail.
+    if (r.eyeAt) {
+      const cam = state.camera as { fov?: number; aspect?: number; zoom?: number }
+      const ty = typeof cam.fov === 'number' ? Math.tan((cam.fov * Math.PI) / 360) / (cam.zoom || 1) : 1
+      const tx = ty * (typeof cam.aspect === 'number' && cam.aspect > 0 ? cam.aspect : state.size.width / Math.max(1, state.size.height))
+      viewRight.setFromMatrixColumn(state.camera.matrixWorld, 0).transformDirection(lookInverse)
+      viewUp.setFromMatrixColumn(state.camera.matrixWorld, 1).transformDirection(lookInverse)
+      noteView([r.eyeAt[0] / 32, r.eyeAt[1] / 32, r.eyeAt[2] / 32], [aheadDir.x, aheadDir.y, aheadDir.z], [viewRight.x, viewRight.y, viewRight.z], [viewUp.x, viewUp.y, viewUp.z], tx, ty, nowMs)
+    }
     const leans = !chunkMode.old && cs.walking && r.lookCell === null && cs.atHead()
     const leant = ahead.on
     const turned = noteAhead(leans, [aheadDir.x, aheadDir.y, aheadDir.z], [at[0] / 32, at[1] / 32, at[2] / 32], shipDrive.seated, fieldRing(), nowMs)
@@ -639,6 +675,7 @@ function Chunks({ axes }: { axes: ViewAxes }): JSX.Element {
     craftEyeV.copy(eyePoint(state.camera)).applyMatrix4(lookInverse)
     const craftEye: [number, number, number] | null = Number.isFinite(craftEyeV.x + craftEyeV.y + craftEyeV.z) ? [craftEyeV.x, craftEyeV.y, craftEyeV.z] : null
     // Each chunk's crafted pieces as the eye's place and the whole view's limit have them: one to be drawn another way is meshed again.
+    if (vines.current.size) vineFrame(state.size.height * state.viewport.dpr)
     if (crafts.current.size) {
       craftStruggles(dt)
       const eyeCellNow = craftEye ? `${Math.floor(craftEye[0] / 2)},${Math.floor(craftEye[1] / 2)},${Math.floor(craftEye[2] / 2)}|${s.version}|${crafts.current.size}` : ''
@@ -646,6 +683,7 @@ function Chunks({ axes }: { axes: ViewAxes }): JSX.Element {
         craftSeen.current = eyeCellNow
         for (const [slot, c] of crafts.current) if (s.world.chunks.get(slot.off.join(',')) === slot) c.away = chunkNear(slot.off, craftEye); else crafts.current.delete(slot)
         for (const [slot, look] of craftLooks(crafts.current)) if (look !== crafts.current.get(slot)!.look && !slot.dirty) { slot.dirty = true; seen.current = -1 }
+        for (const [slot, v] of vines.current) v.cut([craftEye[0] - 32 * slot.off[0], craftEye[1] - 32 * slot.off[1], craftEye[2] - 32 * slot.off[2]])
       }
     }
     // The chunks coming in (few, and none most frames).
@@ -697,7 +735,7 @@ function Chunks({ axes }: { axes: ViewAxes }): JSX.Element {
       // A neighbour came or went, and nothing of this one's own: its mesh is right as it is. Not where it holds crafted pieces: their shapes follow the cells across the border.
       const from = meshedFrom.current.get(slot)
       if (!chunkMode.old && from && from.version === slot.version && !from.border && !slot.crafted) { slot.dirty = false; return false }
-      return !ahead.on || beside(slot.off) || chunkRank(slot.off) <= keepRank()
+      return !ahead.on || meshWanted(slot.off)
     }) : []
     // The nearest first, the way ahead before the sides, what is behind you last.
     if (!chunkMode.old) inOrder(line, s)
@@ -770,6 +808,12 @@ function Chunks({ axes }: { axes: ViewAxes }): JSX.Element {
               mesh.name = `terrain-craft-${slot.key}`
               g.add(mesh)
               made2.push(mesh)
+              // The Mossweave's vines ride on its own mesh, shown, hidden and let go with it.
+              if (m.craft.vines && !vines.current.has(slot)) {
+                // Never at the cost of the chunk: vines that cannot be made are left out (vinesOn).
+                const v = vinesOn(mesh, m.craft.vines, matsFor(slot).craft().solid.uniforms, Number.isFinite(craftEyeV.x + craftEyeV.y + craftEyeV.z) ? [craftEyeV.x - 32 * slot.off[0], craftEyeV.y - 32 * slot.off[1], craftEyeV.z - 32 * slot.off[2]] : null, (w) => { if (vines.current.get(slot) === w) vines.current.delete(slot) })
+                if (v) vines.current.set(slot, v)
+              }
             }
           }
           meshes.current.set(slot, made2)
@@ -803,7 +847,7 @@ function Chunks({ axes }: { axes: ViewAxes }): JSX.Element {
   /** Work out the light of the chunks that need it, nearest the eye first; each answer goes to its chunk's materials. Returns when the soonest held-back one stops waiting, or null. */
   const scheduleLight = (s: TerrainSession, eye: Vector3): number | null => {
     const missedLight = missed.current.light
-    const want = s.world.lightDirtySlots().filter((sl) => !lightFlight.current.has(sl) && (!ahead.on || beside(sl.off) || chunkRank(sl.off) <= keepRank()) && missedLight.ready(sl, performance.now(), (x) => stampOf(s.world, x)))
+    const want = s.world.lightDirtySlots().filter((sl) => !lightFlight.current.has(sl) && (!ahead.on || meshWanted(sl.off)) && missedLight.ready(sl, performance.now(), (x) => stampOf(s.world, x)))
     if (want.length === 0 || lightFlight.current.size >= LIGHT_IN_FLIGHT) return null
     let until: number | null = null
     const shared = sharedKeys()
@@ -843,6 +887,8 @@ function Chunks({ axes }: { axes: ViewAxes }): JSX.Element {
         const had = lights.current.get(slot)
         if (had) {
           ;(had.tex.image.data as Uint8Array).set(bytes)
+          chunkLights.set(slot, had.tex.image.data as Uint8Array)
+          chunkLightsEpoch.n++
           had.tex.needsUpdate = true
           reveal(slot)
           return
@@ -850,6 +896,8 @@ function Chunks({ axes }: { axes: ViewAxes }): JSX.Element {
         const tex = lightTexture(bytes)
         const mats = made.forChunk(tex, slot.off, appearFor(slot))
         lights.current.set(slot, { tex, mats })
+        chunkLights.set(slot, bytes)
+        chunkLightsEpoch.n++
         for (const m of meshes.current.get(slot) ?? []) m.material = dressed(m, mats)
         dropPlain(slot)
         reveal(slot)
@@ -948,7 +996,8 @@ const readers = new WeakMap<TerrainSession, { blockAt: (i: number, j: number, k:
 export function cellReaders(s: TerrainSession): { blockAt: (i: number, j: number, k: number) => number; solid: (i: number, j: number, k: number) => boolean } {
   let r = readers.get(s)
   if (!r) {
-    const blockAt = (i: number, j: number, k: number): number => s.world.blockCs(i, j, k)
+    // A ship's WORK PAD set down here (lib/ships/workPad.ts): its blocks and its floor stop the cursor too.
+    const blockAt = (i: number, j: number, k: number): number => s.world.blockCs(i, j, k) || padAimAt(s, i, j, k)
     r = { blockAt, solid: (i, j, k) => isSolid(blockAt(i, j, k)) }
     readers.set(s, r)
   }
@@ -1115,6 +1164,11 @@ export function Marks({ axes }: { axes: ViewAxes }): JSX.Element {
   const outlineMaterial = useMemo(() => makeOutlineMaterial(OUTLINE), [])
   useEffect(() => () => outlineMaterial.dispose(), [outlineMaterial])
   const ghostGroup = useRef<Group>(null)
+  // The targeted block's outline and PLACE's ghost: cursors, never in a gravity well's reflection (MirrorOut.tsx).
+  useEffect(() => {
+    const offs = [outline.current, ghostGroup.current].map((o) => (o ? keepOutOfMirror(o) : null))
+    return () => { for (const off of offs) off?.() }
+  }, [])
   /** The ghost's last answer (can a block go there?), asked again only when what it depends on changes, or every GHOST_RECHECK_MS; and the colours last set. */
   const ghostSeen = useRef({ cx: NaN, cy: NaN, cz: NaN, ex: NaN, ey: NaN, ez: NaN, head: null as unknown, version: -1, at: -Infinity, bad: false, drawnId: -1, drawnBad: false })
   const ghost = useMemo(() => {
@@ -1146,13 +1200,42 @@ export function Marks({ axes }: { axes: ViewAxes }): JSX.Element {
     const flying = shipDrive.seated
     if (lookingBackNow || flying) { terrainInput.action = null; terrainCursor.ahead = null }
     const on = !!s && st.active && s.plane === cs.plane && !lookingBackNow && !flying
+    // A seat with a WEAPON (store/useSeatWeapon.ts) aims along the flight line: the eye and the look are kept, so its
+    // LAUNCH and FIRE know where they point, while still nothing is outlined, ghosted, mined or placed from the seat.
+    // From VIEW behind you (owner, 2026-12-28: "i cant use the weapons in 3rd person") it aims from the ship itself: its
+    // pilot's eye and its nose, as the ship is drawn there (scene/ships/ShipOutside.tsx).
+    // And with the camera slid back into the cockpit for want of room, through the camera at the eye (store/followView.ts
+    // seatAimOf): held weapons go on firing (owner, 2026-12-29, round 11).
+    const seatAim = seatAimOf(flying, lookingBackNow, following(), followCam.applied)
+    const seatAims = !!s && seatAim !== null && st.active && s.plane === cs.plane && !!useShip.getState().seated?.weapon?.length
+    shipDrive.outsideAim = seatAims && seatAim === 'ship'
     f.visible = on
     // The eye and the look go too: nothing (crossToy, SMASH over a toy) is aimed by the last frame's ray.
-    if (!s || !on) { terrainCursor.hit = null; terrainCursor.air = null; terrainCursor.eye = null; terrainCursor.look = null; useAirPlace.getState().setGhost('off'); return }
+    if (!s || (!on && !seatAims)) { terrainCursor.hit = null; terrainCursor.air = null; terrainCursor.eye = null; terrainCursor.look = null; useAirPlace.getState().setGhost('off'); return }
     fieldMatrix(s, axes, drawnScale(), f.matrix)
     f.matrixWorldNeedsUpdate = true
     // The cross, the mouse or a tap, cast into the blocks: in the field's frame, where a cell d is centred on d + 0.5.
     inverse.copy(f.matrix).invert()
+    if (!on) {
+      terrainCursor.hit = null; terrainCursor.air = null
+      useAirPlace.getState().setGhost('off')
+      if (shipDrive.outsideAim) {
+        from.copy(followCam.eye).applyMatrix4(inverse)
+        toward.set(0, 0, -1).applyQuaternion(followCam.pilot).add(followCam.eye).applyMatrix4(inverse).sub(from)
+      } else {
+        ndc.set(0, 0)
+        ray.setFromCamera(ndc, state.camera)
+        from.copy(ray.ray.origin).applyMatrix4(inverse)
+        toward.copy(ray.ray.origin).add(ray.ray.direction).applyMatrix4(inverse).sub(from)
+      }
+      eyeNow[0] = from.x - 0.5; eyeNow[1] = from.y - 0.5; eyeNow[2] = from.z - 0.5
+      terrainCursor.eye = eyeNow
+      trackEye(eyeNow, performance.now())
+      const len = Math.hypot(toward.x, toward.y, toward.z) || 1
+      lookNow[0] = toward.x / len; lookNow[1] = toward.y / len; lookNow[2] = toward.z / len
+      terrainCursor.look = lookNow
+      return
+    }
     const aim = (p: { x: number; y: number } | null): RayHit | null => {
       ndc.set(p?.x ?? 0, p?.y ?? 0)
       ray.setFromCamera(ndc, state.camera)
@@ -1173,6 +1256,7 @@ export function Marks({ axes }: { axes: ViewAxes }): JSX.Element {
     terrainCursor.ahead = airCellInto(aheadCell, from.x - 0.5, from.y - 0.5, from.z - 0.5, toward.x, toward.y, toward.z, airDistance) ? aheadCell : null
     eyeNow[0] = from.x - 0.5; eyeNow[1] = from.y - 0.5; eyeNow[2] = from.z - 0.5
     terrainCursor.eye = eyeNow
+    trackEye(eyeNow, performance.now())
     const lookLen = Math.hypot(toward.x, toward.y, toward.z) || 1
     lookNow[0] = toward.x / lookLen; lookNow[1] = toward.y / lookLen; lookNow[2] = toward.z / lookLen
     terrainCursor.look = lookNow
@@ -1272,11 +1356,11 @@ export function Marks({ axes }: { axes: ViewAxes }): JSX.Element {
   return (
     <group ref={frame} name="terrain-marks" visible={false} matrixAutoUpdate={false}>
       {/* The targeted block: a thin plain outline that never blooms (owner, 2026-11-24: "get rid of the block preview glow"). */}
-      <lineSegments ref={outline} geometry={CURSOR_EDGES} renderOrder={5} material={outlineMaterial} />
-      {/* What a smash there would take, pulsing (SmashPreview.tsx): the Compiler in hand, or any hand while SMASH is held. */}
+      <lineSegments ref={outline} name="terrain-target-outline" geometry={CURSOR_EDGES} renderOrder={5} material={outlineMaterial} />
+      {/* What a smash there would take, pulsing (SmashPreview.tsx): the Compiler in hand, or the Hammer while SMASH is held. */}
       <SmashPreview />
       {/* The ghost at arm's length: the block in hand, see through, where PLACE puts it in open air. */}
-      <group ref={ghostGroup} visible={false}>
+      <group ref={ghostGroup} name="terrain-place-ghost" visible={false}>
         <mesh geometry={GHOST_BOX} material={ghost.fill} renderOrder={4} raycast={() => {}} />
         <primitive object={ghost.lines} renderOrder={5} />
       </group>
@@ -1327,7 +1411,15 @@ export function TerrainLayer({ axes }: { axes: ViewAxes }): JSX.Element {
       <StarredChunkMarks axes={axes} />
       <SmashFx axes={axes} />
       <QuarryFx axes={axes} />
+      {/* A placed block stuck, or struck loose and flying into you; and the Hammer where it fell out (owner, 2026-12-26). */}
+      <LooseFx axes={axes} />
+      <HammerPickup axes={axes} />
       <SwarmFx axes={axes} />
+      <GatlingFx axes={axes} />
+      <UtilityFx axes={axes} />
+      <ParkedShip axes={axes} />
+      <PadBlocks axes={axes} />
+      <SeatMarks axes={axes} />
       <SmashKick />
       <LaunchKick />
       {/* What the blocks hide takes no tap, in every mode; in TERRAIN a tap on them mines (TapOccluder.tsx). */}

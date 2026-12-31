@@ -19,8 +19,12 @@ export interface ShipFlight {
   step: number
   /** How fast it goes now: the length of its velocity. */
   speed: number
+  /** How fast it goes along its nose now, negative backing (lib/ships/rearView.ts reads it). */
+  forward?: number
   /** How fast it is asked to go forward: the step's speed, or the top speed while the afterburner is held. */
   asked: number
+  /** A kind with an analog band (shipDef.ts ShipKind analog): the lever's share of the band at step 0, 0 to 1; else 0. */
+  ease?: number
   /** The afterburner's top speed. */
   top: number
   /** The afterburner, 0 off to 1 fully on, eased. */
@@ -45,6 +49,38 @@ export interface ShipFlight {
   fuelEmpty: boolean
   /** How much of its power the ship has, 0 to 1: under 1 only with an empty tank. */
   thrustShare: number
+  /** The look's pitch against the walker's up, radians, positive nose up. */
+  pitch?: number
+  /** A ground vehicle (lib/ships/ground/ride.ts): ACCEL held, 0 to 1, eased. */
+  accel?: number
+  /** A ground vehicle: its lean into the turn, radians, positive leaning right (only how it looks). */
+  lean?: number
+  /** A ground vehicle: how open its fans are, 0 folded to 1 open. */
+  fans?: number
+  /** A ground vehicle: where the speed puts its fans, which they move toward (lib/ships/ground/ride.ts fansStep): its sounds go by it, so they start as the fans start to move. */
+  fansTo?: number
+  /** A ground vehicle: how far the chase camera rolls with the lean, radians (scene/Scene.tsx). */
+  camRoll?: number
+  /** A ground vehicle: the chase camera's distance, a share of VIEW's own, and how many degrees wider its view is (lib/ships/ground/ride.ts chaseStep). */
+  chase?: number
+  chaseFov?: number
+  /** A ground vehicle: off the ground (a jump, or off a ledge), and whether that began as a jump. */
+  air?: boolean
+  leapt?: boolean
+}
+
+/**
+ * Whether a ground vehicle is off the ground, when something other than the walk's own fall carries it (the test
+ * course, scene/trackRide.ts: the bike leaps off the course while the walker hops in place under it). While `on`, its
+ * `air` and `leapt` are the vehicle's, so one takeoff is one jump sound and one landing one thump (owner, 2026-12-31:
+ * "if I hold the jump button ... I hear the jump sound again mid-air").
+ */
+export const airCarrier = { on: false, air: false, leapt: false }
+
+/** The vehicle's air: the carrier's while it is on, else the walk's fall (`rose`: it began as a jump). */
+export function groundAir(fall: { rose?: boolean; v0: number } | null, carrier: { on: boolean; air: boolean; leapt: boolean } = airCarrier): { air: boolean; leapt: boolean } {
+  if (carrier.on) return { air: carrier.air, leapt: carrier.air && carrier.leapt }
+  return { air: fall !== null, leapt: fall !== null && (fall.rose ?? fall.v0 > 0) }
 }
 
 export const shipFlight: ShipFlight = { seated: false, kind: '', step: 0, speed: 0, asked: 0, top: 0, burn: 0, yawRate: 0, pitchRate: 0, strafe: 0, lift: 0, reverse: false, fuel: 1, fuelLow: false, fuelEmpty: false, thrustShare: 1 }
@@ -73,6 +109,39 @@ export interface ShipLook {
   geometry?: () => { positions: Float32Array; colors: Float32Array; index: number[] }
   /** The hotbar's picture (an image URL). */
   icon?: string
+  /**
+   * A model that comes in a chunk of its own (brawler/data.ts): `load` fetches it (once), `loaded` says whether it has
+   * come. Until then nothing of the ship is drawn (ready.ts) and its geometry is empty. Left out, the model is in the page.
+   */
+  model?: { load: () => Promise<unknown>; loaded: () => boolean }
+  /**
+   * A display of its own drawn on the screen from the seat, over the scene (terrain/ShipScreenHud.tsx): an SVG picture's
+   * inside for a screen `w` by `h` CSS pixels at `speed` of `top` gibsons a second, kept above the bottom `clearBottom`
+   * share where the controls are. Left out, none.
+   */
+  screenHud?: (o: { w: number; h: number; speed: number; top: number; clearBottom?: number }) => string
+  /**
+   * Where a missile fired from the seat (its WEAPON's LAUNCH, store/useSwarm.ts) leaves from, in the world: from the eye
+   * `eye` along the frame's F, its right R and up V; `side` 1 right, -1 left; `shot` the barrage's count. Written into
+   * `out`, and the way it leaves (unit) into `dir`. `lead`: how far it first flies that way, cells, or 'sweep', the
+   * swarm pod's own sweep out of the pack (lib/swarm/swarmFlight.ts planFlight). `scatter`: its volley's spread round
+   * the aim against the pod's (1 the same; lib/swarm/swarmRules.ts scatterOffset). `side` 1 is the launcher drawn on
+   * the screen's right. Left out, the pod's own launchers.
+   *
+   * `near`: the seat's near pass (scene/SwarmFx.tsx bodyNear), a missile drawn through the cockpit over its first few
+   * ship units: `scale` the ship's drawn size (its cockpit's units to the field's cells), `order` the render order to draw
+   * it at (null: just over the cockpit), `hand` told every frame whether the field is drawn mirrored. Left out, no near pass.
+   * `held`: LAUNCH held (true) or let go (false) at `now`, ms (whatever the ship's launchers do while held); `reset`, for tests.
+   */
+  launchFrom?: {
+    at: (eye: readonly number[], f: { F: readonly number[]; R: readonly number[]; V: readonly number[] }, side: 1 | -1, shot: number, out: number[], dir: number[]) => number[]
+    lead: number | 'sweep'
+    scatter?: number
+    fired?: (side: 1 | -1, shot: number) => void
+    near?: { scale: number; order: () => number | null; hand: (h: 1 | -1) => void }
+    held?: (on: boolean, now: number) => void
+    reset?: () => void
+  }
 }
 
 const looks = new Map<string, ShipLook>()
@@ -84,4 +153,9 @@ export function registerShipLook(id: string, look: ShipLook): void {
 
 export function shipLook(id: string): ShipLook {
   return looks.get(id) ?? {}
+}
+
+/** Every kind's LOOK, for what is told to all of them at once (a launch held or let go, store/useSwarm.ts). */
+export function shipLooks(): Iterable<ShipLook> {
+  return looks.values()
 }

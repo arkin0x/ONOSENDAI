@@ -170,10 +170,10 @@ import { cloudBusy, mayLeaveRide, paidMoveBusy, paidWaits, SIGNER_ASKS_SPENT_MES
 import { AIM_CHANGED_MESSAGE, CATCHING_UP_MESSAGE, CATCH_UP_STUCK_MESSAGE, CHAIN_SYNC_MESSAGE, CHECKING_RELAYS_MESSAGE, HEAD_RETRYING_MESSAGE, HEAD_UNCONFIRMED_MESSAGE, HEAD_UNCONFIRMED_SIGNER_MESSAGE, MAX_COMPUTE_HEIGHT, OTHER_TAB_SAVING_MESSAGE, PLANE_WAITS_FALL, PLANE_WAITS_STEP, ROWS_DOWN_MESSAGE, ROWS_WIPED_MESSAGE, WAITING_SIGNER_MESSAGE, checkWalkLanes, dropWalkLanes, samePosition, setPlaneGuard, setWalkLaneHooks, useCyberspace, type ProofState } from './useCyberspace'
 import { SIGNER_GONE_MESSAGE, SIGNER_STUCK_MESSAGE, SIGNING_FAILED_PREFIX, bigSilenceWords, signerOtherAccount, signerRefused } from '../lib/signWithin'
 import { BRIEF_TOAST_MS, useToast } from './useToast'
-import { STEP_DOWN_MAX, STEP_UP_MAX, bodyRise, standing, walkStep, type WalkStep } from './walkStep'
+import { STEP_DOWN_MAX, bodyRise, standing, stepUpMax, walkStep, type WalkStep } from './walkStep'
 import { walkerBody } from './walkBody'
 import { planWalkMove, walkHeading, type Stepper, type WalkHeading } from '../lib/walkSlide'
-import { WALKER_HALF_WIDTH, anyBounce, bodyItems, bodySweep, sightLine, carEncloses, carMatrix, carMatrixAt, carMotion, carMove, carNear, carOf, carPrevMatrix, floorPad, movesWalkers, movingEncloses, movingNear, pushesAt, setWallTime, stepLimit, takeWallWait, wallBoxes, wallItemsAt, wallMotionGen, wallsBuilt, wallsMove, warmWalls, type Push, type WallItem, type WallSkip } from './walkWalls'
+import { WALKER_HALF_WIDTH, anyBounce, bodyItems, bodySweep, sightLine, carEncloses, carMatrix, carMatrixAt, carMotion, carMove, carNear, carOf, carPrevMatrix, floorPad, movesWalkers, movingEncloses, movingNear, onExtraWallsChanged, pushesAt, setWallTime, stepLimit, takeWallWait, wallBoxes, wallItemsAt, wallMotionGen, wallsBuilt, wallsMove, warmWalls, type Push, type WallItem, type WallSkip } from './walkWalls'
 import { worldNow } from '../lib/worldClock'
 import { longestCycle, wallClock } from '../lib/walkMotion'
 import { DOUBLE_JUMP_SPEED, JUMP_HEIGHT, JUMP_SPEED, WALK_GRAVITY, arcApex, arcHeight, arcPeak, arcSpeed, fallLimit, fallReach, jumpRise, launchSpeed, loadGravity, loadHardGravity, nothingCatches, canStillLand, reachedHeight, saveGravity, saveHardGravity, type FallLimit, type RescueBox } from './walkGravity'
@@ -710,12 +710,113 @@ export const useWalk = create<WalkState>((set, get) => ({
   },
 }))
 
+/** A hop WALK itself would make from `a` to `b`: within h12, within this machine's segment budget, and one the commit's planner crosses (no cloud, nothing infeasible). */
+function walkHopOk(a: Position, b: Position, plane: number): boolean {
+  return withinWalkHop(a, b) && segmentAffordable(a, b, plane) && useCyberspace.getState().walkCrosses(a, b)
+}
+
+/**
+ * How placeWalker would set the walker down at `to`: 'back' to where the open segment began (nothing owed), 'grow' the
+ * open segment to it, 'open' a new segment from where the walk is, or 'no': the hop it would publish is one a WALK step
+ * would not make (walkHopOk: past h12, past this machine's budget, or across a line the planner refuses), so nothing
+ * moves. Asked before a WORK PAD moves you (store/workPadStore.ts), which refuses with its own line.
+ */
+function walkerPlace(to: Position): 'back' | 'grow' | 'open' | 'no' {
+  const cs = useCyberspace.getState()
+  const from = walkFrom()
+  const { open } = useWalk.getState()
+  if (open && samePosition(open.from, to)) return 'back'
+  if (open && segmentGrows(open, to, cs.plane, wallItemsAt(cs.plane, to)) && cs.walkCrosses(open.from, to)) return 'grow'
+  return walkHopOk(from, to, cs.plane) ? 'open' : 'no'
+}
+
+/** Whether placeWalker can set the walker down at `to` now (walking at your own head, and a hop WALK would make). */
+export function walkerPlaceable(to: Position): boolean {
+  const cs = useCyberspace.getState()
+  if (!cs.walking || !cs.atHead()) return false
+  return samePosition(walkFrom(), to) || walkerPlace(to) !== 'no'
+}
+
+/**
+ * The walker set down at `to` at once, on this screen (a ship's WORK PAD: store/workPadStore.ts; owner, 2026-12-29:
+ * "deploying the workpad ... puts your avatar on the workpad"): the view glides there as onto any new anchor
+ * (store/walkFluid.ts glideOnto), and the chain catches up through the walk's own open segment, as any step does
+ * (movement anchoring). The segment is not closed for stillness: it goes out with the next step you take (the owner,
+ * 2026-12-29: "publish that hop once the avatar starts moving"), or the next closing of the walk's (a switch out of
+ * WALK, the page hidden). Set down where the open segment began, nothing is owed: it goes. No new kind of event: a
+ * hop like any walk's. False when not walking at your own head, or when that hop is one a WALK step would not make
+ * (walkerPlace): then the walker stays where it is.
+ */
+export function placeWalker(to: Position): boolean {
+  const cs = useCyberspace.getState()
+  if (!cs.walking || !cs.atHead()) return false
+  const from = walkFrom()
+  if (samePosition(from, to)) return true
+  const fit = walkerPlace(to)
+  if (fit === 'no') return false
+  forgetWaitingMove()
+  clearSettle()
+  dropFall()
+  dropRide()
+  const items = wallItemsAt(cs.plane, to)
+  const { open } = useWalk.getState()
+  if (fit === 'back') useWalk.setState({ open: null })
+  else if (fit === 'grow') useWalk.setState({ open: { ...open!, end: { ...to } } })
+  else {
+    if (open) closeOpen()
+    const d = { x: to.x - from.x, y: to.y - from.y, z: to.z - from.z }
+    const abs = (v: bigint): bigint => (v < 0n ? -v : v)
+    const axis: AxisName = abs(d.x) >= abs(d.y) && abs(d.x) >= abs(d.z) ? 'x' : abs(d.y) >= abs(d.z) ? 'y' : 'z'
+    openSegment(from, to, { axis, dir: d[axis] < 0n ? -1 : 1 }, null, items, null)
+    pump()
+  }
+  useCyberspace.setState({ cursor: { ...to } })
+  return true
+}
+
 /**
  * What a fluid WALK crossing did (fluidCross): moved one step, from where
  * to where; held by a wall (`by`) or by the edge safety; or waiting for
  * walls on their way, to be asked again next frame.
  */
-export type FluidCross = { kind: 'moved'; from: Position; to: Position } | { kind: 'held'; by: boolean } | { kind: 'wait' }
+export type FluidCross = { kind: 'moved'; from: Position; to: Position; rolled?: { along: AxisDirection; down: AxisDirection } } | { kind: 'held'; by: boolean } | { kind: 'wait' }
+
+/**
+ * Mossweave's corners (lib/materials/mossCorner.ts; store/mossCaught.ts sets this, so the walk knows nothing of what has
+ * you). Asked of every step on foot on the ground under GRAVITY, from `from` to `to` with down `g`; `floored`: the walk
+ * stands at `to`; `main`: of a slanted step's two ways, the one that came due. `go`: the walk's own step. `stop`: held
+ * where you are. `{ along, turn }`: over the edge, one gibson level the way `along` (whatever the walk's own step would
+ * have settled onto) and one down, and `turn` is called once you are there, to turn down onto the face round the edge.
+ */
+export type CornerHook = (from: Position, to: Position, g: Readonly<AxisDirection>, floored: boolean, main: Readonly<AxisDirection>) => 'go' | 'stop' | { along: AxisDirection; turn: () => void }
+let cornerHook: CornerHook | null = null
+export function setCornerHook(hook: CornerHook | null): void {
+  cornerHook = hook
+}
+
+/** How many times a store listener threw on a fluid crossing's cursor (crossingCursor): for tests and the console. */
+export const crossingListenerErrors = { count: 0 }
+/** The errors already logged, by message: one that keeps throwing at every crossing is logged once a page load. */
+const crossingLogged = new Set<string>()
+
+/**
+ * A fluid crossing's cursor into the store. The store tells every listener as it is set, inside the walk's frame: one
+ * that throws (a wild well's compass once did) would otherwise unwind the frame mid-crossing, so the walk's own record
+ * of the step never ran, the next frame took the move for a jump, stopped the walker dead and eased the eye onto it.
+ * Logged instead (each kind of error once), and the crossing stands; the listeners after it hear of the cursor at the
+ * next change.
+ */
+function crossingCursor(at: Position): void {
+  try {
+    useCyberspace.setState({ cursor: { ...at } })
+  } catch (e) {
+    crossingListenerErrors.count++
+    const kind = e instanceof Error ? `${e.name}: ${e.message}` : String(e)
+    if (crossingLogged.has(kind)) return
+    crossingLogged.add(kind)
+    console.error('[walk] a store listener threw on a crossing; the crossing stands (logged once)', e)
+  }
+}
 
 /**
  * Fluid WALK (store/walkFluid.ts, lib/fluidWalk.ts): the smooth position's
@@ -775,13 +876,19 @@ export function fluidCross(main: AxisDirection, side: AxisDirection | null, edge
     return { kind: 'held', by: move.by !== null }
   }
   if (edgeSafe && stands && !stands(move.to) && stands(from)) return { kind: 'held', by: false }
+  // Mossweave that has you on a wall or a ceiling: its edge is gone over, and where it ends you stop (the owner, 2026-12-25).
+  const corner = gravity && !ride && stands && cornerHook ? cornerHook(from, move.to, g, stands(move.to), main) : 'go'
+  if (corner === 'stop') return { kind: 'held', by: true }
+  // Over an edge: the step is one gibson level the way of the edge, never the settle the walk's own step would have made.
+  const over = typeof corner === 'object' ? corner : null
+  const rollTo = over ? { ...from, [over.along.axis]: from[over.along.axis] + BigInt(over.along.dir) * stepFor(cs.scaleExp) } as Position : null
   // A moving object across the way from where the walker is drawn to the gibson it crosses into: held, as by a wall, whatever the frame's
   // length (a run in a long frame crosses several gibsons at once, and a thin bar between two middles is met by no gibson's own check).
   // In contact at its side (pushed or stuck, not standing on it): from the body, as the ride has it.
   const atSide = ride && !ride.on ? [Number(ride.start.x - from.x) + ride.q[0], Number(ride.start.y - from.y) + ride.q[1], Number(ride.start.z - from.z) + ride.q[2]] : null
   // Asked only with a moving object near the way (movingNear, nothing but a look at the moving shards' swept boxes): with none, a crossing
   // costs nothing more than it did before contact with moving objects was asked here.
-  let to = move.to
+  let to = rollTo ?? move.to
   if (gravity && (!ride || atSide) && movingNear(from, cs.plane, acrossMargin(from, to))) {
     const qd = atSide ?? drawnOffset(g, true)
     if (moverAcross(from, to, items, g, qd)) {
@@ -808,10 +915,28 @@ export function fluidCross(main: AxisDirection, side: AxisDirection | null, edge
     useWalk.setState({ open: { ...open, end: next } })
   } else {
     if (open) closeOpen()
-    openSegment(from, next, move.along, move.side, items, stairs ? g.axis : null)
+    openSegment(from, next, over ? over.along : move.along, over ? null : move.side, items, stairs ? g.axis : null)
     pump()
   }
-  useCyberspace.setState({ cursor: { ...next } })
+  if (over) {
+    // Over the edge: one more gibson, the way that was down, as a step of its own; then down turns onto the face round
+    // the edge (the hook turns the view, and down follows it: refreshDown), so nothing falls in between.
+    const round = raised(next, g, -1n)
+    const along: AxisDirection = { axis: over.along.axis, dir: over.along.dir }
+    const now = useWalk.getState().open
+    if (now && segmentGrows(now, round, cs.plane, items)) {
+      useWalk.setState({ open: { ...now, end: round } })
+    } else {
+      if (now) closeOpen()
+      openSegment(next, round, { axis: g.axis, dir: g.dir }, null, items, null)
+      pump()
+    }
+    crossingCursor(round)
+    armSettle()
+    over.turn()
+    return { kind: 'moved', from, to: round, rolled: { along, down: { axis: g.axis, dir: g.dir } } }
+  }
+  crossingCursor(next)
   armSettle()
   if (gravity) fallIfAirborne()
   if (gravity && !fall) padLaunch(next, heightOf(next, g) > heightOf(from, g), items)
@@ -978,6 +1103,10 @@ interface Fall {
   moving: boolean
   /** The walls' motion (walkWalls wallMotionGen) its rest was last asked at. */
   gen: number
+  /** It began going up (a jump, a bounce): kept, where `v0` is not (a ceiling met sets that to rest). */
+  rose: boolean
+  /** Where its rise last met a ceiling, or null: read by store/mossCaught.ts, which may see no frame of the rise itself. */
+  met: Position | null
 }
 
 /** Keep a fall's numbers in step with its bigints. */
@@ -1247,7 +1376,7 @@ function beginFall(from: Position, v0: number, top: bigint, bottom: bigint, land
   // The walk up to here is closed and proved now, as ever: a fall dropped unresolved (a STOP, another device) never takes it with it.
   const hadOpen = useWalk.getState().open !== null
   if (hadOpen) closeOpen()
-  fall = { down: g, anchor: { ...from }, waypoints: [], h0: heightOf(from, g), t0: nowMs(), v0, top, bottom, lands, peak: arcPeak(v0, Number(top)), topN: 0, bottomN: 0, base: 0, topSince: 0, air: null, items, plane, launch: null, start: { ...from }, doubled: false, unsure: false, rescue: null, rescuedAt: Number.NEGATIVE_INFINITY, moving: items.some(wallsMove), gen: wallMotionGen() }
+  fall = { down: g, anchor: { ...from }, waypoints: [], h0: heightOf(from, g), t0: nowMs(), v0, top, bottom, lands, peak: arcPeak(v0, Number(top)), topN: 0, bottomN: 0, base: 0, topSince: 0, air: null, items, plane, launch: null, start: { ...from }, doubled: false, unsure: false, rescue: null, rescuedAt: Number.NEGATIVE_INFINITY, moving: items.some(wallsMove), gen: wallMotionGen(), rose: v0 > 0, met: null }
   syncFall(fall)
   walkFall.active = true
   walkFall.offset = 0
@@ -1284,6 +1413,10 @@ function fallIfAirborne(v0 = 0): void {
   if (nothingCatches(limit) && !walk.hardGravity && !rescuable(from, items, g, 0, 0, true, -limit.drop) && (waitsForWells() || gravityOffOverVoid())) return
   beginFall(from, Math.min(0, v0), 0n, -limit.drop, limit.lands, items, cs.plane, g)
 }
+
+// EXTRA SOLIDS changed (store/walkWalls.ts setExtraWalls: a WORK PAD stowed, a block of it taken): standing on what
+// went away, the fall begins from where you stand, as off any edge. Riding, the ride's own contact decides.
+onExtraWallsChanged(() => { if (!ride) fallIfAirborne() })
 
 /** Up under gravity: a jump of JUMP_HEIGHT from the floor you stand on, against gravity, under any ceiling. Off a floor, nothing. */
 function jump(from: Position): void {
@@ -1359,6 +1492,7 @@ function meetCeiling(f: Fall, now: number): void {
   f.v0 = 0
   f.peak = 0
   f.topSince = 0
+  f.met = atHeight(f.anchor, f.down, f.h0)
   syncFall(f)
 }
 
@@ -2965,7 +3099,7 @@ function lipAt(probe: Ride, at: Position, v: readonly number[], by: WallItem, it
  */
 function climbable(probe: Ride, at: Position, v: readonly number[], by: WallItem, items: readonly WallItem[], u: readonly number[], dist: number): boolean {
   if (!lipAt(probe, at, v, by, items, u, dist)) return false
-  const over = -probe.stand + Number(STEP_UP_MAX) + RISER_OVER
+  const over = -probe.stand + Number(stepUpMax()) + RISER_OVER
   for (let n = 0; n < 3; n++) { acrossBody.q[n] = probe.q[n] + u[n] * over; acrossWay[n] = v[n] * (dist + LIP_REACH) }
   const top = bodySweep(at, acrossBody.q as number[], acrossWay, items, null)
   return !top || top.by.key !== by.key
@@ -3046,7 +3180,7 @@ const ACROSS_POINTS = [-BODY_STAND + BODY_KNEE, (-BODY_STAND + BODY_KNEE) / 2, 0
  */
 function climbOnto(from: Position, to: Position, items: readonly WallItem[], g: AxisDirection, qd: readonly number[], stands: ((at: Position) => boolean) | undefined): Position | null {
   if (!stands) return null
-  for (let rise = 1n; rise <= STEP_UP_MAX; rise++) {
+  for (let rise = 1n, most = stepUpMax(); rise <= most; rise++) {
     const at = { ...to }
     at[g.axis] = clampAxis(at[g.axis] - BigInt(g.dir) * rise)
     if (stands(at) && !moverAcross(from, at, items, g, qd)) return at
@@ -3114,7 +3248,7 @@ function riserAcross(from: Position, qd: readonly number[], d: readonly number[]
   if (!lipAt(acrossBody, from, acrossWay, by, items, u, dist)) return false
   // Its top no higher than the move rises to, or than the walk's stair climbs from a level step (STEP_UP_MAX, the next step goes up onto
   // it): over that, it is a wall, met there.
-  const over = -BODY_STAND + Math.max(du, Number(STEP_UP_MAX)) + RISER_OVER
+  const over = -BODY_STAND + Math.max(du, Number(stepUpMax())) + RISER_OVER
   for (let n = 0; n < 3; n++) { acrossBody.q[n] = qd[n] + u[n] * over; acrossWay[n] *= dist + LIP_REACH }
   const top = bodySweep(from, acrossBody.q as number[], acrossWay, items, null)
   return !top || top.by.key !== by.key

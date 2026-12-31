@@ -194,7 +194,7 @@ describe('the dash: a missile flying on past its target (owner, 2026-12-18, "the
 
   it('a path ends at its target with no dash until one is set', () => {
     const { p, p3 } = plan()
-    expect(PATH_FLOATS).toBe(28)
+    expect(PATH_FLOATS).toBe(32)
     expect([...impactOf(p, 0, [0, 0, 0])]).toEqual(p3)
     expect(p[23]).toBe(0)
   })

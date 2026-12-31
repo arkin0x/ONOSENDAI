@@ -158,6 +158,35 @@ const centre = async (page: Page, sel: string): Promise<{ x: number; y: number }
 const log = (page: Page): Promise<string[]> => page.evaluate(() => (window as unknown as { __log: string[] }).__log.slice())
 const clearLog = (page: Page): Promise<void> => page.evaluate(() => { (window as unknown as { __log: string[] }).__log.length = 0 })
 const pause = (page: Page, ms: number): Promise<void> => page.waitForTimeout(ms)
+/**
+ * Until the list has stopped scrolling: its scrollTop the same on every read, 50 ms apart, for 200 ms, within 3 s. A
+ * swipe leaves the list coasting, and a tap on a list still coasting only stops it (Chromium sends no click). The end of
+ * a coast can move less than a pixel in 50 ms, and on a busy machine it can begin late, so one unchanged read is not
+ * enough. False if it is still moving after 3 s.
+ */
+async function scrollStill(page: Page): Promise<boolean> {
+  const top = (): Promise<number> => page.evaluate(() => (document.querySelector('[data-list]') as HTMLElement).scrollTop)
+  const until = Date.now() + 3000
+  let was = await top(), same = 0
+  while (Date.now() < until) {
+    await pause(page, 50)
+    const now = await top()
+    same = now === was ? same + 1 : 0
+    if (same >= 4) return true
+    was = now
+  }
+  return false
+}
+/** The first row you made (its picture a drag handle: not a found one) whole inside the list's box, or null. */
+const rowInSight = (page: Page): Promise<number | null> => page.evaluate(() => {
+  const list = document.querySelector('[data-list]')!.getBoundingClientRect()
+  for (const row of document.querySelectorAll('[data-row]')) {
+    const k = Number(row.getAttribute('data-row'))
+    const b = row.getBoundingClientRect()
+    if (k % 3 !== 2 && b.top >= list.top && b.bottom <= list.bottom) return k
+  }
+  return null
+})
 /** What the screen shows mid-drag: the ghost's box, which slots are lit, the list's and the page's scroll, any selection. */
 const seen = (page: Page) => page.evaluate(() => {
   const g = document.querySelector('.bagdrag-ghost .chamfer')?.getBoundingClientRect()
@@ -298,7 +327,7 @@ describe.skipIf(!HAVE_CHROMIUM)('a BAG tile onto the hotbar, by touch at 412x915
       await f.down(tile)
       await glide(f.move, tile, { x: tile.x, y: tile.y - 220 }, 8, page, 8)
       await f.up()
-      await pause(page, 400)
+      expect(await scrollStill(page), 'the list stops scrolling').toBe(true)
       const swiped = await seen(page)
       expect(swiped.listTop).toBeGreaterThan(100)
       expect(swiped.ghost).toBeNull()
@@ -419,22 +448,25 @@ describe.skipIf(!HAVE_CHROMIUM)('a row\'s picture in ITEMS or BLUEPRINTS onto th
       await f.down(q)
       await glide(f.move, q, { x: q.x, y: q.y - 220 }, 8, page, 8)
       await f.up()
-      await pause(page, 400)
+      expect(await scrollStill(page), 'the list stops scrolling').toBe(true)
       const swiped = await seen(page)
       expect(swiped.listTop).toBeGreaterThan(100)
       expect(swiped.ghost).toBeNull()
       expect(await log(page)).toEqual([])
-      // A tap on the picture, and one on the words, are the row's tap; its button is its own.
-      const r = await centre(page, pic(7))
+      // A tap on the picture, and one on the words, are the row's tap; its button is its own. On a row in sight: how far
+      // a swipe coasts is the browser's, and a far one carries any fixed row out of the list.
+      const k = await rowInSight(page)
+      expect(k, 'a row you made, whole in the list').not.toBeNull()
+      const r = await centre(page, pic(k!))
       await page.touchscreen.tap(r.x, r.y)
       await pause(page, 150)
-      const w = await centre(page, '[data-words="7"]')
+      const w = await centre(page, `[data-words="${k}"]`)
       await page.touchscreen.tap(w.x, w.y)
       await pause(page, 150)
-      const a = await centre(page, '[data-acts="7"]')
+      const a = await centre(page, `[data-acts="${k}"]`)
       await page.touchscreen.tap(a.x, a.y)
       await pause(page, 150)
-      expect(await log(page)).toEqual(['row 7', 'row 7', 'acts 7'])
+      expect(await log(page)).toEqual([`row ${k}`, `row ${k}`, `acts ${k}`])
     } finally { await close() }
   })
 

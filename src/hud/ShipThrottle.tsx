@@ -10,6 +10,7 @@
  * | the lever | a chamfered plate with a notch a step (stationary at the foot, the kind's steps above it) and the afterburner's cell at the top; the handle stands on the step you are on |
  * | a thumb (lib/ships/throttleDrag.ts) | lands anywhere on the lever and drags: a notch up or down a step, past the top for the afterburner while held, sideways for the side thrusters. One thumb flies it; the other looks, and has JUMP and DOWN for the vertical thrusters, as in WALK |
  * | a mouse or keys | TERRAIN draws no walk pad there: the throttle is the chip beside the hotbar, with its keys printed (terrain/TerrainView.tsx ShipKeysChip; hooks/useKeyboard.ts walkKeyDown) |
+ * | the ship's WORK PAD set down (store/workPadStore.ts) | the same plate, its shape, size and outline, holds STOW WORKPAD (E) in place of the lever: a tap stows the pad and the lever is back. Nothing flies until then. Shown with a mouse and keys too (owner, 2026-12-29: with the keys alone he could not see why the throttle did nothing), and W or S pressed meanwhile gives it a short pulse (store/useShip.ts useThrustBlocked) |
  *
  * It stands on the walk pad's box, the same width, rising above it; nothing
  * else moves when you sit down or get out. It never folds with a tap on the
@@ -18,10 +19,12 @@
  */
 
 import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
-import { DETENT_PX, ThrottleDrag, type ThrottleAsk } from '../lib/ships/throttleDrag'
-import { allStop, holdBurn, holdReverse, pushSide, setThrottle, shipThumb, useShip } from '../store/useShip'
+import { AnalogDrag, BAND_DETENTS, DETENT_PX, ThrottleDrag, type AnalogAsk, type ThrottleAsk, thumbCurve } from '../lib/ships/throttleDrag'
+import { allStop, holdBurn, holdReverse, letBandGo, pushSide, setEase, setThrottle, shipThumb, useShip, useThrustBlocked } from '../store/useShip'
 import { noCallout } from '../hooks/useRepeatable'
 import { useCover } from '../hooks/useCover'
+import { stowWorkPad, useWorkPad } from '../store/workPadStore'
+import { Key } from '../terrain/TerrainKey'
 
 const W = 122
 /** The afterburner's cell, then the top step: y of each centre in the lever's box. */
@@ -37,8 +40,10 @@ const FULL: LeverFit = { burnY: FULL_BURN_Y, topY: FULL_TOP_Y, foot: 40, gap: DE
 const SHORT: LeverFit = { burnY: 20, topY: 48, foot: 34, gap: 12 }
 const high = (n: number, f: LeverFit): number => f.topY + (n - 1) * f.gap + f.foot
 
-/** The lever's height for a kind with `n` steps (stationary included). */
-export const heightFor = (n: number): number => high(n, FULL)
+/** The lever's notches counted as a plain lever's: an analog band takes BAND_DETENTS detents where a plain lever's first step takes one. */
+const spanOf = (n: number, analog: boolean): number => (analog ? n + BAND_DETENTS - 1 : n)
+/** The lever's height for a kind with `n` steps (stationary included); `analog`, its band under the first step is BAND_DETENTS detents tall. */
+export const heightFor = (n: number, analog = false): number => high(spanOf(n, analog), FULL)
 
 /** Under this many px of window height (a phone on its side) the lever makes room for the chips over it. */
 export const SIDEWAYS_UNDER = 480
@@ -77,18 +82,39 @@ function roomUnderChips(el: HTMLElement): number {
   return lowest === -Infinity ? Infinity : me.bottom - lowest - CLEAR
 }
 
+/** The lever's classes: TERRAIN's colour, the afterburner, back thrust, an empty tank, an analog band in its tone. */
+const cls = (analog: { tone: string } | null, terrain: boolean, burn: boolean, reverse: boolean, empty: boolean): string =>
+  `ship-throttle${terrain ? ' is-terrain' : ''}${burn ? ' is-burn' : ''}${reverse ? ' is-reverse' : ''}${empty ? ' is-empty' : ''}${analog ? ` is-analog is-${analog.tone}` : ''}`
+
+/**
+ * STOW WORKPAD's pulse (here and terrain/TerrainView.tsx ShipKeysChip): W or S pressed while the pad holds the ship
+ * (store/useShip.ts useThrustBlocked). `key` changes with each press, so a control keyed by it plays its pulse again
+ * every time; `on` once a press has come since the pad was set down, never for one from before.
+ */
+export function useStowPulse(padOut: boolean): { key: number; on: boolean } {
+  const n = useThrustBlocked((b) => b.n)
+  const [from, setFrom] = useState(n)
+  useEffect(() => { if (!padOut) setFrom(n) }, [padOut, n])
+  return { key: n, on: padOut && n !== from }
+}
+
 export function ShipThrottle({ finger, terrain }: { finger: boolean; terrain: boolean }): JSX.Element | null {
   const kind = useShip((s) => s.seated)
   const step = useShip((s) => s.step)
+  const ease = useShip((s) => s.ease)
   const burn = useShip((s) => s.burn)
   const reverse = useShip((s) => s.reverse)
   // An empty tank: no step is lit, in the gauge's red; the handle stays on the step asked for, which fuel picks up again.
   const empty = useShip((s) => s.empty)
+  // Its WORK PAD set down: the plate is STOW WORKPAD (store/workPadStore.ts).
+  const padOut = useWorkPad((s) => !!kind && s.placed?.kind === kind.id)
+  const pulse = useStowPulse(padOut)
   const [side, setSide] = useState(0)
   // A phone on its side: the chips at the top left come and go, so the room under them is looked at now and then.
   const box = useRef<HTMLDivElement | null>(null)
   const [room, setRoom] = useState(Infinity)
-  const on = !!kind && finger
+  // What stands in the lever's place while the pad is out shows for every input; the lever itself only under a finger.
+  const on = !!kind && (finger || padOut)
   const cover = useCover('left', on)
   const hold = useCallback((el: HTMLDivElement | null) => { box.current = el; cover(el) }, [cover])
   useEffect(() => {
@@ -99,20 +125,23 @@ export function ShipThrottle({ finger, terrain }: { finger: boolean; terrain: bo
     window.addEventListener('resize', look)
     return () => { clearInterval(t); window.removeEventListener('resize', look) }
   }, [on])
-  const drag = useRef<{ id: number; x: number; y: number; d: ThrottleDrag; last: ThrottleAsk } | null>(null)
+  const drag = useRef<{ id: number; x: number; y: number; d: ThrottleDrag | AnalogDrag; last: ThrottleAsk | AnalogAsk } | null>(null)
 
   const lift = (id: number | null): void => {
     const g = drag.current
     if (!g || (id !== null && g.id !== id)) return
     drag.current = null
     shipThumb.on = false
-    const stay = g.d.end(g.last)
+    const stay = g.d instanceof AnalogDrag ? g.d.end(g.last as AnalogAsk) : g.d.end(g.last)
     holdBurn(false)
     holdReverse(false)
     pushSide(0)
     setSide(0)
-    // Not seated any more (the ship was left mid drag): nothing to set.
-    if (useShip.getState().seated) setThrottle(stay)
+    // Not seated any more (the ship was left mid drag): nothing to set. Below an analog band's first step the lever
+    // springs back to 0 (lib/ships/analogThrottle.ts).
+    if (!useShip.getState().seated) return
+    if (g.d instanceof AnalogDrag && stay === 0) letBandGo()
+    else setThrottle(stay)
   }
 
   // A finger that lifts anywhere, a lost focus or a hidden page lets go, as the MOVE stick does.
@@ -132,39 +161,68 @@ export function ShipThrottle({ finger, terrain }: { finger: boolean; terrain: bo
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
-  // With a mouse the throttle is the chip beside the hotbar (terrain/TerrainView.tsx ShipKeysChip).
-  if (!kind || !finger) return null
+  // With a mouse the throttle is the chip beside the hotbar (terrain/TerrainView.tsx ShipKeysChip); STOW WORKPAD shows here for both.
+  if (!kind || (!finger && !padOut)) return null
   const n = kind.steps.length
-  const fit = leverFit(n, room)
-  const H = high(n, fit)
-  const stepY = (step: number): number => fit.topY + (n - 1 - step) * fit.gap
+  // An analog band (shipDef.ts ShipKind analog): the foot of the lever eases, in the kind's own colour, and the steps over it hold.
+  const analog = kind.analog ?? null
+  const span = spanOf(n, !!analog)
+  const fit = leverFit(span, room)
+  const H = high(span, fit)
+  /** y of a position in detents from the foot (an analog band's run 0 to BAND_DETENTS, then a detent a step). */
+  const atY = (at: number): number => fit.topY + (span - 1 - at) * fit.gap
+  const posOf = (st: number): number => (analog && st > 0 ? BAND_DETENTS + st - 1 : st)
+  const stepY = (st: number): number => atY(posOf(st))
   const BURN_Y = fit.burnY, TOP_Y = fit.topY
+
+  if (padOut) {
+    const plate = `26,2 ${W - 26},2 ${W - 14},14 ${W - 14},${H - 14} ${W - 26},${H - 2} 26,${H - 2} 14,${H - 14} 14,14`
+    return (
+      <div
+        key={pulse.key} ref={hold} className={`${cls(analog, terrain, false, false, false)} is-stow${pulse.on ? ' is-pulse' : ''}`} style={{ height: H }}
+        role="button" aria-label="Stow work pad (E)" tabIndex={0} {...noCallout}
+        onPointerDown={(e) => { e.preventDefault(); e.stopPropagation(); stowWorkPad() }}
+        onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); stowWorkPad() } }}
+      >
+        <svg className="ship-throttle__face" viewBox={`0 0 ${W} ${H}`} aria-hidden>
+          <polygon className="ship-throttle__plate" points={plate} />
+        </svg>
+        <span className="ship-throttle__stow" aria-hidden><span>STOW</span><span>WORKPAD</span><Key>E</Key></span>
+      </div>
+    )
+  }
 
   const down = (e: ReactPointerEvent<HTMLDivElement>): void => {
     if (drag.current || e.pointerType === 'mouse') return
     e.preventDefault(); e.stopPropagation()
     try { e.currentTarget.setPointerCapture(e.pointerId) } catch { /* the window hears the lift */ }
     shipThumb.on = true
-    const d = new ThrottleDrag(useShip.getState().step, n - 1, performance.now())
-    drag.current = { id: e.pointerId, x: e.clientX, y: e.clientY, d, last: { step: useShip.getState().step, burn: false, reverse: false, side: 0 } }
+    const now = useShip.getState()
+    const curve = thumbCurve(now.seated?.ground?.steer.thumb)
+    const d = analog ? new AnalogDrag(now.step, now.ease, n - 1, curve) : new ThrottleDrag(now.step, n - 1, performance.now(), curve)
+    drag.current = { id: e.pointerId, x: e.clientX, y: e.clientY, d, last: { step: now.step, ease: now.ease, burn: false, reverse: false, side: 0 } }
   }
   const move = (e: ReactPointerEvent<HTMLDivElement>): void => {
     const g = drag.current
     if (!g || g.id !== e.pointerId) return
-    const ask = g.d.move(e.clientX - g.x, e.clientY - g.y, performance.now())
+    const band = g.d instanceof AnalogDrag ? g.d.move(e.clientX - g.x, e.clientY - g.y) : null
+    const ask: ThrottleAsk = band ?? (g.d as ThrottleDrag).move(e.clientX - g.x, e.clientY - g.y, performance.now())
     g.last = ask
     if (ask.burn) { if (useShip.getState().step !== ask.step) setThrottle(ask.step); holdBurn(true) }
     else if (ask.reverse) holdReverse(true)
+    else if (band && band.step === 0) { holdReverse(false); setEase(band.ease) }
     else setThrottle(ask.step)
     pushSide(ask.side)
     setSide(ask.side)
   }
 
-  const y = burn ? BURN_Y : reverse ? stepY(0) + 16 : stepY(step)
-  const cls = `ship-throttle${terrain ? ' is-terrain' : ''}${burn ? ' is-burn' : ''}${reverse ? ' is-reverse' : ''}${empty ? ' is-empty' : ''}`
+  const y = burn ? BURN_Y : reverse ? stepY(0) + 16 : analog && step === 0 ? atY(ease * BAND_DETENTS) : stepY(step)
+  // The band: a wedge from a point at zero to the first step's width, filled to where the lever stands.
+  const bandTop = stepY(1), bandFoot = stepY(0), fillY = step > 0 || burn ? bandTop : atY(ease * BAND_DETENTS)
+  const wedge = (top: number): string => { const w = (yy: number): number => 3 + ((bandFoot - yy) / Math.max(1, bandFoot - bandTop)) * 11; return `${W / 2 - w(top)},${top} ${W / 2 + w(top)},${top} ${W / 2 + 3},${bandFoot} ${W / 2 - 3},${bandFoot}` }
   return (
     <div
-      ref={hold} className={cls} style={{ height: H }} role="slider" aria-orientation="vertical" aria-label="Throttle"
+      ref={hold} className={cls(analog, terrain, burn, reverse, empty)} style={{ height: H }} role="slider" aria-orientation="vertical" aria-label="Throttle"
       aria-valuemin={0} aria-valuemax={n - 1} aria-valuenow={step} aria-valuetext={burn ? 'Afterburner' : reverse ? 'Back' : step === 0 ? 'Stopped' : `Step ${step}`}
       data-step={step} data-burn={burn ? '1' : undefined}
       {...noCallout} onPointerDown={down} onPointerMove={move} onDoubleClick={() => allStop()}
@@ -177,6 +235,10 @@ export function ShipThrottle({ finger, terrain }: { finger: boolean; terrain: bo
           <path d={`M ${W / 2 - 13} ${BURN_Y + 11} L ${W / 2} ${BURN_Y + 1} L ${W / 2 + 13} ${BURN_Y + 11}`} />
         </g>
         <line className="ship-throttle__track" x1={W / 2} y1={TOP_Y - 12} x2={W / 2} y2={stepY(0) + 8} />
+        {analog && <g className="ship-throttle__band">
+          <polygon className="ship-throttle__wedge" points={wedge(bandTop)} />
+          {fillY < bandFoot - 0.5 && <polygon className="ship-throttle__wedge is-lit" points={wedge(fillY)} />}
+        </g>}
         {kind.steps.map((_, s) => {
           // A notch a step, wider the faster, lit up to the step you are on.
           const half = s === 0 ? 7 : 9 + s * 5

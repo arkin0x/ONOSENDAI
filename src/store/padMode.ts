@@ -548,14 +548,24 @@ export function setRecallBehind(f: () => boolean): void {
  * at goes as the old RECALL's RETURN let it go: the pin, and the Nearby
  * list, door card or Secrets list a later RETURN would have reopened.
  *
- * Past the tour, home is behind you (owner, 2026-12-21: "VIEW should open
- * behind you always"; setRecallBehind), at the controls again. SCAN, a
- * placing session and region mode keep the RECALL they had.
+ * Past the tour, with the cursor already on your avatar, home is behind
+ * you (owner, 2026-12-21: "VIEW should open behind you always";
+ * setRecallBehind), at the controls again. With the cursor off your avatar
+ * the cursor comes home first and VIEW stays (owner, 2026-12-27: "when my
+ * cursor is not on my avatar, pressing recall should return my cursor to my
+ * avatar, not exit cursor mode back to 3rd person"); the next RECALL goes
+ * behind you. SCAN, a placing session and region mode keep the RECALL they had.
  */
 export function viewToAvatar(): void {
-  if (!useCyberspace.getState().viewing()) return
-  if (recallBehind()) return
+  const cs = useCyberspace.getState()
+  if (!cs.viewing()) return
+  if (cursorOnAvatar(cs) && recallBehind()) return
   viewHome()
+}
+
+/** Whether the cursor stands on your avatar: RECALL in VIEW goes behind you from there, and brings it home from anywhere else. */
+export function cursorOnAvatar(cs: Parameters<typeof ownStand>[0] = useCyberspace.getState()): boolean {
+  return samePosition(cs.cursor, ownStand(cs))
 }
 
 /** VIEW and its cursor home to your avatar, still free: viewToAvatar's move, and a ride's landing in VIEW (store/rideScreen.ts). */

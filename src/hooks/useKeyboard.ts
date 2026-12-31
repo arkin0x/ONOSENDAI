@@ -45,6 +45,7 @@
  * (hud/deploy/DeployCards.tsx), and Shift+Space is HOP HERE at once (Shift+Enter on the teaching list).
  */
 
+import { escapeSeatMenu } from '../store/useSeatWeapon'
 import { rideUnderWay } from '../store/rideRun'
 import { rideScreenOn } from '../store/rideScreen'
 import { recentreView } from '../hud/RecentreButton'
@@ -68,9 +69,10 @@ import { turnByKey } from '../store/buildTurnKey'
 import { useWalk } from '../store/useWalk'
 import { viewVerticalKey, walkHeldDir, walkMove, type WalkKeyEvent } from '../lib/walkKeys'
 import { otherPadPress, pressDown, pressDownUnderGravity } from '../store/downGravity'
+import { mossLetGo } from '../store/mossCaught'
 import { holdEnd, holdReleaseAll, holdStart, setRunKey } from '../store/walkHold'
 import { addWalkInputCloser, setWalkMenuCovering, walkInputOpen, walkMenuCovering } from '../store/walkInput'
-import { allStop, gravityChoice, holdBurn, holdReverse, stepThrottle, useShip, shipParked } from '../store/useShip'
+import { allStop, gravityChoice, holdAccel, holdBurn, holdReverse, useShip, shipParked, shipKeysReleased, throttleDown, throttleHeld, throttleUp, throttleUpLet } from '../store/useShip'
 import { refuel, useFuelPlate } from '../store/shipFuel'
 import { canFly, stopFlyHere, useViewFly, type FlyDir } from '../lib/viewFly'
 import { useRegion } from '../store/useRegion'
@@ -218,14 +220,24 @@ export function walkKeyDown(event: Pick<KeyboardEvent, 'code' | 'ctrlKey' | 'shi
   // S held at a standstill is back thrust. A and D, Space and C are the thrusters, as WALK's own keys below.
   if (useShip.getState().seated && !event.ctrlKey && !event.metaKey && !event.altKey) {
     setRunKey(false)
+    // A ground vehicle (lib/ships/ground/ride.ts; the Cyber Hornet): Shift and C are ACCEL while held, in the
+    // afterburner's and DOWN's places; Z is nothing, its GRAVITY being the seat's. A and D steer (WALK's side holds,
+    // store/useShip.ts groundFrame), and Space is the walk's own jump.
+    if (useShip.getState().seated?.ground) {
+      if (isShift(event.code) || event.code === 'KeyC') { event.preventDefault(); if (!event.repeat && walkInputOpen(true)) holdAccel(true); return true }
+      if (event.code === 'KeyZ') { event.preventDefault(); return true }
+    }
     if (isShift(event.code)) { event.preventDefault(); if (!event.repeat && walkInputOpen(true)) holdBurn(true); return true }
     const up = event.code === 'KeyW' || event.code === 'ArrowUp', down = event.code === 'KeyS' || event.code === 'ArrowDown'
     if (up || down) {
       event.preventDefault()
-      if (event.repeat || !walkInputOpen(true)) return true
-      if (up) stepThrottle(1)
+      if (!walkInputOpen(true)) return true
+      // W's repeats while held: on a kind with an analog band a hold whose first press was missed begins; else nothing.
+      if (event.repeat) { if (up) throttleHeld(); return true }
+      // W on a kind with an analog band (lib/ships/analogThrottle.ts): a nudge up the band, easing on while held.
+      if (up) throttleUp()
       else if (useShip.getState().step === 0) holdReverse(true)
-      else stepThrottle(-1)
+      else throttleDown()
       return true
     }
     if (event.code === 'KeyX') { event.preventDefault(); if (!event.repeat) allStop(); return true }
@@ -264,6 +276,8 @@ export function walkKeyDown(event: Pick<KeyboardEvent, 'code' | 'ctrlKey' | 'shi
     if (event.repeat) return true
     // Z breaks a C double press, as Space does: C, Z, C is two Cs apart, never a second gravity switch.
     otherPadPress()
+    // Caught by Mossweave, Z lets go and gravity stays on, as a tap on CAUGHT (store/mossCaught.ts).
+    if (mossLetGo()) return true
     const walk = useWalk.getState()
     // In a ship gravity is held off, so the switch turns the choice kept for getting out (store/useShip.ts).
     walk.setGravity(!gravityChoice())
@@ -280,7 +294,9 @@ export function walkKeyDown(event: Pick<KeyboardEvent, 'code' | 'ctrlKey' | 'shi
 export function walkKeyUp(code: string, shiftKey = false): void {
   if (useShip.getState().seated) {
     if (isShift(code)) holdBurn(false)
+    if (isShift(code) || code === 'KeyC') holdAccel(false)
     if (code === 'KeyS' || code === 'ArrowDown') holdReverse(false)
+    if (code === 'KeyW' || code === 'ArrowUp') throttleUpLet()
   }
   holdEnd(`key:${code}`)
   if (isShift(code) || !shiftKey) setRunKey(false)
@@ -292,6 +308,8 @@ export function walkKeyUp(code: string, shiftKey = false): void {
  */
 export function walkKeysReleased(): void {
   holdReleaseAll()
+  // A ship's keys too: W's hold, the afterburner and back thrust (round 9: a throttle left stuck after the keys came up unheard).
+  shipKeysReleased()
 }
 
 /**
@@ -302,6 +320,7 @@ export function walkKeysReleased(): void {
 export function walkMetaRelease(event: Pick<KeyboardEvent, 'code' | 'metaKey'> & { key?: string }): boolean {
   if (!(event.metaKey || event.code === 'MetaLeft' || event.code === 'MetaRight' || event.key === 'Meta')) return false
   holdReleaseAll()
+  shipKeysReleased()
   // VIEW's held flying keys too (review of #1118, 1): W held through Cmd would fly on forever.
   clearFlyKeys()
   return true
@@ -309,7 +328,7 @@ export function walkMetaRelease(event: Pick<KeyboardEvent, 'code' | 'metaKey'> &
 
 /** The page hidden: no keyup or pointerup will come for what was held. */
 function pageHidden(): void {
-  if (typeof document !== 'undefined' && document.hidden) { holdReleaseAll(); clearFlyKeys(); hopKey = null; liftHopHold('key') }
+  if (typeof document !== 'undefined' && document.hidden) { holdReleaseAll(); shipKeysReleased(); clearFlyKeys(); hopKey = null; liftHopHold('key') }
 }
 
 /**
@@ -531,6 +550,8 @@ export function useKeyboard(): void {
       // line's mention list) says so with preventDefault, and keeps it.
       // In a game nothing of cyberspace's is on screen, so Escape closes none of it out of sight.
       if (useGame.getState().session) return
+      // An open seat menu (HARDPOINT's) folds first, and Esc does nothing else (store/useSeatWeapon.ts escapeSeatMenu).
+      if (event.code === 'Escape' && !event.metaKey && !event.ctrlKey && !event.altKey && escapeSeatMenu()) { event.preventDefault(); return }
       if (escapeKey(event)) return
       // A key that needs its password (hud/KeyLock.tsx): no key moves or
       // commits behind the gate, to be signed all at once when it opens.
@@ -907,8 +928,12 @@ export function useKeyboard(): void {
       if (event.code === 'KeyX') {
         event.preventDefault()
         if (store.walking) { walkCancel(); return }
-        // In VIEW with NUDGE open, X sets the scale back to 2^0 (owner, 2026-12-20), unless there is something to stop,
-        // a region or a placement, which keep the X below (store/nudgeReset.ts).
+        // A held X with NUDGE open in VIEW does one thing, on the press: its repeats would reset the zoom, then recall the
+        // cursor, then put you behind yourself.
+        if (event.repeat && useNudge.getState().open && store.viewing()) return
+        // In VIEW with NUDGE open and the scale above 2^0, X sets it back to 2^0 (owner, 2026-12-20), unless there is
+        // something to stop, a region or a placement, which keep the X below; at 2^0 X recalls (owner, 2026-12-31;
+        // store/nudgeReset.ts).
         if (xResetsScale()) { resetScale(); return }
         // In region mode, X resets the cursor to where region mode started and
         // collapses the region to that one cell at the zoom you are now at

@@ -26,9 +26,9 @@ import { MADE_ENTRIES } from '../../codex'
 
 vi.mock('../released', async (real) => ({ ...(await real<typeof import('../released')>()), MATERIALS_RELEASED: false, materialsOn: () => false, materialsSwitched: () => false }))
 
-const SEVEN = [64, 65, 66, 67, 68, 69, 70]
+const MADE = [64, 65, 66, 67, 68, 69, 70, 71]
 /** An id nobody has given a meaning, in the same range. */
-const OTHER = 71
+const OTHER = 72
 
 /** A chunk of ground with `id` built into it. */
 function chunk(id: (k: number) => number): Uint8Array {
@@ -37,7 +37,7 @@ function chunk(id: (k: number) => number): Uint8Array {
   for (let k = 0; k < 900; k++) b[(k * 37) % 32768] = id(k)
   return b
 }
-const mine = chunk((k) => SEVEN[k % 7]), other = chunk(() => OTHER)
+const mine = chunk((k) => MADE[k % MADE.length]), other = chunk(() => OTHER)
 const ask = (r: BlocksRequest) => { const { answer: a } = handleBlocks(r); return a.type === 'mesh' ? { mesh: a.mesh, craft: a.craft } : a.type === 'light' ? a.light : a.type }
 const around = (b: Uint8Array): Array<Uint8Array | null> => { const a: Array<Uint8Array | null> = new Array(27).fill(null); a[aroundIndex(0, 0, 0)] = b.slice(); a[aroundIndex(1, 0, 0)] = b.slice(); return a }
 
@@ -47,19 +47,19 @@ describe('materials off', () => {
   it('their ids are unknown blocks: one neutral look and name, carried as themselves', () => {
     expect(KINDS).toHaveLength(24)
     expect(UNKNOWN_KIND.index).toBe(24)
-    for (const id of SEVEN) {
+    for (const id of MADE) {
       expect([blockKind(id), blockName(id), solid(id)]).toEqual([blockKind(OTHER), blockName(OTHER), solid(OTHER)])
       expect([kindId(id), isMade(id), crafted(id), onePiece(id)]).toEqual([id, false, false, null])
     }
     expect(MADE_ENTRIES).toEqual([])
-    for (const table of [tileTable(), clearTable(), seeThroughTable(), lightTables().pass, lightTables().emit.slice(0, 256)]) for (const id of SEVEN) expect(table[id]).toBe(table[OTHER])
+    for (const table of [tileTable(), clearTable(), seeThroughTable(), lightTables().pass, lightTables().emit.slice(0, 256)]) for (const id of MADE) expect(table[id]).toBe(table[OTHER])
   })
 
   it('a chunk of them is meshed and lit as one of any unknown block, with no shapes made', () => {
     expect(hasCraft(mine)).toBe(false)
     const mesh = (b: Uint8Array) => ask({ type: 'mesh', id: 1, blocks: b.slice(), borders: [borderSlab(b, 1), null, null, null, null, borderSlab(b, 4)] as never })
     // One id where there were seven joins into larger faces: compared one id at a time.
-    for (const id of SEVEN) {
+    for (const id of MADE) {
       const b = chunk(() => id)
       expect(mesh(b)).toEqual(mesh(other))
     }
@@ -68,7 +68,7 @@ describe('materials off', () => {
 
   it('a survey counts them as it does any unknown block', () => {
     const card = (b: Uint8Array) => { const a = assayBlocks(b); return surveyCard({ ...a, counts: a.counts.map((n, id) => (id === OTHER ? n : n)) }, null) }
-    for (const id of SEVEN) {
+    for (const id of MADE) {
       const a = JSON.stringify(card(chunk(() => id))).replaceAll(`"id":${id}`, `"id":${OTHER}`)
       expect(a).toBe(JSON.stringify(card(other)))
     }

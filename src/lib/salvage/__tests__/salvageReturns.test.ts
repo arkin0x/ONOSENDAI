@@ -33,6 +33,9 @@ const host = vi.hoisted(() => ({
   /** Returns float in storage only once this does. */
   floats: null as Promise<void> | null,
 }))
+// Taking a placed block is the subject elsewhere (store/__tests__/hammerTake.test.ts): here every block is taken as
+// ground is, as before the Hammer (owner, 2026-12-26).
+vi.mock('../../hammer/hammerRules', async (orig) => ({ ...(await orig<typeof import('../../hammer/hammerRules')>()), takeRule: () => 'take' }))
 vi.mock('../../blueprint/keyClient', async (orig) => {
   const real = await orig<typeof import('../../blueprint/keyClient')>()
   return { ...real, keyOf: async (...a: Parameters<typeof real.keyOf>) => { await host.asked; return real.keyOf(...a) } }
@@ -82,7 +85,7 @@ async function openTab(me: string, at = HEAD) {
   const { useCyberspace } = await import('../../../store/useCyberspace')
   const { useWalk } = await import('../../../store/useWalk')
   const terrain = await import('../../../store/useTerrain')
-  const { useQuarry } = await import('../../../store/useQuarry')
+  const { blastAt, useQuarry } = await import('../../../store/useQuarry')
   const { useBlueprints } = await import('../../../store/useBlueprints')
   const { strike } = await import('../../blueprint/smashRun')
   const { foldStored } = await import('../../terrain/chunkStore')
@@ -105,6 +108,8 @@ async function openTab(me: string, at = HEAD) {
     held: () => Object.values(T().inventory.counts).reduce((n, c) => n + c, 0),
     /** Move without leaving the field: `dx` gibsons along x from where the tab opened. */
     stand: (dx: number) => { const p = { ...at, x: at.x + BigInt(dx) }; useCyberspace.setState({ position: p, cursor: p }) },
+    /** A Quarry Charge (or one of `side`) going off round `c`, placed from where the tab opened. */
+    blast: (c: [number, number, number], side = BLAST_SIDE) => blastAt(terrain.terrainSession!, c, { side }, { ...at }),
     /** Salvage up to `tier` on the Compiler. */
     fit: (tier: number) => { T().gainCompiler(); for (let t = 1; t <= tier; t++) { T().gainSalvage(t as 1 | 2 | 3, `prize-${t}`); T().fitSalvage('compiler') } },
     /** Open air in a box, then these blocks of yours in it. */
@@ -378,6 +383,9 @@ describe('a big smash', () => {
     await settle()
     expect(blocksOf(t.drops())).toBe(2 * first)
     host.open = null
+    // Storage answers now, as it does a page when it opens for something else (useTerrain.ts storageAnswers): the
+    // field asks again at once, not after a wait that grew the longer storage stayed shut.
+    t.terrain.storageAnswers()
     await vi.waitFor(() => expect(t.field().kept).toBe('ready'), { timeout: 20_000 })
     await settle(500)
     expect(blocksOf(t.drops())).toBe(2 * first)
@@ -390,6 +398,12 @@ describe('a big smash', () => {
     const after = await tab(A, { ...HEAD, x: HEAD.x - 26n })
     await settle(300)
     expect([blocksOf(after.drops()), after.held() - had]).toEqual([0, 2 * first])
+    // The smash made while storage was shut went in late, as changes still to fold into the chunk's layer: thousands
+    // of them, folded when the page closes. Closed here, in this case's own time, and folded whole.
+    const s0 = t.field()
+    expect(s0.pending.get(key)?.length).toBeGreaterThan(1000)
+    await t.T().exit()
+    expect(s0.pending.get(key)?.length ?? 0).toBe(0)
   }, 90_000)
 
   it('a small smash floats each block by itself', async () => {
@@ -402,17 +416,17 @@ describe('a big smash', () => {
 })
 
 describe('crafted materials in a smash that makes nothing', () => {
-  const SEVEN = [...new Set(MATERIAL_RECIPES.map((m) => m.id))]
+  const MADE = [...new Set(MATERIAL_RECIPES.map((m) => m.id))]
   const tally = (ds: readonly Drop[]): Record<number, number> => ds.reduce<Record<number, number>>((n, d) => ({ ...n, [d.id]: (n[d.id] ?? 0) + (d.n ?? 1) }), {})
 
   it.each([[1, 16], [2, 32], [3, 48]])('Salvage %i: %i of 64 come back as themselves, no kind more than was put in, and none counts as salvaged ground', async (tier, n) => {
-    expect(SEVEN).toHaveLength(7)
+    expect(MADE).toHaveLength(8)
     const t = await tab()
     t.fit(tier)
     t.stand(-26)
     const had = { ...t.T().inventory.counts }
     const put: Record<number, number> = {}
-    const at = t.build([4, 4, 4], [4, 4, 4], (x, y, z) => { const id = SEVEN[(x + 4 * y + 16 * z) % 7]; put[id] = (put[id] ?? 0) + 1; return id })
+    const at = t.build([4, 4, 4], [4, 4, 4], (x, y, z) => { const id = MADE[(x + 4 * y + 16 * z) % MADE.length]; put[id] = (put[id] ?? 0) + 1; return id })
     await t.strike(at, false)
     expect(t.useBlueprints.getState().toys).toEqual([])
     const back = tally(t.drops())
@@ -421,7 +435,7 @@ describe('crafted materials in a smash that makes nothing', () => {
     await settle()
     t.Q().collectDrops([...t.drops()])
     await settle(200)
-    const bag = (x: Tab): Record<number, number> => Object.fromEntries(SEVEN.map((id) => [id, (x.T().inventory.counts[id] ?? 0) - (had[id] ?? 0)]).filter(([, k]) => k))
+    const bag = (x: Tab): Record<number, number> => Object.fromEntries(MADE.map((id) => [id, (x.T().inventory.counts[id] ?? 0) - (had[id] ?? 0)]).filter(([, k]) => k))
     expect(bag(t)).toEqual(back)
     const { inventoryRecordFor } = await import('../../../store/inventorySync'), { salvageProgress } = await import('../salvage')
     expect(salvageProgress(inventoryRecordFor(A))).toEqual({ cells: 0, rooms: 0 })
@@ -442,7 +456,7 @@ describe('crafted materials in a smash that makes nothing', () => {
       const lo = [6, 6, 6]
       t.build(lo, [w, hh, d], (x, y, z) => {
         let b = recipe.cells[cellIndex(recipe.size, x, y, z)]
-        if (b && !first) { first = [lo[0] + x, lo[1] + y, lo[2] + z]; if (wrong) b = SEVEN[6] }
+        if (b && !first) { first = [lo[0] + x, lo[1] + y, lo[2] + z]; if (wrong) b = MADE[6] }
         if (b) put[b] = (put[b] ?? 0) + 1
         return b
       })
@@ -558,6 +572,95 @@ describe('two tabs', () => {
     const after = await tab()
     expect(after.drops()).toEqual([])
     expect(after.held() - before).toBe(48)
+  }, 60_000)
+
+  it('both reach for the same salvaged ground: each block counts once toward the next recipe, also after a reload', async () => {
+    const { salvagedCells } = await import('../../terrain/quarry')
+    const one = await tab()
+    one.fit(3)
+    one.stand(-26)
+    // Natural ground, well inside.
+    const w = one.field().world
+    let at: [number, number, number] | null = null
+    for (let y = 2; y < 24 && !at; y++) for (let z = 6; z < 26 && !at; z++) for (let x = 6; x < 26 && !at; x++) {
+      let all = true
+      for (let d = -1; d <= 1 && all; d++) all = w.naturalCs(x + d, y, z) && w.naturalCs(x, y + d, z) && w.naturalCs(x, y, z + d)
+      if (all) at = [x, y, z]
+    }
+    expect(at).not.toBeNull()
+    await one.strike(at!, false)
+    const n = one.drops().flatMap(salvagedCells).length
+    expect(n).toBeGreaterThan(3)
+    await settle()
+    const two = await tab(A, { ...HEAD, x: HEAD.x - 26n })
+    await vi.waitFor(() => expect(two.drops().flatMap(salvagedCells)).toHaveLength(n), { timeout: 3000 })
+    one.Q().collectDrops(one.drops().slice(0, Math.ceil(one.drops().length / 2)))
+    two.Q().collectDrops([...two.drops()])
+    await settle(200)
+    one.Q().collectDrops([...one.drops()])
+    await settle(300)
+    const progress = async () => (await import('../salvage')).salvageProgress((await import('../../../store/inventorySync')).inventoryRecordFor(A)).cells
+    expect(await progress()).toBe(n)
+    const after = await tab(A, { ...HEAD, x: HEAD.x - 26n })
+    await settle()
+    expect(after.drops()).toEqual([])
+    expect(await progress()).toBe(n)
+  }, 60_000)
+
+  it('a Quarry Charge on natural ground, its blocks picked up in both: each counts once toward the next recipe, also after a reload', async () => {
+    const { salvagedCells } = await import('../../terrain/quarry')
+    const one = await tab()
+    one.T().gainCompiler()
+    one.stand(-26)
+    const w = one.field().world
+    let at: [number, number, number] | null = null
+    for (let y = 2; y < 24 && !at; y++) for (let z = 6; z < 26 && !at; z++) for (let x = 6; x < 26 && !at; x++) {
+      let all = true
+      for (let d = -1; d <= 1 && all; d++) all = w.naturalCs(x + d, y, z) && w.naturalCs(x, y + d, z) && w.naturalCs(x, y, z + d)
+      if (all) at = [x, y, z]
+    }
+    expect(at).not.toBeNull()
+    expect(one.blast(at!)).toBe(true)
+    const n = blocksOf(one.drops())
+    expect(one.drops().flatMap(salvagedCells)).toHaveLength(n)
+    expect(n).toBeGreaterThan(3)
+    await settle()
+    const two = await tab(A, { ...HEAD, x: HEAD.x - 26n })
+    await vi.waitFor(() => expect(two.drops().flatMap(salvagedCells)).toHaveLength(n), { timeout: 3000 })
+    one.Q().collectDrops(one.drops().slice(0, Math.ceil(one.drops().length / 2)))
+    two.Q().collectDrops([...two.drops()])
+    await settle(200)
+    one.Q().collectDrops([...one.drops()])
+    await settle(300)
+    const progress = async () => (await import('../salvage')).salvageProgress((await import('../../../store/inventorySync')).inventoryRecordFor(A)).cells
+    expect(await progress()).toBe(n)
+    const after = await tab(A, { ...HEAD, x: HEAD.x - 26n })
+    await settle()
+    expect(after.drops()).toEqual([])
+    expect(await progress()).toBe(n)
+  }, 60_000)
+
+  it('a Quarry Charge on blocks you placed: still nothing counted after a reload', async () => {
+    const { salvagedCells } = await import('../../terrain/quarry')
+    const one = await tab()
+    one.T().gainCompiler()
+    one.stand(-26)
+    // A kind the ground here never has: one the same as the ground under it is the refill the owner let count.
+    const g = one.field().world.slotAtCs(4, 4, 4)!.generated!
+    const id = [6, 10, 2, 3, 4, 5].find((k) => !g.includes(k))
+    expect(id).toBeDefined()
+    one.build([4, 4, 4], [BLAST_SIDE, BLAST_SIDE, BLAST_SIDE], () => id!)
+    const h = BLAST_SIDE >> 1
+    expect(one.blast([4 + h, 4 + h, 4 + h])).toBe(true)
+    expect(blocksOf(one.drops())).toBe(BLAST_SIDE ** 3)
+    expect(one.drops().flatMap(salvagedCells)).toEqual([])
+    one.Q().collectDrops([...one.drops()])
+    await settle(300)
+    const after = await tab(A, { ...HEAD, x: HEAD.x - 26n })
+    await settle()
+    const { salvageProgress } = await import('../salvage'), { inventoryRecordFor } = await import('../../../store/inventorySync')
+    expect(salvageProgress(inventoryRecordFor(A))).toEqual({ cells: 0, rooms: 0 })
+    expect(after.drops()).toEqual([])
   }, 60_000)
 
   it('one joins blocks to a drop the other is holding: the pickup carries what is there', async () => {

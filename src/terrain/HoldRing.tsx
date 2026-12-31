@@ -18,7 +18,8 @@
 
 import { useEffect, useState, type CSSProperties } from 'react'
 import { useSmashHold } from './smashHold'
-import { podInHand } from '../store/useTerrain'
+import { useSwarm } from '../store/useSwarm'
+import { usePadHold } from '../store/workPadStore'
 import { DEVELOP_HOLD_MS, SURVEY_HOLD_MS, useSurveyHold } from './surveyHold'
 import { HOLD_ACTIONS, RING_C, RING_R, holdFraction, holdSecondsLeft, ringOffset, type HoldAction } from './holdProgress'
 
@@ -35,12 +36,15 @@ export interface ActiveHold {
  * hold in TERRAIN adds a line here and in holdProgress.ts HOLD_ACTIONS.
  */
 export const HOLDS: ReadonlyArray<{ action: HoldAction; useSince: () => number | null; useMs: () => number }> = [
-  // With the swarm pod in hand, SMASH's hold is LAUNCH's spin-up.
-  { action: HOLD_ACTIONS.launch, useSince: () => useSmashHold((s) => s.since) !== null && podInHand() ? useSmashHold.getState().since : null, useMs: () => useSmashHold((s) => s.ms) },
+  // The swarm's spin-up (store/useSwarm.ts), from the pod in hand or a seat's LAUNCH: SMASH's hold, shown as LAUNCH's.
+  // Asked of the launch itself, never of what is in hand: from a ship's seat the pod is not in hand (owner, 2026-12-28).
+  { action: HOLD_ACTIONS.launch, useSince: () => { const since = useSmashHold((s) => s.since), spinning = useSwarm((s) => s.phase) === 'spinning'; return since !== null && spinning ? since : null }, useMs: () => useSmashHold((s) => s.ms) },
   { action: HOLD_ACTIONS.smash, useSince: () => useSmashHold((s) => s.since), useMs: () => useSmashHold((s) => s.ms) },
   // SURVEY's hold and DEVELOP's are one hold in two modes (surveyHold.ts): each ring shows while its mode is held, and a switch is a new ring.
   { action: HOLD_ACTIONS.survey, useSince: () => useSurveyHold((s) => (s.mode === 'survey' ? s.since : null)), useMs: () => SURVEY_HOLD_MS },
   { action: HOLD_ACTIONS.develop, useSince: () => useSurveyHold((s) => (s.mode === 'develop' ? s.since : null)), useMs: () => DEVELOP_HOLD_MS },
+  // A ship's WORK PAD warming up (store/workPadStore.ts usePadHold): on a phone the thumb is on its button.
+  { action: HOLD_ACTIONS.workpad, useSince: () => usePadHold((s) => s.since), useMs: () => usePadHold((s) => s.ms) },
 ]
 
 /** The hold under way, or null. */

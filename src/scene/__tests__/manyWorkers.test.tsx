@@ -64,6 +64,13 @@ const w = vi.hoisted(() => {
   }
   return w
 })
+// Taking a placed block is the subject elsewhere (store/__tests__/hammerTake.test.ts): here every block is taken as
+// ground is, as before the Hammer (owner, 2026-12-26).
+// The Hammer falling out of the third block taken (scene/HammerPickup.tsx) and the stuck and loose blocks are drawn
+// elsewhere (store/__tests__/hammerTake.test.ts, scene/__tests__/hammerTumble.test.ts): not this test's subject.
+vi.mock('../HammerPickup', () => ({ HammerPickup: () => null }))
+vi.mock('../LooseFx', () => ({ LooseFx: () => null }))
+vi.mock('../../lib/hammer/hammerRules', async (orig) => ({ ...(await orig<typeof import('../../lib/hammer/hammerRules')>()), takeRule: () => 'take' }))
 vi.mock('../../lib/relay', () => ({ publishMany: vi.fn(async () => ({ ok: true })), query: vi.fn(async () => []), relaySet: () => ['wss://relay.test'] }))
 
 import { generateSecretKey } from 'nostr-tools/pure'
@@ -343,7 +350,8 @@ it('a chunk seen from afar, mined, left and looked back at shows what was mined'
   const now = fineQuads(s.world.slotByKey(key)!.blocks!)
   expect(same(before, now)).toBe(false)
   look(-100); await run(600)
-  await walk(160, 0)
+  // Back past where it is drawn in full (terrain/ahead.ts keepRank), where its finer copy is drawn.
+  await walk(160, -32)
   expect([terrainSession === s, !!s.world.slotByKey(key)?.blocks]).toEqual([true, false])
   // From the first frame it is looked at again: the finer copy of what stands there, or none.
   let old = 0
@@ -428,8 +436,9 @@ it('beginning to walk, and ending, leaves no hole where land stood', { timeout: 
   expect(ahead.on).toBe(true)
   expect(least.size).toBeGreaterThan(8)
   expect(Math.min(...least.values())).toBeGreaterThan(0.4)
-  // Some of them left for their copies, and some stayed.
-  expect([dipped, gone > 0, came > 0]).toEqual([0, true, true])
+  // Walking draws in full every chunk within its radius, wider than the ring standing still: all of them stay (owner,
+  // 2026-12-30: only the draw distance makes a chunk coarse).
+  expect([dipped, gone, came > 0]).toEqual([0, 0, true])
   await turn(false)
   expect(ahead.on).toBe(false)
   expect(Math.min(...least.values())).toBeGreaterThan(0.4)

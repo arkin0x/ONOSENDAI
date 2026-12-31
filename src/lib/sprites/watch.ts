@@ -7,8 +7,9 @@
  * Pure: the record one identity keeps on a device (which sprites are watched
  * and from when, which were seen and when first), and the path a watched
  * sprite took from its mark to now. The store that keeps the record and runs
- * this in idle time is store/spriteWatch.ts. Nothing here is published, and
- * nothing here is a rule of the DECK: a mark is this reader's own.
+ * this in idle time is store/spriteWatch.ts; your other devices get it through
+ * your private player record (store/playerSync.ts, sealed to you). Nothing
+ * here is a rule of the DECK: a mark is this reader's own.
  *
  * THE PATH. A sprite glides from one block's target to the next (DECK-0011
  * §5.4): at sprite time s it is between T(kLo - 1) and T(k), where k is the
@@ -43,6 +44,7 @@ import { isSpriteIdEver } from './gone'
 import { knownSprite } from './id'
 import { clockOf, findGlide, MtpBook, positionAt, spriteTimeMs, targetAt, type BlockHash, type HeaderTime, type Units } from './motion'
 import type { KReader, Sprite } from './resident'
+import { seasonBlocks } from './visitor'
 
 /** One watched sprite's mark. */
 export interface WatchMark {
@@ -144,12 +146,15 @@ export function withWatch(r: SpriteRecord, id: string, mark: WatchMark): SpriteR
   return withSeen({ ...r, watched: { ...r.watched, [id]: mark } }, [id], Math.floor(mark.at / 1000))
 }
 
-/** `r` with `id` no longer watched, and that kept (`off`). It stays seen. */
-export function withoutWatch(r: SpriteRecord, id: string): SpriteRecord {
+/**
+ * `r` with `id` no longer watched, and that kept (`off`): at `now` (wall time, Unix ms), never before the mark taken
+ * off, so no copy of any mark made before it (another device's own watch of the same sprite) comes back. It stays seen.
+ */
+export function withoutWatch(r: SpriteRecord, id: string, now = 0): SpriteRecord {
   if (!r.watched[id]) return r
   const watched = { ...r.watched }
   delete watched[id]
-  return { ...r, watched, off: { ...r.off, [id]: r.watched[id].at } }
+  return { ...r, watched, off: { ...r.off, [id]: Math.max(now, r.watched[id].at, r.off?.[id] ?? 0) } }
 }
 
 /** `r` with a watched sprite's mark replaced (its path summed further). Not watched: `r` as it was. */
@@ -224,7 +229,7 @@ const isMissing = (v: unknown): v is Missing => typeof v === 'object' && v !== n
 
 const dist = (a: ArrayLike<number>, b: ArrayLike<number>): number => Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2])
 
-function targetOf(s: Sprite, h: number, ctx: PathCtx): Units | Missing {
+export function targetOf(s: Sprite, h: number, ctx: PathCtx): Units | Missing {
   const x = ctx.hash(h)
   if (x === undefined) return { missing: h }
   return ctx.target ? ctx.target(s, h, x) : targetAt(s, h, x, ctx.k ?? kAt)
@@ -253,7 +258,7 @@ export function turnFrom(s: Pick<Sprite, 'kind'>, h: number, ctx: PathCtx): numb
 }
 
 /** The turn before the turn `v`: the block under the run of equal times that ends at `v`. Null below the reader's first window. */
-function turnBefore(s: Pick<Sprite, 'kind'>, v: number, ctx: PathCtx): number | null | Missing {
+export function turnBefore(s: Pick<Sprite, 'kind'>, v: number, ctx: PathCtx): number | null | Missing {
   const m = timeAt(s, v, ctx)
   const lowest = clockOf(s, ctx.mtp).lowest
   if (isMissing(m)) return m
@@ -282,14 +287,22 @@ export interface PathNow {
   P: Units
 }
 
+/**
+ * The clock a sprite's path is read to: a visitor's ends with its season (visitor.ts), so after it, it rests where the
+ * last block of its season sent it and nothing it would have travelled since is counted. Every other sprite's is the clock.
+ */
+export const pathClock = (s: Pick<Sprite, 'kind'> & { visit?: number }, clock: number): number =>
+  s.kind === 'traveller' && s.visit !== undefined ? Math.min(clock, seasonBlocks(s.visit)[1]) : clock
+
 /** Where `s` is at wall time `wallMs`, or the header it needs, or null when the time is before every block held. */
 export function pathNow(s: Sprite, wallMs: number, ctx: PathCtx): PathNow | Missing | null {
-  const g = findGlide(spriteTimeMs(wallMs), ctx.clock, clockOf(s, ctx.mtp))
+  const clock = pathClock(s, ctx.clock)
+  const g = findGlide(spriteTimeMs(wallMs), clock, clockOf(s, ctx.mtp))
   if (g.state === 'missing') return { missing: g.height }
   if (g.state === 'before') return null
   if (ctx.hash(g.kLo - 1) === undefined) return { missing: g.kLo - 1 }
   if (g.state === 'glide' && ctx.hash(g.k) === undefined) return { missing: g.k }
-  const p = positionAt(s, wallMs, ctx.clock, ctx.time, ctx.hash, ctx.k ?? kAt, ctx.mtp)
+  const p = positionAt(s, wallMs, clock, ctx.time, ctx.hash, ctx.k ?? kAt, ctx.mtp)
   if (!p) return null
   return { k: p.k, kLo: p.kLo, hold: p.hold, A: p.A, B: p.B, m0: g.m0, m1: g.state === 'glide' ? g.m1 : Infinity, P: p.P }
 }

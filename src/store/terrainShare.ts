@@ -1133,6 +1133,26 @@ export function shownFromBase(key: string, cell: number): boolean {
 }
 
 /**
+ * Which cells of a chunk, as last drawn, show the base: shownFromBase for the whole chunk at once (CLEAN SWEEP,
+ * lib/feats/ground.ts groundLeft). Null when the chunk has not been drawn.
+ */
+export function baseShown(key: string): ((cell: number) => boolean) | null {
+  const v = sessionFor()?.views.get(key)
+  if (!v) return null
+  const from = v.from
+  return (cell) => from[cell] < 0
+}
+
+/**
+ * Whether a chunk, as last read, holds a layer of yours from another device (or a key this device no longer uses):
+ * what was dug there is partly that device's, which counts its own CLEAN SWEEP (store/useTerrain.ts noteSweptAlready).
+ */
+export function yourOthersHere(key: string): boolean {
+  const s = sessionFor()
+  return !!s && (s.others.get(key)?.layers ?? []).some((l) => l.author === s.owner)
+}
+
+/**
  * What your other devices' layers say of a chunk's cells, the newest that changed each: a value, or null where none
  * did. Only layers read from the relay and counted (stackChunk: signature checked, and their builder key named on this
  * identity's own signed chain), never one that only carries your name. `copyToo`: from the device's copy as well.
@@ -2774,6 +2794,8 @@ export function drawLook(): Promise<void> {
   return round.length ? drawCached(s, round) : Promise.resolve()
 }
 
+/** The most chunks ahead drawn from the device at once (aheadBases). */
+export const AHEAD_BASES_MAX = 256
 /**
  * Others' layers in the chunks ahead that are drawn in full now (terrain/ahead.ts), past those round you: from this
  * device alone, as drawLook. Up and down only READ_RING, as round you.
@@ -2783,6 +2805,8 @@ export function aheadBases(head: Position, plane: number): ChunkBase[] {
   const c = chunkOf(head.x, head.y, head.z, plane), at = ahead.at.map(Math.floor)
   return fullOffsets().map((o) => o.map((v, i) => v - at[i]))
     .filter((d) => Math.abs(d[1]) <= READ_RING && Math.max(Math.abs(d[0]), Math.abs(d[2])) > READ_RING)
+    // The first ranked only: the radius at the largest setting holds thousands of offsets, about as many as the even ring of three's.
+    .slice(0, AHEAD_BASES_MAX)
     .map((d) => chunkOf(c.x + BigInt(32 * d[0]), c.y + BigInt(32 * d[1]), c.z + BigInt(32 * d[2]), plane))
 }
 export function drawAhead(): Promise<void> {

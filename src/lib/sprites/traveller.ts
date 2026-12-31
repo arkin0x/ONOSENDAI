@@ -28,6 +28,8 @@ export interface Traveller extends SpriteBase {
   lane: number
   /** Its home point H: sprite units from the home cell's base, 0 to 2^23 - 1 per axis (position). */
   home: Units
+  /** A seasonal visitor's season (visitor.ts, §3.9): it is here only while its glide heads to a block of it. Absent for a traveller, which always is. */
+  visit?: number
 }
 
 /** Whether (n, j) names a current. */
@@ -75,7 +77,7 @@ export function travellerOf(n: number, j: number, bx: bigint, by: bigint, bz: bi
     kind: 'traveller',
     id: `${bytesToHex(idBytes.subarray(2))}:${n}.${j}`,
     n, lane: j, bx, by, bz, plane, idBytes, digest: d, roll, threshold, habitatK, hardness: hard,
-    ...lookOf(d, habitatK, hard),
+    ...lookOf(d, habitatK, hard, n),
     home: [u24(8), u24(11), u24(14)],
   }
 }

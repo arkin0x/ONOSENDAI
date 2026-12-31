@@ -59,11 +59,16 @@ interface Props {
    * never block, so it never takes it.
    */
   dim?: number
-  /** Live state is fading them out or in: their shape, shard or marker, is drawn so that its opacity can be written on it. */
+  /** How much is drawn while a proven break's move fades them out or in (scene/verdictFade.ts), shape and marker alike. */
+  fade?: number
+  /**
+   * Live state is fading them out or in: their shape, shard or marker, is drawn so that its opacity can be written on
+   * it each frame (OtherAvatar, BuildOccluders fadeMaterial), on top of `fade`.
+   */
   fades?: boolean
 }
 
-export function AvatarShape({ pubkey, color, renderOrder = 0, depthTest = true, firstPerson = false, outline = false, keepShape = false, dim: asked = 1, fades = false }: Props): JSX.Element | null {
+export function AvatarShape({ pubkey, color, renderOrder = 0, depthTest = true, firstPerson = false, outline = false, keepShape = false, dim: asked = 1, fade = 1, fades = false }: Props): JSX.Element | null {
   const dim = fades ? asked * FADING_DIM : asked
   const worn = useAvatarShard(pubkey)
   // SET EYE's TRY WALK: your own avatar drawn as the workshop shard you look from, on this device only (store/tryEye.ts).
@@ -78,7 +83,7 @@ export function AvatarShape({ pubkey, color, renderOrder = 0, depthTest = true, 
       <group scale={[k, k, k]}>
         {/* An avatar is opaque whatever its shard says (DECK-0003 §3.3); only the build dim sees through it. */}
         {/* An avatar ignores `anim` (DECK-0003 §1.14, §3.3). */}
-        <ShardMesh shard={shard} world cull={firstPerson} still ignoreOpacity dim={dim} />
+        <ShardMesh shard={shard} world cull={firstPerson} still ignoreOpacity dim={dim * fade} />
       </group>
     )
   }
@@ -86,10 +91,10 @@ export function AvatarShape({ pubkey, color, renderOrder = 0, depthTest = true, 
   return (
     <group scale={[spectator, spectator, spectator]}>
       <lineSegments geometry={MARKER_EDGES} frustumCulled={false} renderOrder={renderOrder}>
-        {/* The Builder's dims never reach a cage of lines; a live fade does. */}
+        {/* The Builder's dims never reach a cage of lines; a live fade does, written on `share` (the proven-break fade's opacity) each frame. */}
         {fades
-          ? <lineBasicMaterial key="fades" color={color} toneMapped={false} depthTest={depthTest} transparent userData={{ share: 1 }} />
-          : <lineBasicMaterial key="marker" color={color} toneMapped={false} {...markerMaterialProps({ depthTest, outline })} />}
+          ? <lineBasicMaterial key="fades" color={color} toneMapped={false} depthTest={depthTest} transparent userData={{ share: outline ? 0.3 * fade : fade }} />
+          : <lineBasicMaterial key="marker" color={color} toneMapped={false} {...markerMaterialProps({ depthTest, outline, fade })} />}
       </lineSegments>
     </group>
   )

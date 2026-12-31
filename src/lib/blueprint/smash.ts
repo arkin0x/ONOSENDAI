@@ -43,7 +43,7 @@ import { gather, smashCells, type Cell } from './arrangement'
 import { BLUEPRINT_RECORD_KIND, BLUEPRINT_RELAY_READY, WINDOW_ABOVE, WINDOW_BELOW, gameOnlyPrize, isPrize, openPrize, readRecord, type Arrangement, type Prize, type RecordEvent } from './format'
 import { keyOf } from './keyClient'
 import { COMPILER_RECIPE, MISSILE_BATTERY_RECIPE, MISSILE_RECIPE, QUARRY_CHARGE_COUNT, QUARRY_CHARGE_RECIPE, SWARM_POD_RECIPE, sameArrangement } from './recipes'
-import { BLUEPRINT_SHIPS } from '../ships/shipDef'
+import { BLUEPRINT_SHIPS, shipBuildsOf, shipKind } from '../ships/shipDef'
 import { shipOpen } from '../ships/released'
 import { AURORA_NAME, BATTERY_LOOKUP, BATTERY_NAME, MISSILE_LOOKUP, MISSILE_NAME, POD_LOOKUP, POD_NAME, QUARRY_LOOKUP, QUARRY_NAME } from './gameCard'
 import { CARD_BUILDS } from './knownBuilds'
@@ -51,6 +51,7 @@ import { salvagePick } from '../salvage/salvage'
 import { AURORA_LOOKUP, AURORA_RECIPE } from '../aurora/auroraRecipe'
 import { MISSILE_BATTERY_COUNT, MISSILE_COUNT } from '../swarm/swarmRules'
 import { FLARE_NAME, flareOf } from '../flare/flareRecipe'
+import { wellCoreOf, wellCoresOpen } from '../gravityWell/wellCore'
 import { materialRecipeOf } from '../materials/materialRecipes'
 import { materialsOn } from '../materials/released'
 import { isMade } from '../terrain/blocks'
@@ -203,10 +204,15 @@ export async function compile(a: Arrangement, deps: SmashDeps): Promise<{ lookup
   if (sameArrangement(a, AURORA_RECIPE)) return { lookup: AURORA_LOOKUP, found: [{ prize: { type: 'tool', tool: 'aurora' }, name: AURORA_NAME, maker: 'game', lookup: AURORA_LOOKUP, record: null }], offline: false, unknown: 0, more: false }
   // A ship's recipe (lib/ships/shipDef.ts) yields that ship from the client's own copy, once that ship is out
   // (lib/ships/released.ts); records under its lookup are never read.
-  for (const k of BLUEPRINT_SHIPS) if (shipOpen(k.id) && sameArrangement(a, k.recipe)) return { lookup: k.lookup, found: [{ prize: { type: 'tool', tool: 'ship', ship: k.id }, name: k.name, maker: 'game', lookup: k.lookup, record: null }], offline: false, unknown: 0, more: false }
+  // A blueprint with a slot of your choice (the Cyber Hornet's color) has a build for each, each its own kind (shipBuildsOf).
+  for (const k of BLUEPRINT_SHIPS) if (shipOpen(k.id)) for (const b of shipBuildsOf(k)) if (sameArrangement(a, b.arrangement)) return { lookup: k.lookup, found: [{ prize: { type: 'tool', tool: 'ship', ship: b.ship }, name: shipKind(b.ship)?.name ?? k.name, maker: 'game', lookup: k.lookup, record: null }], offline: false, unknown: 0, more: false }
   // A Salvage's three (lib/salvage/salvage.ts), the Voidsiren's (lib/voidsiren/recipe.ts) and the Quarry Charge+'s, each its own prize from the
   // client's own copy, whether or not its blueprint has come yet; records under their lookups are never read.
   for (const b of CARD_BUILDS) if (sameArrangement(a, b.arrangement)) return { lookup: b.lookup, found: [{ prize: b.prize, name: b.name, maker: 'game', lookup: b.lookup, record: null }], offline: false, unknown: 0, more: false }
+  // A box of Singularity cores standing upright, turned about +Y any way, yields its Well Core (lib/gravityWell/wellCore.ts), from the client's own
+  // copy, under its blueprint's lookup; records under it are never read.
+  const well = materialsOn() && wellCoresOpen() ? wellCoreOf(a) : null
+  if (well) return { lookup: well.lookup, found: [{ prize: { type: 'block', block: well.id, count: 1 }, name: well.name, maker: 'game', lookup: well.lookup, record: null }], offline: false, unknown: 0, more: false }
   // A material's recipe yields its blocks, from the client's own copy as the others do.
   const material = materialsOn() ? materialRecipeOf(a) : null
   if (material) return { lookup: material.lookup, found: [{ prize: { type: 'block', block: material.id, count: material.count }, name: material.title, maker: 'game', lookup: material.lookup, record: null }], offline: false, unknown: 0, more: false }
@@ -257,12 +263,14 @@ export function relayAsker(query: (filter: { kinds: number[]; '#d': string[]; li
  * `natural` tells natural ground (TerrainWorld naturalCs). A group of natural ground alone, a floating island the
  * ground was generated with, is no construction (owner, 2026-11-28: "a random island of blocks said it would
  * compile"): nobody built it, so it has no arrangement and only breaks, as the reach's box round the hit
- * (`naturalOnly`). A construction holds at least one block someone placed.
+ * (`naturalOnly`). A construction holds at least one block someone placed; a recipe the ground makes by itself
+ * (materialRecipes.ts placedOnly) is a construction only where every block of it was placed.
  */
 export function smashGroup(read: (x: number, y: number, z: number) => number, hit: Cell, bare = false, natural?: (x: number, y: number, z: number) => boolean): ReturnType<typeof gather> & { smash: Array<[number, number, number]>; blocks: Array<{ at: [number, number, number]; id: number }>; naturalOnly: boolean } {
   const n = bare ? BARE_REACH : COMPILER_REACH
   const gathered = gather(read, hit, n)
-  const naturalOnly = !!natural && gathered.arrangement !== null && gathered.cells.every(([x, y, z]) => natural(x, y, z))
+  const ground = (c: readonly [number, number, number]): boolean => natural!(c[0], c[1], c[2])
+  const naturalOnly = !!natural && gathered.arrangement !== null && (gathered.cells.every(ground) || (!!materialRecipeOf(gathered.arrangement)?.placedOnly && gathered.cells.some(ground)))
   const g = naturalOnly ? { ...gathered, arrangement: null } : gathered
   const smash = smashCells(read, hit, n, g)
   return { ...g, smash, blocks: smash.map((at) => ({ at, id: read(at[0], at[1], at[2]) })), naturalOnly }

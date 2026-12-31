@@ -8,6 +8,9 @@ import {
 import { reachOf, spriteView, SPRITES_MAX_SCALE, SPRITES_NEAR_GIBSONS, SPRITES_RANGE_CELLS } from '../../Sprites'
 import { classesForWidth, classReach, REACH_MIN_CELLS, REACH_RANGES, regionCount, travellerReach, viewBoxes } from '../../../lib/sprites/near'
 import type { ViewAxes } from '../../../lib/space'
+import { sha256 } from '@noble/hashes/sha2.js'
+import { StirCells, stirHead, stirPlan } from '../../../lib/sprites/stirring'
+import { STIR_LIGHT } from '../stirLook'
 
 const IDENTITY = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]
 const out = () => ({ head: new Float32Array(MAX_INSTANCES * 3), tail: new Float32Array(MAX_INSTANCES * 4), look: new Float32Array(MAX_INSTANCES * 4), seed: new Float32Array(MAX_INSTANCES * 2) })
@@ -594,5 +597,80 @@ describe('drawing the buffer', () => {
     expect(rig.lights.uniforms.uHalfHeight.value).toBe(844)
     drawSpriteBuffer(rig, g as never, new PerspectiveCamera(), lights, composite, 0, null)
     expect(lights.visible).toBe(false)
+  })
+})
+
+describe('a Stirring in the field', () => {
+  // A short leg (all of it crawled), 20 gibsons along x from its first hop; that hop's gibson sits at L in the view.
+  const O = 1n << 40n
+  const d = sha256(new TextEncoder().encode('stirring field'))
+  const plan = stirPlan({ x: O, y: O, z: O }, { x: O + 20n, y: O, z: O }, d)
+  const L: [number, number, number] = [-8, 2, -3]
+  const stirring: FieldSprite = { ...sprite(40, 21), stir: plan, digest: d }
+  /** The engine's frame at wall time `w`: its centre at the head (the first hop's gibson's low corner at L), its units the head's way from that hop. */
+  function at(w: number): FieldFrame {
+    const h = stirHead(plan, w)
+    const f = frameOf([{ s: stirring, at: [L[0] + h[0], L[1] + h[1], L[2] + h[2]], rho: 1 }])
+    f.units.set(h.map((v) => v * 65536), 0)
+    return f
+  }
+  const tick = (g: number, ms = 0): number => g * plan.tickMs - plan.phaseMs + ms
+  /** Each light drawn, "x,y,z" of where it is in the view, with its light. */
+  function drawn(field: SpriteField, w: number, reduced: boolean): Map<string, number> {
+    const o = out()
+    const n = field.fill(at(w), view(), w / 1000, 1 / 60, { reduced, tails: true, fadeS: 0, wallMs: w }, o)
+    const m = new Map<string, number>()
+    for (let j = 0; j < n; j++) {
+      expect(o.seed[j * 2 + 1]).toBe(KIND_LIGHT)
+      m.set(`${o.head[j * 3]},${o.head[j * 3 + 1]},${o.head[j * 3 + 2]}`, o.tail[j * 4 + 3])
+    }
+    return m
+  }
+  /** Where its lit cells should be: on their gibsons, counted from the first hop's, so at L plus the cell. */
+  function expected(w: number, still: boolean): Map<string, number> {
+    const c = new StirCells(plan)
+    const n = c.at(w, still)
+    const m = new Map<string, number>()
+    for (let i = 0; i < n; i++) {
+      const l = c.light(i, w)
+      if (l > 0) m.set(`${L[0] + c.xyz[i * 3]},${L[1] + c.xyz[i * 3 + 1]},${L[2] + c.xyz[i * 3 + 2]}`, l * STIR_LIGHT)
+    }
+    return m
+  }
+
+  it('draws each lit cell on its own gibson of the route, from the first hop, wherever its head is now', () => {
+    const field = new SpriteField()
+    let lit = 0
+    for (const w of [tick(12, 30), tick(20, 90), tick(33, 150), tick(45, 5)]) {
+      const got = drawn(field, w, false), want = expected(w, false)
+      expect([...got.keys()].sort()).toEqual([...want.keys()].sort())
+      for (const [k, l] of want) expect(got.get(k)).toBeCloseTo(l, 5)
+      lit += got.size
+      // On whole gibsons, within reach of the route (y and z of the first hop's), never off at the head's own distance.
+      for (const k of got.keys()) {
+        const [x, y, z] = k.split(',').map(Number)
+        expect(Number.isInteger(x) && Number.isInteger(y) && Number.isInteger(z)).toBe(true)
+        expect(x).toBeGreaterThanOrEqual(L[0] - 4)
+        expect(x).toBeLessThanOrEqual(L[0] + 26)
+        expect(Math.hypot(y - L[1], z - L[2])).toBeLessThan(4)
+      }
+    }
+    expect(lit).toBeGreaterThan(10)
+  })
+
+  it('with reduced motion holds still and lit: the same lights at every moment, none fading', () => {
+    const field = new SpriteField()
+    const first = drawn(field, tick(5), true)
+    const want = expected(tick(5), true)
+    expect(first.size).toBeGreaterThan(3)
+    expect([...first.keys()].sort()).toEqual([...want.keys()].sort())
+    for (const l of first.values()) expect(l).toBeCloseTo(STIR_LIGHT, 6)
+    for (const w of [tick(5, 60), tick(9, 130), tick(30, 10), tick(plan.cycle + 3, 77)]) {
+      const now = drawn(field, w, true)
+      expect([...now.keys()].sort()).toEqual([...first.keys()].sort())
+      for (const l of now.values()) expect(l).toBeCloseTo(STIR_LIGHT, 6)
+    }
+    // Moving again, it crawls: other cells, coming and going.
+    expect([...drawn(field, tick(12, 30), false).keys()].sort()).not.toEqual([...first.keys()].sort())
   })
 })

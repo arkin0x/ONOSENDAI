@@ -15,11 +15,12 @@
  * | origin | where the thumb lands is the stick's centre: a touch anywhere in the zone starts at no movement | DRONE RUN's floating sticks (owner, 2026-11-16); Unity's ExactPositionWithDynamicOrigin; nipplejs `dynamic` |
  * | dead zone | STICK_DEAD (12%) of the reach, radial, so no direction is favoured; once out, the stick stays pushed until it is back inside STICK_RELEASE (8%), so a thumb on the edge never flickers in and out | DRONE RUN's STICK_DEAD; Josh Sutphin, "Doing Thumbstick Dead Zones Right" (scaled radial) |
  * | magnitude | rescaled from 0 at the dead zone's edge to 1 at the ring, linear, so movement never kicks in with a jump | the same (scaled radial); DRONE RUN's MOVE stick, linear |
+ * | speed curve | the walk's speed rises with the push along a curve (STICK_CURVE), slow at first: the first half of the stick's travel is the slow walk, up to about a quarter of the top speed, and the top speed (the run) is only its outer edge (owner, 2026-12-25: "a wider gradient of speed with a wider low end ... the top speeds should live out near the edge") | analog sticks' response curves (a power curve, as a game pad's "exponential" setting) |
  * | the ring | the knob is drawn inside it; past it the push stays 1 | every stick library |
  * | follow | a thumb past the ring drags the centre behind it, so reversing is instant | nipplejs `follow`, Joystick Pack "Dynamic", Godot FOLLOWING |
  * | 8 ways | the step WALK takes whole gibsons: the nearest of 8 directions, held a little past its edge (STICK_SECTOR_HOLD) so it never flickers between two | the keys' own diagonals (lib/walkKeys.ts) |
  * | pace | in the step WALK a light push steps slowly, a push up to the run zone at the keys' pace (WALK_HOLD_MS), and the run zone at the run's (WALK_RUN_MS) | |
- * | run | the outer STICK_RUN_FROM to 1 of the push (the last 15%, the ring's edge and past it) runs, as SHIFT does on a keyboard, and goes on down to STICK_RUN_HOLD so it never flickers; the push below it is the walk, rescaled so the walk's full speed comes just before the run (owner, 2026-12-01: "remap SHIFT so that it actually makes you run") | analog sticks' walk-to-run zone |
+ * | run | the outer STICK_RUN_FROM to 1 of the push (the last 15%, the ring's edge and past it) runs, as SHIFT does on a keyboard, and goes on down to STICK_RUN_HOLD so it never flickers; the push below it is the walk, along the speed curve, so the walk's full speed comes just before the run (owner, 2026-12-01: "remap SHIFT so that it actually makes you run") | analog sticks' walk-to-run zone |
  *
  * Forward is up the screen, right is right; store/walkHold.ts turns that
  * into the way you face (lib/walkSlide.ts for the steps, store/walkFluid.ts
@@ -50,10 +51,37 @@ export const STICK_SLOW_SHARE = 0.35
  */
 export const STICK_RUN_FROM = 0.85
 
-/** The walk's share of its full speed for a push `mag` (0..1): rising from 0 to 1 by STICK_RUN_FROM, and 1 from there on, where the run takes over. */
+/**
+ * How slowly the walk's speed rises at first: its share of the full walk is (mag / STICK_RUN_FROM) to this power. 1.64
+ * puts half the stick's travel (a push of (0.5 - STICK_DEAD) / (1 - STICK_DEAD)) at about a quarter of the top speed,
+ * FLUID_RUN_SPEED (lib/fluidWalk.ts), and a quarter of it at about a twentieth, where the walk was linear before
+ * (owner, 2026-12-25). Walking only: a ship's side push keeps the straight line (stickShipShare).
+ */
+export const STICK_CURVE = 1.64
+
+/** The walk's share of its full speed for a push `mag` (0..1): rising from 0, slowly at first (STICK_CURVE), to 1 by STICK_RUN_FROM, and 1 from there on, where the run takes over. */
 export function stickWalkShare(mag: number): number {
   if (!(mag > 0)) return 0
+  return Math.min(1, (mag / STICK_RUN_FROM) ** STICK_CURVE)
+}
+
+/** The stick's share for a ship's side push (store/useShip.ts): the straight line the walk had before its curve, unchanged. */
+export function stickShipShare(mag: number): number {
+  if (!(mag > 0)) return 0
   return Math.min(1, mag / STICK_RUN_FROM)
+}
+
+/**
+ * How much of the top speed a push `mag` asks for, 0..1, `walkOfRun` being the walk's full speed over the run's
+ * (FLUID_WALK_SPEED / FLUID_RUN_SPEED): along the curve below the run zone, 1 in it. What the ring shows (hud/WalkStick.tsx).
+ */
+export function stickSpeedShare(mag: number, walkOfRun: number): number {
+  return stickRuns(mag) ? 1 : stickWalkShare(mag) * walkOfRun
+}
+
+/** The ring's direction arc's strength (hud/WalkStick.tsx --stick-m) for a push `mag`: faint at a light push, full at the top speed, along the curve. */
+export function stickArcStrength(mag: number, walkOfRun: number): number {
+  return 0.35 + 0.65 * stickSpeedShare(mag, walkOfRun)
 }
 
 /**

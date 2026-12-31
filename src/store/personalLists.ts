@@ -49,6 +49,8 @@ export interface PersonalList<T> {
   readonly name: string
   /** Whose list is shown. */
   owner: () => string
+  /** Whose list has been read and is the one shown: '' until then (the player record never reads a list not read yet). */
+  ready: () => string
   /** Show `owner`'s list (empty at once, then as read), and keep changes for it from now on. */
   setOwner: (owner: string) => Promise<void>
   /** Keep a change to the list shown, for the identity it belongs to. */
@@ -220,6 +222,7 @@ export function personalList<T>(spec: PersonalListSpec<T>): PersonalList<T> {
   const list: PersonalList<T> = {
     name: spec.name,
     owner: () => owner,
+    ready: () => (loaded ? owner : ''),
     setOwner: (who) => {
       ensureChannel()
       if (who === owner) return read(who)

@@ -61,3 +61,19 @@ export const FOLLOW_DRAG_MOUSE_PX = 24
 export const FOLLOW_STICK = { turns: false }
 /** Were FOLLOW_STICK to turn you: the stick pushed all the way sideways turns you this fast, in degrees a second. */
 export const FOLLOW_STEER_DEG_S = 150
+
+/**
+ * The rear view (owner, 2026-12-28: in a ship, flying backward at full reverse speed swings the camera round in front
+ * of the ship, looking back past it; it swings back once you stop reversing at full speed). Every ship alike
+ * (lib/ships/rearView.ts); the numbers are the coordinator's defaults.
+ */
+export const REAR_VIEW = {
+  /** How long the swing takes, either way, in seconds: eased in and out. */
+  swingS: 0.6,
+  /** How long at full reverse before it swings round, in seconds, so a brush of it never does. */
+  waitS: 0.4,
+  /** How long after leaving full reverse before it swings back, in seconds, so it never flickers. */
+  backS: 0.5,
+  /** Full reverse: backing at this share of the ship's top reverse speed or more. */
+  share: 0.92,
+} as const

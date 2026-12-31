@@ -17,6 +17,9 @@
  *   leaving an "End of Chain" entry in RECENT at the last valid position
  *   (store respawnFromBrokenChain).
  *
+ * In the modal the notice also says where others see your skull, with a VIEW of it (hud/ownSkull.tsx OwnSkullLine;
+ * ruling 2 of 12-25).
+ *
  * Three pieces: BrokenChainNotice, the notice itself, in the Proof chain
  * panel and in the modal; BrokenChainChip, a red bar at the top of the
  * instrument stack so the state is never hidden behind the menu on a phone;
@@ -37,6 +40,7 @@
 
 import { Fragment, useEffect, useState } from 'react'
 import { Gauge, TriangleAlert } from 'lucide-react'
+import { OwnSkullLine } from './ownSkull'
 import { actionLabel, type ActionEvent, type firstBreak } from '../lib/events'
 import { apologyFor, apologyHeading, breakCause, brokenWords, endOfChainLabel, relayStopWords, stopDay } from '../lib/chainBreak'
 import type { RelayStop } from '../lib/relayPlacement'
@@ -61,7 +65,7 @@ function rowName(index: number, a: ActionEvent): string {
  * apology it is owed if any, and where you stand now. `actions` are the
  * buttons under it, which differ between the panel and the modal.
  */
-export function BrokenChainNotice({ broken, actions }: { broken: NonNullable<ReturnType<typeof firstBreak>>; actions?: JSX.Element }): JSX.Element {
+export function BrokenChainNotice({ broken, actions, skull }: { broken: NonNullable<ReturnType<typeof firstBreak>>; actions?: JSX.Element; skull?: JSX.Element }): JSX.Element {
   const { index, action, lastValid } = broken
   const apology = apologyFor(action)
   const cause = breakCause(action)
@@ -94,6 +98,7 @@ export function BrokenChainNotice({ broken, actions }: { broken: NonNullable<Ret
           <b>{cause ? apologyHeading(cause) : ''}</b> {apology}
         </p>
       )}
+      {skull}
       {actions && <div className="brokenchain__actions">{actions}</div>}
       <Explanation>
         A chain is a list of signed actions, each one naming the action
@@ -138,7 +143,7 @@ export function BrokenChainNotice({ broken, actions }: { broken: NonNullable<Ret
  * (lib/chainStop.ts): where, why, what it means, and an apology only where
  * the rule came after the signing. A few short lines (the owner, 2026-11-12).
  */
-export function RelayStopNotice({ stop, actions }: { stop: RelayStop; actions?: JSX.Element }): JSX.Element {
+export function RelayStopNotice({ stop, actions, skull }: { stop: RelayStop; actions?: JSX.Element; skull?: JSX.Element }): JSX.Element {
   const w = relayStopWords(stop)
   return (
     <div className="brokenchain" role="alert">
@@ -152,6 +157,7 @@ export function RelayStopNotice({ stop, actions }: { stop: RelayStop; actions?: 
         <b>What it means:</b> Nothing after it counts, so your chain ends where {stop.lastValid ? `row ${stop.index - 1}` : 'your spawn'} left you on {stopDay(stop)}. ONOSENDAI will not sign a move onto this chain. Respawn to move again.
       </p>
       {w.sorry && <p className="brokenchain__sorry brokenchain__sorry--spec-change">{w.sorry}</p>}
+      {skull}
       {actions && <div className="brokenchain__actions">{actions}</div>}
     </div>
   )
@@ -288,7 +294,9 @@ export function BrokenChainModal(): JSX.Element | null {
         cardClassName="brokenchain__card"
         scroll
         danger={false}
-        body={stop.source === 'rules' ? <BrokenChainNotice broken={stop.broken} actions={showRow} /> : <RelayStopNotice stop={stop.stop} actions={showRow} />}
+        body={stop.source === 'rules'
+          ? <BrokenChainNotice broken={stop.broken} actions={showRow} skull={<OwnSkullLine onView={close} />} />
+          : <RelayStopNotice stop={stop.stop} actions={showRow} skull={<OwnSkullLine onView={close} />} />}
         cancelLabel="CLOSE"
         confirmLabel="RESPAWN"
         onCancel={close}

@@ -6,6 +6,8 @@
  */
 
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+// Records from an earlier build name no HOSAKA: they belong to the default one (lib/cloud.ts providerOf), which here is this test's.
+vi.stubEnv('VITE_HOSAKA_URL', 'http://fake')
 import { movedOn } from '../../test/movedOn'
 
 const { storage } = vi.hoisted(() => {
@@ -386,6 +388,59 @@ describe('a payment to HOSAKA always reaches the balance', () => {
     row.paid = true
     await S().resumeCloudJob()
     await vi.waitFor(() => { expect(S().position).toEqual(to) }, { timeout: 5000 })
+  })
+
+  describe('a kept job is asked about only at the HOSAKA it was bought from', () => {
+    const keep = (to: Position, row: { deposit_id: string }, extra: Record<string, unknown>): void => {
+      const wire = (p: Position) => ({ x: String(p.x), y: String(p.y), z: String(p.z) })
+      hosaka.jobs.set('job-8', { id: 'job-8', body: { v1: {} }, started: false, charged: 0, depositId: row.deposit_id })
+      storage.setItem('onosendai:cloudJob', JSON.stringify({ version: 2, jobs: { [me()]: {
+        version: 1, jobId: 'job-8', pollToken: 'tok-8', action: 'hop', pubkey: me(), from: wire(asked!.from), to: wire(to), plane: asked!.plane, prevEventId: asked!.prev,
+        costMsats: COST, createdAt: Date.now(), stage: 'awaiting_payment', deposit: { depositId: row.deposit_id, bolt11: 'x', amountMsats: COST, expiresAt: Math.floor(Date.now() / 1000) + 600, paymentHash: 'h' },
+        ...extra,
+      } } }))
+    }
+    /** Every address asked, with HOSAKA set to another one now: only http://fake answers. */
+    const watch = (): string[] => {
+      const asks: string[] = []
+      vi.stubGlobal('fetch', (input: unknown, init?: Parameters<typeof hosaka.fetch>[1]) => { asks.push(String(input)); return hosaka.fetch(input, init) })
+      useCyberspace.setState({ cloudPrefs: { ...S().cloudPrefs, apiUrl: 'http://elsewhere' } })
+      return asks
+    }
+
+    it('with another HOSAKA set now, the job, its token and its invoice go to the one it was bought from', async () => {
+      const to = await lineUp()
+      const row = hosaka.make(me(), COST, { paid: true })
+      keep(to, row, { apiUrl: 'http://fake' })
+      const asks = watch()
+      await S().resumeCloudJob()
+      await vi.waitFor(() => { expect(S().position).toEqual(to) }, { timeout: 5000 })
+      const elsewhere = asks.filter((u) => u.startsWith('http://elsewhere'))
+      expect(elsewhere.filter((u) => u.includes('job-8') || u.includes(row.deposit_id))).toEqual([])
+      expect(asks.some((u) => u === `http://fake/api/v1/deposit/${row.deposit_id}/claim`)).toBe(true)
+      expect(asks.some((u) => u.startsWith('http://fake/api/v1/jobs/job-8'))).toBe(true)
+    })
+
+    it('kept by a build that named no HOSAKA, with another one set now: asked about nowhere, kept, and said so', async () => {
+      const to = await lineUp()
+      const row = hosaka.make(me(), COST, { paid: true })
+      keep(to, row, {})
+      const asks = watch()
+      await S().resumeCloudJob()
+      expect(asks.filter((u) => u.includes('job-8') || u.includes(row.deposit_id))).toEqual([])
+      expect(loadCloudJob(me())?.jobId).toBe('job-8')
+      expect(S().cloud.message).toBe('A pending cloud job was kept: it was bought from the default HOSAKA. Set that HOSAKA again to RESUME.')
+      expect(S().position).not.toEqual(to)
+    })
+
+    it('an open deposit that names no HOSAKA is claimed nowhere while another HOSAKA is set', async () => {
+      const row = hosaka.make(me(), COST, { paid: true })
+      saveCloudDeposit({ depositId: row.deposit_id, pubkey: me(), amountMsats: COST, expiresAt: row.expires_at, bolt11: 'x' })
+      const asks = watch()
+      await S().resumeCloudJob()
+      expect(asks.filter((u) => u.includes(row.deposit_id))).toEqual([])
+      expect(open()).toEqual([row.deposit_id])
+    })
   })
 
   it('a region key bought again takes the payment already made', async () => {

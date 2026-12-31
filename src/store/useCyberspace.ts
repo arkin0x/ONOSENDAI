@@ -186,6 +186,7 @@ import {
   driveCloudJob,
   hosakaCoord,
   invoiceOf,
+  providerOf,
   loadCloudJob,
   loadCloudPrefs,
   needsApproval,
@@ -4805,6 +4806,8 @@ const UNSIGNED = 'unsigned'
 const ON_BALANCE = 'Your sats are on your HOSAKA balance.'
 /** What a new paid cloud job is refused with while a kept one would be written over. */
 const KEPT_JOB_MESSAGE = 'A HOSAKA job is kept in the Cloud compute panel. RESUME or DISCARD it first.'
+/** A job kept by a build that did not note its HOSAKA, with another HOSAKA set now (lib/cloud.ts providerOf). */
+const KEPT_FOR_DEFAULT_MESSAGE = 'A pending cloud job was kept: it was bought from the default HOSAKA. Set that HOSAKA again to RESUME.'
 
 /**
  * This identity's job record on disk while it may still be paid work: bound
@@ -5845,6 +5848,12 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
     startPlanStep()
   }
 
+  /** The cube ticket of a hop names the HOSAKA its job is at, so the cubes are collected there and nowhere else. */
+  const ticketAt = (record: PendingCloudJob): { apiUrl?: string } => {
+    const at = providerOf(record, get().cloudPrefs.apiUrl)
+    return at ? { apiUrl: at } : {}
+  }
+
   /** The cloud flow ended without a proof. The move does not happen; the message stays until X or the next commit. */
   const cloudFail = (message: string, keepJob: boolean): void => {
     const cloud = get().cloud
@@ -6087,7 +6096,8 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
       // Those HOSAKA had no answer for lately go last.
       for (const d of openCloudDeposits(owner).sort((a, b) => (a.triedAt ?? 0) - (b.triedAt ?? 0))) {
         if (asked.has(d.depositId) || d.depositId === ask.except) continue
-        if (d.apiUrl !== undefined && d.apiUrl !== client.apiUrl) continue
+        // Only at the HOSAKA it was made at; one kept by a build that named none, only at the default HOSAKA.
+        if (providerOf(d, client.apiUrl) !== client.apiUrl) continue
         if ((d.unknown && !ask.unknown) || (d.found && ask.own !== undefined)) continue
         if (d.found && !ask.unknown && d.triedAt !== undefined && Date.now() - d.triedAt < 3_600_000) continue
         if (ask.enough?.(balance, credited)) return
@@ -6444,6 +6454,7 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
       ...placed,
       deposit: paying && job.deposit ? invoiceOf(job.deposit) : null,
       estSeconds: cloudSeconds(step.maxHeight, get().cloud.provider?.pricing?.hop ?? null) ?? undefined,
+      apiUrl: client.apiUrl,
     }
     saveCloudJob(record)
     set({ cloud: { ...get().cloud, job: record, message: null } })
@@ -6458,7 +6469,10 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
    * is running, continues from there.
    */
   const runCloud = async (record: PendingCloudJob, id: number): Promise<void> => {
-    const client = cloudClient(get().cloudPrefs.apiUrl)
+    // The HOSAKA the job is at, whichever is set now: its token and claims go nowhere else.
+    const jobAt = providerOf(record, get().cloudPrefs.apiUrl)
+    if (jobAt === null) { cloudFail(KEPT_FOR_DEFAULT_MESSAGE, true); return }
+    const client = cloudClient(jobAt)
     stopCloud()
     const abort = new AbortController()
     const waker = createWaker()
@@ -6647,7 +6661,7 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
     // which arrive on the same job minutes later. The ticket outlives this
     // tab, so a phone put away mid job collects them when it comes back.
     if (stagedCubes) {
-      saveKeysTicket({ version: 1, pubkey: final.pubkey, jobId: final.jobId, pollToken: final.pollToken, to: wirePosition(move.to), plane: move.plane, at: Date.now() })
+      saveKeysTicket({ version: 1, pubkey: final.pubkey, jobId: final.jobId, pollToken: final.pollToken, to: wirePosition(move.to), plane: move.plane, at: Date.now(), ...ticketAt(final) })
       void get().collectCloudKeys()
     }
     // The event landed, and a route may already have moved on to its next
@@ -6719,7 +6733,7 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
     // A staged hop whose cubes HOSAKA was still computing: the ticket runCloud
     // writes for one signed at once, so they are collected all the same.
     if (record.keysPending && record.action === 'hop') {
-      saveKeysTicket({ version: 1, pubkey: record.pubkey, jobId: record.jobId, pollToken: record.pollToken, to: record.to, plane: record.plane, at: Date.now() })
+      saveKeysTicket({ version: 1, pubkey: record.pubkey, jobId: record.jobId, pollToken: record.pollToken, to: record.to, plane: record.plane, at: Date.now(), ...ticketAt(record) })
       void get().collectCloudKeys()
     }
     const cost = msg.costMsats ?? record.costMsats
@@ -6789,7 +6803,10 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
   const runCloudRide = async (record: PendingCloudJob, id: number): Promise<boolean> => {
     const ride = record.ride
     if (!ride) return false
-    const client = cloudClient(get().cloudPrefs.apiUrl)
+    // The HOSAKA the ride's job is at, whichever is set now: its token and claims go nowhere else.
+    const jobAt = providerOf(record, get().cloudPrefs.apiUrl)
+    if (jobAt === null) { rideFail(KEPT_FOR_DEFAULT_MESSAGE, true); return false }
+    const client = cloudClient(jobAt)
     stopCloud()
     const abort = new AbortController()
     const waker = createWaker()
@@ -9993,7 +10010,7 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
         from: wirePosition(at), to: wirePosition(at), plane, prevEventId: get().prevEventId ?? '',
         costMsats: typeof job.cost_msats === 'number' ? job.cost_msats : 0, createdAt: Date.now(),
         stage: paying ? 'awaiting_payment' : 'computing', deposit: paying && job.deposit ? invoiceOf(job.deposit) : null,
-        estSeconds: regionKeyQuote(height, get().cloud.provider)?.seconds ?? undefined,
+        estSeconds: regionKeyQuote(height, get().cloud.provider)?.seconds ?? undefined, apiUrl: client.apiUrl,
       }
       set({ cloud: { ...get().cloud, job: record, message: null } })
       bought = record
@@ -10104,6 +10121,7 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
         ...(ask.estSeconds !== null ? { estSeconds: ask.estSeconds } : {}),
         ...placed,
         ride: { fromHeight: ask.fromHeight, toHeight: ask.toHeight, toCoordHex: ask.toCoordHex, ...(ask.asOf !== undefined ? { asOf: ask.asOf } : {}) },
+        apiUrl: client.apiUrl,
       }
     }
     // The head is held from here until the hyperjump is signed or the ride
@@ -10277,7 +10295,10 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
     // Said only to the identity whose hop it was; the keys are held on this device either way.
     const say = (toast: Parameters<ReturnType<typeof useToast.getState>['show']>[0]): void => { if (get().identity.pubkey === owner) useToast.getState().show(toast) }
     try {
-      const job = await cloudClient(get().cloudPrefs.apiUrl).waitForJob(ticket.jobId, ticket.pollToken)
+      // At the HOSAKA the hop was bought from, whichever is set now; a ticket that names none waits for the default HOSAKA.
+      const at = providerOf(ticket, get().cloudPrefs.apiUrl)
+      if (at === null) return
+      const job = await cloudClient(at).waitForJob(ticket.jobId, ticket.pollToken)
       const r = job.result as CloudHopResult | null
       if (job.status === 'completed' && r?.destination_keys && r.destination_keys.length > 0) {
         const n = holdCloudDestinationKeys(r.destination_keys, positionFromWire(ticket.to), ticket.plane)
@@ -10318,7 +10339,9 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
     // deposits yet.
     const job = loadCloudJob(identity.pubkey)
     const jobInvoice = job?.stage === 'awaiting_payment' ? job.deposit : null
-    if (jobInvoice && !depositDone(jobInvoice.depositId)) saveCloudDeposit({ depositId: jobInvoice.depositId, pubkey: identity.pubkey, amountMsats: jobInvoice.amountMsats, expiresAt: jobInvoice.expiresAt, bolt11: jobInvoice.bolt11 })
+    // Under the HOSAKA the job is at, so it is claimed there and nowhere else.
+    const jobAt = job ? providerOf(job, cloudPrefs.apiUrl) : null
+    if (jobInvoice && !depositDone(jobInvoice.depositId)) saveCloudDeposit({ depositId: jobInvoice.depositId, pubkey: identity.pubkey, amountMsats: jobInvoice.amountMsats, expiresAt: jobInvoice.expiresAt, bolt11: jobInvoice.bolt11, ...(jobAt ? { apiUrl: jobAt } : {}) })
     /** Deposits paid while the tab was away reach the balance. Only this identity's: another's wait on disk for it (review of #597). */
     const claimOwn = async (except: string | null): Promise<void> => {
       try {
@@ -10391,11 +10414,19 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
       if (jobInvoice) await claimOwn(null)
       return
     }
+    // Bought before records named their HOSAKA, with another HOSAKA set now: asked about nowhere until the default is set again.
+    const recordAt = providerOf(record, get().cloudPrefs.apiUrl)
+    if (recordAt === null) {
+      settle(record, KEPT_FOR_DEFAULT_MESSAGE)
+      say('It was bought from the default HOSAKA.', moneyAfter(null, record, record.stage !== 'awaiting_payment'))
+      return
+    }
     if (record.stage === 'awaiting_payment' && record.deposit && record.deposit.expiresAt * 1000 < Date.now()) {
       // Its invoice may have been paid all the same: HOSAKA is asked before the job goes.
       let dep: HosakaDeposit
       try {
-        dep = await client.claimDeposit(record.deposit.depositId, undefined, () => get().identity.pubkey === identity.pubkey)
+        // At the HOSAKA the job is at, whichever is set now.
+        dep = await cloudClient(recordAt).claimDeposit(record.deposit.depositId, undefined, () => get().identity.pubkey === identity.pubkey)
       } catch {
         if (get().cloud.status === 'checking' && get().cloud.job?.jobId === kept.jobId) {
           settle(get().identity.pubkey === identity.pubkey ? record : null, 'A pending cloud job was kept: HOSAKA could not be asked about its invoice. RESUME tries again.')

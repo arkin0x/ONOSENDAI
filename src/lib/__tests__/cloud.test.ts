@@ -43,8 +43,8 @@ import {
   wirePosition,
   formatWait,
   jobPatienceMs,
-  loadCloudDeposit, saveCloudDeposit, clearCloudDeposit, loadKeysTicket, saveKeysTicket, clearKeysTicket, type PendingCloudDeposit, type PendingKeys } from '../cloud'
-import { HosakaError, cloudHopPause, cloudHopsSold, type HosakaClient, type HosakaDeposit, type HosakaJob, type HosakaLimits } from '../hosaka'
+  loadCloudDeposit, saveCloudDeposit, clearCloudDeposit, loadKeysTicket, saveKeysTicket, clearKeysTicket, providerOf, type PendingCloudDeposit, type PendingKeys } from '../cloud'
+import { HosakaError, cloudHopPause, cloudHopsSold, defaultHosakaUrl, type HosakaClient, type HosakaDeposit, type HosakaJob, type HosakaLimits } from '../hosaka'
 
 const LIMITS: HosakaLimits = { max_hop_height: 25, max_sidestep_height: 29, hop_min_msats: 1000, deposit_min_msats: 1000, deposit_max_msats: 5_000_000_000, invoice_ttl_seconds: 3600, hop_proof_version: 2 }
 
@@ -141,6 +141,39 @@ describe('persistence', () => {
     expect(loadCloudJob('p')).toBeNull()
     localStorage.setItem('onosendai:cloudJob', JSON.stringify({ version: 1, jobId: 'j', pubkey: 'p', stage: 'flying' }))
     expect(loadCloudJob('p')).toBeNull()
+  })
+
+  describe('a kept job, cube ticket and deposit name the HOSAKA they are at (providerOf)', () => {
+    const job = (extra: Partial<PendingCloudJob> = {}): PendingCloudJob => ({
+      version: 1, jobId: 'j', pollToken: 't', action: 'hop', pubkey: 'p', from: wirePosition({ x: 0n, y: 0n, z: 0n }), to: wirePosition({ x: 1n, y: 0n, z: 0n }),
+      plane: 0, prevEventId: 'ab'.repeat(32), costMsats: 1000, createdAt: 5, stage: 'computing', deposit: null, ...extra,
+    })
+
+    it('the job record keeps its HOSAKA across a reload, and drops one that is not a URL', () => {
+      saveCloudJob(job({ apiUrl: 'https://other.example/' }))
+      expect(loadCloudJob('p')?.apiUrl).toBe('https://other.example')
+      saveCloudJob(job({ apiUrl: 'ftp://x' }))
+      expect(loadCloudJob('p')).not.toHaveProperty('apiUrl')
+      saveCloudJob(job())
+      expect(loadCloudJob('p')).toEqual(job())
+    })
+
+    it('the cube ticket keeps its HOSAKA across a reload', () => {
+      saveKeysTicket({ version: 1, pubkey: 'p', jobId: 'j', pollToken: 't', to: { x: '1', y: '2', z: '3' }, plane: 0, at: 5, apiUrl: 'https://other.example' })
+      expect(loadKeysTicket('p')?.apiUrl).toBe('https://other.example')
+    })
+
+    it('one that names its HOSAKA is asked about there, whichever HOSAKA is set now', () => {
+      expect(providerOf({ apiUrl: 'https://other.example' }, defaultHosakaUrl())).toBe('https://other.example')
+      expect(providerOf({ apiUrl: 'https://other.example' }, 'https://third.example')).toBe('https://other.example')
+    })
+
+    it('one kept by a build that named none is asked about at the default HOSAKA only while it is the one set, else nowhere', () => {
+      expect(providerOf({}, defaultHosakaUrl())).toBe(defaultHosakaUrl())
+      expect(providerOf({}, `${defaultHosakaUrl()}/`)).toBe(defaultHosakaUrl())
+      expect(providerOf({}, 'https://other.example')).toBeNull()
+      expect(providerOf({ apiUrl: 'not a url' }, 'https://other.example')).toBeNull()
+    })
   })
 
   describe('one route deposit per identity (review of #597)', () => {

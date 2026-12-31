@@ -178,6 +178,32 @@ export interface PendingCloudJob {
   keysPending?: true
   /** Where prevEventId stands in its chain, so that whether it has lost its place can be told without it (lib/paidHead.ts). Absent on a record of a build before 2026-12-24. */
   boughtAt?: BoughtAt
+  /**
+   * The HOSAKA the job was bought from. Its poll token, its START and the
+   * claims of its invoice go there and nowhere else, whichever HOSAKA is set
+   * now. Absent on a record of an earlier build (providerOf).
+   */
+  apiUrl?: string
+}
+
+/** An API URL as the prefs keep one, or undefined when it is not one. */
+function apiUrlOf(raw: unknown): string | undefined {
+  return typeof raw === 'string' && /^https?:\/\/\S+$/.test(raw) ? raw.replace(/\/+$/, '') : undefined
+}
+
+/**
+ * The HOSAKA a kept job, cube ticket or open deposit is asked about at: the one
+ * it names, and nowhere else. One kept by a build that named none was most
+ * likely bought from the default HOSAKA (VITE_HOSAKA_URL or production), so it
+ * is asked about there, and only while that is the HOSAKA set (`configured`).
+ * With another set, null: such a record could have been bought from either,
+ * and its token and deposit ids are sent to neither.
+ */
+export function providerOf(record: { apiUrl?: string }, configured: string): string | null {
+  const named = apiUrlOf(record.apiUrl)
+  if (named) return named
+  const set = apiUrlOf(configured)
+  return set !== undefined && set === defaultHosakaUrl() ? set : null
 }
 
 export interface PendingRide {
@@ -297,6 +323,7 @@ export function loadCloudJob(pubkey: string): PendingCloudJob | null {
     // A round trip through BigInt proves the positions are integers.
     positionFromWire(r.from); positionFromWire(r.to)
     const bought = readBoughtAt(r.boughtAt)
+    const apiUrl = apiUrlOf(r.apiUrl)
     return {
       version: 1,
       jobId: r.jobId,
@@ -320,6 +347,7 @@ export function loadCloudJob(pubkey: string): PendingCloudJob | null {
       ...(ride ? { ride } : {}),
       ...(r.keysPending === true && r.action === 'hop' ? { keysPending: true as const } : {}),
       ...(bought ? { boughtAt: bought } : {}),
+      ...(apiUrl ? { apiUrl } : {}),
     }
   } catch {
     return null
@@ -371,6 +399,8 @@ export interface PendingKeys {
   plane: Plane
   /** Date.now() when the hop landed and the wait for cubes began. */
   at: number
+  /** The HOSAKA the hop's job is at (providerOf); absent on a ticket of an earlier build. */
+  apiUrl?: string
 }
 
 /**
@@ -391,7 +421,8 @@ function ticketOf(raw: unknown, pubkey: string): PendingKeys | null {
   if (!r || r.version !== 1 || typeof r.jobId !== 'string' || typeof r.pollToken !== 'string') return null
   if (!r.to || (r.plane !== 0 && r.plane !== 1)) return null
   positionFromWire(r.to)
-  return { version: 1, pubkey, jobId: r.jobId, pollToken: r.pollToken, to: r.to, plane: r.plane, at: typeof r.at === 'number' ? r.at : Date.now() }
+  const apiUrl = apiUrlOf(r.apiUrl)
+  return { version: 1, pubkey, jobId: r.jobId, pollToken: r.pollToken, to: r.to, plane: r.plane, at: typeof r.at === 'number' ? r.at : Date.now(), ...(apiUrl ? { apiUrl } : {}) }
 }
 
 /** This identity's ticket, else the one kept before tickets were per identity. Never another identity's. */
@@ -873,7 +904,7 @@ export interface PendingCloudDeposit {
   amountMsats: number
   expiresAt: number
   bolt11: string
-  /** The HOSAKA it was made at; absent on a record from before 2.22.1. */
+  /** The HOSAKA it was made at, the only one it is claimed at (providerOf); absent on a record from before 2.22.1. */
   apiUrl?: string
   /** Not made here but read from HOSAKA's own list: asked about when the person looks or pays, never at a start. */
   found?: true

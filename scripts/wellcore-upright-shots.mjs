@@ -107,7 +107,8 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name ==
   }
 
   // Placed blocks stay put here (clear() resets the ground only), so each part has its own spot and nothing touches.
-  const aim = (pitch) => page.evaluate(async (pitch) => { const ti = (await import('/src/terrain/terrainInput.ts')).terrainInput; ti.yaw = 0; ti.pitch = pitch }, pitch)
+  // The cross aims where the mouse is on a desktop (terrain/TerrainView.tsx): the middle of the screen, as a phone's cross.
+  const aim = (pitch) => page.evaluate(async (pitch) => { const ti = (await import('/src/terrain/terrainInput.ts')).terrainInput; ti.yaw = 0; ti.pitch = pitch; ti.hover = { x: 0, y: 0 } }, pitch)
   const box = (sx, sy, sz, at) => { const b = []; for (let y = 0; y < sy; y++) for (let z = 0; z < sz; z++) for (let x = 0; x < sx; x++) b.push([at[0] + x, at[1] + y, at[2] + z, 196]); return b }
   const label = () => page.evaluate(async () => (await import('/src/lib/blueprint/smashPreview.ts')).useSmashPreview.getState().label)
   const compiler = () => page.evaluate(async () => { const t = (await import('/src/store/useTerrain.ts')).useTerrain; const inv = t.getState().inventory; t.getState().selectSlot(inv.hotbar.indexOf(1000)) })

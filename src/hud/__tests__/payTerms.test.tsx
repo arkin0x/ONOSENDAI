@@ -56,6 +56,7 @@ import { PAY_TERMS_URL, PayTerms } from '../ui/PayTerms'
 import { CloudApproval, InvoiceModal } from '../InvoiceModal'
 import { CloudPanel } from '../CloudPanel'
 import { HosakaOffer } from '../HosakaOffer'
+import { fakeBolt11 } from '../../store/fixtures/fakeBolt11'
 
 const C = () => useCyberspace.getState()
 const LINE = 'Payments are final. TERMS'
@@ -77,7 +78,7 @@ function expectOneLine(m: Mounted): void {
 }
 
 const LIMITS = { max_hop_height: 30, max_sidestep_height: 31, hop_min_msats: 1000, deposit_min_msats: 1000, deposit_max_msats: 10_000_000, invoice_ttl_seconds: 600, hop_proof_version: 2 }
-const INVOICE = { depositId: 'd1', paymentHash: 'ab'.repeat(32), amountMsats: 21_000, bolt11: 'lnbc210n1test', expiresAt: Math.floor(Date.now() / 1000) + 600 }
+const INVOICE = { depositId: 'd1', paymentHash: 'ab'.repeat(32), amountMsats: 21_000, bolt11: fakeBolt11(21_000, Math.floor(Date.now() / 1000) + 600), expiresAt: Math.floor(Date.now() / 1000) + 600 }
 const QUOTE = { costMsats: 21_000, maxHeight: 24, action: 'hop', estTime: '~2 min' }
 
 beforeEach(() => {

@@ -37,37 +37,35 @@ export function cellAxes(g: WellGrid, c: Cell): { up: V3; across: V3; down: V3 }
   return { up, across, down }
 }
 
-/** `v` as it lies on the face at a cell (its part along up taken off), or null when it points along up. */
-function onFace(v: Vec3, up: Vec3): V3 | null {
-  const k = dot(v, up)
-  const w: V3 = [v[0] - k * up[0], v[1] - k * up[1], v[2] - k * up[2]]
-  const l = Math.hypot(w[0], w[1], w[2])
-  return l > 0.2 ? [w[0] / l, w[1] / l, w[2] / l] : null
-}
-
 const cross = (a: Vec3, b: Vec3): V3 => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
 
 /**
- * The way along the face an arrow means at cell `c`: right or forward as the camera sees it, signed. Forward is the
- * camera's forward on the face, or its up there when it looks straight at the face. Right is the camera's right on the
- * face; when that points out of the well (a VIEW looking along the face from beside it), the right of forward on the
- * face, turned the way the camera's own right is turned from its forward and up.
+ * The camera's forward and right as they lie on the face at a cell: two unit ways along the face, square to each other.
+ * Forward is the camera's forward on the face (its up on the face when it looks nearly straight at it); right is the
+ * way square to that, turned as the camera's own right is turned from its forward and up. So the four arrows always go
+ * four different ways, even in a VIEW that looks along a side face from beside the well, where the screen's right
+ * points out of the well.
  */
+export function faceFrame(up: Vec3, look: WellLook): { right: V3; forward: V3 } | null {
+  const flat = (v: Vec3): V3 => { const k = dot(v, up); return [v[0] - k * up[0], v[1] - k * up[1], v[2] - k * up[2]] }
+  const len = (v: Vec3): number => Math.hypot(v[0], v[1], v[2])
+  let f = flat(look.forward)
+  if (len(f) < 0.2) f = flat(look.up)
+  if (len(f) < 1e-6) return null
+  const forward = unit(f)
+  // The camera's own turn: its right is hand x (forward x up).
+  const hand = dot(cross(look.forward, look.up), look.right) < 0 ? -1 : 1
+  const r = cross(forward, up)
+  return { forward, right: unit([r[0] * hand, r[1] * hand, r[2] * hand]) }
+}
+
+/** The way along the face an arrow means at cell `c`: right or forward as the camera sees it (faceFrame), signed. */
 function faceWay(g: WellGrid, c: Cell, move: 'left' | 'right' | 'away' | 'toward', look: WellLook): V3 | null {
-  const { up } = cellAxes(g, c)
+  const fr = faceFrame(cellAxes(g, c).up, look)
+  if (!fr) return null
   const s = move === 'left' || move === 'toward' ? -1 : 1
-  const forward = onFace(look.forward, up) ?? onFace(look.up, up)
-  let way: V3 | null
-  if (move === 'away' || move === 'toward') way = forward
-  else {
-    way = onFace(look.right, up)
-    if (!way && forward) {
-      const hand = dot(cross(look.forward, look.up), look.right) < 0 ? -1 : 1
-      const r = cross(forward, up)
-      way = unit([r[0] * hand, r[1] * hand, r[2] * hand])
-    }
-  }
-  return way ? [way[0] * s, way[1] * s, way[2] * s] : null
+  const way = move === 'left' || move === 'right' ? fr.right : fr.forward
+  return [way[0] * s, way[1] * s, way[2] * s]
 }
 
 /** One arrow's step from cell `c` (see the table above), into `out`; a step past the layers stays where it is. */

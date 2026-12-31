@@ -131,6 +131,24 @@ describe('the placing cursor’s arrows on a well', () => {
     expect(stepCell(g, c, 'away', look)).not.toEqual(c)
   })
 
+  it('a camera whose right and forward both lie half out of the face (its up along the face): the four arrows still go four ways, square', () => {
+    for (const [, c] of PLACES) {
+      const ax = cellAxes(g, c)
+      const u = ax.across
+      const forward = unit([ax.down[0] * 0.6 - ax.up[0] * 0.8, ax.down[1] * 0.6 - ax.up[1] * 0.8, ax.down[2] * 0.6 - ax.up[2] * 0.8])
+      const right = cross(forward, u)
+      const look: WellLook = { forward, right, up: u }
+      const d = (m: MoveName): V => unit(sub(cellCentre(g, stepCell(g, c, m, look)), cellCentre(g, c)))
+      const cells = (['right', 'left', 'away', 'toward'] as MoveName[]).map((m) => JSON.stringify(stepCell(g, c, m, look)))
+      expect(new Set(cells).size).toBe(4)
+      expect(Math.abs(dot(d('right'), d('away')))).toBeLessThan(0.3)
+      expect(dot(d('right'), d('left'))).toBeLessThan(-0.8)
+      expect(dot(d('away'), d('toward'))).toBeLessThan(-0.8)
+      // Away is the camera's forward on the face.
+      expect(dot(d('away'), unit(sub(forward, ax.up.map((v) => v * dot(forward, ax.up)))))).toBeGreaterThan(0.6)
+    }
+  })
+
   it('MAIN’s offset over the cross: up first, then right, then away, each a step of the cell it starts from', () => {
     const c = PLACES[1][1]
     const look = lookAt(c, 'down')

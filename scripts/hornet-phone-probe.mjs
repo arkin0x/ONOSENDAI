@@ -359,6 +359,61 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || process.e
     continue
   }
 
+  // CHAIN=1: the split ring and the tag from the saddle over a lean and a landing (owner, 2026-12-31: "disconnect the
+  // keyring from the 'remove' tag so they jingle jangle together at odd angles"): screenshots at the screen's own
+  // resolution while it leans and jumps, and the angle between the ring's length and the tag's at each.
+  if (process.env.CHAIN) {
+    const { mkdirSync } = await import('node:fs')
+    if (await outside()) { await viewKey(); await page.waitForTimeout(1500) }
+    await page.evaluate(async () => { const m = await import('/src/lib/ships/rideLook.ts'); window.__pitch = innerHeight > innerWidth ? -0.62 : -0.42; const keep = () => { if (window.__pitch != null) { m.rideLook.held = true; m.rideLook.pitch = window.__pitch } requestAnimationFrame(keep) }; requestAnimationFrame(keep) })
+    await page.waitForTimeout(3000)
+    const dir = `${OUT}/chain-${name}`; mkdirSync(dir, { recursive: true })
+    await page.evaluate(async () => {
+      const { THREE } = await import('/src/lib/ships/hornet/kit.ts')
+      const c = document.querySelector('canvas'); window.__ch = []; window.__gap = []; const t0 = performance.now()
+      const down = (o) => new THREE.Vector3(0, -1, 0).applyQuaternion(o.getWorldQuaternion(new THREE.Quaternion()))
+      const tick = () => {
+        if (performance.now() - t0 >= window.__ch.length * 200) {
+          window.__ch.push(c.toDataURL('image/jpeg', 0.92))
+          let ring = null, tag = null; window.__scene.traverse((o) => { if (o.name === 'ignTag' && !ring) ring = o; if (o.name === 'ignTagLink' && !tag) tag = o })
+          window.__gap.push(ring && tag ? Math.round((down(ring).angleTo(down(tag)) * 180) / Math.PI) : -1)
+        }
+        if (window.__ch.length < 24) requestAnimationFrame(tick)
+      }
+      requestAnimationFrame(tick)
+    })
+    const shots = (async () => {
+      const t1 = Date.now()
+      while (Date.now() - t1 < 120000 && (await page.evaluate(() => window.__ch.length)) < 24) await page.waitForTimeout(300)
+      const { writeFileSync } = await import('node:fs')
+      const urls = await page.evaluate(() => window.__ch)
+      urls.forEach((u, k) => writeFileSync(`${dir}/${String(k).padStart(2, '0')}.jpg`, Buffer.from(u.split(',')[1], 'base64')))
+      gaps.push(...(await page.evaluate(() => window.__gap)))
+    })()
+    const gaps = []
+    if (touch) {
+      const b = await page.locator('.ship-throttle').first().boundingBox()
+      const cdp = await ctx.newCDPSession(page)
+      const x0 = b.x + b.width / 2, y0 = b.y + b.height * 0.75
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: x0, y: y0, id: 7 }] })
+      for (let i = 1; i <= 10; i++) { await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: x0 + 4.5 * i, y: y0 - 7.5 * i, id: 7 }] }); await page.waitForTimeout(30) }
+      await page.waitForTimeout(1600)
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: x0, y: y0 - 75, id: 7 }] })
+      await page.waitForTimeout(500)
+      const j = page.locator('.walkside .touchpad__key--jump').first()
+      await j.dispatchEvent('pointerdown'); await page.waitForTimeout(200); await j.dispatchEvent('pointerup')
+      await page.waitForTimeout(3000)
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
+    } else {
+      await page.keyboard.down('KeyW'); await page.keyboard.down('KeyD'); await page.waitForTimeout(1600); await page.keyboard.up('KeyD')
+      await page.waitForTimeout(400); await page.keyboard.down('Space'); await page.waitForTimeout(220); await page.keyboard.up('Space'); await page.waitForTimeout(3000); await page.keyboard.up('KeyW')
+    }
+    await shots
+    console.log(`[${name}] chain: ring to tag angle per shot (deg): ${gaps.join(' ')}`)
+    await ctx.close()
+    continue
+  }
+
   // DASH=1: the dash from the saddle on a desktop (owner, 2026-12-31: "the keyring/tag/button look blurry from first
   // person"), looking down at it: the canvas at its own size, what lies between the eye and each part, the drawing size.
   if (process.env.DASH) {

@@ -32,6 +32,22 @@ for (const size of SIZES) {
   await page.addStyleTag({ content: '*, *::before, *::after { backdrop-filter: none !important }' })
   await page.waitForTimeout(7000)
   if (await page.evaluate(async () => (await import('/src/store/useCyberspace.ts')).useCyberspace.getState().live)) throw new Error('not LOCAL: stopping')
+  // A cold dev server reloads the page once it has bundled a module first asked for here: ask for them all, then wait
+  // until a page stays put, so what is made below is not lost to that reload.
+  for (let tries = 0; tries < 4; tries++) {
+    await page.evaluate(async () => {
+      window.__stay = 1
+      for (const m of ['/src/lib/hidden.ts', '/src/lib/shardCrypto.ts', '/src/lib/marker/markerEntry.ts', '/src/lib/loot.ts', '/src/hooks/useLoot.ts', '/src/store/useShards.ts', '/src/store/useLootView.ts', '/src/hooks/useMenuOpen.ts', '/src/store/usePanelLayout.ts', '/src/store/useTutorial.ts', '/src/newcomer/useNewcomer.ts']) await import(m)
+      await import('/node_modules/.vite/deps/nostr-tools_pure.js').catch(() => null)
+    }).catch(() => {})
+    await page.waitForTimeout(10_000)
+    const stayed = await page.evaluate(() => window.__stay === 1).catch(() => false)
+    console.log(`     ${size.name}: page stayed after warming: ${stayed}`)
+    if (stayed) break
+    await page.waitForSelector('.terrain-hotbar, .touchops__commit', { state: 'attached', timeout: 120_000 })
+    await page.waitForTimeout(5000)
+  }
+  if (await page.evaluate(async () => (await import('/src/store/useCyberspace.ts')).useCyberspace.getState().live)) throw new Error('not LOCAL: stopping')
   await page.evaluate(async () => {
     const tu = (await import('/src/store/useTutorial.ts')).useTutorial
     if (tu.getState().active) tu.getState().end('skipped')

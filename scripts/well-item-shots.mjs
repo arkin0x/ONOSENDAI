@@ -160,7 +160,7 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name ==
   const blocks = await page.evaluate(async () => {
     const { WELL_RECIPES } = await import('/src/lib/gravityWell/wellItem.ts')
     const a = WELL_RECIPES.get(8), [X, , Z] = a.size, out = []
-    a.cells.forEach((id, i) => { if (id) out.push([(i % X) - 2, Math.floor(i / (X * Z)) - 2, (Math.floor(i / X) % Z) + 4, id]) })
+    a.cells.forEach((id, i) => { if (id) out.push([(i % X) - 2, Math.floor(i / (X * Z)) - 2, (Math.floor(i / X) % Z) + 9, id]) })
     return out
   })
   await page.evaluate(async () => { (await import('/src/store/useTerrain.ts')).useTerrain.getState().carry(41, 20) })
@@ -168,8 +168,8 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name ==
   console.log(`[${name}] Well 8 ${await place(blocks)}`)
   await aim(); await hold(COMPILER)
   let cross = ''
-  for (let i = 0; i < 20 && !/Well 8/.test(cross); i++) { await page.waitForTimeout(500); cross = String(await label()) }
-  check(name, 'the cross on the 117 blocks says Well 8', /^Well 8/.test(cross), cross)
+  for (let i = 0; i < 20 && !/Well 8$/.test(cross); i++) { await page.waitForTimeout(500); cross = String(await label()) }
+  check(name, 'the cross on the 117 blocks says Well 8', /(^|: )Well 8$/.test(cross), cross)
   await shot('well8-build')
   const made = await smash('well8', WELL_8)
   check(name, 'they made one Well 8, taken', made === 1, `${made} (held ${await count(WELL_8)}, had ${wells0})`)
@@ -183,7 +183,7 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name ==
   await shot('well8-bar')
 
   // 5. PLACE with Well 8 in hand: the card, 8 cores only; PLACE on it.
-  const cell = await page.evaluate(async () => { const t = await import('/src/store/useTerrain.ts'); const [hx, hy, hz] = t.offsetOf(t.terrainSession, t.headNow()); return [hx, hy, hz + 5] })
+  const cell = await page.evaluate(async () => { const t = await import('/src/store/useTerrain.ts'); const [hx, hy, hz] = t.offsetOf(t.terrainSession, t.headNow()); return [hx, hy, hz + 16] })
   const before = await count(WELL_8)
   const opened = await page.evaluate(async (cell) => { const t = (await import('/src/store/useTerrain.ts')).useTerrain; t.getState().place(null, { cell, eye: null }); return JSON.stringify((await import('/src/store/useGravityWells.ts')).useGravityWells.getState().placing, (_k, v) => (typeof v === 'bigint' ? String(v) : v)) }, cell)
   await page.waitForTimeout(1500)

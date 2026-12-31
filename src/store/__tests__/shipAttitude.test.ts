@@ -206,6 +206,17 @@ describe('RIGHT SHIP (owner, 2026-12-31)', () => {
     expect(dot(shipAtt.nose, flat) / k).toBeCloseTo(1, 6)
   })
 
+  it('from exactly upside down after half a loop (a half turn about the nose): upright', () => {
+    upright()
+    for (let i = 0; i < 60; i++) shipTurn(0, -Math.PI / 60)
+    expect(shipAtt.up[1]).toBeCloseTo(-1, 6)
+    expect(shipRightStart(UP)).toBe(true)
+    shipAttStep(RIGHT_SHIP_S / 2)
+    expect(Math.abs(shipAtt.up[1])).toBeLessThan(0.5)
+    settle()
+    expect(shipAtt.up[1]).toBeCloseTo(1, 6)
+  })
+
   it('with the nose straight up or down, the belly\'s way is the heading', () => {
     for (const pitch of [-Math.PI / 2, Math.PI / 2]) {
       upright()

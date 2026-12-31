@@ -264,7 +264,11 @@ async function fly(size) {
   const hit = boxes.others.filter((o) => boxes.me && o.box[0] < boxes.me[2] && o.box[2] > boxes.me[0] && o.box[1] < boxes.me[3] && o.box[3] > boxes.me[1])
   check(`${size}: RIGHT SHIP meets nothing (the compass, the chips, the well chip)`, !!boxes.me && hit.length === 0, `${JSON.stringify(boxes.me?.map(Math.round))} ${hit.map((h) => h.what).join(',')}`)
   const before = await state()
-  await page.locator('.rightship.is-on').dispatchEvent('pointerdown')
+  // A real press: a finger on the phone, the mouse on the desktop.
+  if (phone) await page.locator('.rightship.is-on').tap()
+  else await page.locator('.rightship.is-on').click()
+  const pressed = await page.evaluate(async () => (await import('/src/store/shipAttitude.ts')).shipRighting())
+  check(`${size}: the press starts the righting`, pressed)
   await run(400)
   const mid = await shot('15-rightship-mid', 'RIGHT SHIP pressed: part way round')
   check(`${size}: part way round`, mid.worldUp > before.worldUp + 0.1 && mid.worldUp < 0.99, `${before.worldUp.toFixed(3)} -> ${mid.worldUp.toFixed(3)}`)

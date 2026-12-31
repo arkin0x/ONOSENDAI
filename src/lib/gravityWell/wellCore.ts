@@ -25,8 +25,8 @@ import type { Arrangement } from '../blueprint/format'
 import { shipGranted } from '../ships/shipGrant'
 import { CORE_BLOCK, radiusOf } from './wellRules'
 
-/** The Well Cores: off for everyone until the owner turns them on. */
-export const WELL_CORE_RELEASED: boolean = false
+/** The Well Cores: out for everyone, with the Cyber Hornet, whose heart is a Well Core 2. */
+export const WELL_CORE_RELEASED: boolean = true
 /** Whether the Well Cores' recipes and blueprints work on this page: released, or a preview's grant. */
 export const wellCoresOpen = (): boolean => WELL_CORE_RELEASED || shipGranted()
 

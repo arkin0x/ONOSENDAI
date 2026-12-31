@@ -37,10 +37,10 @@ it('the blocks, ERASE first, then the materials in a group of their own', async 
   const groups = palette.children.filter((k): k is Host => typeof k !== 'string')
   expect(groups.map((g) => [g.props.role, g.props['aria-label']])).toEqual([['group', 'Blocks'], ['group', 'Materials']])
   const names = (g: Host): string[] => g.children.filter((k): k is Host => typeof k !== 'string' && k.type === 'button').map((b) => String(b.props['aria-label']))
-  // The Well Cores' kinds are always known, but they are on no list until they are open (lib/gravityWell/wellCore.ts).
-  const ground = KINDS.filter((k) => !isMade(k.id)), made = KINDS.filter((k) => isMade(k.id) && !isWellCore(k.id))
+  // The Well Cores are out (lib/gravityWell/wellCore.ts): listed with the materials, after the eight.
+  const ground = KINDS.filter((k) => !isMade(k.id)), made = KINDS.filter((k) => isMade(k.id))
   expect(KINDS.filter((k) => isWellCore(k.id))).toHaveLength(6)
-  expect(made.map((k) => k.name)).toEqual(['Hullplate', 'Chromeblade', 'Darkglass', 'Strut', 'Coil', 'Thruster', 'Lens', 'Mossweave'])
+  expect(made.map((k) => k.name)).toEqual(['Hullplate', 'Chromeblade', 'Darkglass', 'Strut', 'Coil', 'Thruster', 'Lens', 'Mossweave', 'Well Core 1', 'Well Core 2', 'Well Core 4', 'Well Core 8', 'Well Core 16', 'Well Core 32'])
   expect(names(groups[0])).toEqual(['Erase', ...ground.map((k) => k.name)])
   expect(names(groups[1])).toEqual(made.map((k) => k.name))
   // A material is still picked as any block is.

@@ -97,8 +97,10 @@ describe('the colorways', () => {
     expect(BLUEPRINT_SHIPS.filter((k) => HORNET_KINDS.includes(k))).toEqual([HORNET])
   })
 
-  it('are out when the Hornet is: closed now, open on a preview with the grant', () => {
-    for (const k of HORNET_KINDS) { expect(shipReleased(k.id)).toBe(false); expect(shipOpen(k.id)).toBe(false) }
+  it('are out when the Hornet is: out for everyone now, the grant or not; shut with its word off', () => {
+    for (const k of HORNET_KINDS) { expect(shipReleased(k.id)).toBe(true); expect(shipOpen(k.id)).toBe(true) }
+    for (const k of HORNET_KINDS) setShipReleasedForTest(k.id, false)
+    for (const k of HORNET_KINDS) expect(shipOpen(k.id)).toBe(false)
     setShipGrantForTest(true)
     for (const k of HORNET_KINDS) expect(shipOpen(k.id)).toBe(true)
   })
@@ -116,6 +118,7 @@ describe('the colorways', () => {
 
 describe('building it', () => {
   it('while the Hornet is shut, makes nothing of it', async () => {
+    for (const k of HORNET_KINDS) setShipReleasedForTest(k.id, false)
     expect(await shipsOf(hornetRecipeOf(HORNET_NO_BLOCK))).toEqual([])
     expect(await shipsOf(hornetRecipeOf(193))).toEqual([])
   })

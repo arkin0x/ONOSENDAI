@@ -13,6 +13,7 @@ import { cloudBusy, useCyberspace } from '../store/useCyberspace'
 import { toastClockMs, useToast, type Failure } from '../store/useToast'
 import { useCardPlace, type CardPlan, type CardSize } from './cardPlace'
 import { ModalClose } from './ui/ModalClose'
+import { useProviderMark } from './useProviderMark'
 
 /** How many lines `words` take, `wide` letters to a line. */
 export function linesOf(words: string, wide: number): number {
@@ -60,7 +61,7 @@ export function FailureLine(): JSX.Element | null {
 }
 
 export function FailureCard({ failure }: { failure: Failure }): JSX.Element {
-  const provider = useCyberspace((s) => s.cloud.provider)
+  const mark = useProviderMark()
   const ms = toastClockMs(failure)
   useEffect(() => {
     if (ms === null) return
@@ -70,7 +71,7 @@ export function FailureCard({ failure }: { failure: Failure }): JSX.Element {
   return (
     <div className="failurecard hudplate chamfered" role="alert">
       {failure.mark === 'hosaka'
-        ? <img className="failurecard__mark" src={provider?.logo ?? '/hosaka-mark.png'} alt="" width={308} height={334} decoding="async" />
+        ? <img className="failurecard__mark" src={mark.src} alt="" width={308} height={334} decoding="async" />
         : <TriangleAlert className="failurecard__mark" size={18} strokeWidth={2} aria-hidden />}
       <div className="failurecard__text">
         <p className="failurecard__what">{failure.label}</p>

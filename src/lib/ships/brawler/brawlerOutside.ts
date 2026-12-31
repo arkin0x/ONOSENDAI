@@ -137,7 +137,8 @@ export function buildBrawlerOutside(opts: BrawlerOutsideOptions = {}): BrawlerOu
       launcherLights.push(lit)
     }
   }
-  dock(seatPod.docked)
+  // Another's ship (`flight` given) starts as its own flight says, not as your seat's pod: its launchers are built once.
+  dock(opts.flight ? !!opts.flight().pod : seatPod.docked)
   undo.push(() => { for (const g of launcherGeo) g?.dispose(); for (const l of launcherLights) l.dispose(); rings?.dispose(); flash?.dispose(); missiles?.dispose() })
 
   const fire = buildBrawlerFire(lite, opts.probe)

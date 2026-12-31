@@ -358,7 +358,7 @@ describe('the ride screen holds the old HOP, then MAIN opens', () => {
 
   it('CANCEL before anything was sent: the ride is never bought', async () => {
     const before = S().cloud
-    expect(await S().rideViaHosaka({ previousId: S().prevEventId!, fromHeight: 1, toHeight: 2, toCoordHex: '0'.repeat(64), estSeconds: null, cancelled: () => true })).toBe(false)
+    expect(await S().rideViaHosaka({ previousId: S().prevEventId!, fromHeight: 1, toHeight: 2, toCoordHex: '0'.repeat(64), estSeconds: null, approvedMsats: 6_000, cancelled: () => true })).toBe(false)
     expect(S().cloud).toBe(before)
   })
 })

@@ -87,6 +87,27 @@ export function sharedQuote(apiUrl: string, fromHeight: number, toHeight: number
   }
 }
 
+/** Hooks to tell when a ride's price was put in by hand (repriceRide). */
+const repriced = new Set<() => void>()
+
+/**
+ * A ride HOSAKA refused at the price pressed, asking more (its 409 price_above_approved, or an answer over it): its
+ * price now becomes the ride's quote, so the button shows what a fresh yes is for. Unknown (null): asked afresh.
+ */
+export function repriceRide(apiUrl: string, fromHeight: number, toHeight: number, costMsats: number | null): void {
+  const key = `${apiUrl}|${fromHeight}|${toHeight}`
+  const was = quotes.get(key)
+  quotes.delete(key)
+  if (costMsats !== null) {
+    const entry: SharedQuote = { promise: Promise.resolve(null), answeredAt: Date.now(), users: 0, abort: new AbortController() }
+    entry.promise = (was ? was.promise.catch(() => null) : Promise.resolve(null)).then((old) => ({
+      fromHeight, toHeight, costMsats, estSeconds: old?.estSeconds ?? null, estTime: old?.estTime ?? null,
+    }))
+    quotes.set(key, entry)
+  }
+  for (const tell of repriced) tell()
+}
+
 export function useRideQuote(fromHeight: number | null, toHeight: number | null): RideQuoteState {
   const provider = useCyberspace((s) => s.cloud.provider)
   const mode = useCyberspace((s) => s.cloudPrefs.mode)
@@ -96,6 +117,13 @@ export function useRideQuote(fromHeight: number | null, toHeight: number | null)
     [mode, provider, fromHeight, toHeight],
   )
   const [state, setState] = useState<RideQuoteState>({ status: 'hidden' })
+  // A price put in by repriceRide is read again.
+  const [nudge, setNudge] = useState(0)
+  useEffect(() => {
+    const tell = (): void => setNudge((n) => n + 1)
+    repriced.add(tell)
+    return () => { repriced.delete(tell) }
+  }, [])
 
   useEffect(() => {
     if (!offered || fromHeight === null || toHeight === null) {
@@ -112,7 +140,7 @@ export function useRideQuote(fromHeight: number | null, toHeight: number | null)
       })
       .catch(() => { if (!gone) setState({ status: 'unavailable' }) })
     return () => { gone = true; ask.leave() }
-  }, [offered, apiUrl, fromHeight, toHeight])
+  }, [offered, apiUrl, fromHeight, toHeight, nudge])
 
   return state
 }

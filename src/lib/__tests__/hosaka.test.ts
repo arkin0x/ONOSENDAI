@@ -735,3 +735,48 @@ describe('the cloud hop maintenance pause (hosaka-api hop_pause)', () => {
     expect(err.retryAfterSeconds).toBe(90)
   })
 })
+
+describe('the approved price goes with every priced submit (max_cost_msats)', () => {
+  const job = { id: 'job-1', status: 'computing', cost_msats: 1000, poll_token: 'tok', result: null, error: null }
+
+  it('is sent beside the order, and is no part of its idempotency key', async () => {
+    const { fetch, calls } = scripted({
+      'POST /api/v1/hop': () => ({ status: 201, body: job }),
+      'POST /api/v1/sidestep': () => ({ status: 201, body: job }),
+      'POST /api/v1/region_key': () => ({ status: 201, body: job }),
+      'POST /api/v1/ride': () => ({ status: 201, body: job }),
+    })
+    const c = createHosaka({ apiUrl: API, sign, fetch })
+    await c.submitHop(V1, V2, PREV, undefined, undefined, 62_000)
+    await c.submitHop(V1, V2, PREV, undefined, undefined, 90_000)
+    await c.submitHop(V1, V2, PREV)
+    await c.submitSidestep(V1, V2, PREV, undefined, 5_000)
+    await c.submitRegionKey({ x: 1n, y: 2n, z: 3n }, 20, undefined, 7_000)
+    await c.submitRide(PREV, 100, 105, undefined, undefined, undefined, 6_000)
+    const bodies = calls.map((call) => JSON.parse(call.body!) as { max_cost_msats?: number; idempotency_key: string })
+    expect(bodies.map((b) => b.max_cost_msats)).toEqual([62_000, 90_000, undefined, 5_000, 7_000, 6_000])
+    // The same move approved at another price, or with none, is the same job.
+    expect(bodies[1].idempotency_key).toBe(bodies[0].idempotency_key)
+    expect(bodies[2].idempotency_key).toBe(bodies[0].idempotency_key)
+    expect(bodies[0].idempotency_key).toBe(idempotencyKeyFor('hop', moveIdentity(V1, V2, PREV)))
+  })
+
+  it('409 price_above_approved is a refusal with HOSAKA\'s price now, asked once, never as a lost answer', async () => {
+    const { fetch, calls } = scripted({
+      'POST /api/v1/hop': () => ({ status: 409, body: { detail: { error: 'price_above_approved', cost_msats: 90_000, max_cost_msats: 62_000 } } }),
+      'POST /api/v1/ride': () => ({ status: 409, body: { error: 'price_above_approved', cost_msats: 7_000, max_cost_msats: 6_000 } }),
+      'POST /api/v1/sidestep': () => ({ status: 409, body: { detail: { error: 'price_above_approved' } } }),
+    })
+    const c = createHosaka({ apiUrl: API, sign, fetch })
+    const hop = await rejection(c.submitHop(V1, V2, PREV, undefined, undefined, 62_000))
+    expect(hop.priceAboveApproved).toEqual({ costMsats: 90_000 })
+    expect(hop.answerLost).toBe(false)
+    expect(hop.transient).toBe(false)
+    expect(hop.orderOut).toBeNull()
+    // The body bare, as hosaka-api may send it.
+    expect((await rejection(c.submitRide(PREV, 100, 105, undefined, undefined, undefined, 6_000))).priceAboveApproved).toEqual({ costMsats: 7_000 })
+    expect((await rejection(c.submitSidestep(V1, V2, PREV, undefined, 5_000))).priceAboveApproved).toEqual({ costMsats: null })
+    expect(calls).toHaveLength(3)
+    expect(new HosakaError(409, 'idempotency_key_reused', 'x').priceAboveApproved).toBeNull()
+  })
+})

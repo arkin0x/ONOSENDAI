@@ -210,6 +210,8 @@ interface SecretsState {
   setSort: (sort: SecretsSort) => void
   /** Why the last purchase did not happen. */
   buyError: string | null
+  /** The last purchase was refused because HOSAKA asked more than was approved: its price now, for a fresh yes. */
+  buyRepriced: { height: number; sats: number } | null
   /** Note a key you now hold; keeps the one already held rather than replacing it. */
   hold: (keys: HeldKey[]) => void
   /** Forget one region. The key is gone; standing there again recomputes it. */
@@ -249,7 +251,7 @@ interface SecretsState {
    * Cloud panel's business and not a thing to do behind a modal.
    */
   /** Buy the key from HOSAKA; resolves to the held key, or null with buyError set. `expect.lookupId`: the bag's lookup id, when buying to open a bag already seen; the key must hash to it. A key that fails any check reads HOSAKA RETURNED A WRONG KEY and is never held. */
-  buy: (at: { x: bigint; y: bigint; z: bigint }, plane: Plane, height: number, expect?: { lookupId?: string }) => Promise<HeldKey | null>
+  buy: (at: { x: bigint; y: bigint; z: bigint }, plane: Plane, height: number, expect?: { lookupId?: string }, approvedSats?: number | null) => Promise<HeldKey | null>
   /**
    * For a bought key whose corner is still not exact (stored rounded by an
    * earlier build, and no deploy row to fix it from): read its HOSAKA job's
@@ -296,6 +298,7 @@ export const useSecrets = create<SecretsState>((set, get) => ({
   rescan: null,
   buying: null,
   buyError: null,
+  buyRepriced: null,
   focused: null,
   current: {},
   neighbors: {},
@@ -389,17 +392,18 @@ export const useSecrets = create<SecretsState>((set, get) => ({
 
   setSort: (sort) => set({ sort }),
 
-  buy: async (at, plane, height, expect) => {
+  buy: async (at, plane, height, expect, approvedSats) => {
     // One purchase at a time (a SCAN's may be under way while a hide asks): said, not a stale error.
     if (get().buying) { set({ buyError: 'HOSAKA is already computing a key for you. Try again when it is done.' }); return null }
     const cs = useCyberspace.getState()
-    set({ buying: { height, status: 'submitting', costMsats: 0, estSeconds: null, startedAt: Date.now() }, buyError: null })
+    set({ buying: { height, status: 'submitting', costMsats: 0, estSeconds: null, startedAt: Date.now() }, buyError: null, buyRepriced: null })
     // The store's job driver: a short balance gets the job's own invoice in
     // the invoice modal, and the job starts when it settles.
     // A key that fails its checks (lib/regionKeyCheck.ts) comes back as an error and is never held.
-    const outcome = await cs.buyRegionKey(at, plane, height, expect)
+    const outcome = await cs.buyRegionKey(at, plane, height, expect, approvedSats)
     if (!outcome.ok) {
-      set({ buying: null, buyError: outcome.error })
+      const sats = outcome.repricedSats
+      set({ buying: null, buyError: outcome.error, buyRepriced: typeof sats === 'number' ? { height, sats } : null })
       return null
     }
     const r = outcome.result

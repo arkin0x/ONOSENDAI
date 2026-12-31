@@ -608,4 +608,27 @@ describe('a ground vehicle in a gravity well (the Cyber Hornet, slice 2): wells 
     expect(useShip.getState().seated?.id).toBe('hornet')
     expect(useWalk.getState().gravity).toBe(true)
   })
+
+  it('with the ships\' pull switched on (as everywhere since 2.67.0): still held as a walker, never the ships\' pull, never slung past its speed', async () => {
+    setShipWellsForTest(true)
+    floor(start)
+    await seatedIn(HORNET)
+    well([0, 24, 0], 8)
+    frames(3000)
+    expect(wellHold.active).toBe(true)
+    setThrottle(HORNET.steps.indexOf(32))
+    frames(1000)
+    let path = 0, was = where()
+    for (let t = 0; t < 2000; t += 16) {
+      frames(16)
+      expect(wellHold.ship).toBe(false)
+      const now = where()
+      path += Math.hypot(...now.map((v, i) => v - was[i]))
+      was = now
+    }
+    expect(path).toBeGreaterThan(32 * 2 * 0.4)
+    expect(path).toBeLessThan(32 * 2 * 1.2)
+    expect(wellHold.active).toBe(true)
+    expect(useShip.getState().seated?.id).toBe('hornet')
+  })
 })

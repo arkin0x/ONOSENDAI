@@ -844,6 +844,33 @@ describe('the tube is seen from further out, and never flickers at its edge (own
     frames(1200)
     expect(orbitTube.fade).toBe(0)
   })
+
+  it('another well\'s tube: the one showing fades out where it is, then the other fades in; a well taken away offers none', async () => {
+    well(AHEAD, 8)
+    await seatedIn(SAILFIN)
+    setThrottle(1)
+    frames(1200)
+    expect(orbitTube.key).toBe('w')
+    expect(orbitTube.fade).toBe(1)
+    // Where its middle is, from the start (orbitTube.c is from its anchor, which moves with the ship).
+    const mid = (): number[] => (['x', 'y', 'z'] as const).map((k, i) => Number(orbitTube.anchor![k] - start[k]) + orbitTube.c[i])
+    const c = mid()
+    // Taken away and another set down beside the way: the first fades out where it was, never jumping.
+    const at = { x: start.x + 27n, y: start.y, z: start.z - 40n }
+    wellField.set([{ key: 'v', at, plane: useCyberspace.getState().plane as 0 | 1, cores: 8, strength: 1 }], clock, true)
+    let low = 1
+    for (let t = 0; t < 1600 && orbitTube.key === 'w'; t += 16) {
+      frame(16)
+      if (orbitTube.key !== 'w') break
+      mid().forEach((v, i) => expect(v).toBeCloseTo(c[i], 6))
+      low = Math.min(low, orbitTube.fade)
+    }
+    expect(low).toBeLessThan(0.05)
+    expect(orbitTube.key).toBe('v')
+    expect(orbitTube.fade).toBeLessThan(0.1)
+    frames(1100)
+    expect(orbitTube.fade).toBe(1)
+  })
 })
 
 describe('docked: the chip, the beep, the lock (owner, 2026-12-31)', () => {

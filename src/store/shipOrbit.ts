@@ -246,7 +246,8 @@ export function orbitFrame(anchor: Position, frac: Vec, vel: Vec, step: number, 
   // is a little further than it shows (tubeHideAt), and kept over another unless that one's ring is clearly nearer.
   let best = -1, bestGap = Infinity, bestR = 0, bestD = 0
   for (let i = 0; i < wellField.n; i++) {
-    if (!wellField.coreFrom(i, anchor, pl, coreAt)) continue
+    // A well taken away offers no tube while its pull ramps out.
+    if (wellField.going(i) || !wellField.coreFrom(i, anchor, pl, coreAt)) continue
     const r = coreAt[3]
     if (!(r > 0)) continue
     const d = Math.hypot(p[0] - coreAt[0], p[1] - coreAt[1], p[2] - coreAt[2])
@@ -257,6 +258,9 @@ export function orbitFrame(anchor: Position, frac: Vec, vel: Vec, step: number, 
   }
   const lowest = shipDrive.gear === 1 && shipDrive.cruise > 0
   let show = false
+  // Another well's tube: the one showing fades out where it is first, then the new one fades in (never one tube jumping
+  // to another well).
+  if (best >= 0 && orbitTube.fade > 0 && orbitTube.key !== '' && wellField.keyOf(best) !== orbitTube.key) best = -1
   if (best >= 0 && wellField.coreFrom(best, anchor, pl, coreAt)) {
     const slot = best
     const key = wellField.keyOf(slot)

@@ -114,6 +114,7 @@ async function fly(size) {
     clearInterval(window.__keep)
     keep(); window.__keep = setInterval(keep, 50)
     window.__well = at
+    window.__wellKey = `${placementKey(w)}|1`
   }, [CORES, ahead, right, id])
   const state = () => page.evaluate(async () => {
     const o = await import('/src/store/shipOrbit.ts')
@@ -122,7 +123,7 @@ async function fly(size) {
     const chip = document.querySelector('.statchip--aurora .orbitmark') !== null
     const f = (await import('/src/lib/walkEye.ts')).walkFacing.forward, vs = Math.hypot(w.velocity.x, w.velocity.y, w.velocity.z) || 1
     const crab = Math.acos(Math.max(-1, Math.min(1, (f.x * w.velocity.x + f.y * w.velocity.y + f.z * w.velocity.z) / vs))) * 180 / Math.PI
-    return { held: o.orbitHeld(), fade: o.orbitTube.fade, edge: o.orbitTube.edge, R: o.orbitTube.R, d: Math.hypot(...off), speed: Math.hypot(w.velocity.x, w.velocity.y, w.velocity.z) * w.stepGibsons, chip, crab, docked: o.useOrbitDocked.getState().docked }
+    return { held: o.orbitHeld(), fade: o.orbitTube.fade, edge: o.orbitTube.edge, R: o.orbitTube.R, d: Math.hypot(...off), speed: Math.hypot(w.velocity.x, w.velocity.y, w.velocity.z) * w.stepGibsons, chip, crab, mine: o.orbitTube.key === window.__wellKey, docked: o.useOrbitDocked.getState().docked }
   })
   const view = async (behind) => page.evaluate(async (behind) => {
     const fv = await import('/src/store/followView.ts'), vt = await import('/src/store/viewToggle.ts')
@@ -166,7 +167,7 @@ async function fly(size) {
   //    not held, and a drag left turns it further off the lane): inside the tube, not held, and a drag left there.
   await place(showAt + 20, -0.6 * ring, 'shots-a')
   let inside = false
-  for (let i = 0; i < 400 && !inside; i++) { await run(50); const s = await state(); inside = s.edge === 0 && !s.held && s.fade > 0.5 }
+  for (let i = 0; i < 400 && !inside; i++) { await run(50); const s = await state(); inside = s.mine && s.edge === 0 && !s.held && s.fade > 0.5 }
   check(`${size}: inside the tube before it holds`, inside)
   await shot('01-inside-behind-before', 'inside the tube, not held, before a drag left')
   await steer('inside the tube', '02-inside-behind-after-left')
@@ -176,16 +177,20 @@ async function fly(size) {
   // B. Straight down the line of a fresh well's tube from where it starts to show: seen far out, near, held (the
   //    chip's orbit mark), a drag left while held, then a gear up and away.
   await view(false)
-  await run(400)
+  // A gear up and back, so the last tube has faded before the next well is set down.
+  await page.evaluate(async () => (await import('/src/store/useShip.ts')).setThrottle(2))
+  await run(1800)
+  await page.evaluate(async () => (await import('/src/store/useShip.ts')).setThrottle(1))
+  await run(1500)
   // From just inside where it shows: further out the well's own pull bends the line (as it always has) before its tube
   // is there to aim along.
   await place(showAt - 4, ring, 'shots-b')
   // Until it is this well's tube that shows (the last one's fades as it goes).
-  for (let i = 0; i < 400; i++) { await run(50); const s = await state(); if (s.fade >= 0.9 && s.d <= showAt + 1) break }
+  for (let i = 0; i < 400; i++) { await run(50); const s = await state(); if (s.mine && s.fade >= 0.9) break }
   const far = await shot('03-far-seat', 'the tube faded in, far out, from the seat')
-  check(`${size}: the tube shows far out (from ${showAt} from the middle)`, far.fade >= 0.9 && !far.held && far.d > ring + 40 && far.d <= showAt + 1, `${far.d.toFixed(1)} from the middle`)
+  check(`${size}: the tube shows far out (from ${showAt} from the middle)`, far.mine && far.fade >= 0.9 && !far.held && far.d > ring + 40 && far.d <= showAt + 1, `${far.d.toFixed(1)} from the middle`)
   await view(true)
-  for (let i = 0; i < 400; i++) { await run(50); const s = await state(); if (s.held || s.edge < 6) break }
+  for (let i = 0; i < 400; i++) { await run(50); const s = await state(); if (s.held || (s.mine && s.edge < 6)) break }
   await shot('04-near-behind', 'close on the tube, just before it holds')
   let held = false
   for (let i = 0; i < 400 && !held; i++) {
@@ -216,9 +221,9 @@ async function fly(size) {
   await view(true)
   await run(1500)
   await place(showAt - 20, ring + 30, 'shots-c')
-  for (let i = 0; i < 200; i++) { await run(50); if ((await state()).fade >= 0.9) break }
+  for (let i = 0; i < 200; i++) { await run(50); const s = await state(); if (s.mine && s.fade >= 0.9) break }
   const near = await shot('09-near-behind-before', 'near a tube, outside it, before a drag left')
-  check(`${size}: near a shown tube, outside it`, near.fade >= 0.9 && near.edge > 0 && !near.held, `edge ${near.edge.toFixed(1)}`)
+  check(`${size}: near a shown tube, outside it`, near.mine && near.fade >= 0.9 && near.edge > 0 && !near.held, `edge ${near.edge.toFixed(1)}`)
   await steer('near the tube', '10-near-behind-after-left')
   writeFileSync(`${OUT}/${size}-orbit.json`, JSON.stringify(rows, null, 1))
   await ctx.close()

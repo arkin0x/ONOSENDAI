@@ -374,7 +374,14 @@ async function ships() {
       await watcher.page.evaluate(async (pk) => {
         ;(await import('/src/store/hudSwitches.ts')).noHud.set(true)
         ;(await import('/src/store/fluidSwitch.ts')).useFluidWalk.setState({ on: true }); window.__walk.getState().setGravity(false); window.__walk.getState().enter()
-        const v = (await import('/src/store/liveState.ts')).useLiveDrawn.getState().drawn[pk], c = window.__store.getState().position
+        // Open air round the watcher too, so its own ground hides nobody (the pilot's floor is the pilot's alone).
+        const t = await import('/src/store/useTerrain.ts')
+        for (let i = 0; i < 40 && !t.terrainSession; i++) await new Promise((r) => setTimeout(r, 250))
+        if (t.terrainSession) { const w = t.terrainSession.world; for (const slot of w.slots) { const b = new Uint8Array(32768); w.setBlocks(slot.key, b.slice(), b); slot.surveyed = true; slot.generated = b.slice(); slot.own = b.slice(); t.terrainSession.surveyedKeys.add(slot.key) } t.terrainSession.version++ }
+        let v = null
+        for (let i = 0; i < 40 && !(v = (await import('/src/store/liveState.ts')).useLiveDrawn.getState().drawn[pk]); i++) await new Promise((r) => setTimeout(r, 250))
+        if (!v) return
+        const c = window.__store.getState().position
         const d = [Number(v.origin.x - c.x) + v.x - 0.5, Number(v.origin.y - c.y) + v.y - 0.5, Number(v.origin.z - c.z) + v.z - 0.5], n = Math.hypot(...d) || 1
         ;(await import('/src/lib/walkLook.ts')).faceWalkToward({ x: d[0] / n, y: d[1] / n, z: d[2] / n })
       }, pilot.pk)

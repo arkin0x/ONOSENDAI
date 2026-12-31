@@ -12,9 +12,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { computeSidestepProof, bytesToHex, encodeNonce, terrainK } from 'cyberspace-core'
 import { positionHex } from '../events'
+import { fakeBolt11 } from '../../store/fixtures/fakeBolt11'
 import {
   CloudFlowError,
+  type CloudInvoice,
   balanceLabel,
+  checkCloudInvoice,
+  jobInvoiceCap,
   clearCloudJob,
   cloudProofResponse,
   describeCloudError,
@@ -343,8 +347,10 @@ describe('persistence', () => {
   })
 })
 
-const deposit = (id: string, status: HosakaDeposit['status'] = 'pending'): HosakaDeposit => ({
-  deposit_id: id, status, amount_msats: 1000, bolt11: `lnbc-${id}`, payment_hash: 'h', created_at: 1, expires_at: 3601, settled_at: null, settled_msats: null, preimage: null,
+/** Seconds since the epoch, long after any test runs: an invoice that is still payable. */
+const LATER = 4_000_000_000
+const deposit = (id: string, status: HosakaDeposit['status'] = 'pending', msats = 1000): HosakaDeposit => ({
+  deposit_id: id, status, amount_msats: msats, bolt11: fakeBolt11(msats, LATER), payment_hash: 'h', created_at: 1, expires_at: LATER, settled_at: null, settled_msats: null, preimage: null,
 })
 const job = (status: HosakaJob['status'], extra: Partial<HosakaJob> = {}): HosakaJob => ({ id: 'job-1', status, cost_msats: 1000, result: null, error: null, ...extra })
 
@@ -361,7 +367,7 @@ function fakeClient(over: Partial<HosakaClient>): HosakaClient {
 const base: PendingCloudJob = {
   version: 1, jobId: 'job-1', pollToken: 'tok', action: 'hop', pubkey: 'p', from: wirePosition({ x: 0n, y: 0n, z: 0n }), to: wirePosition({ x: 4104n, y: 0n, z: 0n }),
   plane: 0, prevEventId: 'ab'.repeat(32), costMsats: 1000, createdAt: 0, stage: 'awaiting_payment',
-  deposit: { depositId: 'd1', bolt11: 'lnbc-d1', amountMsats: 1000, expiresAt: 3601, paymentHash: 'h' },
+  deposit: { depositId: 'd1', bolt11: fakeBolt11(1000, LATER), amountMsats: 1000, expiresAt: LATER, paymentHash: 'h' },
 }
 
 describe('driveCloudJob', () => {
@@ -417,6 +423,95 @@ describe('driveCloudJob', () => {
     const client2 = fakeClient({ startJob: async () => job('failed', { error: 'boom' }) })
     const out2 = await driveCloudJob(client2, { ...base, stage: 'paid' }, { onStage: () => {}, onRecord: () => {} })
     expect(out2.job.status).toBe('failed')
+  })
+
+  describe('reads the invoice before it is shown (BOLT11)', () => {
+    const withInvoice = (bolt11: string, amountMsats = 1000, expiresAt = LATER): PendingCloudJob => ({ ...base, deposit: { depositId: 'd1', bolt11, amountMsats, expiresAt, paymentHash: 'h' } })
+    const run = async (record: PendingCloudJob, claimed: HosakaDeposit['status']) => {
+      const calls: string[] = []
+      const shown: (CloudInvoice | null | undefined)[] = []
+      const client = fakeClient({
+        claimDeposit: async (id) => { calls.push(`claim:${id}`); return deposit(id, claimed) },
+        waitForDeposit: async (id) => { calls.push(`wait:${id}`); return deposit(id, 'settled') },
+        startJob: async (id) => { calls.push(`start:${id}`); return job('computing') },
+        waitForJob: async () => job('completed'),
+      })
+      const out = await driveCloudJob(client, record, { onStage: (s, d) => { if (s === 'awaiting_payment') shown.push(d.invoice) }, onRecord: () => {} }).catch((e: unknown) => e)
+      return { calls, shown, out }
+    }
+
+    it('shows the amount read from the invoice, not the one HOSAKA sent beside it', async () => {
+      const { shown, calls } = await run(withInvoice(fakeBolt11(900, LATER), 1000), 'pending')
+      expect(shown).toHaveLength(1)
+      expect(shown[0]?.amountMsats).toBe(900)
+      expect(calls).toEqual(['wait:d1', 'start:job-1'])
+    })
+
+    it('never shows an invoice for more than the price, asks once whether it was paid, and stops', async () => {
+      const { shown, calls, out } = await run(withInvoice(fakeBolt11(210_000_000, LATER), 1000), 'pending')
+      expect(shown).toEqual([null])
+      expect(calls).toEqual(['claim:d1'])
+      expect(out).toBeInstanceOf(CloudFlowError)
+      expect((out as CloudFlowError).code).toBe('invoice_refused')
+      expect(describeCloudError(out)).toBe('HOSAKA sent an invoice for more than you approved.')
+      expect(retainsRecord(out)).toBe(false)
+    })
+
+    it('never shows an invoice with no amount', async () => {
+      const { shown, calls, out } = await run(withInvoice(fakeBolt11(null, LATER)), 'pending')
+      expect(shown).toEqual([null])
+      expect(calls).toEqual(['claim:d1'])
+      expect((out as CloudFlowError).code).toBe('invoice_refused')
+      expect(describeCloudError(out)).toBe('HOSAKA sent an invoice with no amount.')
+    })
+
+    it('never shows one for more than HOSAKA said it is for, nor one that cannot be read', async () => {
+      const over = await run({ ...withInvoice(fakeBolt11(5000, LATER), 1000), costMsats: 9000 }, 'pending')
+      expect(over.shown).toEqual([null])
+      expect(describeCloudError(over.out)).toBe('HOSAKA sent an invoice for more than it said.')
+      const junk = await run(withInvoice('lnbc-d1'), 'pending')
+      expect(junk.shown).toEqual([null])
+      expect(describeCloudError(junk.out)).toBe('HOSAKA sent an invoice this device cannot read.')
+    })
+
+    it('never shows an expired invoice, but a payment that went in before it expired still counts', async () => {
+      const past = Math.floor(Date.now() / 1000) - 60
+      const unpaid = await run(withInvoice(fakeBolt11(1000, past), 1000, LATER), 'pending')
+      expect(unpaid.shown).toEqual([null])
+      expect(unpaid.calls).toEqual(['claim:d1'])
+      expect((unpaid.out as CloudFlowError).code).toBe('invoice_expired')
+      const paid = await run(withInvoice(fakeBolt11(1000, past), 1000, LATER), 'settled')
+      expect(paid.shown).toEqual([null])
+      expect(paid.calls).toEqual(['claim:d1', 'start:job-1'])
+      expect((paid.out as { job: HosakaJob }).job.status).toBe('completed')
+    })
+
+    it('a settled-short second invoice is read the same way', async () => {
+      let starts = 0
+      const stages: string[] = []
+      const client = fakeClient({
+        waitForDeposit: async (id) => deposit(id, 'settled'),
+        claimDeposit: async (id) => deposit(id, 'pending'),
+        startJob: async () => (++starts === 1 ? job('pending', { payment_required: true, deposit: deposit('d2', 'pending', 50_000_000) }) : job('computing')),
+        waitForJob: async () => job('completed'),
+      })
+      const err = await driveCloudJob(client, base, { onStage: (s, d) => stages.push(`${s}${d.invoice ? ':' + d.invoice.depositId : ''}`), onRecord: () => {} }).catch((e: unknown) => e)
+      expect(stages).toEqual(['awaiting_payment:d1', 'paid', 'awaiting_payment'])
+      expect((err as CloudFlowError).code).toBe('invoice_refused')
+    })
+
+    it('the cap is the price in whole sats, at least one', () => {
+      expect(jobInvoiceCap({ costMsats: 62_000 })).toBe(62_000)
+      expect(jobInvoiceCap({ costMsats: 62_001 })).toBe(63_000)
+      expect(jobInvoiceCap({ costMsats: 300 })).toBe(1000)
+      expect(jobInvoiceCap({ costMsats: 0 })).toBe(1000)
+    })
+
+    it('checkCloudInvoice keeps the earlier of the two expiries', () => {
+      const soon = Math.floor(Date.now() / 1000) + 600
+      const c = checkCloudInvoice({ depositId: 'd', bolt11: fakeBolt11(1000, soon), amountMsats: 1000, expiresAt: LATER, paymentHash: 'h' }, 1000)
+      expect(c.ok && c.invoice.expiresAt).toBe(soon)
+    })
   })
 
   it('keeps the record for transient failures only', () => {

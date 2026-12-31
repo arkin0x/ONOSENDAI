@@ -23,6 +23,7 @@ const positionHexOf = (p: Position, plane: Plane): string => coordToHex(xyzToCoo
 import type { ProofResponse } from '../workers/proof.worker'
 import type { VerifyRequest, VerifyResponse } from '../workers/verify.worker'
 import { readBoughtAt, type BoughtAt } from './paidHead'
+import { checkBolt11, type InvoiceRefusal } from './bolt11'
 import { cloudHopShape, verifyCloud, type CloudMove } from './cloudVerify'
 import {
   HosakaError,
@@ -120,6 +121,50 @@ export function invoiceOf(dep: HosakaDeposit): CloudInvoice {
     expiresAt: dep.expires_at,
     paymentHash: dep.payment_hash,
   }
+}
+
+/** The least a Lightning node invoices for, and the step it invoices in: one sat. */
+const SAT_MSATS = 1000
+
+/**
+ * The most a job's invoice may ask: the job's price rounded up to a whole sat
+ * (what HOSAKA invoices, and what PAY N SATS showed), and at least one sat.
+ */
+export function jobInvoiceCap(record: Pick<PendingCloudJob, 'costMsats'>): number {
+  return Math.max(SAT_MSATS, Math.ceil(Math.max(0, record.costMsats) / SAT_MSATS) * SAT_MSATS)
+}
+
+const REFUSED_WORDS: Record<Exclude<InvoiceRefusal, 'expired'>, string> = {
+  unreadable: 'HOSAKA sent an invoice this device cannot read.',
+  no_amount: 'HOSAKA sent an invoice with no amount.',
+  over_cap: 'HOSAKA sent an invoice for more than you approved.',
+  over_stated: 'HOSAKA sent an invoice for more than it said.',
+}
+
+export type CloudInvoiceCheck =
+  | { ok: true; invoice: CloudInvoice }
+  | { ok: false; reason: InvoiceRefusal; error: CloudFlowError }
+
+/**
+ * Read the invoice itself (lib/bolt11.ts) before it is shown: refused when it
+ * names no amount, asks for more than `capMsats` or than HOSAKA said, or has
+ * expired. A good one comes back with the amount and expiry read from the
+ * invoice, which is what the HUD shows, never the figures beside it.
+ */
+export function checkCloudInvoice(invoice: CloudInvoice, capMsats: number, nowMs: number = Date.now()): CloudInvoiceCheck {
+  const c = checkBolt11(invoice.bolt11, capMsats, invoice.amountMsats, nowMs)
+  if (c.ok) return { ok: true, invoice: { ...invoice, amountMsats: c.decoded.amountMsats, expiresAt: Math.min(invoice.expiresAt, c.decoded.expiresAt) } }
+  const error = c.reason === 'expired'
+    ? new CloudFlowError('invoice_expired', 'The invoice expired unpaid. Commit again for a fresh quote.')
+    : new CloudFlowError('invoice_refused', REFUSED_WORDS[c.reason])
+  return { ok: false, reason: c.reason, error }
+}
+
+/** checkCloudInvoice's good invoice, or its refusal thrown. */
+export function requireCloudInvoice(invoice: CloudInvoice, capMsats: number, nowMs: number = Date.now()): CloudInvoice {
+  const c = checkCloudInvoice(invoice, capMsats, nowMs)
+  if (!c.ok) throw c.error
+  return c.invoice
 }
 
 /** Positions as JSON can hold them: 85-bit axes do not survive a Number. */
@@ -533,7 +578,7 @@ export function formatClock(ms: number): string {
   return `${m}:${String(s % 60).padStart(2, '0')}`
 }
 
-export type CloudFlowCode = 'invoice_expired' | 'no_invoice' | 'payment_loop' | 'job_failed' | 'head_moved' | 'verification' | 'over_cap' | 'signing'
+export type CloudFlowCode = 'invoice_expired' | 'invoice_refused' | 'no_invoice' | 'payment_loop' | 'job_failed' | 'head_moved' | 'verification' | 'over_cap' | 'signing'
 
 /** A failure of the flow itself rather than of one request. */
 export class CloudFlowError extends Error {
@@ -680,15 +725,30 @@ export async function driveCloudJob(
       if (!record.deposit) throw new CloudFlowError('no_invoice', 'HOSAKA wants payment but issued no invoice.')
       // A job's own invoice is a deposit like any other: open on disk before it is on screen, until HOSAKA says how it ended.
       saveCloudDeposit({ depositId: record.deposit.depositId, pubkey: record.pubkey, amountMsats: record.deposit.amountMsats, expiresAt: record.deposit.expiresAt, bolt11: record.deposit.bolt11, apiUrl: client.apiUrl })
-      hooks.onStage('awaiting_payment', { invoice: record.deposit, message: null })
-      const dep = await client.waitForDeposit(record.deposit.depositId, {
-        signal,
-        expiresAt: record.deposit.expiresAt,
-        intervalMs: hooks.claimIntervalMs,
-        waker,
-        onPoll: hooks.onDepositPoll,
-        onPollError: hooks.onDepositPollError,
-      })
+      // Read before it is shown: one with no amount, for more than the job's price, or expired is never on screen.
+      const checked = checkCloudInvoice(record.deposit, jobInvoiceCap(record))
+      let dep: HosakaDeposit
+      if (checked.ok) {
+        hooks.onStage('awaiting_payment', { invoice: checked.invoice, message: null })
+        dep = await client.waitForDeposit(record.deposit.depositId, {
+          signal,
+          expiresAt: checked.invoice.expiresAt,
+          intervalMs: hooks.claimIntervalMs,
+          waker,
+          onPoll: hooks.onDepositPoll,
+          onPollError: hooks.onDepositPollError,
+        })
+      } else {
+        // Not shown, but asked about once: a payment may have gone in already
+        // (before it expired, or from a build that showed it), and that one counts.
+        hooks.onStage('awaiting_payment', { invoice: null, message: null })
+        dep = await client.claimDeposit(record.deposit.depositId, signal)
+        hooks.onDepositPoll?.(dep)
+        if (dep.status !== 'settled') {
+          endCloudDeposit(record.pubkey, dep)
+          throw checked.reason === 'expired' ? new CloudFlowError('invoice_expired', invoiceOverWords(dep)) : checked.error
+        }
+      }
       endCloudDeposit(record.pubkey, dep)
       if (dep.status !== 'settled') throw new CloudFlowError('invoice_expired', invoiceOverWords(dep))
       record = { ...record, stage: 'paid' }

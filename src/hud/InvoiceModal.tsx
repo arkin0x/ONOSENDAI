@@ -11,9 +11,10 @@
  */
 
 import { HosakaBanner } from './HosakaOffer'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { depositSettled, formatClock, formatWait, satsLabel } from '../lib/cloud'
+import { tryDecodeBolt11 } from '../lib/bolt11'
 import { useNow } from '../hooks/useNow'
 import { actionsOf } from '../lib/offer'
 import { useCyberspace } from '../store/useCyberspace'
@@ -89,7 +90,12 @@ export function InvoiceModal(): JSX.Element | null {
   const cloud = useCyberspace((s) => s.cloud)
   const signerKind = useCyberspace((s) => s.signerKind)
   const invoice = cloud.status === 'awaiting_payment' && cloud.invoiceOpen ? cloud.invoice : null
-  const bolt11 = invoice?.bolt11 ?? null
+  // The amount and expiry shown are read from the invoice itself, which is
+  // what a wallet pays, never from the figures HOSAKA sent beside it. The
+  // flows that open this refuse a bad invoice before it gets here
+  // (lib/cloud.ts checkCloudInvoice); one that reads as no amount is not shown.
+  const decoded = useMemo(() => tryDecodeBolt11(invoice?.bolt11), [invoice?.bolt11])
+  const bolt11 = invoice && decoded && decoded.amountMsats !== null ? invoice.bolt11 : null
   const canvas = useRef<HTMLCanvasElement | null>(null)
   const [copied, setCopied] = useState(false)
   // The countdown ticks only while there is an invoice to count down: this
@@ -119,9 +125,10 @@ export function InvoiceModal(): JSX.Element | null {
   // INVOICE brings it back (arkinox, 2026-10-01).
   useEscape('modal', invoice !== null && bolt11 !== null, () => useCyberspace.getState().setInvoiceOpen(false))
 
-  if (!invoice || !bolt11) return null
+  if (!invoice || !bolt11 || !decoded || decoded.amountMsats === null) return null
 
-  const remainingMs = invoice.expiresAt * 1000 - now
+  const amountMsats = decoded.amountMsats
+  const remainingMs = Math.min(invoice.expiresAt, decoded.expiresAt) * 1000 - now
   const uri = `lightning:${bolt11}`
   const store = useCyberspace.getState
   const hide = (): void => store().setInvoiceOpen(false)
@@ -134,7 +141,7 @@ export function InvoiceModal(): JSX.Element | null {
     <div className="modal" role="dialog" aria-modal="true" aria-label="Lightning invoice" onPointerDown={hide}>
       <div className="modal__card cloud invoice" onPointerDown={(e) => e.stopPropagation()}>
         <div className="login__head">
-          <h2 className="modal__title">HOSAKA Offload for {satsLabel(invoice.amountMsats)}</h2>
+          <h2 className="modal__title">HOSAKA Offload for {satsLabel(amountMsats)}</h2>
           <ModalClose onClose={hide} label="Hide" />
         </div>
 
@@ -142,7 +149,7 @@ export function InvoiceModal(): JSX.Element | null {
           <canvas ref={canvas} className="invoice__qr" width={264} height={264} />
         </div>
 
-        <p className="invoice__amount">{satsLabel(invoice.amountMsats)}</p>
+        <p className="invoice__amount">{satsLabel(amountMsats)}</p>
         <p className={`invoice__meta ${remainingMs < 5 * 60_000 ? 'is-late' : ''}`}>
           {remainingMs > 0 ? `EXPIRES IN ${formatClock(remainingMs)}` : 'EXPIRED'}
           {cloud.job ? ` · JOB ${cloud.job.jobId.slice(0, 8)}` : ''}

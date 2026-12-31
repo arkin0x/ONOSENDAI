@@ -186,6 +186,7 @@ import {
   driveCloudJob,
   hosakaCoord,
   invoiceOf,
+  requireCloudInvoice,
   loadCloudJob,
   loadCloudPrefs,
   needsApproval,
@@ -6168,7 +6169,8 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
     const why = typeof err === 'string' ? err : code === 'network' ? 'HOSAKA could not be reached.'
       : code === 'sign_timeout' ? 'Your signer did not answer.'
         : code === 'invoice_expired' ? 'The invoice ran out.'
-          : code === 'head_moved' ? HEAD_MOVED : 'HOSAKA did not finish it.'
+          : code === 'invoice_refused' && err instanceof CloudFlowError ? err.message
+            : code === 'head_moved' ? HEAD_MOVED : 'HOSAKA did not finish it.'
     useToast.getState().fail({
       about: what === 'RIDE' ? 'ride' : what === 'KEY' ? 'key' : 'move',
       label: unsigned ? NOT_SIGNED : what === 'KEY' ? KEY_FAILED : what === 'RIDE' ? RIDE_FAILED : MOVE_FAILED,
@@ -6293,7 +6295,8 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
         // The invoice of a try before this one, not paid as far as HOSAKA knows: shown again rather than a second one,
         // so a payment still on its way is the one payment.
         const again = invoiceStillGood(waiting, shortfall)
-        const invoice = again ?? invoiceOf(await client.deposit(shortfall, abort.signal))
+        // Read before it is shown: never one with no amount, for more than the shortfall, or expired.
+        const invoice = requireCloudInvoice(again ?? invoiceOf(await client.deposit(shortfall, abort.signal)), shortfall)
         // On disk before the invoice is on screen: a reload after paying claims it. Under the identity that asked,
         // whoever is signed in by now, and before anything that could end this flow.
         saveCloudDeposit({ depositId: invoice.depositId, pubkey: owner, amountMsats: shortfall, expiresAt: invoice.expiresAt, bolt11: invoice.bolt11, apiUrl: client.apiUrl })
@@ -9916,7 +9919,8 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
         set({ cloud: { ...get().cloud, status: 'idle', message: null, credited: { msats: got.credited, at: Date.now() } } })
         return
       }
-      const invoice = invoiceStillGood(got.waiting, msats) ?? invoiceOf(await client.deposit(msats, abort.signal))
+      // Read before it is shown: never one with no amount, for more than was asked, or expired.
+      const invoice = requireCloudInvoice(invoiceStillGood(got.waiting, msats) ?? invoiceOf(await client.deposit(msats, abort.signal)), msats)
       // On disk before the invoice is on screen: a reload after paying claims it. Under the identity that asked,
       // whoever is signed in by now, and before anything that could end this flow.
       saveCloudDeposit({ depositId: invoice.depositId, pubkey: owner, amountMsats: msats, expiresAt: invoice.expiresAt, bolt11: invoice.bolt11, apiUrl: client.apiUrl })
@@ -10431,7 +10435,8 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
           ...get().cloud,
           status: record.stage,
           quote: null,
-          invoice: record.deposit,
+          // Shown once driveCloudJob has read it (lib/cloud.ts checkCloudInvoice), never straight from disk.
+          invoice: null,
           invoiceOpen: record.stage === 'awaiting_payment',
           job: record,
           progress: null,
@@ -10454,7 +10459,8 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
         ...get().cloud,
         status: record.stage,
         quote: null,
-        invoice: record.deposit,
+        // Shown once driveCloudJob has read it (lib/cloud.ts checkCloudInvoice), never straight from disk.
+        invoice: null,
         invoiceOpen: record.stage === 'awaiting_payment',
         job: record,
         progress: null,

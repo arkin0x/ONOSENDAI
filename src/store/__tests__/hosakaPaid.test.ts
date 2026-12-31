@@ -224,6 +224,19 @@ describe('a payment to HOSAKA always reaches the balance', () => {
     expect(open()).toEqual([])
   })
 
+  it('a top-up whose invoice asks for more than was asked is never shown, and nothing waits on it', async () => {
+    for (const lie of [(a: number) => a * 1000, () => null]) {
+      hosaka.invoiceMsats = lie
+      const shown: unknown[] = []
+      const off = useCyberspace.subscribe((st) => { if (st.cloud.invoice) shown.push(st.cloud.invoice) })
+      await S().topUp(62)
+      off()
+      expect(shown).toEqual([])
+      expect(S().cloud.balanceError).toMatch(/^HOSAKA sent an invoice (for more than you approved|with no amount)\.$/)
+      expect(open()).toEqual([])
+    }
+  })
+
   it('a top-up asked for again is credited from the payment already made', async () => {
     const done = S().topUp(62)
     await paying()

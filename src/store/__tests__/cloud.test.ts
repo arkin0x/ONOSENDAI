@@ -60,6 +60,7 @@ import { placeSpawn } from '../fixtures/placeSpawn'
 import { switchMode } from '../padMode'
 import { useToast } from '../useToast'
 import { useSecrets } from '../useSecrets'
+import { fakeBolt11 } from '../fixtures/fakeBolt11'
 
 const LIMITS: HosakaLimits = { max_hop_height: 25, max_sidestep_height: 29, hop_min_msats: 1000, deposit_min_msats: 1000, deposit_max_msats: 5e9, invoice_ttl_seconds: 3600, hop_proof_version: 2, hop_paused: false, hop_paused_reason: null }
 
@@ -95,7 +96,7 @@ function sidestepResult(from: Position, to: Position, plane: 0 | 1, prev: string
 const quote = (action: 'hop' | 'sidestep', cost = 1000) => ({ action, cost_msats: cost, within_cap: true, cap: 25, max_height: 13, per_axis_heights: { x: 13, y: 0, z: 0 }, K: 7, tier: 'trivial', est_time: 'about 30 sec', est_seconds: 30, hint: null })
 const funded = (id = 'job-1'): HosakaJob => ({ id, status: 'computing', cost_msats: 1000, poll_token: `tok-${id}`, result: null, error: null, payment_required: false, balance_debited: true })
 const deposit = (id: string, status: HosakaDeposit['status'] = 'pending'): HosakaDeposit => ({
-  deposit_id: id, status, amount_msats: 1000, bolt11: `lnbc-${id}`, payment_hash: 'h', created_at: 1, expires_at: Math.floor(Date.now() / 1000) + 3600, settled_at: null, settled_msats: null, preimage: null,
+  deposit_id: id, status, amount_msats: 1000, bolt11: fakeBolt11(1000), payment_hash: 'h', created_at: 1, expires_at: Math.floor(Date.now() / 1000) + 3600, settled_at: null, settled_msats: null, preimage: null,
 })
 const completed = (result: unknown, id = 'job-1'): HosakaJob => ({ id, status: 'completed', cost_msats: 1000, result, error: null })
 
@@ -456,7 +457,8 @@ describe('cloud routes', () => {
     const committed = S().commit()
     await vi.waitFor(() => { expect(S().cloud.status).toBe('awaiting_payment') })
     expect(fake.deposit).toHaveBeenCalledWith(1000, expect.anything())
-    expect(S().cloud.invoice?.bolt11).toBe('lnbc-d1')
+    expect(S().cloud.invoice?.bolt11).toMatch(/^lnbc10n1/)
+    expect(S().cloud.invoice?.amountMsats).toBe(1000)
     expect(S().cloud.invoiceOpen).toBe(true)
     expect(S().plan?.status).toBe('funding')
     expect(onDiskAtInvoice).not.toBeNull()
@@ -476,6 +478,28 @@ describe('cloud routes', () => {
     expect(storage.getItem('onosendai:cloudDeposit')).toBeNull()
     expect(storage.getItem('onosendai:cloudJob')).toBeNull()
     expect(S().spentMsats).toBe(1000)
+  })
+
+  it('an invoice for more than the shortfall is never shown: the route ends and nothing waits on it', async () => {
+    await lineUpH13()
+    const before = S().events.length
+    fake.quote.mockResolvedValue(quote('hop'))
+    fake.balance.mockResolvedValue({ pubkey: S().identity.pubkey, balance_msats: 0, ledger: [] })
+    // HOSAKA says 1 sat; the invoice asks for 2,100.
+    fake.deposit.mockResolvedValue({ ...deposit('d1'), bolt11: fakeBolt11(2_100_000) })
+    const shown: unknown[] = []
+    const off = useCyberspace.subscribe((st) => { if (st.cloud.invoice) shown.push(st.cloud.invoice) })
+    await S().commit()
+    await vi.waitFor(() => { expect(S().cloud.status).toBe('error') })
+    off()
+    expect(shown).toEqual([])
+    expect(S().cloud.invoice).toBeNull()
+    expect(S().cloud.message).toBe('HOSAKA sent an invoice for more than you approved.')
+    expect(fake.waitForDeposit).not.toHaveBeenCalled()
+    expect(fake.submitHop).not.toHaveBeenCalled()
+    expect(storage.getItem('onosendai:cloudDeposit')).toBeNull()
+    expect(S().events).toHaveLength(before)
+    expect(useToast.getState().failure?.meta).toBe('HOSAKA sent an invoice for more than you approved. Nothing was charged.')
   })
 
   it('refuses to append when the chain head moved while HOSAKA computed', async () => {

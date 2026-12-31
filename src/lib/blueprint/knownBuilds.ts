@@ -34,6 +34,7 @@ import { AURORA_RECIPE } from '../aurora/auroraRecipe'
 import { VOIDSIREN_LOOKUP, VOIDSIREN_NAME, VOIDSIREN_RECIPE } from '../voidsiren/recipe'
 import { MATERIAL_RECIPES } from '../materials/materialRecipes'
 import { WELL_CORES, coreBox, wellCoreTurns, wellCoresOpen } from '../gravityWell/wellCore'
+import { WELL_ITEMS, WELL_RECIPES, wellItemsOpen } from '../gravityWell/wellItem'
 import { materialsOn } from '../materials/released'
 import { isMade } from '../terrain/blocks'
 import { hiddenRecipeOf } from './hiddenRecipes'
@@ -122,10 +123,18 @@ export const CARD_BUILDS: ReadonlyArray<GameBuild & { cardId: string; lookup: st
   { name: AMMO_CAN_NAME, makes: 'an Ammo Can', one: AMMO_CAN_NAME, cardId: AMMO_CAN_CARD_ID, arrangement: AMMO_CAN_RECIPE, lookup: AMMO_CAN_LOOKUP, prize: { type: 'tool', tool: 'ammo-can', count: AMMO_CAN_COUNT } },
 ]
 
-/** The ones of CARD_BUILDS whose card the player holds, as builds they know. */
+/**
+ * The Wells' (lib/gravityWell/wellItem.ts), told like CARD_BUILDS: each is taught by compiling the Well Core of its
+ * size, so nothing names one or warns about one until its card is held. Only where they are open: the smash compiles
+ * them there for anyone (smash.ts), and nowhere else.
+ */
+export const wellItemBuilds = (): ReadonlyArray<GameBuild & { cardId: string }> => (materialsOn() && wellItemsOpen() ? WELL_ITEM_BUILDS : [])
+const WELL_ITEM_BUILDS: ReadonlyArray<GameBuild & { cardId: string }> = WELL_ITEMS.map((w) => ({ name: w.name, makes: `a ${w.name}`, one: w.name, cardId: w.cardId, arrangement: WELL_RECIPES.get(w.x)! }))
+
+/** The ones of CARD_BUILDS (and of the Wells', where they are open) whose card the player holds, as builds they know. */
 export function cardBuildsOf(cards: ReadonlyArray<BlueprintCard>): GameBuild[] {
   const held = new Set(cards.filter((c) => c.source === 'game').map((c) => c.record.id))
-  return CARD_BUILDS.filter((b) => held.has(b.cardId)).map(({ name, makes, one, arrangement }) => ({ name, makes, one, arrangement, hidden: true as const }))
+  return [...CARD_BUILDS, ...wellItemBuilds()].filter((b) => held.has(b.cardId)).map(({ name, makes, one, arrangement }) => ({ name, makes, one, arrangement, hidden: true as const }))
 }
 
 /**

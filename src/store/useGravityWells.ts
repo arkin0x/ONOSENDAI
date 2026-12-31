@@ -12,11 +12,12 @@
  * They go into the walk's field (store/wellHold.ts wellField): a well new to the room, picked up or changed eases in
  * or out over 2 s; the wells already there when you enter the room are there at once.
  *
- * YOURS. Placed from held Singularity cores near where you stand (16 gibsons on each axis), pooled into the largest
- * step they reach, the rest kept; their strength changed; picked up. Each a new version of an entry (§8.12.9: a
+ * YOURS. Placed from a Well in hand (lib/gravityWell/wellItem.ts: a well of its x cores, the Well taken) near where
+ * you stand (16 gibsons on each axis); before the Wells, from held Singularity cores, pooled into the largest step they
+ * reach, the rest kept. Their strength changed; picked up, the Well back (or a well placed with cores, its cores). Each a new version of an entry (§8.12.9: a
  * picked-up entry re-used when one is there, never removed, never a deletion), signed, kept on this device
- * (store/wellOwn.ts), and written into your bag of the room (store/useShards.ts writeWells). The cores leave what you
- * hold when the entry is signed and come back when it is picked up. LOCAL publishes nothing.
+ * (store/wellOwn.ts), and written into your bag of the room (store/useShards.ts writeWells). The Well (or the cores)
+ * leaves what you hold when the entry is signed and comes back when it is picked up. LOCAL publishes nothing.
  *
  * MUTES. An owner muted (a BLOCK, `p`) or their wells in this room muted (["gravity-well", owner, lookup id], private)
  * are left out before anything is counted (§8.12.8).
@@ -45,6 +46,8 @@ import {
   placementKey, readWellRoom, strengthFields, strengthOf, wellKey, wellOrder, wellTemplate, type Strength, type Well, type WellFields, type WellMutes,
   type WellReadContext,
 } from '../lib/gravityWell/wellRules'
+import { wellBackAsItem, wellItemOfCores } from '../lib/gravityWell/wellItem'
+import { wellsGranted } from '../lib/gravityWell/wellGrant'
 import type { AppliedWell } from '../lib/gravityWell/wellField'
 import { goneWith, ownWellRooms, ownWellsIn, pendingWellRooms, setOwnWells, keepRelayWells, onOwnWells, updateOwnWells, wellLine, type OwnWells } from './wellOwn'
 import { wellField, wellHold } from './wellHold'
@@ -57,8 +60,11 @@ export interface OwnerWells {
   wells: Well[]
 }
 
-/** Where the placing card aims: the cell, its plane, and the cores held when it opened. */
-export interface WellPlacing { at: Position; plane: Plane }
+/**
+ * Where the placing card aims: the cell and its plane. `item`: opened by a Well in hand (lib/gravityWell/wellItem.ts),
+ * its x: the well is that size, and takes that Well rather than cores.
+ */
+export interface WellPlacing { at: Position; plane: Plane; item?: number }
 
 interface WellsState {
   room: { lookupId: string; base: Position } | null
@@ -83,6 +89,7 @@ export const PLACE_NEAR = 16n
 
 export const TOO_FAR = 'Place it near you.'
 export const NO_CORES = 'No Singularity cores held.'
+export const NO_WELL = 'No Well of that size held.'
 export const NOT_YOURS = 'That gravity well is not yours.'
 export const BUSY = 'One moment.'
 
@@ -115,7 +122,15 @@ export interface WellDeps {
    * as test cores (`test`) or your own.
    */
   cores: WellCores
+  /** The Wells you hold (lib/gravityWell/wellItem.ts), one stack a size, by x: how many, one taken out, one put back. */
+  items: WellItems
 }
+
+/** The inventory's own hands on the Wells (store/useTerrain.ts sets them), by x. */
+export interface WellItems { held: (x: number) => number; spend: (x: number) => void; back: (x: number) => void }
+const NO_ITEMS_HELD: WellItems = { held: () => 0, spend: () => {}, back: () => {} }
+let itemsHook: WellItems = NO_ITEMS_HELD
+export function setWellItems(c: WellItems | null): void { itemsHook = c ?? NO_ITEMS_HELD }
 
 /** The inventory's own hands on the cores (store/useTerrain.ts sets them). */
 export interface WellCores { held: () => number; testing: () => boolean; spend: (n: number, test: boolean) => void; back: (n: number, test: boolean) => void }
@@ -143,6 +158,7 @@ const APP_DEPS: WellDeps = {
   verify: verifyOnce,
   mutes: () => useMutes.getState().muted,
   cores: { held: () => coresHook.held(), testing: () => coresHook.testing(), spend: (n, test) => coresHook.spend(n, test), back: (n, test) => coresHook.back(n, test) },
+  items: { held: (x) => itemsHook.held(x), spend: (x) => itemsHook.spend(x), back: (x) => itemsHook.back(x) },
 }
 let deps: WellDeps = APP_DEPS
 /** For tests: replace what the store reaches (null for the app's own). */
@@ -414,21 +430,34 @@ function failureOf(err: unknown): 'retry' | 'pause' {
 }
 
 /**
- * Your wells in room `lookupId` with `next` written: signed, put in place of `replace` (an entry id) or added, kept
- * here (marked pending until a bag carrying it is on the relays) and shown at once. `cores`: how many cores leave what
- * you hold when it is signed (a placing), or come back (a pick-up, negative). `reuse`: `replace` is a picked-up entry
- * re-used for a new placement (§8.12.9), so its whole line is retired here (`gone`): no copy of it, this device's or a
- * relay's, stands again.
- *
- * The bag is written at once when this room's was last written a minute ago or more; else the write waits for the
- * minute, and every change meanwhile goes in that one write, as they stand then (§8.12.6). A write at once that fails
- * puts everything back as it was, saying what failed and why; one that waited keeps what you did here.
+ * What a change of a well takes out of what you hold, or gives back (negative): Singularity cores, as a well placed
+ * before the Wells came was paid, or one Well of x cores (lib/gravityWell/wellItem.ts). A strength change pays nothing.
  */
+export type WellPay = { cores: number } | { item: number; n: number }
+const PAYS_NOTHING: WellPay = { cores: 0 }
+/** Pay `p` (a test well's cores as test cores); `undo` gives back what it took, or takes what it gave. */
+function pay(p: WellPay, test: boolean, undo = false): void {
+  if ('item' in p) {
+    const n = undo ? -p.n : p.n
+    if (n > 0) deps.items.spend(p.item)
+    else if (n < 0) deps.items.back(p.item)
+    return
+  }
+  const n = undo ? -p.cores : p.cores
+  if (n > 0) deps.cores.spend(n, test)
+  else if (n < 0) deps.cores.back(-n, test)
+}
+/**
+ * What picking up well `f` gives back: the Well it came from, placed since the Wells came (wellBackAsItem), or the
+ * Singularity cores a well placed before them was paid with.
+ */
+const pickUpPay = (f: Pick<WellFields, 'cores' | 'placed'>): WellPay => (wellBackAsItem(f.placed) ? { item: f.cores, n: -1 } : { cores: -f.cores })
+
 /**
  * A test well's change (store/wellTest.ts): signed like any well so it is read and drawn alike, then kept on this
  * preview only. Never a bag write, a held write or a relay: test cores taken out or put back, nothing else.
  */
-async function writeTest(lookupId: string, key: Uint8Array, next: WellFields & { createdAt: number; out?: boolean }, replace: string | null, cores: number, act: WellAct): Promise<boolean> {
+async function writeTest(lookupId: string, key: Uint8Array, next: WellFields & { createdAt: number; out?: boolean }, replace: string | null, paid: WellPay, act: WellAct): Promise<boolean> {
   const me = deps.me()
   writing = true
   try {
@@ -441,14 +470,24 @@ async function writeTest(lookupId: string, key: Uint8Array, next: WellFields & {
     const entries = (cur?.entries ?? []).filter((e) => e.id !== replace)
     if (act !== 'pickup') entries.push(entry)
     setTestWells(me, lookupId, { entries, keyHex: cur?.keyHex ?? bytesToHex(key) })
-    if (cores > 0) deps.cores.spend(cores, true)
-    else if (cores < 0) deps.cores.back(-cores, true)
+    pay(paid, true)
     if (room?.lookupId === lookupId) deps.readAgain()
     return true
   } finally { writing = false }
 }
 
-async function writeOwn(lookupId: string, key: Uint8Array, next: WellFields & { createdAt: number; out?: boolean }, replace: string | null, cores: number, act: WellAct, reuse = false): Promise<boolean> {
+/**
+ * Your wells in room `lookupId` with `next` written: signed, put in place of `replace` (an entry id) or added, kept
+ * here (marked pending until a bag carrying it is on the relays) and shown at once. `paid`: what leaves what you hold
+ * when it is signed (a placing: cores or a Well), or comes back (a pick-up). `reuse`: `replace` is a picked-up entry
+ * re-used for a new placement (§8.12.9), so its whole line is retired here (`gone`): no copy of it, this device's or a
+ * relay's, stands again.
+ *
+ * The bag is written at once when this room's was last written a minute ago or more; else the write waits for the
+ * minute, and every change meanwhile goes in that one write, as they stand then (§8.12.6). A write at once that fails
+ * puts everything back as it was, saying what failed and why; one that waited keeps what you did here.
+ */
+async function writeOwn(lookupId: string, key: Uint8Array, next: WellFields & { createdAt: number; out?: boolean }, replace: string | null, paid: WellPay, act: WellAct, reuse = false): Promise<boolean> {
   const me = deps.me()
   writing = true
   try {
@@ -472,9 +511,8 @@ async function writeOwn(lookupId: string, key: Uint8Array, next: WellFields & { 
       return { entries, keyHex: cur?.keyHex ?? bytesToHex(key), published: cur?.published ?? false, writtenAt: cur?.writtenAt ?? 0, gone, pending }
     })
     if (changedElsewhere) { sayHook(CHANGED_ELSEWHERE); if (room?.lookupId === lookupId) deps.readAgain(); return false }
-    // A well of the bag: your own cores, always (a test well never comes here: writeTest).
-    if (cores > 0) deps.cores.spend(cores, false)
-    else if (cores < 0) deps.cores.back(-cores, false)
+    // A well of the bag: your own cores or Well, always (a test well never comes here: writeTest).
+    pay(paid, false)
     if (room?.lookupId === lookupId) deps.readAgain()
     const k = heldKey(me, lookupId)
     // Your change: a write refused before is tried again with it.
@@ -498,8 +536,7 @@ async function writeOwn(lookupId: string, key: Uint8Array, next: WellFields & { 
         const pending = [...cur.pending.filter((id) => id !== entry.id), ...(was && replacedPending ? [was.id] : [])]
         return { ...cur, entries, gone, pending }
       })
-      if (cores > 0) deps.cores.back(cores, false)
-      else if (cores < 0) deps.cores.spend(-cores, false)
+      pay(paid, false, true)
       if (room?.lookupId === lookupId) deps.readAgain()
       sayHook(failedNow(act, err))
       return false
@@ -626,11 +663,20 @@ function writeDueNow(): void {
   for (const [k, h] of [...heldWrites]) if (h.owner === me && h.due <= now) void runHeld(k)
 }
 
-/** Open the placing card at the cell `at` (in `plane`): null when it opened, else why not. PLACE no longer calls it (owner, 2026-12-30: cores place as blocks); a well blueprint will. */
-export function beginWellPlacing(at: Position, plane: Plane, head: Position): string | null {
+/**
+ * Open the placing card at the cell `at` (in `plane`): null when it opened, else why not. PLACE with a Well in hand
+ * opens it with `item`, that Well's x (store/useTerrain.ts place; lib/gravityWell/wellItem.ts); held Singularity cores
+ * no longer do (owner, 2026-12-30: cores place as blocks).
+ */
+export function beginWellPlacing(at: Position, plane: Plane, head: Position, item?: number): string | null {
   if (!deps.me()) return NOT_YOURS
   const far = (a: bigint, b: bigint): boolean => (a > b ? a - b : b - a) > PLACE_NEAR
   if (far(at.x, head.x) || far(at.y, head.y) || far(at.z, head.z)) return TOO_FAR
+  if (item !== undefined) {
+    if (!wellItemOfCores(item) || deps.items.held(item) <= 0) return NO_WELL
+    bump({ placing: { at, plane, item } })
+    return null
+  }
   if (!pool(deps.cores.held())) return NO_CORES
   bump({ placing: { at, plane } })
   return null
@@ -657,10 +703,22 @@ export function placeWell(cores: number, strength: Strength, head: Position): st
   const far = (a: bigint, b: bigint): boolean => (a > b ? a - b : b - a) > PLACE_NEAR
   if (far(aim.at.x, head.x) || far(aim.at.y, head.y) || far(aim.at.z, head.z)) return TOO_FAR
   if (writing) return BUSY
-  // While you hold a preview's test cores, a well takes those only (held() counts them alone) and is a test well.
-  const test = deps.cores.testing()
-  const p = pool(Math.min(cores, deps.cores.held()))
-  if (!p || p.cores !== cores) return NO_CORES
+  // From a Well in hand: that Well's size, the Well taken. On a preview that holds test cores or the Wells' grant
+  // (lib/gravityWell/wellGrant.ts) it is a test well, kept on that preview only.
+  const item = aim.item
+  let paid: WellPay
+  let test: boolean
+  if (item !== undefined) {
+    if (cores !== item || deps.items.held(item) <= 0) return NO_WELL
+    paid = { item, n: 1 }
+    test = deps.cores.testing() || wellsGranted()
+  } else {
+    // While you hold a preview's test cores, a well takes those only (held() counts them alone) and is a test well.
+    test = deps.cores.testing()
+    const p = pool(Math.min(cores, deps.cores.held()))
+    if (!p || p.cores !== cores) return NO_CORES
+    paid = { cores }
+  }
   bump({ placing: null })
   const base = roomBaseOf(aim.at)
   const here = deps.room()
@@ -672,7 +730,7 @@ export function placeWell(cores: number, strength: Strength, head: Position): st
     } catch (err) { writing = false; sayHook(failedNow('place', err)); return }
     if (test) {
       writing = false
-      await writeTest(rk.lookupId, rk.key, placingFields(aim.at, aim.plane, cores, strength, Math.floor(deps.now() / 1000)), null, cores, 'place')
+      await writeTest(rk.lookupId, rk.key, placingFields(aim.at, aim.plane, cores, strength, Math.floor(deps.now() / 1000)), null, paid, 'place')
       return
     }
     // The relays' copy of your bag first: a picked-up entry it holds is re-used too, not only one this device knows.
@@ -687,7 +745,7 @@ export function placeWell(cores: number, strength: Strength, head: Position): st
     // out of the bag, and that device would carry the standing copy back (a bag cannot say which line a re-use
     // retired: §8.12.4 allows no tag for it). It is re-used by the next placing, once its pick-up is out.
     const out = was?.entries.filter((e) => fieldsOf(e)?.out && !was.pending.includes(e.id)).sort((a, b) => a.created_at - b.created_at)[0] ?? null
-    await writeOwn(rk.lookupId, rk.key, placingFields(aim.at, aim.plane, cores, strength, Math.floor(deps.now() / 1000)), out?.id ?? null, cores, 'place', true)
+    await writeOwn(rk.lookupId, rk.key, placingFields(aim.at, aim.plane, cores, strength, Math.floor(deps.now() / 1000)), out?.id ?? null, paid, 'place', true)
   })()
   return null
 }
@@ -711,18 +769,21 @@ export function setWellStrength(lookupId: string, id: string, strength: Strength
   if (!w) return NOT_YOURS
   if (writing) return BUSY
   if (w.fields.strength === strength) return null
-  if (w.test) { void writeTest(lookupId, w.key, strengthFields(w.fields, strength, Math.floor(deps.now() / 1000)), id, 0, 'strength'); return null }
-  void writeOwn(lookupId, w.key, strengthFields(w.fields, strength, Math.floor(deps.now() / 1000)), id, 0, 'strength')
+  if (w.test) { void writeTest(lookupId, w.key, strengthFields(w.fields, strength, Math.floor(deps.now() / 1000)), id, PAYS_NOTHING, 'strength'); return null }
+  void writeOwn(lookupId, w.key, strengthFields(w.fields, strength, Math.floor(deps.now() / 1000)), id, PAYS_NOTHING, 'strength')
   return null
 }
 
-/** Pick your well up: marked out, kept in the bag, its cores back in what you hold. */
+/**
+ * Pick your well up: marked out, kept in the bag, and back in what you hold: its Well, placed since the Wells came, or
+ * the cores a well placed before them took (pickUpPay).
+ */
 export async function pickUpWell(lookupId: string, id: string): Promise<boolean> {
   const w = ownWell(lookupId, id)
   if (!w || writing) return false
-  // A test well gives its test cores back; a well of your bag (read from this device or the relays) your own cores.
-  if (w.test) return writeTest(lookupId, w.key, pickUpFields(w.fields, Math.floor(deps.now() / 1000)), id, -w.fields.cores, 'pickup')
-  return writeOwn(lookupId, w.key, pickUpFields(w.fields, Math.floor(deps.now() / 1000)), id, -w.fields.cores, 'pickup')
+  // A test well gives its test cores back (or its Well); a well of your bag (read from this device or the relays) your own.
+  if (w.test) return writeTest(lookupId, w.key, pickUpFields(w.fields, Math.floor(deps.now() / 1000)), id, pickUpPay(w.fields), 'pickup')
+  return writeOwn(lookupId, w.key, pickUpFields(w.fields, Math.floor(deps.now() / 1000)), id, pickUpPay(w.fields), 'pickup')
 }
 
 // ---- the chip's own ----

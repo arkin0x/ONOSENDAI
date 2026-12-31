@@ -1,0 +1,147 @@
+/**
+ * wellItem.ts - the Wells (owner's design, 2026-12-31, step 2 of the gravity well blueprint:
+ * onosendai/well-blueprint-2026-12-31/DESIGN.md): "take a single well core and wrap it in coils (6 sides). at the empty
+ * corners, put cobaltine. then wrap that whole thing in a chromeblade surface (5x5x5 cube I believe), but leave off each
+ * of the 8 corners so it's slightly rounded. this recipe will produce "Well <x>" that you can place in the world."
+ *
+ * One recipe per Well Core (lib/gravityWell/wellCore.ts), a 5 x 5 x 5 build of 117 blocks:
+ *   - the inner 3 x 3 x 3: the Well Core x at its center, a Coil on each of its six faces, and Cobaltine in the other 20
+ *     cells (its 12 edges and 8 corners: owner, RULED A, 2026-12-31);
+ *   - round it a Chromeblade shell one block thick, without its 8 corners: 90 Chromeblade.
+ * It is the same from every side, so any way it is turned it is the one arrangement and the one key. Five wide, so only
+ * the Compiler compiles it (lib/blueprint/smash.ts BARE_REACH).
+ *
+ * Each Well x is a made block (DECK-0009's made range, ids 78 to 83), so it stacks, syncs and is carried as every
+ * material is, one stack a size. In the hand and in the bag it is a sculpted piece (lib/materials/craft/build.ts
+ * wellItem), never a cube. It is never set in a layer: PLACE with one in hand opens the gravity well's card and places a
+ * well of x cores (store/useGravityWells.ts, DECK-0010 §8.12), taking the Well; picking that well up gives the Well
+ * back (wellBackAsItem).
+ *
+ * Compiling a Well Core x teaches the blueprint of the Well of the same size (owner, 2026-12-31: "When you build a Well
+ * Core x, you should get the recipe for Well x"): its card is due once a Well Core x was ever collected, on any device
+ * (lib/blueprint/unlockRules.ts 'crafted').
+ *
+ * Off until WELL_ITEM_RELEASED: until then only a preview's `?wells=1` (wellGrant.ts) compiles them or shows their
+ * blueprints, and nothing else on the page says they exist. The block kinds themselves are always known, so one made on
+ * a preview is never an unknown block.
+ */
+
+import { arrangementFrom } from '../blueprint/arrangement'
+import type { Arrangement } from '../blueprint/format'
+import { WELL_CORES, type WellCoreDef } from './wellCore'
+import { radiusOf } from './wellRules'
+import { wellsGranted } from './wellGrant'
+
+/** The Wells: off for everyone until the owner has felt them on a preview. */
+export const WELL_ITEM_RELEASED: boolean = false
+/** Whether the Wells' recipes, blueprints and placing work on this page: released, or a preview's grant. */
+export const wellItemsOpen = (): boolean => WELL_ITEM_RELEASED || wellsGranted()
+
+export const WELL_1 = 78
+export const WELL_2 = 79
+export const WELL_4 = 80
+export const WELL_8 = 81
+export const WELL_16 = 82
+export const WELL_32 = 83
+
+/** The blocks of the shell (DECK-0009 §2.3): Cobaltine 41, Chromeblade 65 and Coil 68, written here so this file imports no material's. */
+const COBALTINE = 41, CHROMEBLADE = 65, COIL = 68
+
+export interface WellItemDef {
+  /** The size of the well it places: its Singularity cores. */
+  x: number
+  /** Its block id. */
+  id: number
+  /** What it is called. */
+  name: string
+  /** Its blueprint's card id. */
+  cardId: string
+  /** The Well Core at its heart. */
+  core: WellCoreDef
+  /** Its look (items.png): chrome blades and rings, as many as the far-off well sign has (lib/gravityWell/farSize.ts). */
+  blades: number
+  rings: number
+  /** Its blueprint's key and lookup (PBKDF2, checked by test against the real derivation). */
+  keyHex: string
+  lookup: string
+}
+
+const KEYS: Readonly<Record<number, readonly [string, string]>> = {
+  1: ['55f2126f48b70d8efafc0a6f4b57179cb65df5d2ccc6c00476c11fee06a4e035', '6cc8795c0956c198de7cb7cb5197b87868755c9234fffedf6eaafbb54de7a9b3'],
+  2: ['2bf35bad93b35d103b9030c7e151246b7f54a8abf30c2ebb86018bc58d575ebb', 'cbb4aa681adc1d2a3a30ced746112f6af53ab08e0c94f71a359cc51bc2c4d93a'],
+  4: ['0c8a6ff47acc088b129478b1215b66e7ecaaf3f5a120e9c8c4d9fd49936d67ba', '544a2d5f20ec68b30a6cf1b95aa87a7e779bad2678149251471c585257105546'],
+  8: ['8b90be78967d2d8b9df22e68a4489c040c411713372acf2e10b47241c4b9e959', '0c8ebe955c3902e5a8ab78a0a8e5a4c75d864abd596182e1d1befb165e21cad8'],
+  16: ['ff462ef2f86970fcf45c81c8d07e81845c4518d514fc93c6c4af00b89af670b7', 'fb24cef5b95a4d180eae4c3f626abb97e05188e9928a5920ca11236835995a62'],
+  32: ['8da8e326fc545028a61816a0450699fddbcb22fae51d217d914bacedcdfabb0d', '68509d93b44fd29cebf250270451c35cf4aeb115495002cab7b5524757c7939d'],
+}
+
+export const WELL_ITEMS: readonly WellItemDef[] = WELL_CORES.map((core, i) => ({
+  x: core.x, id: WELL_1 + i, name: `Well ${core.x}`, cardId: `game:well-${core.x}`, core,
+  blades: [2, 4, 6, 8, 10, 12][i], rings: core.rings, keyHex: KEYS[core.x][0], lookup: KEYS[core.x][1],
+}))
+
+/** What each Well needs, besides its Well Core: 6 Coil, 20 Cobaltine and 90 Chromeblade. */
+export const WELL_SHELL: Readonly<Record<number, number>> = { [COIL]: 6, [COBALTINE]: 20, [CHROMEBLADE]: 90 }
+
+/** Whether a block is a Well. */
+export const isWellItem = (id: number): boolean => id >= WELL_1 && id <= WELL_32
+/** The Well of a block id, or null. */
+export const wellItemById = (id: number): WellItemDef | null => WELL_ITEMS.find((w) => w.id === id) ?? null
+/** The Well whose blueprint is `cardId`, or null. */
+export const wellItemByCard = (cardId: string | undefined): WellItemDef | null => WELL_ITEMS.find((w) => w.cardId === cardId) ?? null
+/** The Well of `cores` (a step: 1, 2, 4 ... 32), or null. */
+export const wellItemOfCores = (cores: number): WellItemDef | null => WELL_ITEMS.find((w) => w.x === cores) ?? null
+
+/** What sits in cell (x, y, z) of a Well built round the block `core`, each 0 to 4. */
+export function wellCell(x: number, y: number, z: number, core: number): number {
+  const edge = (v: number): boolean => v === 0 || v === 4
+  const out = [x, y, z].filter(edge).length
+  // The shell: one block thick, its 8 corners left off.
+  if (out === 3) return 0
+  if (out > 0) return CHROMEBLADE
+  // The inner 3 x 3 x 3: the core at the center, a Coil on each face, Cobaltine in the other 20.
+  const off = [x, y, z].filter((v) => v !== 2).length
+  return off === 0 ? core : off === 1 ? COIL : COBALTINE
+}
+
+/** The Well built round the block `core`, as its blueprint shows it. */
+export function wellBuild(core: number): Arrangement {
+  const blocks: Array<{ at: [number, number, number]; id: number }> = []
+  for (let y = 0; y < 5; y++) for (let z = 0; z < 5; z++) for (let x = 0; x < 5; x++) {
+    const id = wellCell(x, y, z, core)
+    if (id) blocks.push({ at: [x, y, z], id })
+  }
+  return arrangementFrom(blocks)!
+}
+
+/** Each Well's recipe, by its x. */
+export const WELL_RECIPES: ReadonlyMap<number, Arrangement> = new Map(WELL_ITEMS.map((w) => [w.x, wellBuild(w.core.id)]))
+
+/**
+ * The Well an arrangement compiles into, or null: exactly a Well's build round one of the six Well Cores. Any other
+ * block at the heart, a cell left empty, a corner filled or anything more is no Well.
+ */
+export function wellItemOf(a: Arrangement | null): WellItemDef | null {
+  if (!a || a.size[0] !== 5 || a.size[1] !== 5 || a.size[2] !== 5) return null
+  // The heart's cell, (2, 2, 2): x first, then z, then y (lib/blueprint/format.ts cellIndex).
+  const w = WELL_ITEMS.find((d) => d.core.id === a.cells[2 + 5 * (2 + 5 * 2)])
+  if (!w) return null
+  const r = WELL_RECIPES.get(w.x)!
+  for (let i = 0; i < r.cells.length; i++) if (a.cells[i] !== r.cells[i]) return null
+  return w
+}
+
+/**
+ * When the Wells came: a well placed from then on came from a Well, and its pick-up gives the Well back; one placed
+ * before was placed with Singularity cores (until 2.66.1, 2026-12-30), and gives its cores back, as it always did. The
+ * moment 2.69.0 went live (2026-12-31T08:18:33Z), after the last build that placed wells with cores and before any that
+ * places one from a Well.
+ */
+export const WELL_ITEM_SINCE = 1_798_705_113
+
+/** Whether a well placed at `placed` (its entry's placement time, unix seconds) gives a Well back when it is picked up, and not its cores. */
+export const wellBackAsItem = (placed: number): boolean => placed >= WELL_ITEM_SINCE
+
+/** What a Well is, on its card. */
+export const wellItemAbout = (w: Pick<WellItemDef, 'x'>): string =>
+  `A gravity well of ${w.x} Singularity core${w.x === 1 ? '' : 's'}, ready to place. Set it down near you and pick its strength: it pulls from ${radiusOf(w.x)} gibsons away. Pick it up again to carry it.`

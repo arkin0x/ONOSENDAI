@@ -9,6 +9,7 @@ import { MISSILE_BATTERY_COUNT, MISSILE_COUNT } from '../swarm/swarmRules'
 import { BLUEPRINT_SHIPS, SHIP_KINDS, isVehicleCard, isVehiclePrize, shipByCard, shipOfPrize } from '../ships/shipDef'
 import { hiddenPrizeOf } from './hiddenRecipes'
 import { madeAbout, materialByCard } from '../materials/materialRecipes'
+import { wellItemByCard } from '../gravityWell/wellItem'
 import { blockName } from '../terrain/blocks'
 import { VOIDSIREN_NAME } from '../voidsiren/recipe'
 import { AMMO_CAN_CARD_ID, AMMO_CAN_NAME, AMMO_CAN_WHAT } from '../ships/ammoCan'
@@ -130,7 +131,8 @@ export const gameNoDeploy = (card: { record?: { id?: string } }): string => {
   const salvage = salvageOfCard(id)
   if (salvage) return salvageWhat(salvage)
   const material = materialByCard(id)
-  if (material) return materialNoDeploy(material.about)
+  // A Well's is taught, not everyone's (lib/gravityWell/wellItem.ts): what it does, alone.
+  if (material) return wellItemByCard(id) ? material.about : materialNoDeploy(material.about)
   return id === QUARRY_CARD_ID ? QUARRY_NO_DEPLOY : id === QUARRY_PLUS_CARD_ID ? QUARRY_PLUS_NO_DEPLOY : id === FLARE_CARD_ID ? FLARE_NO_DEPLOY : id === POD_CARD_ID ? POD_NO_DEPLOY : id === MISSILE_CARD_ID ? MISSILE_NO_DEPLOY : id === BATTERY_CARD_ID ? BATTERY_NO_DEPLOY : id === AURORA_CARD_ID ? AURORA_NO_DEPLOY : id === VOIDSIREN_CARD_ID ? VOIDSIREN_NO_DEPLOY : id === AMMO_CAN_CARD_ID ? AMMO_CAN_WHAT : GAME_NO_DEPLOY
 }
 /** What a ship's blueprint says there. */

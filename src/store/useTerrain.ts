@@ -94,7 +94,10 @@ import { VOIDSIREN_ID, isVoidsiren, noteVoidsirenBar, withCovered, withVoidsiren
 import { flaresHeld } from '../lib/flare/flareGrant'
 import { lightFlare, ownFlareAt, putOutFlare, setFlareSay } from './useFlares'
 import { ownAuroraStandingAt, pickUpAurora, placeAurora, setAuroraSay } from './useAuroras'
-import { cancelWellPlacing, ownWellStandingAt, pickUpWell, setWellCores, setWellSay, useGravityWells } from './useGravityWells'
+import { beginWellPlacing, cancelWellPlacing, ownWellStandingAt, pickUpWell, setWellCores, setWellItems, setWellSay, useGravityWells } from './useGravityWells'
+import { isWellItem, wellItemById, wellItemOfCores, wellItemsOpen } from '../lib/gravityWell/wellItem'
+import { withWellKit } from '../lib/gravityWell/wellKit'
+import { wellsGranted } from '../lib/gravityWell/wellGrant'
 import { CORE_BLOCK } from '../lib/gravityWell/wellRules'
 import type { Plane } from 'cyberspace-core'
 import type { Position, ViewAxes } from '../lib/space'
@@ -568,6 +571,8 @@ export function strikerName(inv: Pick<Inventory, 'compiler'> = useTerrain.getSta
 export function pickUpHand(inv: Pick<Inventory, 'counts'>, id: number | undefined): boolean {
   if (!id) return true
   if (isFlareSlot(id) || isAurora(id)) return true
+  // A Well in hand picks your own well up, as a flare or an Aurora in hand does theirs (lib/gravityWell/wellItem.ts).
+  if (isWellItem(id) && wellItemsOpen()) return true
   if (isCompiler(id) || isHammer(id) || isQuarry(id) || isPod(id) || isShip(id) || isVoidsiren(id)) return false
   return !((inv.counts[id] ?? 0) > 0)
 }
@@ -1126,7 +1131,8 @@ export const useTerrain = create<TerrainState>((set, get) => ({
     // A ship in hand places nothing, and never changes the slot under you (store/useShip.ts: another slot is the way out).
     if (isShip(id)) return false
     if (isCompiler(id) || isHammer(id) || isPod(id)) {
-      const at = inv.hotbar.findIndex((h, i) => i !== inv.slot && !!h && !isCompiler(h) && !isQuarry(h) && !isPod(h) && !isShip(h) && (inv.counts[h] ?? 0) > 0)
+      // Never a Well: it opens the well's card, which only a Well chosen in the hand does.
+      const at = inv.hotbar.findIndex((h, i) => i !== inv.slot && !!h && !isCompiler(h) && !isQuarry(h) && !isPod(h) && !isShip(h) && !isWellItem(h) && (inv.counts[h] ?? 0) > 0)
       if (at < 0) { get().say('Nothing to place: mine a block.'); return false }
       inv = { ...inv, slot: at }
       id = inv.hotbar[at]
@@ -1166,6 +1172,18 @@ export const useTerrain = create<TerrainState>((set, get) => ({
       const o = s.world.origin
       const at = { x: o.x + BigInt(dx), y: o.y + BigInt(dy), z: o.z + BigInt(dz) }
       const why = lightFlare(flareBlockOfSlot(id), at, s.plane as Plane)
+      if (why) { get().say(why); return false }
+      return true
+    }
+    if (isWellItem(id)) {
+      // A Well is never set as a block: it is placed as a gravity well of its size, from the card that opens here
+      // (hud/WellPlaceCard.tsx), an entry in your bag of the room (store/useGravityWells.ts; DECK-0010 §8.12.3). Where
+      // the Wells are not open it places nothing.
+      const w = wellItemsOpen() ? wellItemById(id) : null
+      if (!w) return false
+      const o = s.world.origin
+      const at = { x: o.x + BigInt(dx), y: o.y + BigInt(dy), z: o.z + BigInt(dz) }
+      const why = beginWellPlacing(at, s.plane as Plane, headNow(), w.x)
       if (why) { get().say(why); return false }
       return true
     }
@@ -1606,12 +1624,30 @@ setWellCores({
   spend: (n, test) => saveInventory(coresSpent(useTerrain.getState().inventory, n, test)),
   back: (n, test) => saveInventory(coresBack(useTerrain.getState().inventory, n, test)),
 })
+// The Wells you hold, one stack a size (lib/gravityWell/wellItem.ts): one taken when a well is placed from it, one back
+// when a well placed from one is picked up.
+setWellItems({
+  held: (x) => { const w = wellItemOfCores(x); return w ? useTerrain.getState().inventory.counts[w.id] ?? 0 : 0 },
+  spend: (x) => { const w = wellItemOfCores(x); if (w) saveInventory(wellSpent(useTerrain.getState().inventory, w.id)) },
+  back: (x) => { const w = wellItemOfCores(x); if (w) saveInventory(carriedInto(useTerrain.getState().inventory, w.id, 1)) },
+})
+/** One of block `id` out of an inventory. */
+function wellSpent(inv: Inventory, id: number): Inventory {
+  const left = (inv.counts[id] ?? 0) - 1
+  const counts = { ...inv.counts }
+  if (left > 0) counts[id] = left
+  else delete counts[id]
+  return { ...inv, counts }
+}
 // The well's card shuts when TERRAIN does, by any way out (BACK, the mode button, VIEW), and when the hand changes: another
-// hotbar slot, or no Singularity cores in it. Nothing is placed (hud/WellPlaceCard.tsx).
+// hotbar slot, or the Well that opened it no longer in it. Nothing is placed (hud/WellPlaceCard.tsx).
 useTerrain.subscribe((s, p) => {
-  if (!useGravityWells.getState().placing) return
+  const placing = useGravityWells.getState().placing
+  if (!placing) return
   const inv = s.inventory
-  if (!s.active || inv.slot !== p.inventory.slot || inv.hotbar[inv.slot] !== CORE_BLOCK) cancelWellPlacing()
+  const hand = inv.hotbar[inv.slot]
+  const holds = placing.item !== undefined ? hand === wellItemOfCores(placing.item)?.id && (inv.counts[hand] ?? 0) > 0 : hand === CORE_BLOCK
+  if (!s.active || inv.slot !== p.inventory.slot || !holds) cancelWellPlacing()
 })
 
 /** The zoom back as it was before TERRAIN. */
@@ -1692,7 +1728,7 @@ export function placeRule(s: TerrainSession, cell: readonly [number, number, num
   // Never where you stand: the walk's own gibson. Asked before the chunk's say, so a refused place never surveys it for you.
   if (walkerAt(s, cell)) return { why: STEP_BACK, pad: null }
   const pad = padAreaAt(s, x, y, z)
-  if (!pad || isFlareSlot(id) || isAurora(id) || isQuarry(id)) return { why: null, pad: null }
+  if (!pad || isFlareSlot(id) || isAurora(id) || isQuarry(id) || isWellItem(id)) return { why: null, pad: null }
   const inv = useTerrain.getState().inventory
   if (layoutAt(inv.pads?.[pad.kind], pad.u, pad.h, pad.v)) return { why: '', pad: null }
   if (layoutCount(inv.pads?.[pad.kind]) >= PAD_MAX_BLOCKS) return { why: PAD_FULL, pad: null }
@@ -1724,8 +1760,9 @@ export function airRefusal(s: TerrainSession, air: AirAim): string | null {
   if (rule.pad) return null
   // A beacon flare in hand stands anywhere in reach: it writes no block (place).
   if (isFlareSlot(inv.hotbar[inv.slot])) return null
-  // An Aurora in hand too, within its 16 gibsons (store/useAuroras.ts).
+  // An Aurora in hand too, within its 16 gibsons (store/useAuroras.ts), and a Well (store/useGravityWells.ts).
   if (isAurora(inv.hotbar[inv.slot])) return null
+  if (isWellItem(inv.hotbar[inv.slot])) return null
   const slot = s.world.slotAtCs(air.cell[0], air.cell[1], air.cell[2])
   if (!slot) return 'Survey this chunk first.'
   if (lockedHere(s, slot)) return NEWER_NEEDED
@@ -2385,12 +2422,12 @@ export function flushSpends(): void {
 }
 
 /**
- * On a preview, a device that holds a material (or was given blocks to make them) publishes nothing of its own from then
+ * On a preview, a device that holds a material (or was given blocks to make them, or the Wells' kit) publishes nothing of its own from then
  * on (lib/swarm/swarmGrant.ts swarmHeld): no made block, and no block a preview gave, reaches the relays the live app
  * reads. Nothing on production, which makes none, nor once they are released.
  */
 function holdMade(inv: Inventory, s: TerrainSession | null): void {
-  if (!previewHost() || !(materialsSwitched() || (!MATERIALS_RELEASED && Object.keys(inv.counts).some((id) => inMadeRange(Number(id)))))) return
+  if (!previewHost() || !(materialsSwitched() || wellsGranted() || (!MATERIALS_RELEASED && Object.keys(inv.counts).some((id) => inMadeRange(Number(id)))))) return
   if (s && madeHeld.has(s)) return
   if (s?.db) { madeHeld.add(s); keep(writeMadeHeld(s.db, s.owner)) }
   markSwarmHeld()
@@ -2677,6 +2714,9 @@ function showBag(s: TerrainSession, row: Inventory, inventory: Inventory): void 
   holdMade(inventory, s)
   const kit = withMaterialKit(inventory)
   if (kit !== inventory) inventory = noteInventory(owner, inventory, kit)
+  // A preview build's Wells to try (lib/gravityWell/wellKit.ts, `?wells=1`), the same way: the device is held already.
+  const wells = withWellKit(inventory)
+  if (wells !== inventory) inventory = noteInventory(owner, inventory, wells)
   // A lent Voidsiren (lib/voidsiren/item.ts), in the slot it was in when the field is only made again: in memory, never kept.
   useTerrain.setState({ inventory: withVoidsiren(inventory, useTerrain.getState().inventory.hotbar.indexOf(VOIDSIREN_ID)) })
   // What the load changed (this device's entry beside the counts, the totals across your devices) is kept in the row at

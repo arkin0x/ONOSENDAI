@@ -60,7 +60,7 @@ import { resetWalkClock } from '../../lib/stallDt'
 import { canonicalQuaternion, type Position, type ViewAxes } from '../../lib/space'
 import { walkKeysReleased } from '../../hooks/useKeyboard'
 import { emptyInventory, withShip } from '../../lib/terrain/terrainDb'
-import { SAILFIN, type ShipKind } from '../../lib/ships/shipDef'
+import { BRAWLER, SAILFIN, SKIFF, type ShipKind } from '../../lib/ships/shipDef'
 import { enterShip, exitShip, holdBurn, holdReverse, pushSide, setThrottle, tickShip } from '../useShip'
 import { resetDownPresses } from '../downGravity'
 
@@ -224,8 +224,8 @@ async function seatedIn(kind: ShipKind): Promise<void> {
 
 
 import { useLayers } from '../useLayers'
-import { orbitHeld, orbitLookBy, orbitShip, orbitTube, setOrbitsForTest } from '../shipOrbit'
-import { orbitPace, ringRadius, tubeHalfWidth, ORBIT_HOME_S, ORBIT_IDLE_S } from '../../lib/ships/orbit'
+import { orbitEasesPull, orbitHeld, orbitLookBy, orbitShip, orbitTube, setOrbitsForTest } from '../shipOrbit'
+import { buildTop, distanceToRing, orbitPace, ringRadius, tubeHalfWidth, ORBIT_HOME_S, ORBIT_IDLE_S } from '../../lib/ships/orbit'
 
 beforeEach(() => {
   setWildWellsSwitchForTest(true)
@@ -256,12 +256,8 @@ function until(cond: () => boolean, ms: number, each = 16): number {
   return -1
 }
 
-/**
- * An 8-core well (ring 27) ahead and to the right of a Sailfin flying straight ahead (-Z) in its lowest gear: aimed well
- * outside the ring, the well's pull bends it in onto the lane. (Aimed straight along the ring, the pull takes it across
- * the tube too steeply to be held: crossing steeply just passes through.)
- */
-const AHEAD: V3 = [70, 0, -80]
+/** An 8-core well (ring 27) whose ring a Sailfin flying straight ahead (-Z) from the start meets along its lane, 60 on. */
+const AHEAD: V3 = [27, 0, -60]
 /** One whose ring passes through the start, the lane there straight ahead: stopped on its ring. */
 const BESIDE: V3 = [27, 0, 0]
 const R8 = ringRadius(8)
@@ -332,14 +328,62 @@ describe('the tube', () => {
 
   it('is not offered where its ring would pass through another well', async () => {
     well(AHEAD, 8)
-    // A second well sitting on the first one's ring, far side.
+    // A second well sitting on the first one's ring (as it lies level, the plane of a level path), far side.
     const at = { x: start.x + BigInt(AHEAD[0] + R8), y: start.y, z: start.z + BigInt(AHEAD[2]) }
     const plane = useCyberspace.getState().plane as 0 | 1
     const first = { key: 'w', at: { x: start.x + BigInt(AHEAD[0]), y: start.y, z: start.z + BigInt(AHEAD[2]) }, plane, cores: 8, strength: 1 }
     wellField.set([first, { key: 'w2', at, plane, cores: 4, strength: 1 }], clock, true)
     await seatedIn(SAILFIN)
     setThrottle(1)
-    expect(until(() => orbitHeld() || orbitTube.fade > 0, 8000)).toBe(-1)
+    // Level, never; tilted by the pull onto a plane whose ring clears it, it may be.
+    let level = 0, clash = 0
+    for (let t = 0; t < 8000; t += 16) {
+      flown(16)
+      // Shown this frame (not just fading out), or held.
+      if (!(orbitEasesPull() || orbitHeld()) || orbitTube.key !== 'w') continue
+      if (Math.abs(orbitTube.n[1]) > 0.999) level++
+      if (distanceToRing(Float64Array.of(R8, 0, 0), orbitTube.n, R8) < buildTop(4) + tubeHalfWidth(R8)) clash++
+    }
+    expect(level).toBe(0)
+    expect(clash).toBe(0)
+  })
+})
+
+describe('flying down the tube\'s line', () => {
+  // Every size of well, smallest to largest, and every ship in its lowest gear (the one gear that parks): straight down
+  // the line the tube shows, from three ring radii before the point where the line meets the ring, it is caught.
+  for (const cores of [1, 2, 4, 8, 16, 32, 64, 128, 256]) {
+    for (const kind of [SAILFIN, SKIFF, BRAWLER]) {
+      it(`${cores}-core well (ring ${ringRadius(cores)}), ${kind.id} in its lowest gear: caught`, async () => {
+        const R = ringRadius(cores), L = 3 * R
+        // The ring's centre R to the right of the line ahead, L on: the line meets the ring along its lane, L ahead.
+        const W: V3 = [R, 0, -L]
+        well(W, cores)
+        await seatedIn(kind)
+        setThrottle(1)
+        let shown = false
+        const t = until(() => { shown ||= orbitTube.fade > 0; return orbitHeld() }, ((L + R) / kind.steps[1]) * 1000 * 2 + 5000, 50)
+        expect(shown).toBe(true)
+        expect(t).toBeGreaterThan(0)
+        expect(orbitTube.R).toBe(R)
+        // Held where the line meets its ring, not across it: on the circle once settled (longer, caught at a wide tube's edge).
+        frames(8000, 50)
+        expect(orbitHeld()).toBe(true)
+        expect(Math.abs(dist(W) - R)).toBeLessThan(1e-6)
+        expect(speed()).toBeCloseTo(orbitPace(R, kind.steps[1]), 6)
+      })
+    }
+  }
+
+  it('the tube showing, the well does not bend the ship: it flies straight down the line', async () => {
+    const R = ringRadius(8), W: V3 = [R, 0, -3 * R]
+    well(W, 8)
+    await seatedIn(SAILFIN)
+    setThrottle(1)
+    let worst = 0
+    until(() => { if (orbitHeld()) return true; const p = where(); worst = Math.max(worst, Math.abs(p[0]), Math.abs(p[1])); return false }, 20_000, 16)
+    expect(orbitHeld()).toBe(true)
+    expect(worst).toBeLessThan(0.01)
   })
 })
 
@@ -395,13 +439,31 @@ describe('caught and held', () => {
     expect(shipFuel.gauge).toBe(g)
   })
 
-  it('nobody touching anything for 10 minutes stops the ship where it is, in the tube', async () => {
+  it('parked, nobody touching anything: the 10-minute stop leaves the orbit be, and a turned ship is home by 15 minutes', async () => {
     await onTheRing()
+    frames(3000)
+    orbitLookBy(0.6, 0)
+    // Nobody there from now on: no key, no finger, no mouse.
+    shipTouched(clock)
+    frames((ORBIT_IDLE_S + 60) * 1000, 200)
+    expect(orbitHeld()).toBe(true)
+    expect(speed()).toBeCloseTo(orbitPace(R8, SAILFIN.steps[1]), 6)
+    expect(angle(orbitShip.nose, unitV())).toBeGreaterThan(0.4)
+    frames((ORBIT_HOME_S - 60 + 10) * 1000, 200)
+    frames(160)
+    expect(orbitHeld()).toBe(true)
+    expect(Math.abs(dist(BESIDE) - R8)).toBeLessThan(1e-6)
+    expect(angle(orbitShip.nose, unitV())).toBeLessThan(2e-3)
+  })
+
+  it('the 10-minute stop still stops a ship flying near a well, not held', async () => {
+    well(AHEAD, 8)
+    await seatedIn(SAILFIN)
+    setThrottle(2)
     shipTouched(clock)
     frames(601_000, 200)
     expect(orbitHeld()).toBe(false)
     expect(speed()).toBe(0)
-    expect(Math.abs(dist(BESIDE) - R8)).toBeLessThan(tubeHalfWidth(R8))
   })
 })
 
@@ -434,7 +496,7 @@ describe('leaving', () => {
     setThrottle(0)
     flown(16)
     expect(orbitHeld()).toBe(false)
-    expect(speed()).toBe(0)
+    expect(speed()).toBeLessThan(1e-6)
     const at = where()
     frames(10_000, 50)
     const now = where()

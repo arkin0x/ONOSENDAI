@@ -2,6 +2,9 @@
  * orbit-shots.mjs: parking a Sailfin round a gravity well with `?orbits=1` (store/shipOrbit.ts, scene/OrbitTube.tsx),
  * at a desktop's 1440x900 and a phone's 412x915. For each size, in one flight:
  *
+ * The ship flies straight, in its lowest gear, down the line the tube shows: the well's centre RIGHT (its ring's radius,
+ * by default) to the right of the line ahead, AHEAD on (three ring radii), so the line meets the ring along its lane.
+ *
  *   01-approach-seat     lowest gear toward a well: the tube of blue triangles, from the seat
  *   02-approach-behind   the same moment from behind the ship
  *   03-caught-behind     just held: belly rolling to the core, the nearest triangles flashing
@@ -15,7 +18,7 @@
  * ship is never held, drifts off its ring while held, or does not leave.
  *
  *   node scripts/orbit-shots.mjs http://localhost:5300/ <out dir>
- *   SIZES=desktop,phone  CORES=8  AHEAD=80  RIGHT=70
+ *   SIZES=desktop,phone  CORES=1  AHEAD=<3 rings>  RIGHT=<1 ring>
  */
 import { chromium } from 'playwright'
 import { mkdirSync, writeFileSync } from 'node:fs'
@@ -23,7 +26,9 @@ import { generateSecretKey, getPublicKey, nip19 } from 'nostr-tools'
 
 const URL = (process.argv[2] ?? 'http://localhost:5300/').replace(/\/?$/, '/'), OUT = process.argv[3] ?? 'orbit-shots'
 const SIZES = (process.env.SIZES ?? 'desktop,phone').split(',')
-const CORES = Number(process.env.CORES ?? 8), AHEAD = Number(process.env.AHEAD ?? 80), RIGHT = Number(process.env.RIGHT ?? 70)
+const CORES = Number(process.env.CORES ?? 1)
+// The ring's radius for the size (lib/ships/orbit.ts ringRadius), asked of the page below when not given.
+let RIGHT = process.env.RIGHT ? Number(process.env.RIGHT) : null, AHEAD = process.env.AHEAD ? Number(process.env.AHEAD) : null
 mkdirSync(OUT, { recursive: true })
 let bad = 0
 const check = (what, ok, extra = '') => { if (!ok) bad++; console.log(`${ok ? 'ok  ' : 'FAIL'} ${what} ${extra}`) }
@@ -83,6 +88,8 @@ async function fly(size) {
   await page.clock.pauseAt(new Date(await page.evaluate(() => Date.now()) + 500))
   const run = async (ms) => { for (let left = ms; left > 0; left -= 50) { await page.clock.fastForward(Math.min(50, left)); await rest(4) } }
   await run(2000)
+  const ring = await page.evaluate(async (c) => (await import('/src/lib/ships/orbit.ts')).ringRadius(c), CORES)
+  RIGHT ??= ring; AHEAD ??= 3 * ring
   // The well, ahead and to the right of where the ship looks, this page's own.
   await page.evaluate(async ([CORES, AHEAD, RIGHT]) => {
     const { walkLookDirection } = await import('/src/store/walkFluid.ts')
@@ -101,7 +108,7 @@ async function fly(size) {
     keep(); window.__keep = setInterval(keep, 50)
     window.__well = at
   }, [CORES, AHEAD, RIGHT])
-  await run(800)
+  log(`${size}: a ${CORES}-core well, ring ${ring}, ${RIGHT} right of the line, ${AHEAD} ahead`)
   const state = () => page.evaluate(async () => {
     const o = await import('/src/store/shipOrbit.ts')
     const w = (await import('/src/store/walkFluid.ts')).fluidMotion(), a = window.__well
@@ -119,16 +126,16 @@ async function fly(size) {
     return s
   }
   await page.evaluate(async () => (await import('/src/store/useShip.ts')).setThrottle(1))
-  await run(1500)
+  await run(Math.min(1500, Math.max(300, (AHEAD - ring) * 50)))
   const a = await shot('01-approach-seat', 'lowest gear toward the well, from the seat')
   check(`${size}: the tube shows in the lowest gear`, a.fade > 0.5)
   await view(true)
-  await run(400)
+  await run(150)
   await shot('02-approach-behind', 'the same from behind')
-  let held = false
+  let held = (await state()).held
   for (let i = 0; i < 300 && !held; i++) { await run(50); held = (await state()).held }
   check(`${size}: held`, held)
-  await run(350)
+  await run(250)
   await shot('03-caught-behind', 'just held')
   await run(6000)
   const o = await shot('04-orbit-behind', 'circling, from behind')

@@ -32,7 +32,8 @@ export type V3 = Float64Array
  * | ORBIT_SHOW_RINGS | 4 | the tube shows within this many ring radii (or the well's reach, the nearer) |
  * | ORBIT_ALIGN | 5 degrees | aimed this close to dead centre, the plane stays as it was |
  * | ORBIT_NOSE | 35 degrees | how far off the lane the nose may be and still be held |
- * | ORBIT_SETTLE_S | 1.5 | the ease onto the exact circle, the nose onto the lane and the belly to the core |
+ * | ORBIT_SETTLE_S | 1.5 | the ease onto the exact circle (at least), the nose onto the lane and the belly to the core |
+ * | ORBIT_SETTLE_MOST | 4 gibsons a second | the fastest the ease onto the circle moves the ship across the tube: caught at a wide tube's edge, it takes longer |
  * | ORBIT_PACE_S | 2 | the ease from the speed you came in at to the pace |
  * | ORBIT_PLANE_TAU_S | 0.35 | how quickly the plane follows your heading before you are held |
  * | ORBIT_FADE_S | 0.5 | the tube's fade in and out |
@@ -50,6 +51,7 @@ export const ORBIT_SHOW_RINGS = 4
 export const ORBIT_ALIGN = (5 * Math.PI) / 180
 export const ORBIT_NOSE = (35 * Math.PI) / 180
 export const ORBIT_SETTLE_S = 1.5
+export const ORBIT_SETTLE_MOST = 4
 export const ORBIT_PACE_S = 2
 export const ORBIT_PLANE_TAU_S = 0.35
 export const ORBIT_FADE_S = 0.5
@@ -240,7 +242,9 @@ export interface OrbitHold {
   t: number
   /** What is left of a step, seconds. */
   acc: number
-  /** Where the ship was off the exact circle as it was caught: eased away over ORBIT_SETTLE_S. */
+  /** How long the ease onto the circle takes: ORBIT_SETTLE_S, longer for a catch far off it (ORBIT_SETTLE_MOST). */
+  settleS: number
+  /** Where the ship was off the exact circle as it was caught: eased away over settleS. */
   settle: V3
   /** The side and vertical thrusters' push across the tube: out along the ring's radius, and along n, gibsons. */
   offR: number
@@ -248,7 +252,7 @@ export interface OrbitHold {
 }
 
 export function newHold(): OrbitHold {
-  return { R: 0, w: 0, pace: 0, v0: 0, n: new Float64Array(3), e1: new Float64Array(3), e2: new Float64Array(3), theta: 0, t: 0, acc: 0, settle: new Float64Array(3), offR: 0, offN: 0 }
+  return { R: 0, w: 0, pace: 0, v0: 0, n: new Float64Array(3), e1: new Float64Array(3), e2: new Float64Array(3), theta: 0, t: 0, acc: 0, settleS: ORBIT_SETTLE_S, settle: new Float64Array(3), offR: 0, offN: 0 }
 }
 
 /** Hold a ship at `q` (from the centre) going `v0` round the ring of `R` in the frame `n`, `e1`, at `pace`. */
@@ -267,6 +271,8 @@ export function startHold(h: OrbitHold, q: ArrayLike<number>, n: ArrayLike<numbe
   h.offN = 0
   const c = Math.cos(h.theta), s = Math.sin(h.theta)
   for (let i = 0; i < 3; i++) h.settle[i] = q[i] - R * (c * h.e1[i] + s * h.e2[i])
+  // A smooth step's fastest is 1.5 times its average.
+  h.settleS = Math.max(ORBIT_SETTLE_S, (1.5 * Math.hypot(h.settle[0], h.settle[1], h.settle[2])) / ORBIT_SETTLE_MOST)
 }
 
 /** The speed along the lane at `t` seconds held. */
@@ -298,7 +304,7 @@ export const holdAngle = (h: OrbitHold): number => h.theta + (holdSpeedAt(h, h.t
 export function holdPoint(h: OrbitHold, out: V3): V3 {
   const th = holdAngle(h)
   const c = Math.cos(th), s = Math.sin(th)
-  const k = 1 - smooth01((h.t + h.acc) / ORBIT_SETTLE_S)
+  const k = 1 - smooth01((h.t + h.acc) / h.settleS)
   const r = h.R + h.offR
   for (let i = 0; i < 3; i++) out[i] = r * (c * h.e1[i] + s * h.e2[i]) + h.n[i] * h.offN + h.settle[i] * k
   return out

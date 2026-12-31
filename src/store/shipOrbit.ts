@@ -5,9 +5,9 @@
  *
  * | When | What |
  * |---|---|
- * | lowest gear, moving, near a well | the tube (orbitTube) fades in round the well whose ring you are nearest, in the plane of your path and its centre |
+ * | lowest gear, moving, near a well | the tube (orbitTube) fades in round the well whose ring you are nearest, in the plane of your path and its centre; while it shows no well pulls the ship (orbitEasesPull), so flying down its line is never bent across it |
  * | inside the tube, the nose within 35 degrees of the lane | held: eased onto the exact circle, the nose onto the lane, the belly to the core; the pace eases in over 2 s |
- * | held | a perfect circle in fixed steps (WALK's own moves carry it: nothing here is published); no other well pulls you; no fuel burns |
+ * | held | a perfect circle in fixed steps (WALK's own moves carry it: nothing here is published); no other well pulls you; no fuel burns; the 10-minute untouched stop leaves it be (parking is for leaving alone) |
  * | dragging the view while held | turns the ship, which stays turned; 5 minutes with no turn and it goes home over 10 (ruling 3) |
  * | a gear up, the afterburner | out along where the nose points, at that gear's speed; the scene rolls it level over a second |
  * | the side or vertical thrusters | across the tube; out once past its edge, nose and speed as they were |
@@ -74,6 +74,8 @@ let kind: ShipKind | null = null
 let held = false
 /** After a wall or the thrusters let you go: not held again until you have been out of the tube. */
 let needOut = false
+/** The tube shows this frame (not yet held): the wells' pull on the ship is set aside. */
+let easing = false
 
 const p = new Float64Array(3)
 const v = new Float64Array(3)
@@ -87,12 +89,19 @@ const up = new Float64Array(3)
 const right = new Float64Array(3)
 const push = new Float64Array(3)
 const way = new Float64Array(3)
+const was = new Float64Array(3)
 const q0 = new Quaternion()
 
 export function setOrbitsForTest(on: boolean): void { setOrbitsSwitchForTest(on); endOrbit() }
 
 /** Held in an orbit now. */
 export const orbitHeld = (): boolean => held
+
+/**
+ * Whether the wells leave the ship alone this frame because the tube shows (the lowest gear, inside its reach, the ring
+ * offered): the tube is where to park, so following its line must never be bent across it by the pull.
+ */
+export const orbitEasesPull = (): boolean => easing
 
 /** The ship sat in, or none. */
 export function orbitSeat(k: ShipKind | null): void { kind = k; endOrbit() }
@@ -101,6 +110,7 @@ export function orbitSeat(k: ShipKind | null): void { kind = k; endOrbit() }
 export function endOrbit(): void {
   held = false
   needOut = false
+  easing = false
   orbitTube.fade = 0
   orbitTube.key = ''
   orbitTube.held = false
@@ -170,8 +180,8 @@ function offered(i: number, anchor: Position, plane: number, c: Float64Array, n:
     want[0] = room(c[0], anchor.x); want[1] = room(c[1], anchor.y); want[2] = room(c[2], anchor.z)
     if (!ringInRoom(want, n, R)) return false
   }
-  for (let j = 0; j < seen.n; j++) {
-    const s = seen.slot[j]
+  // Every well in the field, not only those that reach you: one far from you may sit on the ring.
+  for (let s = 0; s < wellField.n; s++) {
     if (s === i || !wellField.coreFrom(s, anchor, plane, other)) continue
     set(want, other[0] - c[0], other[1] - c[1], other[2] - c[2])
     if (distanceToRing(want, n, R) < buildTop(other[3]) + w) return false
@@ -191,6 +201,7 @@ export function orbitFrame(anchor: Position, frac: Vec, vel: Vec, step: number, 
   set(v, vel.x * step, vel.y * step, vel.z * step)
   const n = wellField.reachingWells(p, pl, seen)
   const low = kind.steps[1] ?? 1
+  easing = false
   if (held) {
     const slot = wellField.slotOf(orbitTube.key)
     if (slot < 0 || !wellField.coreFrom(slot, anchor, pl, coreAt)) { release(vel, false, false); return false }
@@ -277,6 +288,7 @@ export function orbitFrame(anchor: Position, frac: Vec, vel: Vec, step: number, 
       }
     }
   }
+  easing = show && !held
   orbitTube.fade = show || held ? Math.min(1, orbitTube.fade + dt / ORBIT_FADE_S) : Math.max(0, orbitTube.fade - dt / ORBIT_FADE_S)
   return held
 }
@@ -310,11 +322,14 @@ export function orbitSubstep(anchor: Position, frac: Vec, vel: Vec, step: number
     release(vel, false, true)
     return false
   }
+  was.set(q)
   advanceHold(hold, dt)
   holdPoint(hold, q)
   let x = (coreAt[0] + q[0] - p[0]) / dt, y = (coreAt[1] + q[1] - p[1]) / dt, z = (coreAt[2] + q[2] - p[2]) / dt
-  // Held back a moment (a crossing that waited): caught up a little faster than the pace, never in one jump.
-  const most = holdSpeed(hold) + ORBIT_CATCH + Math.hypot(push[0], push[1], push[2])
+  // Held back a moment (a crossing that waited): caught up a little faster than the circle itself goes (the settle onto it
+  // included), never in one jump.
+  const goes = Math.hypot(q[0] - was[0], q[1] - was[1], q[2] - was[2]) / dt
+  const most = goes + ORBIT_CATCH + Math.hypot(push[0], push[1], push[2])
   const s = Math.hypot(x, y, z)
   if (s > most) { const k = most / s; x *= k; y *= k; z *= k }
   vel.x = x / step; vel.y = y / step; vel.z = z / step

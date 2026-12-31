@@ -54,7 +54,7 @@ import { walkerBody } from './walkBody'
 import { DOUBLE_JUMP_SPEED, JUMP_SPEED, WALK_GRAVITY } from './walkGravity'
 import { shipDrive } from '../lib/ships/drive'
 import { shipWellsAfter, shipWellsBefore, shipWellsDone, shipWellsFrame, shipWellsOff, shipWellsPush, shipWellsWall } from './shipWells'
-import { orbitFrame, orbitOff, orbitSubstep } from './shipOrbit'
+import { orbitEasesPull, orbitFrame, orbitOff, orbitSubstep } from './shipOrbit'
 import { rollOver } from '../lib/materials/mossCorner'
 import { mossUnderfoot } from '../lib/materials/mossSteps'
 import { WILD_GAP_MS } from '../lib/gravityWell/wellField'
@@ -350,8 +350,11 @@ export function tickFluid(now: number = walkNow()): boolean {
   orbiting = shipDrive.seated && !gravity && orbitFrame(st.anchor, st.frac, st.v, Number(length), cs.plane, dt)
   orbitPlane = cs.plane
   if (orbiting) { shipDrive.asking = 0; shipWellsOff() }
+  // The tube showing (not yet held): no well pulls the ship, so its line can be followed straight in.
+  const eased = !orbiting && orbitEasesPull()
+  if (eased) shipWellsOff()
   // Gravity wells on a ship (store/shipWells.ts): switched off, or with none near and nothing lent, nothing here changes.
-  shipPull = !orbiting && shipDrive.seated && !gravity && shipWellsFrame(st.anchor, st.frac, Number(length), cs.plane, shipAsk.speed)
+  shipPull = !orbiting && !eased && shipDrive.seated && !gravity && shipWellsFrame(st.anchor, st.frac, Number(length), cs.plane, shipAsk.speed)
   // A crossing that pauses fluid (FLUID_PAUSE_AT) ends the frame's walking there: the next frame glides onto the anchor.
   // Over a Mossweave edge (rolledOver) down has turned: the rest of the frame's walking was asked of the old down, and is left.
   for (let left = dt; left > 1e-9 && fluidOn() && !(gravity && !sameDir(walkDown(), g)); left -= SUB_DT) substep(Math.min(SUB_DT, left), now, wish, gravity, g, level, length)

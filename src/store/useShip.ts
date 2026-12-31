@@ -551,7 +551,8 @@ export function tickShip(now: number = performance.now()): void {
   if (!walkInputOpen()) allStop()
   // A finger resting on the afterburner or back thrust sends nothing, and is still somebody (store/shipWells.ts).
   if (s.burn || s.reverse) shipTouched(now)
-  else if ((s.step !== 0 || s.ease !== 0) && shipForgotten(now)) allStop()
+  // Parked in an orbit (store/shipOrbit.ts) it is meant to be left alone: the untouched stop leaves it be.
+  else if ((s.step !== 0 || s.ease !== 0) && shipForgotten(now) && !orbitHeld()) allStop()
   bandFrame(now)
   fuelFrame(dt)
   writeFlight(dt)

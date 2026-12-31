@@ -6901,7 +6901,7 @@ input.dcard__typed { box-sizing: content-box; height: 1em; background: rgba(6, 1
 .recentre:active { --fill: var(--hudplate-press); }
 /* RIGHT SHIP (hud/RightShipButton.tsx; owner, 2026-12-31): RECENTER's plate in RECENTER's box under the compass (they
  * never meet: RECENTER is VIEW's, RIGHT SHIP a ship's), there the whole flight and faded in only while the ship is tipped
- * off upright, so nothing moves as it comes and goes. The ship's wheel over the words, its key (H) under them with a mouse. */
+ * off upright, so nothing moves as it comes and goes. The ship's wheel over the words. */
 .rightship {
   position: fixed;
   top: var(--viewmenu-top);
@@ -6950,13 +6950,10 @@ input.dcard__typed { box-sizing: content-box; height: 1em; background: rgba(6, 1
   transition: opacity 220ms ease, visibility 0s, var(--compass-ease);
 }
 .rightship__icon { flex: none; display: block; filter: drop-shadow(0 1px 1px rgba(0, 0, 0, 0.9)); }
-.rightship__key { font-size: 7px; color: var(--dim); }
 .rightship:active { --fill: var(--hudplate-press); }
 .rightship:focus-visible { outline: none; --border-w: 2px; --border-c: #fff; }
-.rightship__word,
-.rightship__key { display: block; padding-left: 0.1em; text-box: trim-both cap alphabetic; }
+.rightship__word { display: block; padding-left: 0.1em; text-box: trim-both cap alphabetic; }
 @supports (text-box: trim-both cap alphabetic) { .rightship { gap: 6px; } }
-@media (hover: none), (pointer: coarse) { .rightship__key { display: none; } }
 .recentre:focus-visible { outline: none; --border-w: 2px; --border-c: #fff; }
 .planechip--0 { --plane-c: var(--accent, #00e5ff); --plane-rgb: 0, 229, 255; }
 .planechip--1 { --plane-c: #c07dff; --plane-rgb: 192, 125, 255; }

@@ -4,7 +4,7 @@
  * that on the button if it exists"): righting is the sailor's word.
  *
  * Under the compass, in RECENTER's box (hud/RecentreButton.tsx: the compass's width, the plane chip's height, the HUD
- * plate's chamfered line and ground), the ship's wheel over the word and, with a mouse, its key (H) under it. Always
+ * plate's chamfered line and ground), the ship's wheel over the words. Always
  * there while you fly a ship, shown only while its top is more than 15 degrees off upright (store/rightShip.ts): it
  * fades in and out in place, so nothing moves when it comes and goes. A press turns the ship upright over 0.8 s, the
  * heading kept; held in an orbit, belly to the core, nose along the lane.
@@ -12,7 +12,7 @@
 
 import { ShipWheel } from 'lucide-react'
 import { upOf } from '../lib/walkDown'
-import { rightShip, RIGHT_SHIP_KEY, useRightShip } from '../store/rightShip'
+import { rightShip, useRightShip } from '../store/rightShip'
 import { useShip } from '../store/useShip'
 import { walkDown } from '../store/useWalk'
 
@@ -26,9 +26,8 @@ export function RightShipButton({ hidden = false }: { hidden?: boolean }): JSX.E
     <button
       type="button"
       className={shows ? 'rightship chamfered is-on' : 'rightship chamfered'}
-      title={`Right ship: upright again, the heading kept (${RIGHT_SHIP_KEY})`}
+      title="Right ship: upright again, the heading kept"
       aria-label="Right ship: upright again, the heading kept"
-      aria-keyshortcuts={RIGHT_SHIP_KEY}
       aria-hidden={!shows}
       tabIndex={shows ? 0 : -1}
       onContextMenu={(e) => e.preventDefault()}
@@ -38,7 +37,6 @@ export function RightShipButton({ hidden = false }: { hidden?: boolean }): JSX.E
     >
       <ShipWheel className="rightship__icon" size={14} strokeWidth={2} aria-hidden="true" />
       <span className="rightship__word" aria-hidden>RIGHT SHIP</span>
-      <span className="rightship__key" aria-hidden>{RIGHT_SHIP_KEY}</span>
     </button>
   )
 }

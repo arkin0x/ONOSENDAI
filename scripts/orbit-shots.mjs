@@ -126,11 +126,12 @@ async function fly(size) {
     return s
   }
   await page.evaluate(async () => (await import('/src/store/useShip.ts')).setThrottle(1))
-  await run(Math.min(1500, Math.max(300, (AHEAD - ring) * 50)))
+  // Until the tube has faded in (a small well's shows only once you are inside its reach), the page's clock held while it draws.
+  for (let i = 0; i < 300 && (await state()).fade < 0.9; i++) await run(50)
   const a = await shot('01-approach-seat', 'lowest gear toward the well, from the seat')
-  check(`${size}: the tube shows in the lowest gear`, a.fade > 0.5)
+  check(`${size}: the tube shows in the lowest gear before it is held`, a.fade >= 0.9 && !a.held)
   await view(true)
-  await run(150)
+  await run(400)
   await shot('02-approach-behind', 'the same from behind')
   let held = (await state()).held
   for (let i = 0; i < 300 && !held; i++) { await run(50); held = (await state()).held }

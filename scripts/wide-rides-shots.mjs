@@ -62,7 +62,8 @@ try {
       host.id = 'probe'
       host.style.cssText = 'position:fixed;z-index:99999;left:12px;top:80px;width:min(340px,calc(100vw - 24px));padding:12px;background:#05070d'
       document.body.append(host)
-      (dom.createRoot ?? dom.default.createRoot)(host).render(R.createElement('div', { className: 'hyper' }, R.createElement('div', { className: 'hyper__choice' }, R.createElement(panel.RideHereButton, { c }), R.createElement(panel.RideHosakaButton, { c })), R.createElement(panel.RideReasons, { c })))
+      const mount = dom.createRoot ?? dom.default.createRoot
+      mount(host).render(R.createElement('div', { className: 'hyper' }, R.createElement('div', { className: 'hyper__choice' }, R.createElement(panel.RideHereButton, { c }), R.createElement(panel.RideHosakaButton, { c })), R.createElement(panel.RideReasons, { c })))
       return { bits: cap.bigintBitLimit(), issue, ready }
     })
     await page.waitForTimeout(1500)

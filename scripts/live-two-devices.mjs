@@ -10,10 +10,12 @@
  * | settings | the row in Settings at 390x844 and 1440x900, and the panel without it (hidden on the page) |
  *
  *   node scripts/live-two-devices.mjs http://localhost:5317 /path/to/out
- * | ships | one sits in the Sailfin and then the Skiff, climbs, opens VIEW behind and lets go of it; the other sees the same ship, angle, throttle and parking, then what is in their hand on foot |
+ * | ships | one sits in the Sailfin, the Skiff and the Brawler, climbs, opens VIEW behind and lets go of it; the other sees the same ship, angle, throttle and parking; then the Cyber Hornet and a painted one on a rock floor, seen as that bike in its color, laid flat on the floor whatever its rider looks at; then what is in their hand on foot. KINDS=sailfin,hornet runs some |
  * | quiet | one walks, the other is carried along; both draw under a frame a second until each has forgotten the other; the first frames in time bring them back, in the same room, and asking costs nothing before that. NOASK=1 does it without asking again |
  *
- * ONLY=takes|refuses|settings|ships|quiet runs one. SMALL=1 flies the ships in small windows, so that software graphics keep up.
+ * | wall | one walks into a Mossweave wall and up it; the other draws them live with the wall's up, where their own screen has them |
+ *
+ * ONLY=takes|refuses|settings|ships|wall|quiet runs one. SMALL=1 flies the ships in small windows, so that software graphics keep up.
  *
  * OLD=<address of an older version's dev server> ONLY=old: that version beside
  * two pages of this one, in one room, each walking in turn. Nobody may be
@@ -341,7 +343,10 @@ async function ships() {
       const v = (await import('/src/store/liveState.ts')).useLiveDrawn.getState().drawn[pk], { frontOf } = await import('/src/lib/live/turn.ts')
       if (!v) return null
       let hulls = 0, fire = 0; window.__scene.traverse((o) => { if (!o.isMesh || !o.material?.uniforms?.uLen) return; for (let q = o; q; q = q.parent) if (!q.visible) return; hulls++; fire = Math.max(fire, o.material.uniforms.uBurn?.value ?? 0) })
-      return { at: [v.origin.x + BigInt(Math.floor(v.x)), v.origin.y + BigInt(Math.floor(v.y)), v.origin.z + BigInt(Math.floor(v.z))].map(String), source: v.source, ship: v.ship, shipSize: v.shipSize, size: v.size, item: v.item, front: [...frontOf(v.turn, [0, 0, 0])], ships: hulls, fire }
+      // Every live ship drawn (scene/live/LiveScene.tsx Carried), by its kind, and which way its top points on screen.
+      const bodies = []
+      window.__scene.traverse((o) => { if (o.name !== 'live-ship' || !o.userData.kind) return; for (let q = o; q; q = q.parent) if (!q.visible) return; const e = o.matrixWorld.elements, n = Math.hypot(e[4], e[5], e[6]) || 1; let m = 0; o.traverse((c) => { if (!c.isMesh) return; for (let q = c; q && q !== o; q = q.parent) if (!q.visible) return; m++ }); if (m > 0) bodies.push({ kind: o.userData.kind, top: [e[4] / n, e[5] / n, e[6] / n], meshes: m }) })
+      return { at: [v.origin.x + BigInt(Math.floor(v.x)), v.origin.y + BigInt(Math.floor(v.y)), v.origin.z + BigInt(Math.floor(v.z))].map(String), source: v.source, ship: v.ship, shipSize: v.shipSize, size: v.size, item: v.item, front: [...frontOf(v.turn, [0, 0, 0])], ships: hulls, fire, bodies }
     }, pilot.pk)
     const own = await pilot.page.evaluate(async () => {
       const S = await import('/src/store/useShip.ts'), { shipFlight: f } = await import('/src/lib/ships/flight.ts'), b = (await import('/src/scene/live/ownBody.ts')), F = await import('/src/store/followView.ts'), w = (await import('/src/lib/walkEye.ts')).walkFacing.forward
@@ -363,7 +368,7 @@ async function ships() {
   const wait = async (what, test) => { let last = null; const got = await until(async () => { await near(); await follow(await flownTo()); last = await look(); return last.seen?.source === 'live' && test(last) ? last : null }, 60_000); ok(`ships: ${what}`, !!got, got ? { ship: got.seen.ship, front: got.seen.front.map((n) => +n.toFixed(2)), item: got.seen.item, drawn: got.seen.ships, ...(got.own.walking ? {} : { owed: got.own.owed, apart: apart(got) }) } : last); return got }
   /** The pilot standing still, from beside them, looked at. */
   const shoot = async (name) => {
-    for (const [on, width, height] of [['phone', 390, 844], ['desktop', 1440, 900]]) {
+    for (const [on, width, height] of [['phone', 412, 915], ['desktop', 1440, 900]]) {
       await watcher.page.setViewportSize({ width, height })
       await follow(await flownTo(), [3, 0, 3], 0)
       await watcher.page.evaluate(async (pk) => {
@@ -377,12 +382,19 @@ async function ships() {
     }
   }
   const pilotDo = (f, a) => pilot.page.evaluate(f, a)
-  for (const id of (process.env.KINDS ?? 'sailfin,skiff').split(',')) {
-    await pilotDo(async (id) => {
-      const t = (await import('/src/store/useTerrain.ts')).useTerrain.getState(), i = t.inventory.hotbar.indexOf((await import('/src/lib/ships/shipDef.ts')).shipKind(id).itemId), H = await import('/src/terrain/Hotbar.tsx'), S = (await import('/src/store/useShip.ts')).useShip
-      H.pressSlot(i); if (S.getState().seated?.id !== id) H.pressSlot(i)
-    }, id)
-    await wait(`${id}: seated in it`, (l) => l.own.seated === id && l.seen.ship?.[0] === id && l.seen.shipSize > 0.95 && l.seen.ships === 1)
+  const kinds = (process.env.KINDS ?? 'sailfin,skiff,brawler,hornet,hornet-painted').split(',')
+  /** Sit `id` in its ship: put on the bar first when the grant has not put it there. The painted Hornet is the first colorway. */
+  const board = (id) => pilotDo(async (id) => {
+    const D = await import('/src/lib/ships/shipDef.ts'), kind = id === 'hornet-painted' ? D.HORNET_KINDS[1] : D.shipKind(id)
+    const T = (await import('/src/store/useTerrain.ts')).useTerrain, H = await import('/src/terrain/Hotbar.tsx'), S = (await import('/src/store/useShip.ts')).useShip
+    let i = T.getState().inventory.hotbar.indexOf(kind.itemId)
+    if (i < 0) { T.getState().assignSlot(kind.itemId, 7); i = T.getState().inventory.hotbar.indexOf(kind.itemId) }
+    H.pressSlot(i); if (S.getState().seated?.id !== kind.id) H.pressSlot(i)
+    return kind.id
+  }, id)
+  for (const asked of kinds.filter((k) => !k.startsWith('hornet'))) {
+    const id = await board(asked)
+    await wait(`${id}: seated in it`, (l) => l.own.seated === id && l.seen.ship?.[0] === id && l.seen.shipSize > 0.95 && l.seen.ships === 1 && l.seen.bodies.length === 1 && l.seen.bodies[0].kind === id)
     // Nose up and away, so that it is climbing and not only level.
     await pilotDo(async () => { (await import('/src/lib/walkLook.ts')).faceWalkToward({ x: 0.5, y: 0.6, z: -0.62 }); (await import('/src/store/useShip.ts')).setThrottle(2) })
     await wait(`${id}: under way at its throttle's step, at its angle`, (l) => l.own.step === 2 && l.seen.ship?.[1] === 2 && l.own.forward[1] > 0.4 && l.seen.ships === 1 && dot(l.seen.front, l.own.forward) > 0.97)
@@ -399,6 +411,34 @@ async function ships() {
     await pilotDo(async () => { (await import('/src/store/padMode.ts')).enterTerrainMode({ noFall: true }); const S = await import('/src/store/useShip.ts'); S.exitShip() })
     await wait(`${id}: out of it, on foot`, (l) => !l.own.seated && !l.seen.ship && l.seen.size > 0.95 && l.seen.ships === 0)
   }
+  const hornets = kinds.filter((k) => k.startsWith('hornet'))
+  if (hornets.length) {
+    // A ground vehicle rides what is under it: a rock floor under the pilot, gravity on.
+    const floor = await pilotDo(async () => {
+      const t = await import('/src/store/useTerrain.ts'), st = () => t.useTerrain.getState()
+      st().carry(1, 2_000)
+      const [hx, hy, hz] = t.offsetOf(t.terrainSession, t.headNow())
+      if (!st().inventory.hotbar.includes(1)) st().assignSlot(1, 8)
+      st().selectSlot(st().inventory.hotbar.indexOf(1))
+      let n = 0
+      for (let x = -12; x <= 12; x++) for (let z = -12; z <= 12; z++) if (st().place(null, { cell: [hx + x, hy - 1, hz + z], eye: null })) n++
+      window.__walk.getState().setGravity(true)
+      return n
+    })
+    console.log(`hornet: a rock floor of ${floor} blocks under the pilot`)
+    await sleep(3_000)
+    for (const asked of hornets) {
+      const id = await board(asked)
+      const colour = await pilotDo(async (id) => { const D = await import('/src/lib/ships/shipDef.ts'), C = await import('/src/lib/ships/hornet/colour.ts'); return C.hornetColourOf(D.shipKind(id).paint).main }, id)
+      // Looking well up: the bike others see stays laid on the floor, its top straight up.
+      await pilotDo(async () => { (await import('/src/lib/walkLook.ts')).faceWalkToward({ x: 0.5, y: 0.55, z: -0.67 }) })
+      const seen = await wait(`${id}: seated, seen as that Hornet, laid flat on the floor`, (l) => l.own.seated === id && l.seen.ship?.[0] === id && l.seen.shipSize > 0.95 && l.seen.bodies.length === 1 && l.seen.bodies[0].kind === id && l.seen.bodies[0].meshes > 3 && l.seen.bodies[0].top[1] > 0.99)
+      if (seen) console.log(`${id}: colour ${JSON.stringify(colour)}, ${seen.seen.bodies[0].meshes} meshes drawn`)
+      await shoot(id)
+      await pilotDo(async () => { (await import('/src/store/padMode.ts')).enterTerrainMode({ noFall: true }); const S = await import('/src/store/useShip.ts'); S.exitShip() })
+      await wait(`${id}: out of it, on foot`, (l) => !l.own.seated && !l.seen.ship && l.seen.size > 0.95 && l.seen.bodies.length === 0)
+    }
+  }
   const hold = (n) => pilotDo(async (n) => {
     const T = (await import('/src/store/useTerrain.ts')).useTerrain, D = await import('/src/lib/terrain/terrainDb.ts'), inv = T.getState().inventory, i = inv.hotbar.findIndex((h) => (n === 'compiler' ? D.isCompiler(h) : h > 0 && h < 1000 && !D.isCompiler(h) && !D.isQuarry(h) && !D.isPod(h) && !D.isAurora(h)))
     if (i >= 0) (await import('/src/terrain/Hotbar.tsx')).pressSlot(i)
@@ -410,6 +450,93 @@ async function ships() {
   ok('ships: no live message names a player', live.length > 0 && live.every((e) => e.pubkey !== pilot.pk && e.pubkey !== watcher.pk), live.length)
   for (const d of [pilot, watcher]) ok(`ships: ${d.name}: no errors in the console`, d.errors.length === 0, [...new Set(d.errors)].slice(0, 4))
   await pilot.ctx.close(); await watcher.ctx.close()
+}
+
+/**
+ * One walks into a Mossweave wall and up it; the other, beside them, draws them live standing out from the wall along
+ * its up, where their own screen has them, never in it.
+ */
+async function wall() {
+  const r = relay(true), walker = await device('walker', r), watcher = await device('watcher', r, { width: 412, height: 915 })
+  const W = walker.page
+  await W.evaluate(async () => { const nc = (await import('/src/newcomer/useNewcomer.ts')).useNewcomer; nc.setState({ record: { ...nc.getState().record, stage: 'graduated', choice: undefined } }) })
+  for (let i = 0; i < 20; i++) {
+    await W.evaluate(async (again) => { if (again) await (await import('/src/store/useTerrain.ts')).useTerrain.getState().enter().catch(() => undefined); else (await import('/src/store/padMode.ts')).enterTerrainMode() }, i > 0)
+    await sleep(4_000)
+    if (await W.evaluate(async () => (await import('/src/store/useTerrain.ts')).terrainSession !== null)) break
+  }
+  // Open air all round, a rock floor, and ahead a Mossweave wall fourteen high.
+  const built = await W.evaluate(async () => {
+    const t = await import('/src/store/useTerrain.ts'), w = t.terrainSession.world
+    for (const slot of w.slots) { const b = new Uint8Array(32768); w.setBlocks(slot.key, b.slice(), b); slot.surveyed = true; slot.generated = b.slice(); slot.own = b.slice(); t.terrainSession.surveyedKeys.add(slot.key) }
+    t.terrainSession.version++
+    const st = () => t.useTerrain.getState()
+    st().carry(71, 600); st().carry(1, 1200)
+    ;(await import('/src/store/blueprintUnlock.ts')).useBlueprintUnlock.setState({ queue: [] })
+    const [hx, hy, hz] = t.offsetOf(t.terrainSession, t.headNow())
+    const blocks = []
+    for (let z = -6; z <= 6; z++) for (let x = -6; x <= 6; x++) blocks.push([x, -1, z, 1])
+    for (let y = 0; y <= 14; y++) for (let x = -3; x <= 3; x++) blocks.push([x, y, 4, 71])
+    let n = 0
+    for (const [x, y, z, id] of blocks) {
+      if (!st().inventory.hotbar.includes(id)) st().assignSlot(id, 8)
+      st().selectSlot(st().inventory.hotbar.indexOf(id))
+      if (st().place(null, { cell: [hx + x, hy + y, hz + z], eye: null })) n++
+    }
+    st().selectSlot(Math.max(0, st().inventory.hotbar.indexOf(1000)))
+    ;(await import('/src/store/useWalk.ts')).useWalk.getState().setGravity(true)
+    ;(await import('/src/store/fluidSwitch.ts')).useFluidWalk.setState({ on: true, paused: false })
+    return { n, of: blocks.length }
+  })
+  ok('wall: the floor and the wall were built', built.n === built.of, built)
+  const own = () => W.evaluate(async () => {
+    const t = await import('/src/store/useTerrain.ts'), w = await import('/src/store/useWalk.ts')
+    const up = (await import('/src/store/useCyberspace.ts')).useCyberspace.getState().axes().up
+    const b = (await import('/src/scene/live/ownBody.ts')).ownBody(Math.round(performance.now()), performance.now())
+    return { caught: (await import('/src/store/mossCaught.ts')).useMossCaught.getState().caught, up: `${up.dir > 0 ? '+' : '-'}${up.axis}`, at: t.offsetOf(t.terrainSession, t.headNow()).map(Number), told: b && { at: [b.origin.x + BigInt(Math.floor(b.x)), b.origin.y + BigInt(Math.floor(b.y)), b.origin.z + BigInt(Math.floor(b.z))].map(String), up: b.up } }
+  })
+  await sleep(2_500)
+  const start = await own()
+  // Short presses into the wall until it has them, then a few up it.
+  let st = start
+  for (let i = 0; i < 60 && !st.caught; i++) { await W.keyboard.down('KeyW'); await sleep(90); await W.keyboard.up('KeyW'); await sleep(260); st = await own() }
+  ok('wall: the walker is caught by the wall, the view turned onto it', st.caught && st.up === '-z', st)
+  for (let i = 0; i < 6; i++) { await W.keyboard.down('KeyW'); await sleep(90); await W.keyboard.up('KeyW'); await sleep(260) }
+  const p = await until(async () => { const v = await place(walker); return v.genesis && r.log.some((e) => e.kind === 3333 && e.pubkey === walker.pk) ? v : null })
+  if (!p) { ok('wall: the walker is on the chain', false); return }
+  await inView(watcher)
+  await stand(watcher, p, 3, -7)
+  if (!(await until(async () => (await drawn(watcher, walker.pk)).known, 40_000))) await introduce(watcher, walker.pk, p)
+  const near = async () => { const at = await place(walker); await introduce(walker, watcher.pk, { ...at, x: String(BigInt(at.x) + 3n), z: String(BigInt(at.z) - 7n) }) }
+  const seenOf = () => watcher.page.evaluate(async (pk) => {
+    const v = (await import('/src/store/liveState.ts')).useLiveDrawn.getState().drawn[pk]
+    return v && { source: v.source, up: [...v.up], at: [v.origin.x + BigInt(Math.floor(v.x)), v.origin.y + BigInt(Math.floor(v.y)), v.origin.z + BigInt(Math.floor(v.z))].map(String) }
+  }, walker.pk)
+  let last = null
+  const got = await until(async () => {
+    await near()
+    const [o, v] = [await own(), await seenOf()]
+    last = { own: o, seen: v }
+    if (!o.told || !v || v.source !== 'live') return null
+    const apart = Math.hypot(...v.at.map((n, i) => Number(BigInt(n) - BigInt(o.told.at[i]))))
+    return v.up[2] < -0.99 && apart <= 1.5 ? { ...last, apart } : null
+  }, 60_000)
+  ok('wall: the watcher draws them live with the wall\'s up, where their own screen has them', !!got, got ?? last)
+  // From beside them, looked at.
+  for (const [on, width, height] of [['phone', 412, 915], ['desktop', 1440, 900]]) {
+    await watcher.page.setViewportSize({ width, height })
+    await watcher.page.evaluate(async (pk) => {
+      ;(await import('/src/store/hudSwitches.ts')).noHud.set(true)
+      ;(await import('/src/store/fluidSwitch.ts')).useFluidWalk.setState({ on: true }); window.__walk.getState().setGravity(false); window.__walk.getState().enter()
+      const v = (await import('/src/store/liveState.ts')).useLiveDrawn.getState().drawn[pk], c = window.__store.getState().position
+      const d = [Number(v.origin.x - c.x) + v.x - 0.5, Number(v.origin.y - c.y) + v.y - 0.5, Number(v.origin.z - c.z) + v.z - 0.5], n = Math.hypot(...d) || 1
+      ;(await import('/src/lib/walkLook.ts')).faceWalkToward({ x: d[0] / n, y: d[1] / n, z: d[2] / n })
+    }, walker.pk)
+    await near(); await sleep(4_000); await watcher.page.screenshot({ path: `${out}/wall-watcher-${on}.png` })
+  }
+  await W.screenshot({ path: `${out}/wall-walker.png` })
+  for (const d of [walker, watcher]) ok(`wall: ${d.name}: no errors in the console`, d.errors.length === 0, [...new Set(d.errors)].slice(0, 4))
+  await walker.ctx.close(); await watcher.ctx.close()
 }
 
 /** Two who walk side by side, too slow to say so for a minute, and then in time again. */
@@ -492,6 +619,7 @@ async function quiet() {
 const only = process.env.ONLY
 if (process.env.OLD && (!only || only === 'old')) await beside(process.env.OLD.replace(/\/$/, ''))
 if (!only || only === 'ships') await ships()
+if (!only || only === 'wall') await wall()
 if (!only || only === 'quiet') await quiet()
 if (!only || only === 'settings') await settings()
 if (!only || only === 'takes') await meet(true)

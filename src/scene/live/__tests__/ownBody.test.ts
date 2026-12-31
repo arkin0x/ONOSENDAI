@@ -8,6 +8,8 @@ import { walkBody, walkEye, walkFacing } from '../../../lib/walkEye'
 import { useCyberspace } from '../../../store/useCyberspace'
 import { useShip } from '../../../store/useShip'
 import { forgetOwnBody, ownBody } from '../ownBody'
+import { viewWithUp } from '../../../lib/materials/mossWalls'
+import { wellView } from '../../../store/wellHold'
 
 let ms = 1_000
 const { viewing, view } = useCyberspace.getState()
@@ -87,5 +89,21 @@ describe('your ship, as others are told of it', () => {
     useShip.setState({ seated: SAILFIN })
     Object.assign(shipFlight, { step: 3, burn: 0.4, fuelEmpty: true })
     expect(frame().ship).toEqual([SAILFIN.id, 0, 0])
+  })
+})
+
+describe('your up, as others are told of it, so they stand you out from what you stand on', () => {
+  afterEach(() => { wellView.turned = false; wellView.up[0] = 0; wellView.up[1] = 1; wellView.up[2] = 0 })
+  it('on a Mossweave wall or ceiling: the face the view was turned to', () => {
+    for (const [axis, dir] of [['x', 1], ['z', -1], ['y', -1]] as const) {
+      useCyberspace.setState({ view: viewWithUp(view, { axis, dir }) })
+      const want = [0, 0, 0]; want['xyz'.indexOf(axis)] = dir
+      frame().up.forEach((n, i) => expect(n, `${dir > 0 ? '+' : '-'}${axis}`).toBeCloseTo(want[i], 5))
+    }
+  })
+  it("on a gravity well's curve: the well's own up there", () => {
+    wellView.turned = true; wellView.up[0] = 0.6; wellView.up[1] = 0; wellView.up[2] = 0.8
+    const { up } = frame()
+    expect(up).toEqual([0.6, 0, 0.8])
   })
 })

@@ -103,7 +103,7 @@ function Carried({ pubkey, live }: { pubkey: string; live: Drawn }): JSX.Element
   useEffect(() => { if (own) prepareShip(kind!) }, [own, kind])
   const ready = useShipReady(own ? kind : null, 'lite')
   return (
-    <group ref={group} visible={false}>
+    <group ref={group} visible={false} name="live-ship" userData={{ kind: kind !== null && (!own || ready) ? kind : null }}>
       {kind !== null && (!own || ready) && <ShipBody key={kind} kind={kind} read={ship} />}
     </group>
   )

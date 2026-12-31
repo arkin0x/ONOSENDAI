@@ -177,6 +177,7 @@ for (const S of SIZES.length ? SIZES : ['1440x900']) {
      * the bottom strip in the way, though the button's drawn middle was free and a mouse click there placed.) What is
      * on top there is checked first, and anything else in the way is logged.
      */
+    let mouseAt = { x: 0, y: 0 }
     const pressAt = async (el, label) => {
       await el.scrollIntoViewIfNeeded({ timeout: 5000 }).catch(() => {})
       // A page that stops answering is caught here: where its code is, then the run goes on.
@@ -202,7 +203,16 @@ for (const S of SIZES.length ? SIZES : ['1440x900']) {
       if (touch) await page.touchscreen.tap(at.x, at.y)
       // As a hand does: onto the button, a moment, then the click (a click at once, with no time over the button, lost
       // the first press on TURN's Y: the card's hover redraw takes the button from under the press).
-      else { await page.mouse.move(at.x, at.y, { steps: 4 }); await page.waitForTimeout(300); await page.mouse.down(); await page.waitForTimeout(60); await page.mouse.up() }
+      else {
+        // With the mouse captured (it looks round the scene; behind you, V takes it), a person presses Esc to have the
+        // pointer back, as browsers require, and presses the button with it. (The triangle, hooks/virtualCursor.ts, can
+        // not be driven from here: a test's mouse moves are absolute, and a captured mouse's are only movementX/Y.)
+        const freed = await page.evaluate(() => { if (!document.pointerLockElement) return false; document.exitPointerLock(); return true })
+        if (freed) { if (process.env.PROBE_PRESS) console.log('  Esc: the captured mouse freed for', label); await page.waitForTimeout(400) }
+        await page.mouse.move(at.x, at.y, { steps: 4 })
+        mouseAt = { x: at.x, y: at.y }
+        await page.waitForTimeout(300); await page.mouse.down(); await page.waitForTimeout(60); await page.mouse.up()
+      }
       await page.waitForTimeout(1200)
       if (process.env.PROBE_PRESS) console.log('  press', label, JSON.stringify(await page.evaluate(() => window.__pressLog)))
       return true
@@ -266,7 +276,7 @@ for (const S of SIZES.length ? SIZES : ['1440x900']) {
       if (!touch) {
         await page.mouse.move(x0, y0); await page.mouse.down()
         for (let i = 1; i <= steps; i++) { await page.mouse.move(x0 + (dx * i) / steps, y0 + (dy * i) / steps); await page.waitForTimeout(30) }
-        await page.mouse.up()
+        await page.mouse.up(); mouseAt = { x: x0 + dx, y: y0 + dy }
       } else {
         await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: x0, y: y0, id: 1 }] })
         for (let i = 1; i <= steps; i++) { await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: x0 + (dx * i) / steps, y: y0 + (dy * i) / steps, id: 1 }] }); await page.waitForTimeout(30) }

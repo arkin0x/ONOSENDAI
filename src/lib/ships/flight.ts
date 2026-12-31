@@ -49,6 +49,38 @@ export interface ShipFlight {
   fuelEmpty: boolean
   /** How much of its power the ship has, 0 to 1: under 1 only with an empty tank. */
   thrustShare: number
+  /** The look's pitch against the walker's up, radians, positive nose up. */
+  pitch?: number
+  /** A ground vehicle (lib/ships/ground/ride.ts): ACCEL held, 0 to 1, eased. */
+  accel?: number
+  /** A ground vehicle: its lean into the turn, radians, positive leaning right (only how it looks). */
+  lean?: number
+  /** A ground vehicle: how open its fans are, 0 folded to 1 open. */
+  fans?: number
+  /** A ground vehicle: where the speed puts its fans, which they move toward (lib/ships/ground/ride.ts fansStep): its sounds go by it, so they start as the fans start to move. */
+  fansTo?: number
+  /** A ground vehicle: how far the chase camera rolls with the lean, radians (scene/Scene.tsx). */
+  camRoll?: number
+  /** A ground vehicle: the chase camera's distance, a share of VIEW's own, and how many degrees wider its view is (lib/ships/ground/ride.ts chaseStep). */
+  chase?: number
+  chaseFov?: number
+  /** A ground vehicle: off the ground (a jump, or off a ledge), and whether that began as a jump. */
+  air?: boolean
+  leapt?: boolean
+}
+
+/**
+ * Whether a ground vehicle is off the ground, when something other than the walk's own fall carries it (the test
+ * course, scene/trackRide.ts: the bike leaps off the course while the walker hops in place under it). While `on`, its
+ * `air` and `leapt` are the vehicle's, so one takeoff is one jump sound and one landing one thump (owner, 2026-12-31:
+ * "if I hold the jump button ... I hear the jump sound again mid-air").
+ */
+export const airCarrier = { on: false, air: false, leapt: false }
+
+/** The vehicle's air: the carrier's while it is on, else the walk's fall (`rose`: it began as a jump). */
+export function groundAir(fall: { rose?: boolean; v0: number } | null, carrier: { on: boolean; air: boolean; leapt: boolean } = airCarrier): { air: boolean; leapt: boolean } {
+  if (carrier.on) return { air: carrier.air, leapt: carrier.air && carrier.leapt }
+  return { air: fall !== null, leapt: fall !== null && (fall.rose ?? fall.v0 > 0) }
 }
 
 export const shipFlight: ShipFlight = { seated: false, kind: '', step: 0, speed: 0, asked: 0, top: 0, burn: 0, yawRate: 0, pitchRate: 0, strafe: 0, lift: 0, reverse: false, fuel: 1, fuelLow: false, fuelEmpty: false, thrustShare: 1 }
@@ -82,6 +114,12 @@ export interface ShipLook {
    * come. Until then nothing of the ship is drawn (ready.ts) and its geometry is empty. Left out, the model is in the page.
    */
   model?: { load: () => Promise<unknown>; loaded: () => boolean }
+  /**
+   * A display of its own drawn on the screen from the seat, over the scene (terrain/ShipScreenHud.tsx): an SVG picture's
+   * inside for a screen `w` by `h` CSS pixels at `speed` of `top` gibsons a second, kept above the bottom `clearBottom`
+   * share where the controls are. Left out, none.
+   */
+  screenHud?: (o: { w: number; h: number; speed: number; top: number; clearBottom?: number }) => string
   /**
    * Where a missile fired from the seat (its WEAPON's LAUNCH, store/useSwarm.ts) leaves from, in the world: from the eye
    * `eye` along the frame's F, its right R and up V; `side` 1 right, -1 left; `shot` the barrage's count. Written into

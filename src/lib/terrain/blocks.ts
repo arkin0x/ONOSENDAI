@@ -73,6 +73,13 @@ const MATERIALS: readonly BlockKind[] = [
   { id: 70, index: 30, name: 'Lens', color: '#3a2808', edge: '#ffb52e', glow: true },
   // Mossweave (owner, 2026-12-25): a made velvet of needles, from Mossveil.
   { id: 71, index: 31, name: 'Mossweave', color: '#063d26', edge: '#7dffcf' },
+  // The Well Cores (owner, 2026-12-31; lib/gravityWell/wellCore.ts): Singularity cores made into one, a black heart in violet.
+  { id: 72, index: 32, name: 'Well Core 1', color: '#05030a', edge: '#b48cff', glow: true },
+  { id: 73, index: 33, name: 'Well Core 2', color: '#05030a', edge: '#b48cff', glow: true },
+  { id: 74, index: 34, name: 'Well Core 4', color: '#05030a', edge: '#b48cff', glow: true },
+  { id: 75, index: 35, name: 'Well Core 8', color: '#05030a', edge: '#c3a2ff', glow: true },
+  { id: 76, index: 36, name: 'Well Core 16', color: '#05030a', edge: '#c3a2ff', glow: true },
+  { id: 77, index: 37, name: 'Well Core 32', color: '#05030a', edge: '#c3a2ff', glow: true },
 ]
 
 /** Every kind this client knows. The materials are kinds only where they are on: elsewhere their ids are unknown blocks, as every id it has no kind for is. */

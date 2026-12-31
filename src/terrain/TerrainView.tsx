@@ -32,7 +32,7 @@
  */
 
 import { WellPlaceCard } from '../hud/WellPlaceCard'
-import { useEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from 'react'
+import { Fragment, useEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from 'react'
 import { HARDPOINT_MENU, UTILITY_MENU, seatButtonStyle, splitWay, type SeatButtonTheme, type SplitWay } from '../lib/ships/splitMenu'
 import { Asterisk, Award, Backpack, BookOpen, Box, Cloud, CloudOff, Crosshair, FileChartColumn, Grid3x3, Hammer, LandPlot, Magnet, Music, Rocket, Radar, RotateCcwSquare, SatelliteDish, ScrollText, SlidersHorizontal, Star, Users, Wrench } from 'lucide-react'
 import { HeldCharge } from './HeldCharge'
@@ -99,11 +99,13 @@ import { TerrainCrew, crewChipAsking } from './TerrainCrew'
 import { CrewLayer, CrewPanel, closeCrewLayer } from './CrewPanel'
 import { QUARRY_PLUS_NAME } from '../lib/blueprint/gameCard'
 import { AURORA_ID, COMPILER_ID, HAMMER_ID, POD_ID, QUARRY_ID, QUARRY_PLUS_ID, aurorasHeld, isAurora, isCompiler, isHammer, ownsHammer, isPod, isQuarry, isShip, missilesHeld, ownsPod as ownsPodOf, ownsShip, shipsHeld, voidsirensHeld } from '../lib/terrain/terrainDb'
-import { VEHICLE_KINDS, type WeaponHold } from '../lib/ships/shipDef'
+import { SHIP_KEYS, VEHICLE_KINDS, type WeaponHold } from '../lib/ships/shipDef'
 import { ShipFace } from './ShipFace'
 import { ShipCockpit } from './ShipCockpit'
-import { useShip } from '../store/useShip'
+import { useShip, useShipAccel } from '../store/useShip'
 import { ShipSpeed } from './ShipSpeed'
+import { ShipScreenHud } from './ShipScreenHud'
+import { TrackLapHud } from './TrackLapHud'
 import { ShipRefuel } from '../hud/ShipRefuel'
 import { aurorasFree, useAuroras } from '../store/useAuroras'
 import { flareSlotOf } from '../lib/flare/flareItem'
@@ -153,7 +155,7 @@ import { useStarredChunks } from '../store/starredChunks'
 import { closeSavedChunks, toggleSavedChunks, useSavedChunksUi } from './savedChunksUi'
 import { TerrainDock } from './TerrainDock'
 import { HotbarSlots, tapSlot } from './Hotbar'
-import { useStowPulse } from '../hud/ShipThrottle'
+import { ShipThrottle, useStowPulse } from '../hud/ShipThrottle'
 import { mainPlacing } from '../store/mainPlace'
 import { useNudge } from '../store/nudge'
 import { HudLine } from './HudLine'
@@ -329,10 +331,22 @@ export function SlotCount({ id, n }: { id: number; n: number | null }): JSX.Elem
  * (hooks/useKeyboard.ts walkKeyDown). Hidden with a finger, as GRAVITY is: the lever is the throttle there
  * (hud/ShipThrottle.tsx).
  */
+/**
+ * A kind's throttle panel with a mouse and keys (ShipKind deskThrottle): the touch pad's own lever (hud/ShipThrottle.tsx),
+ * at the bottom left where a thumb would have it, beside the key strip; a touch screen has it in its pad already.
+ */
+function DeskThrottle(): JSX.Element | null {
+  const desk = useShip((s) => !!s.seated?.deskThrottle)
+  if (!desk) return null
+  return <span className="ship-throttle-desk"><ShipThrottle finger terrain /></span>
+}
+
 export function ShipKeysChip(): JSX.Element | null {
   const kind = useShip((s) => s.seated)
   const step = useShip((s) => s.step)
-  const burn = useShip((s) => s.burn)
+  // ACCEL held (a ground vehicle's, store/useShip.ts holdAccel) lights the pips as the afterburner does.
+  const accel = useShipAccel((s) => s.on)
+  const burn = useShip((s) => s.burn) || accel
   // An empty tank: the steps go dark in the gauge's red, those up to the step asked for a little less dark.
   const empty = useShip((s) => s.empty)
   // Its WORK PAD set down (store/workPadStore.ts): the chip, its shape and size as ever, is STOW WORKPAD (E), and a click stows it.
@@ -340,14 +354,20 @@ export function ShipKeysChip(): JSX.Element | null {
   // W or S pressed meanwhile: a short pulse, as on the plate in the throttle's place (hud/ShipThrottle.tsx).
   const pulse = useStowPulse(padOut)
   if (!kind) return null
+  const keys = kind.keys ?? SHIP_KEYS
+  // Four controls or more (the Cyber Hornet's THROTTLE, STEER, ACCEL and JUMP) do not fit a row beside the hotbar in the
+  // room a ship's three take: each name then stands over its keys, so the chip is no wider than a ship's (styles.css).
+  const stacked = keys.length > SHIP_KEYS.length
   const inside = (
     <>
       <span className="terrain-shipkeys__pips" aria-hidden>{kind.steps.slice(1).map((_, i) => <span key={i} className={empty ? (i < step ? 'is-kept' : '') : i < step || burn ? 'is-lit' : ''} />)}</span>
       {/* The key names: all of them where the chip has room beside the hotbar, none where it stands over it (styles.css). */}
       <span className="terrain-shipkeys__keys">
-        THROTTLE<Key>W</Key><Key>S</Key>
-        <span className="terrain-shipkeys__gap" />BURN<Key>SHIFT</Key>
-        <span className="terrain-shipkeys__gap" />STOP<Key>X</Key>
+        {keys.map((k, i) => stacked ? (
+          <span key={k.label} className="terrain-shipkeys__group"><span className="terrain-shipkeys__name">{k.label}</span><span className="terrain-shipkeys__caps">{k.keys.map((c) => <Key key={c}>{c}</Key>)}</span></span>
+        ) : (
+          <Fragment key={k.label}>{i > 0 && <span className="terrain-shipkeys__gap" />}{k.label}{k.keys.map((c) => <Key key={c}>{c}</Key>)}</Fragment>
+        ))}
       </span>
       <ShipRefuel chip />
     </>
@@ -355,7 +375,7 @@ export function ShipKeysChip(): JSX.Element | null {
   // The throttle's own insides held unseen, so the chip keeps its size exactly, with STOW WORKPAD over them.
   if (padOut) return (
     <button
-      key={pulse.key} type="button" className={`terrain-gravity terrain-shipkeys terrain-shipkeys--stow chamfered${pulse.on ? ' is-pulse' : ''}`} aria-keyshortcuts="E" aria-label="Stow work pad (E)" title="Stow work pad (E)"
+      key={pulse.key} type="button" className={`terrain-gravity terrain-shipkeys terrain-shipkeys--stow chamfered${stacked ? ' terrain-shipkeys--stacked' : ''}${pulse.on ? ' is-pulse' : ''}`} aria-keyshortcuts="E" aria-label="Stow work pad (E)" title="Stow work pad (E)"
       onClick={(e) => { e.currentTarget.blur(); stowWorkPad() }}
     >
       <span className="terrain-shipkeys__ghost" aria-hidden>{inside}</span>
@@ -363,7 +383,7 @@ export function ShipKeysChip(): JSX.Element | null {
     </button>
   )
   return (
-    <span className={`terrain-gravity terrain-shipkeys chamfered${burn ? ' is-burn' : ''}${empty ? ' is-empty' : ''}`} role="status" aria-label={`Throttle ${burn ? 'afterburner' : step}`}>
+    <span className={`terrain-gravity terrain-shipkeys chamfered${stacked ? ' terrain-shipkeys--stacked' : ''}${burn ? ' is-burn' : ''}${empty ? ' is-empty' : ''}`} role="status" aria-label={`Throttle ${burn ? 'afterburner' : step}`}>
       {inside}
     </span>
   )
@@ -2047,6 +2067,10 @@ export function TerrainScreen({ covered }: { covered: boolean }): JSX.Element {
         <TerrainCrew />
         <HotbarSlots view={behind} after={<ShipOrGravityChip />} />
         <ShipSpeed />
+        <DeskThrottle />
+        <ShipScreenHud />
+        {/* The test course's lap timer, on a preview's ?track=1 only (TrackLapHud.tsx). */}
+        <TrackLapHud />
         {/* PLACE with Singularity cores in hand: the gravity well's card (WellPlaceCard.tsx; DECK-0010 §8.12.3). */}
         <WellPlaceCard />
         {/* MAIN's bottom row under the hotbar (menu, chat, the star, STOP, the bag, VIEW). No key line under it: every

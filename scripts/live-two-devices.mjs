@@ -735,21 +735,27 @@ async function attitude() {
     if (name === 'upside down') await shoot('upside-down')
     if (name === 'rolled onto its side') await shoot('rolled')
   }
-  // A loop: nose up through the top, upside down, and on round, at 120 degrees a second, the throttle on.
+  // A loop: nose up through the top, upside down, and on round, at 45 degrees a second, the throttle on. The watcher's
+  // page notes what it draws every 50 ms, so no part of the loop falls between two looks.
   await set([0, 0, 1], [0, 1, 0])
   await pilot.page.evaluate(async () => (await import('/src/store/useShip.ts')).setThrottle(1))
+  await watcher.page.evaluate(async (pk) => {
+    const L = (await import('/src/store/liveState.ts')).useLiveDrawn, T = await import('/src/lib/live/turn.ts')
+    window.__seen = []
+    clearInterval(window.__note)
+    window.__note = setInterval(() => { const v = L.getState().drawn[pk]; if (v?.source === 'live') { const f = T.frontOf(v.turn, [0, 0, 0]), u = T.topOf(v.turn, [0, 0, 0]); window.__seen.push([u[1], f[0] * u[0] + f[1] * u[1] + f[2] * u[2]]) } }, 50)
+  }, pilot.pk)
   await pilot.page.evaluate(async () => {
     const S = await import('/src/store/shipAttitude.ts')
     clearInterval(window.__loop)
-    window.__loop = setInterval(() => { S.shipTurn(0, -0.1 * 120 * Math.PI / 180); S.face() }, 100)
+    window.__loop = setInterval(() => { S.shipTurn(0, -0.05 * 45 * Math.PI / 180); S.face() }, 50)
   })
-  const samples = []
-  const end = Date.now() + 12_000
-  while (Date.now() < end) { await near(); await follow(); const l = await look(); if (l.seen?.source === 'live') samples.push(l); await sleep(250) }
-  const inverted = samples.filter((l) => l.seen.top[1] < -0.8).length
-  const square = samples.every((l) => Math.abs(dot(l.seen.front, l.seen.top)) < 0.02)
-  const flown = samples.filter((l) => l.own.up[1] < -0.8).length
-  ok('attitude: the loop is drawn upside down over its top, the turn square all the way', inverted > 0 && square, { samples: samples.length, inverted, flownInverted: flown, some: samples.filter((_, i) => i % 6 === 0).map((l) => ({ up: l.own.up.map((n) => +n.toFixed(2)), top: l.seen.top.map((n) => +n.toFixed(2)) })) })
+  const end = Date.now() + 18_000
+  while (Date.now() < end) { await near(); await follow(); await sleep(500) }
+  const seen = await watcher.page.evaluate(() => { clearInterval(window.__note); return window.__seen })
+  const inverted = seen.filter(([y]) => y < -0.9).length
+  const square = seen.every(([, d]) => Math.abs(d) < 0.02)
+  ok('attitude: the loop is drawn upside down over its top, the turn square all the way', seen.length > 50 && inverted > 0 && square, { seen: seen.length, inverted, lowest: Math.min(...seen.map(([y]) => y)).toFixed(2) })
   // Paused upside down at the top of the loop, for the picture.
   await pilot.page.evaluate(async () => { clearInterval(window.__loop); (await import('/src/store/useShip.ts')).setThrottle(0) })
   await set([0, 0, -1], [0, -1, 0])

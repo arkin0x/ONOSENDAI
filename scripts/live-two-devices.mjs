@@ -414,8 +414,15 @@ async function ships() {
   const hornets = kinds.filter((k) => k.startsWith('hornet'))
   if (hornets.length) {
     // A ground vehicle rides what is under it: a rock floor under the pilot, gravity on.
+    await until(() => pilot.page.evaluate(async () => !!(await import('/src/store/useTerrain.ts')).terrainSession), 90_000)
+    await sleep(3_000)
     const floor = await pilotDo(async () => {
       const t = await import('/src/store/useTerrain.ts'), st = () => t.useTerrain.getState()
+      // Open air all round, yours to build in (as scripts/mossweave-walls-shots.mjs).
+      const w = t.terrainSession.world
+      for (const slot of w.slots) { const b = new Uint8Array(32768); w.setBlocks(slot.key, b.slice(), b); slot.surveyed = true; slot.generated = b.slice(); slot.own = b.slice(); t.terrainSession.surveyedKeys.add(slot.key) }
+      t.terrainSession.version++
+      ;(await import('/src/store/blueprintUnlock.ts')).useBlueprintUnlock.setState({ queue: [] })
       st().carry(1, 2_000)
       const [hx, hy, hz] = t.offsetOf(t.terrainSession, t.headNow())
       if (!st().inventory.hotbar.includes(1)) st().assignSlot(1, 8)

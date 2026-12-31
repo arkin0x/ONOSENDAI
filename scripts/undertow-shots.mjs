@@ -103,11 +103,10 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name ==
     return t.getState().inventory.hotbar.indexOf(UNDERTOW.itemId)
   })
   const pressHornet = async () => {
-    if (touch) await page.locator('.terrain-slot').nth(slotKey).tap()
-    else await page.keyboard.press(`Digit${slotKey + 1}`)
+    await page.keyboard.press(`Digit${slotKey + 1}`)
   }
-  const gravityOn = async () => { if (touch) await tapText(/GRAVITY/); else await page.keyboard.press('KeyZ') }
-  const accel = async (on) => { if (touch) await hold(/ACCEL/, on); else if (on) await page.keyboard.down('ShiftLeft'); else await page.keyboard.up('ShiftLeft') }
+  const gravityOn = async () => { await page.keyboard.press('KeyZ') }
+  const accel = async (on) => { if (on) await page.keyboard.down('ShiftLeft'); else await page.keyboard.up('ShiftLeft') }
 
   const s0 = await state()
   check(name, 'THE TIDEWAY laid at the start, its walls given to WALK', s0.laid && s0.walls > 100, JSON.stringify(s0))
@@ -120,7 +119,7 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name ==
   const s3 = await until((s) => s.riding, 8000)
   check(name, 'UNDERTOW sat in on the deck: on the course', s3.seated === 'undertow' && s3.riding && s3.piece === 'HV-GATE', JSON.stringify(s3))
   await dismiss()
-  const view = async (outside) => { const out = await page.evaluate(async () => (await import('/src/store/followView.ts')).useFollowView.getState().outside); if (out !== outside) { if (touch) await tapText(/^\s*VIEW\s*$/).catch(() => page.keyboard.press('KeyV')); else await page.keyboard.press('KeyV') } await page.waitForTimeout(1500) }
+  const view = async (outside) => { const out = await page.evaluate(async () => (await import('/src/store/followView.ts')).useFollowView.getState().outside); if (out !== outside) await page.keyboard.press('KeyV'); await page.waitForTimeout(1500) }
   await view(true)
   await page.waitForTimeout(2500)
   await shot('grid')

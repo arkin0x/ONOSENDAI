@@ -37,7 +37,10 @@ interface Props {
   fadeTo?: number
 }
 
-/** A material's own opacity and transparency, kept while the cockpit is faded. */
+/**
+ * A material's own opacity and transparency, kept while the cockpit is faded. A shader of the cockpit's own fades by a
+ * `fade` uniform, 0 to 1, if it has one (lib/ships/hornet/visor.ts glass); `.opacity` is nothing to it.
+ */
 interface Kept { m: Material; opacity: number; transparent: boolean; depthWrite: boolean }
 
 /** Every material of the cockpit's meshes, once. */
@@ -58,6 +61,8 @@ function materialsOf(root: Object3D): Kept[] {
 /** The cockpit at `a` (0 to 1) of its own opacity; at 1 as it was made. A change of transparency is a shader of its own, compiled as it is built. */
 function fadeCockpit(kept: Kept[], a: number): void {
   for (const k of kept) {
+    const fade = (k.m as { uniforms?: Record<string, { value: unknown }> }).uniforms?.fade
+    if (fade) { fade.value = a; continue }
     const t = a < 1 ? true : k.transparent
     if (k.m.transparent !== t) { k.m.transparent = t; k.m.needsUpdate = true }
     k.m.opacity = k.opacity * a
@@ -115,6 +120,8 @@ export function ShipCockpit({ state, look = FIRST_SHIP_LOOK, build, hidden = fal
       const u = followCam.applied ? Math.min(1, followCam.offset / fadeTo) : 0
       const a = 1 - u * u * (3 - 2 * u)
       if (Math.abs(a - faded.current) > 1e-3 || (a === 1 && faded.current !== 1)) { fadeCockpit(kept, a); faded.current = a }
+      // Gone in the frame it has faded to nothing, not a frame later when the view says so (`hidden`).
+      cockpit.group.visible = a > 0
     }
     const { width, height } = three.size
     const now = three.clock.elapsedTime

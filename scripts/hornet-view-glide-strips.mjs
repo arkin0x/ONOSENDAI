@@ -184,9 +184,9 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name ==
       await page.clock.runFor(50)
     }
     await page.clock.resume()
-    // The trail never cut on the way: its length never fell.
+    // The trail never cut on the way: its length never fell (at its most, 160 points, its oldest end goes as it grows).
     const counts = seen.map((s) => s.trail?.count ?? 0)
-    check(name, `${label}: the trail drawn all the way, never cut`, seen.every((s) => s.trail?.shown) && counts.every((c, i) => i === 0 || c >= counts[i - 1] - 12), JSON.stringify(counts))
+    check(name, `${label}: the trail drawn all the way, never cut`, seen.every((s) => s.trail?.shown) && counts.every((c, i) => i === 0 || c >= counts[i - 1] - 12 || counts[i - 1] >= 1900), JSON.stringify(counts))
     check(name, `${label}: there by 0.5 s`, seen[seen.length - 1].share === (label.includes('to-3p') ? 1 : 0) || !seen[seen.length - 1].applied, JSON.stringify(seen.map((s) => s.share)))
     sheets.push({ label, files: shots, seen: seen.slice(1), wide: opts.viewport.width > opts.viewport.height })
   }

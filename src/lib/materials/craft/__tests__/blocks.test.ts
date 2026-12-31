@@ -17,7 +17,7 @@ vi.hoisted(() => {
   }
 })
 
-import { buildCraft, type CraftPiece } from '../build'
+import { BLOCK_RUN, buildCraft, type CraftPiece } from '../build'
 import { Cells, CHROME, COIL, CONNECT, crafted, fieldOf, GLASS, HULL, LENS, MOSS, STRUT, THRUSTER, type CraftField } from '../cells'
 import { BYTES, CUBE, EMIT_SCALE, FLOATS, SHADE, type CraftFacets } from '../kit'
 import { askOf, CORNERS_CHUNK, CORNERS_VIEW, planOf } from '../limit'
@@ -62,9 +62,28 @@ function boxOf(...fs: CraftFacets[]): { lo: number[]; hi: number[] } {
   }
   return { lo, hi }
 }
+/** Every corner of a piece, but the dusk a Darkglass cube lays on the rock round it. */
+function pointsOf(...fs: CraftFacets[]): number[][] {
+  const out: number[][] = []
+  for (const f of fs) for (let c = 0; c < f.floats.length / FLOATS; c++) {
+    if (f === fs[1] && (f.bytes[c * BYTES + 5] & 7) === SHADE) continue
+    out.push([0, 1, 2].map((a) => f.floats[c * FLOATS + a]))
+  }
+  return out
+}
+/** The area of a piece's triangles. */
+function areaOf(f: CraftFacets): number {
+  let s = 0
+  for (let t = 0; t < f.indices.length; t += 3) {
+    const [a, b, c] = [0, 1, 2].map((i) => [0, 1, 2].map((k) => f.floats[f.indices[t + i] * FLOATS + k]))
+    const u = [0, 1, 2].map((k) => b[k] - a[k]), v = [0, 1, 2].map((k) => c[k] - a[k])
+    s += Math.hypot(u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]) / 2
+  }
+  return s
+}
 const one = (f: CraftField, p: number[]): CraftPiece => built(buildCraft(f, see, (q) => q[0] === p[0] && q[1] === p[1] && q[2] === p[2]))
 
-afterEach(() => { CONNECT.on = false })
+afterEach(() => { CONNECT.on = false; BLOCK_RUN.on = true })
 
 describe('placed materials read as blocks', () => {
   it('the switch is off: the app draws blocks', () => {
@@ -73,14 +92,44 @@ describe('placed materials read as blocks', () => {
 
   it('every one fills its own cell and no more, in every arrangement: a lone block, a row, a wall, a post, a cube, on glowing rock', () => {
     for (const id of ALL) {
-      const m = arrangements(id), f = fieldAt(readOf(m))
-      for (const p of placesOf(m, id)) {
-        const pc = one(f, p), { lo, hi } = boxOf(pc.solid, pc.glass)
+      const m = arrangements(id), f = fieldAt(readOf(m)), mine = placesOf(m, id)
+      for (const p of mine) {
+        const pc = one(f, p)
+        if (id === HULL || id === CHROME || id === STRUT) {
+          // Like faces side by side are drawn as one, and Struts in a line share one beam, by the first cell (build.ts
+          // blockRect, strutBlock): its corners may lie in the next few cells of the same block, never outside them, and
+          // never past its own 4-cell group.
+          for (const q of pointsOf(pc.solid, pc.glass)) {
+            const where = `${id} at ${p}: corner ${q.map((v) => v.toFixed(3))}`
+            expect(mine.some((c) => [0, 1, 2].every((a) => q[a] >= c[a] - 0.03 && q[a] <= c[a] + 1.03)), where).toBe(true)
+            for (let a = 0; a < 3; a++) {
+              const g0 = p[a] & ~3
+              expect(q[a], where).toBeGreaterThanOrEqual(g0 - 0.03)
+              expect(q[a], where).toBeLessThanOrEqual(g0 + 4.03)
+            }
+          }
+          continue
+        }
+        const { lo, hi } = boxOf(pc.solid, pc.glass)
         for (let a = 0; a < 3; a++) {
           // Nothing reaches out of its cell past a Hullplate boss's height (0.03).
           expect(lo[a], `${id} at ${p} axis ${a}`).toBeGreaterThanOrEqual(p[a] - 0.03)
           expect(hi[a], `${id} at ${p} axis ${a}`).toBeLessThanOrEqual(p[a] + 1.03)
         }
+      }
+    }
+  })
+
+  it('Hullplate and Chromeblade faces joined in short lines cover just what they cover one by one: no face left out, none drawn twice', () => {
+    for (const id of [HULL, CHROME]) {
+      const fields = [fieldAt(readOf(arrangements(id))), fieldOf(32, [0, 0, 0], (x, y, z) => (z === 5 && x >= 2 && x < 12 && y >= 2 && y < 12 ? id : (x === 6 && z === 6 && y >= 2 && y < 7) ? id : 0))]
+      for (const f of fields) {
+        const joined = built(buildCraft(f, see))
+        BLOCK_RUN.on = false
+        const single = built(buildCraft(f, see))
+        BLOCK_RUN.on = true
+        expect(joined.solid.indices.length, `${id}`).toBeLessThan(single.solid.indices.length)
+        expect(areaOf(joined.solid), `${id}`).toBeCloseTo(areaOf(single.solid), 6)
       }
     }
   })
@@ -96,7 +145,7 @@ describe('placed materials read as blocks', () => {
     }
   })
 
-  it('a Strut is its icon whatever it touches: six arms out to the six faces of its cell, alone, in a lattice or between two Hullplates', () => {
+  it('a Strut is its icon whatever it touches: six arms out to the six faces of its cell, alone, in a lattice, between two Hullplates or on a glowing block', () => {
     const cases = [
       cells((box) => box(0, 0, 0, 0, 0, 0, STRUT)),
       cells((box) => box(-1, -1, -1, 1, 1, 1, STRUT)),
@@ -105,16 +154,22 @@ describe('placed materials read as blocks', () => {
     ]
     let arms: number | null = null
     for (const m of cases) {
-      const f = fieldAt(readOf(m)), pc = one(f, [16, 8, 16]), { lo, hi } = boxOf(pc.solid)
+      // The lattice's Struts share their beams (a line of them, one beam): built whole, it reaches the faces of all 27 cells.
+      const f = fieldAt(readOf(m)), lattice = m.size === 27, { lo, hi } = boxOf(lattice ? built(buildCraft(f, see)).solid : one(f, [16, 8, 16]).solid)
       for (let a = 0; a < 3; a++) {
-        expect(lo[a] - [16, 8, 16][a]).toBeCloseTo(0.002, 3)
-        expect(hi[a] - lo[a]).toBeCloseTo(0.996, 3)
+        expect(lo[a] - [16, 8, 16][a] + (lattice ? 1 : 0)).toBeCloseTo(0.002, 3)
+        expect(hi[a] - lo[a]).toBeCloseTo(lattice ? 2.996 : 0.996, 3)
       }
-      // The same piece each time but the caps' faces, which are left out where a block meets them.
+      if (lattice) continue
+      const pc = one(f, [16, 8, 16])
+      // The same piece each time but its ends: a steel face in the open, a flared foot against a block.
       const n = pc.solid.indices.length / 3
       arms ??= n
-      expect(arms - n).toBeLessThanOrEqual(12)
+      expect(Math.abs(arms - n)).toBeLessThanOrEqual(32)
     }
+    // The loose piece (the hotbar, the hand, the prize): a flared foot at every end, as on the approved sheet.
+    const loose = built(buildCraft(fieldOf(1, [0, 0, 0], (x, y, z) => (x === 0 && y === 0 && z === 0 ? STRUT : 0)), see)).solid.indices.length / 3
+    expect(loose - arms!).toBe(6 * 8)
   })
 
   it('a lone Mossweave is the same full green block as joined Mossweave: no pad', () => {

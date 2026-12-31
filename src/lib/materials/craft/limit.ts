@@ -90,12 +90,21 @@ function blockPrice(b: Uint8Array, i: number, n: number): number {
     }
     // The cube's faces, its bevels between free faces and its cut corner, and the faces it shows where a joined block does not cover it.
     case GLASS: return 24 + 14 * side.filter((q) => !closes(q) && q !== GLASS).length
-    case STRUT: return 220
-    // Its plates, drum and rails; an end against the next Coil or a block shows no face, rim or tip.
-    case COIL: return 500 - 55 * Math.min(2, ends)
-    case THRUSTER: return 340
-    // The cut stone and its heart, and a lens in each face open to the air; lit, each lens's floor of light is rings.
-    case LENS: return 170 + air * (lit ? 220 : 120)
+    // Its hub and beads; along each axis the beam, drawn by the first Strut of a line in its 4-cell group (the field's
+    // padding is 8, so a cell's place in its group is its index's); at each end against a block a flared foot, in the open a steel face.
+    case STRUT: {
+      const at = [i % n, Math.floor(i / n) % n, Math.floor(i / (n * n))]
+      let c = 48
+      for (let a = 0; a < 3; a++) if (side[2 * a + 1] !== STRUT || at[a === 0 ? 0 : a === 1 ? 2 : 1] % 4 === 0) c += 16
+      for (const q of side) if (q !== STRUT) c += q ? 16 : 4
+      return c
+    }
+    // Its plates, drum and rails; a side or end against a block draws less (an end 24 corners, a side 16), and so may one
+    // against the next Coil, which way it lies being its row's.
+    case COIL: return 304 - 16 * side.filter((q) => closes(q)).length
+    case THRUSTER: return 260
+    // The cut stone (144 corners whole), lit its heart, and a lens in each face open to the air: bezel, floor and dome; lit, the floor is rings of light.
+    case LENS: return 144 + (lit ? 24 : 0) + air * (lit ? 64 : 40)
     // A panel for each face that shows, and a narrow lit bevel at each of its edges where the sheet ends.
     case MOSS: {
       let c = 0

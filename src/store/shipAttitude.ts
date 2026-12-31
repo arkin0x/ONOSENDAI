@@ -143,8 +143,8 @@ export function shipAttSet(nose: ArrayLike<number>, up: ArrayLike<number>): void
  */
 export function shipTurn(yaw: number, pitch: number, roll = 0): void {
   if (!(Number.isFinite(yaw) && Number.isFinite(pitch) && Number.isFinite(roll))) return
-  // The player's own turn takes over from RIGHT SHIP's.
-  if (yaw !== 0 || pitch !== 0 || roll !== 0) righting.on = false
+  // Never stops RIGHT SHIP: the mouse or the finger on its way to the button turns the view a little, and a press that
+  // undid itself would be no button at all (pictures, 2026-12-31). For its 0.8 s the righting has the attitude.
   const n = shipAtt.nose, u = shipAtt.up, r = shipAtt.right
   if (yaw !== 0) {
     const c = Math.cos(yaw), s = Math.sin(yaw)

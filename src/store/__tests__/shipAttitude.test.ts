@@ -229,16 +229,15 @@ describe('RIGHT SHIP (owner, 2026-12-31)', () => {
     }
   })
 
-  it('the player\'s own turn takes over from it', () => {
+  it('a turn on the way to the button (the mouse or the finger reaching it) does not stop it', () => {
     upright()
     shipTurn(0, 0, 2)
     shipRightStart(UP)
     shipAttStep(0.1)
-    shipTurn(0.1, 0)
-    expect(shipRighting()).toBe(false)
-    const up = v(shipAtt.up)
-    shipAttStep(0.5)
-    expect(v(shipAtt.up)).toEqual(up)
+    shipTurn(0.01, 0.005)
+    expect(shipRighting()).toBe(true)
+    settle()
+    expect(shipAtt.up[1]).toBeCloseTo(1, 6)
   })
 
   it('the button shows only while it is more than 15 degrees off upright, never while righting, and rightShip rights it', () => {

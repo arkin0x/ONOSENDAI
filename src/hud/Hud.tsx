@@ -44,7 +44,7 @@ import { ChainPanel } from './ChainPanel'
 import { DerezzPanel } from './DerezzPanel'
 import { HyperspacePanel, stopPlane, stopPosition, viewStop } from './HyperspacePanel'
 import { getStopByHeight, useHyperspace } from '../store/useHyperspace'
-import { CITY_COORD, CITY_HEIGHT, CITY_LABEL, cityPort, isCityPort } from '../lib/hyperspace/city'
+import { CITY_COORD, CITY_HEIGHT, CITY_LABEL, CITY_SCALE_EXP, cityPort, isCityLook, isCityPort } from '../lib/hyperspace/city'
 import { viewCity } from '../store/cityView'
 import { RelaysPanel } from './RelaysPanel'
 import { TutorialPanel } from './TutorialPanel'
@@ -300,6 +300,10 @@ export function ViewAtPanel(): JSX.Element {
   const plane = useCyberspace((s) => viewedPlace(s).plane)
   // At your head the coordinate is the chain's own, plane bit included (coordHex).
   const coordHex = useCyberspace((s) => (s.atHead() ? s.coordHex() : placeHex(viewedPlace(s).position, viewedPlace(s).plane)))
+  // The city's view looks above its port (lib/hyperspace/city.ts cityPlace): its link is the port's own, block 500,000's.
+  // A cursor moved off that spot links its own place.
+  const cityUp = useHyperspace((s) => s.viewOwned && s.viewedStop === CITY_HEIGHT)
+  const linkHex = cityUp && isCityLook(position, plane) ? CITY_COORD : coordHex
   const sector = sectorTag(xyzToSectorId(position.x, position.y, position.z))
   // Decimals go to the plane on show: yours at your head, the view's in a view.
   const lookedPlane = useCyberspace((s) => (s.atHead() ? s.plane : s.anchorPlane))
@@ -321,8 +325,10 @@ export function ViewAtPanel(): JSX.Element {
   const [finding, setFinding] = useState(false)
   const [viewNote, setViewNote] = useState<string | null>(null)
   const look = (typed: string, target: ViewTarget): void => {
-    // The Cyber City's port, typed, linked or from RECENT: the city, whole (store/cityView.ts).
+    // The Cyber City's port, typed, linked or from RECENT, or the spot its view looks at: the city, whole
+    // (store/cityView.ts). That spot starred at a zoom of the player's own keeps it.
     const city = isCityPort(target.position, target.plane)
+      || (isCityLook(target.position, target.plane) && (target.scaleExp === undefined || target.scaleExp === CITY_SCALE_EXP))
     // Named when the label is more than the words its coordinate reads as:
     // a place found by name, a star's name, a recent place's name. VIEWING
     // then says it (FocusBar viewingLabel).
@@ -338,11 +344,11 @@ export function ViewAtPanel(): JSX.Element {
   const refuse = (why: string): void => { setViewBad(true); setViewNote(why) }
   /** A block by its number, viewed as the line scrubber views it, and kept in RECENT by its coordinate under its name. */
   const viewBlock = (height: number): void => {
-    const { tipHeight } = useHyperspace.getState()
+    const { tipHeight, sync } = useHyperspace.getState()
     // The Cyber City's place is known, so it never waits for the block list.
     if (height === CITY_HEIGHT) { setViewBad(false); setViewNote(null); look(CITY_COORD, { ...cityPort(), label: CITY_LABEL }); return }
     const stop = getStopByHeight(height)
-    const why = whyNoBlock(height, tipHeight, !!stop)
+    const why = whyNoBlock(height, tipHeight, !!stop, sync.status)
     if (why !== null || !stop) { refuse(why ?? ''); return }
     setViewBad(false)
     setViewNote(null)
@@ -429,9 +435,9 @@ export function ViewAtPanel(): JSX.Element {
       </header>
       {/* The block to ride to for this place, and whether the trip can be made (hud/StationLine.tsx). */}
       <StationLine position={position} plane={plane} />
-      <PlaceReadout position={position} plane={plane} sector={sector} coordHex={coordHex} linkHex={coordHex} />
+      <PlaceReadout position={position} plane={plane} sector={sector} coordHex={coordHex} linkHex={linkHex} />
       {/* The place's link in a cairn, as 6 glyphs (hud/CairnRow.tsx). */}
-      <CairnRow coordHex={coordHex} />
+      <CairnRow coordHex={linkHex} />
 
       {/* The free view: look at any place without walking there. Three axis
           values, or a coordinate as the tags carry it; the cursor comes along,

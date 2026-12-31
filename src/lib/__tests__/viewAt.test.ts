@@ -99,10 +99,14 @@ describe('a block, or the Cyber City, typed', () => {
     for (const t of ['Cyber City, Gurugram', 'cyber', 'city']) expect(namesCity(t), t).toBe(false)
   })
   it('says why in a few words', () => {
-    expect(whyNoBlock(930_001, 930_000, false)).toBe('The newest block is 930000.')
-    expect(whyNoBlock(5, 930_000, false)).toBe('Blocks are still loading.')
-    expect(whyNoBlock(5, null, false)).toBe('Blocks are still loading.')
-    expect(whyNoBlock(5, 930_000, true)).toBeNull()
+    expect(whyNoBlock(930_001, 930_000, false, 'syncing')).toBe('The newest block is 930000.')
+    expect(whyNoBlock(5, 930_000, false, 'syncing')).toBe('Blocks are still loading.')
+    expect(whyNoBlock(5, null, false, 'idle')).toBe('Blocks are still loading.')
+    // Never "still loading" once the list has failed, or is in without that block.
+    expect(whyNoBlock(5, 930_000, false, 'error')).toBe('Blocks did not load.')
+    expect(whyNoBlock(930_001, 930_000, false, 'error')).toBe('Blocks did not load.')
+    expect(whyNoBlock(5, 930_000, false, 'ready')).toBe('That block did not load.')
+    expect(whyNoBlock(5, 930_000, true, 'error')).toBeNull()
     expect(whyNoPlace('95, 20')).toBe('Latitude goes to 90, longitude to 180.')
     expect(whyNoPlace(`${2n ** 90n}, 1, 1`)).toBe('Past the edge of cyberspace.')
     expect(whyNoPlace('???')).toBe('Not a place, a coordinate or a block.')

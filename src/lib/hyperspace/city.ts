@@ -65,3 +65,8 @@ export function isCityPort(position: Position, plane: Plane): boolean {
   const port = cityPort()
   return plane === port.plane && position.x === port.position.x && position.y === port.position.y && position.z === port.position.z
 }
+
+/** Whether a place is the spot the city's view looks at (cityPlace): what is copied off that view names the city too. */
+export function isCityLook(position: Position, plane: Plane): boolean {
+  return isCityPort({ ...position, y: position.y - CITY_LOOK_UP }, plane)
+}

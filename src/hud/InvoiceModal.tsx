@@ -22,6 +22,7 @@ import { ConfirmModal } from './ConfirmModal'
 import { useEscape } from '../hooks/useEscape'
 import { ModalClose } from './ui/ModalClose'
 import { PayTerms } from './ui/PayTerms'
+import { useProviderMark } from './useProviderMark'
 
 /** The quote, waiting for a PAY. */
 export function CloudApproval(): JSX.Element | null {
@@ -94,6 +95,7 @@ export function CloudApproval(): JSX.Element | null {
 
 /** The invoice, while HOSAKA waits to be paid. */
 export function InvoiceModal(): JSX.Element | null {
+  const mark = useProviderMark()
   const cloud = useCyberspace((s) => s.cloud)
   const signerKind = useCyberspace((s) => s.signerKind)
   const invoice = cloud.status === 'awaiting_payment' && cloud.invoiceOpen ? cloud.invoice : null
@@ -148,7 +150,7 @@ export function InvoiceModal(): JSX.Element | null {
     <div className="modal" role="dialog" aria-modal="true" aria-label="Lightning invoice" onPointerDown={hide}>
       <div className="modal__card cloud invoice" onPointerDown={(e) => e.stopPropagation()}>
         <div className="login__head">
-          <h2 className="modal__title">HOSAKA Offload for {satsLabel(amountMsats)}</h2>
+          <h2 className="modal__title">{mark.name} Offload for {satsLabel(amountMsats)}</h2>
           <ModalClose onClose={hide} label="Hide" />
         </div>
 

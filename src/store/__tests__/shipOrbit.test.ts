@@ -63,7 +63,6 @@ import { emptyInventory, withShip } from '../../lib/terrain/terrainDb'
 import { SAILFIN, type ShipKind } from '../../lib/ships/shipDef'
 import { enterShip, exitShip, holdBurn, holdReverse, pushSide, setThrottle, tickShip } from '../useShip'
 import { resetDownPresses } from '../downGravity'
-import { wellHold } from '../wellHold'
 
 const AXES: ViewAxes = { right: { axis: 'x', dir: 1 }, up: { axis: 'y', dir: 1 }, out: { axis: 'z', dir: 1 } }
 const worldItemsOriginal = useShards.getState().worldItems
@@ -537,6 +536,19 @@ describe('ruling 6: a well pulls a ship parked at zero throttle', () => {
 })
 
 describe('a wild well', () => {
+  it('a wild well barely moving: offered and held as a placed one is', async () => {
+    wildWell(BESIDE, 8)
+    await seatedIn(SAILFIN)
+    setThrottle(1)
+    flown(16)
+    expect(orbitHeld()).toBe(true)
+    expect(orbitTube.R).toBe(R8)
+    frames(20_000, 50)
+    expect(orbitHeld()).toBe(true)
+    // Measured from where the core began: it has gone a fifth of a gibson since.
+    expect(Math.abs(dist(BESIDE) - R8)).toBeLessThan(0.3)
+  })
+
   it('held round a moving wild well, the ring and the ship go with it', async () => {
     // A wild well of 8 cores moving at 2 gibsons a second, its centre BESIDE the start as the test begins.
     const a = 4000, sp = 2

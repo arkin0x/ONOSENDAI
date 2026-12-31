@@ -18,7 +18,7 @@
 import { useEffect, useMemo, useRef } from 'react'
 import { useFrame } from '@react-three/fiber'
 import { AdditiveBlending, BufferGeometry, Float32BufferAttribute, Group, LineSegments, Matrix4, Points, ShaderMaterial, type PerspectiveCamera } from 'three'
-import { drawnScale, originMatrix } from './TerrainLayer'
+import { drawnAnchor, drawnScale, originMatrix } from './TerrainLayer'
 import { keepOutOfViews } from './portalRegistry'
 import { reducedMotionNow } from '../lib/reducedMotion'
 import type { Position, ViewAxes } from '../lib/space'
@@ -150,7 +150,7 @@ export function OrbitTube({ axes }: { axes: ViewAxes }): JSX.Element {
     return {
       uniforms, lineMat, dotMat, lines, dots,
       size: '', phase: 0,
-      base: new Matrix4(), ring: new Matrix4(), was: { anchor: null as Position | null, zoom: NaN, axes: null as ViewAxes | null },
+      base: new Matrix4(), ring: new Matrix4(), was: { anchor: null as Position | null, drawn: null as Position | null, zoom: NaN, axes: null as ViewAxes | null },
     }
   }, [])
   useEffect(() => () => { kit.lines.geometry.dispose(); kit.dots.geometry.dispose(); kit.lineMat.dispose(); kit.dotMat.dispose() }, [kit])
@@ -173,10 +173,13 @@ export function OrbitTube({ axes }: { axes: ViewAxes }): JSX.Element {
     }
     const zoom = drawnScale()
     const was = kit.was
-    if (was.anchor !== t.anchor || was.zoom !== zoom || was.axes !== axes) {
-      originMatrix(t.anchor as Position, axes, zoom, kit.base, [0, 0, 0])
+    const at = t.anchor as Position
+    const drawn = drawnAnchor()
+    // The walk hands a fresh anchor every frame: worked out again only when it is another gibson (or the zoom, the axes).
+    if (!was.anchor || was.anchor.x !== at.x || was.anchor.y !== at.y || was.anchor.z !== at.z || was.drawn !== drawn || was.zoom !== zoom || was.axes !== axes) {
+      originMatrix(at, axes, zoom, kit.base, [0, 0, 0])
       kit.base.multiply(HALF)
-      was.anchor = t.anchor; was.zoom = zoom; was.axes = axes
+      was.anchor = { ...at }; was.drawn = drawn; was.zoom = zoom; was.axes = axes
     }
     // The ring's frame at its centre, in cyberspace axes: x e1, y e2, z the normal.
     const e1 = t.e1, e2 = t.e2, n = t.n

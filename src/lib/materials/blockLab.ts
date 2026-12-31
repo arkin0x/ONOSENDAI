@@ -5,7 +5,8 @@
  * alone, so every case can be seen and walked round without placing a block. Never on production, whatever is asked.
  *
  * You stand at your station's start facing it (+z). `&blockrow=<station>` (a name below, such as lens or brawler) starts
- * you at that one, the others round it in two rows; `&blockback=6` stands you that many blocks further back. All of it lies within 32 blocks of where you stand (lib/terrain/
+ * you at that one, the others round it in two rows; `&blockback=6` stands you that many blocks further back, and
+ * `&blockshift=5` that many to the left (the lab laid to your right). All of it lies within 32 blocks of where you stand (lib/terrain/
  * world.ts RING).
  *
  * LOCAL ONLY, as the Mossweave course is (mossCourse.ts): the blocks are written straight into the world this page holds
@@ -79,10 +80,13 @@ export function blockLabStation(search: string = typeof location !== 'undefined'
   try { return Math.max(0, STATIONS.findIndex((s) => s.name === new URLSearchParams(search).get('blockrow'))) } catch { return 0 }
 }
 
-/** How many blocks further ahead the lab is laid (`blockback`, 0 to 8): a narrow phone sees a whole station from there. */
-export function blockLabBack(search: string = typeof location !== 'undefined' ? location.search : ''): number {
-  try { return Math.min(8, Math.max(0, Math.round(Number(new URLSearchParams(search).get('blockback') ?? 0) || 0))) } catch { return 0 }
+const askedInt = (search: string, name: string, lo: number, hi: number): number => {
+  try { return Math.min(hi, Math.max(lo, Math.round(Number(new URLSearchParams(search).get(name) ?? 0) || 0))) } catch { return 0 }
 }
+/** How many blocks further ahead the lab is laid (`blockback`, 0 to 8), so more of a station is in view. */
+export function blockLabBack(search: string = typeof location !== 'undefined' ? location.search : ''): number { return askedInt(search, 'blockback', 0, 8) }
+/** How many blocks to the right the lab is laid (`blockshift`, -6 to 6): a narrow phone faces the lone block (5), the wall (1) or the row (-3). */
+export function blockLabShift(search: string = typeof location !== 'undefined' ? location.search : ''): number { return askedInt(search, 'blockshift', -6, 6) }
 
 export interface LabWorld {
   setCs: (dx: number, dy: number, dz: number, id: number) => unknown
@@ -99,9 +103,10 @@ export function layBlockLab(world: LabWorld, at: readonly [number, number, numbe
   }
   return n
 }
-/** Whether the lab still stands with station `start` at `at`: every block of it. */
+/** Whether your station (`start`) still stands at `at`: every block of it. The far ones may lie past the blocks a page holds. */
 export function labStands(world: LabWorld, at: readonly [number, number, number], start = 0): boolean {
-  return labCells(start).every(([x, y, z, id]) => world.blockCs(at[0] + x, at[1] + y, at[2] + z) === id)
+  const own = new Map(STATIONS[start].cells().map((c) => [`${c[0]},${c[1]},${c[2]}`, c]))
+  return [...own.values()].every(([x, y, z, id]) => world.blockCs(at[0] + x, at[1] + y, at[2] + z) === id)
 }
 
 let started = false
@@ -110,7 +115,7 @@ export async function startBlockLab(): Promise<void> {
   if (started || !blockLabOn()) return
   started = true
   markSwarmHeld()
-  const start = blockLabStation(), back = blockLabBack()
+  const start = blockLabStation(), back = blockLabBack(), shift = blockLabShift()
   const wait = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms))
   const [pad, t, look] = await Promise.all([import('../../store/padMode'), import('../../store/useTerrain'), import('../walkLook')])
   let at: [number, number, number] | null = null
@@ -119,7 +124,7 @@ export async function startBlockLab(): Promise<void> {
     await wait(i < 4 ? 2500 : 1000)
     const s = t.terrainSession
     if (!s) { if (i % 4 === 0) { try { pad.enterTerrainMode({ noFall: true }) } catch { /* asked again */ } } continue }
-    if (!at) { const h = t.offsetOf(s, t.headNow()); at = [h[0], h[1], h[2] + back] }
+    if (!at) { const h = t.offsetOf(s, t.headNow()); at = [h[0] + shift, h[1], h[2] + back] }
     const cx = (v: number): number => Math.floor(v / 32)
     for (let x = cx(at[0] + LAB_BOX.x0); x <= cx(at[0] + LAB_BOX.x1); x++) for (let y = cx(at[1] - 1); y <= cx(at[1] + STATION_BOX.top); y++) for (let z = cx(at[2] + LAB_BOX.z0 - back); z <= cx(at[2] + LAB_BOX.z1); z++) {
       const slot = s.world.slotAt(x, y, z)

@@ -98,7 +98,12 @@ async function fly(size) {
     const { wellField } = await import('/src/store/wellHold.ts')
     const G = (await import('/src/store/useGravityWells.ts')).useGravityWells
     const cs = (await import('/src/store/useCyberspace.ts')).useCyberspace.getState()
-    const d = walkLookDirection(), f = d.forward, r = d.right
+    // Along the way the ship is going (its nose, from rest), and square to that.
+    const d = walkLookDirection(), m = (await import('/src/store/walkFluid.ts')).fluidMotion(), sp = Math.hypot(m.velocity.x, m.velocity.y, m.velocity.z)
+    const f = sp > 1e-3 ? { x: m.velocity.x / sp, y: m.velocity.y / sp, z: m.velocity.z / sp } : d.forward
+    const dot = d.right.x * f.x + d.right.y * f.y + d.right.z * f.z
+    const r0 = { x: d.right.x - dot * f.x, y: d.right.y - dot * f.y, z: d.right.z - dot * f.z }, rn = Math.hypot(r0.x, r0.y, r0.z)
+    const r = { x: r0.x / rn, y: r0.y / rn, z: r0.z / rn }
     const c = (k) => BigInt(Math.round(f[k] * AHEAD + r[k] * RIGHT))
     const at = { x: cs.cursor.x + c('x'), y: cs.cursor.y + c('y'), z: cs.cursor.z + c('z') }
     const w = { at, plane: cs.plane, cores: CORES, strength: '1', placed: 1, createdAt: 1, out: false, owner: 'shots', id }
@@ -115,7 +120,9 @@ async function fly(size) {
     const w = (await import('/src/store/walkFluid.ts')).fluidMotion(), a = window.__well
     const off = ['x', 'y', 'z'].map((k) => Number(w.anchor[k] - a[k]) + w.offset[k] * w.stepGibsons)
     const chip = document.querySelector('.statchip--aurora .orbitmark') !== null
-    return { held: o.orbitHeld(), fade: o.orbitTube.fade, edge: o.orbitTube.edge, R: o.orbitTube.R, d: Math.hypot(...off), speed: Math.hypot(w.velocity.x, w.velocity.y, w.velocity.z) * w.stepGibsons, chip, docked: o.useOrbitDocked.getState().docked }
+    const f = (await import('/src/lib/walkEye.ts')).walkFacing.forward, vs = Math.hypot(w.velocity.x, w.velocity.y, w.velocity.z) || 1
+    const crab = Math.acos(Math.max(-1, Math.min(1, (f.x * w.velocity.x + f.y * w.velocity.y + f.z * w.velocity.z) / vs))) * 180 / Math.PI
+    return { held: o.orbitHeld(), fade: o.orbitTube.fade, edge: o.orbitTube.edge, R: o.orbitTube.R, d: Math.hypot(...off), speed: Math.hypot(w.velocity.x, w.velocity.y, w.velocity.z) * w.stepGibsons, chip, crab, docked: o.useOrbitDocked.getState().docked }
   })
   const view = async (behind) => page.evaluate(async (behind) => {
     const fv = await import('/src/store/followView.ts'), vt = await import('/src/store/viewToggle.ts')
@@ -179,7 +186,11 @@ async function fly(size) {
   for (let i = 0; i < 400; i++) { await run(50); const s = await state(); if (s.held || s.edge < 6) break }
   await shot('04-near-behind', 'close on the tube, just before it holds')
   let held = false
-  for (let i = 0; i < 400 && !held; i++) { await run(50); held = (await state()).held }
+  for (let i = 0; i < 400 && !held; i++) {
+    await run(50)
+    const s = await state(); held = s.held
+    if (i % 10 === 0) log(`${size}   d ${s.d.toFixed(1)} edge ${s.edge.toFixed(2)} tube ${s.fade.toFixed(2)} nose off the way ${s.crab.toFixed(1)} deg`)
+  }
   check(`${size}: held`, held)
   await run(2500)
   const dock = await shot('05-docked-behind', 'docked: the chip\'s cyan orbit mark')

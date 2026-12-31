@@ -66,6 +66,7 @@ for (const size of SIZES) {
     useShards.setState({ discovered })
     useLootStore.setState((s) => ({ items: [item, ...s.items.filter((i) => i.bagId !== item.bagId)], status: 'ready' }))
     window.__markerBag = item
+    window.__markerFound = found
     return { stranger: !!finalizeEvent, found: found.length, reading: JSON.stringify(h.bagReading(outer.id)), bagId: outer.id, item: !!item }
   })
   note(made.found === 1 && made.reading.includes('Quiet Stacks'), `${size.name}: bag made ${JSON.stringify(made)}`)
@@ -81,11 +82,18 @@ for (const size of SIZES) {
   // Put the bag back if a relay read dropped it meanwhile.
   const keep = () => page.evaluate(async () => {
     const { useLootStore } = await import('/src/hooks/useLoot.ts')
+    const { useShards } = await import('/src/store/useShards.ts')
+    const { bagReading } = await import('/src/lib/hidden.ts')
     const item = window.__markerBag
-    if (item && !useLootStore.getState().items.some((i) => i.bagId === item.bagId)) useLootStore.setState((s) => ({ items: [item, ...s.items], status: 'ready' }))
+    const hadItem = !!item && useLootStore.getState().items.some((i) => i.bagId === item.bagId)
+    if (item && !hadItem) useLootStore.setState((s) => ({ items: [item, ...s.items], status: 'ready' }))
+    const missing = (window.__markerFound ?? []).filter((f) => !useShards.getState().discovered[f.eventId])
+    if (missing.length) { const discovered = { ...useShards.getState().discovered }; for (const f of missing) discovered[f.eventId] = f; useShards.setState({ discovered }) }
+    return { hadItem, missingFound: missing.length, reading: !!(item && bagReading(item.bagId)), panels: [...document.querySelectorAll('section.panel h2')].map((h) => h.textContent).join('|'), rows: document.querySelectorAll('.loot__row').length, signposts: document.querySelectorAll('.lucide-signpost').length }
   })
-  await keep()
-  await page.waitForTimeout(800)
+  console.log(`     ${size.name}: before the row ${JSON.stringify(await keep())}`)
+  await page.waitForTimeout(1500)
+  console.log(`     ${size.name}: after keep ${JSON.stringify(await keep())}`)
   const row = page.locator('.loot__row', { has: page.locator('.lucide-signpost') }).first()
   note((await row.count()) === 1, `${size.name}: a DISCOVERED row wears the signpost`)
   await row.scrollIntoViewIfNeeded().catch(() => {})

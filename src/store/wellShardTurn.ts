@@ -14,7 +14,10 @@
 import type { ShardModel } from 'sno-core/shards'
 import { wellBuildOn } from '../lib/wellGrid/switch'
 import { heldInHand } from '../lib/terrain/hotbarSlots'
-import { takeDeployWhen, useShards } from './useShards'
+import { atLastSpot, takeDeployWhen, useShards } from './useShards'
+import { useCyberspace } from './useCyberspace'
+import { useWellSpot } from './wellTakes'
+import type { Cell } from '../lib/wellGrid/wellGrid'
 import { useWorkshop } from './useWorkshop'
 import { useTerrain, headNow } from './useTerrain'
 import { busy, startHeld } from './hotbarPlace'
@@ -48,23 +51,34 @@ export function wellTakesPlacing(): boolean {
   return wellBuildOn() && !!wellShardAim()?.target && pendingWellShard() !== null
 }
 
-/** The spot a placement in `aim`'s cell is kept under (the cards' PLACED HERE, useShards placedElsewhere). */
+/** The spot a shard placed in `cell` of `well` is kept under (the cards' PLACED HERE, useShards placedElsewhere). */
+const cellSpot = (well: string, c: Cell): string => `well:${well}:${c.f}:${c.i}:${c.j}:${c.k}`
+
+/**
+ * The spot the cross is on, for the cards' PLACED HERE: the shard it meets, when it meets one, else the cell a shard would
+ * go into. Just after a placement the cross meets the shard just placed, as in the world the cursor is still on it, so the
+ * cards say PLACED HERE until you move (in the world the spot is the cursor; on a well a shard fills its cell, so the cell
+ * before it is free and would otherwise take another at once).
+ */
 export function wellSpot(aim: WellAim): string | null {
-  const t = aim.target
-  return t ? `well:${aim.well.id}:${t.f}:${t.i}:${t.j}:${t.k}` : null
+  const h = aim.hit?.cell
+  if (!aim.air && h && buildsOf(aim.well.id).shards.has(`${h.f}:${h.i}:${h.j}:${h.k}`)) return cellSpot(aim.well.id, h)
+  return aim.target ? cellSpot(aim.well.id, aim.target) : null
 }
 
 /** The lined-up shard into `aim`'s cell. True when it took the press. */
 export function placePendingOnWell(aim: WellAim): boolean {
   const p = pendingWellShard()
   if (!p || !aim.target) return false
+  // On the spot of the last one: it waits for a move, as the cards' PLACED HERE says (useShards atLastSpot).
+  if (wellSpot(aim) === useWellSpot.getState().spot && atLastSpot(useShards.getState(), useCyberspace.getState())) return true
   const t = aim.target
   const key = `${t.f}:${t.i}:${t.j}:${t.k}`
   const before = buildsOf(aim.well.id).shards.has(key)
   // At the size the cards say (SCALE), as the world places it.
   const placed = placeShardOnWell(aim, p.id, p.model, wellQuarters(), useShards.getState().deployUnit)
   // In the cell now: the cards go on as after any placement (lined up again, the count, DONE).
-  if (!before && buildsOf(aim.well.id).shards.has(key)) useShards.getState().placedElsewhere(wellSpot(aim) ?? '')
+  if (!before && buildsOf(aim.well.id).shards.has(key)) useShards.getState().placedElsewhere(cellSpot(aim.well.id, t))
   return placed
 }
 

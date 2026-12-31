@@ -95,4 +95,36 @@ describe('a copy from the shard feed placed on a well', () => {
     wellAim.now = null
     useShards.getState().cancelDeploy()
   })
+
+  it('after a placement the cross meets the shard just placed: PLACED HERE, and a press there waits for a move', async () => {
+    const { useShards, atLastSpot } = await import('../useShards')
+    const { placePendingOnWell, wellSpot } = await import('../wellShardTurn')
+    const { setWellSpot, useWellSpot } = await import('../wellTakes')
+    const { useCyberspace } = await import('../useCyberspace')
+    const eye = pointAt(g, 2, 30.5, 36.5, 2.2)
+    const ground = pointAt(g, 2, 30.5, 32.5, 0.0)
+    const toward = { x: ground[0] - eye[0], y: ground[1] - eye[1], z: ground[2] - eye[2] }
+    const shard = { id: 'feed-y', name: 'Feed', unit: 0, extent: 16, mode: 'solid', vertices: [{ p: [0, 0, 0], c: [1, 1, 1] }, { p: [1, 0, 0], c: [1, 1, 1] }, { p: [0, 2, 0], c: [1, 1, 1] }], faces: [[0, 1, 2]] }
+    const address = `33331:${'ab'.repeat(32)}:feed-y`
+    const object = { id: 'ce'.repeat(32), pubkey: 'ab'.repeat(32), createdAt: 1, d: 'feed-y', address, shard, event: { id: 'ce'.repeat(32), pubkey: 'ab'.repeat(32), created_at: 1, kind: 33331, tags: [['d', 'feed-y']], content: '', sig: '' } }
+    useShards.getState().startDeployObject(object as never)
+    const first = wellPlaceAim(AT, 0, field(eye), toward, null, 3, true)!
+    const t = first.target!
+    setWellSpot(wellSpot(first))
+    expect(placePendingOnWell(first)).toBe(true)
+    const W = useWellBuilds.getState().wells[0].id
+    expect(buildsOf(W).shards.size).toBe(1)
+    // The same look now meets the shard: its spot is the one just placed, so the cards say PLACED HERE.
+    const after = wellPlaceAim(AT, 0, field(eye), toward, null, 3, true)!
+    expect(after.hit.cell).toEqual(t)
+    setWellSpot(wellSpot(after))
+    expect(useWellSpot.getState().spot).toBe(`well:${W}:${t.f}:${t.i}:${t.j}:${t.k}`)
+    expect(atLastSpot(useShards.getState(), useCyberspace.getState())).toBe(true)
+    // A press there takes nothing new.
+    expect(placePendingOnWell(after)).toBe(true)
+    expect(buildsOf(W).shards.size).toBe(1)
+    expect(useShards.getState().placedLast?.count).toBe(1)
+    setWellSpot(null)
+    useShards.getState().cancelDeploy()
+  })
 })

@@ -16,6 +16,7 @@ const [, , URL0 = 'http://127.0.0.1:5173/', OUT = 'well-build-accept', ...SIZES]
 const URL = URL0 + (URL0.includes('?') ? '&' : '?') + 'wellbuild=1' + (process.env.WELLCORE ? `&wellcore=${process.env.WELLCORE}` : '')
 mkdirSync(OUT, { recursive: true })
 const ONLY = (process.env.ONLY ?? 'explore').split(',')
+const T0 = Date.now()
 const SOURCES = (process.env.SOURCES ?? 'hand,bag,workshop,feed').split(',')
 const VIEWS = (process.env.VIEWS ?? '1p,3p').split(',')
 let sent = 0
@@ -41,9 +42,30 @@ for (const S of SIZES.length ? SIZES : ['1440x900']) {
     })
     await page.addInitScript(([pk, ns]) => { try { localStorage.setItem('onosendai:live', '0'); localStorage.setItem('onosendai:tutorial', 'off'); localStorage.setItem('onosendai:nsec', ns); localStorage.setItem('onosendai:signer', JSON.stringify({ kind: 'local', pubkey: pk, nsec: ns })) } catch {} }, [pk, ns])
 
-    const boot = async () => {
+    // Where the page's own code is when it stops answering: the debugger's stack (STACKS=1).
+    const dbg = await page.context().newCDPSession(page)
+    let dbgOn = false
+    const stackNow = async (why) => {
+      if (!dbgOn) { dbgOn = true; await Promise.race([dbg.send('Debugger.enable'), new Promise((r) => setTimeout(r, 20000))]) }
+      const paused = new Promise((r) => dbg.once("Debugger.paused", r))
+      await dbg.send("Debugger.pause")
+      const ev = await Promise.race([paused, new Promise((r) => setTimeout(() => r(null), 20000))])
+      console.log('  stack', why, ev ? '' : '(no pause)')
+      if (ev) for (const f of ev.callFrames.slice(0, 25)) console.log('    at', f.functionName || '(anon)', (f.url || '').replace(/^.*\/src\//, 'src/').replace(/\?.*$/, ''), f.location.lineNumber + 1)
+      if (ev) await dbg.send("Debugger.resume")
+    }
+    // A page that stops answering: every 45 s, if the page cannot say 1 + 1 within 20 s, where its code is.
+    const hangWatch = setInterval(async () => {
+      const ok = await Promise.race([page.evaluate(() => 2).then(() => true).catch(() => true), new Promise((r) => setTimeout(() => r(false), 20000))])
+      if (!ok) await stackNow('page not answering')
+    }, 45000)
+    page.on('close', () => clearInterval(hangWatch))
+    const boot = async (tries = 3) => {
       await page.goto(URL, { waitUntil: 'load' })
       await page.waitForTimeout(9000)
+      // Vite may re-optimize its dependencies on the first load and reload the page under us: load it again.
+      const up = await page.evaluate(async () => { try { await window.__imp('/src/store/useTutorial.ts'); return true } catch { return false } }).catch(() => false)
+      if (!up && tries > 1) { console.log('  the page reloaded under us: loading it again'); return boot(tries - 1) }
       await page.keyboard.press('Escape')
       await page.evaluate(async () => {
         const tu = (await window.__imp('/src/store/useTutorial.ts')).useTutorial
@@ -144,30 +166,56 @@ for (const S of SIZES.length ? SIZES : ['1440x900']) {
       n++
       if (await menu()) { await page.keyboard.press('m'); await page.waitForTimeout(800) }
       const name = `${S}${process.env.WELLCORE ? `-r${process.env.WELLCORE}` : ''}-${scene}-${String(n).padStart(2, '0')}-${step}`
-      await page.screenshot({ timeout: 120000, path: `${OUT}/${name}.png` })
-      console.log(name, JSON.stringify(await state()))
+      await page.screenshot({ timeout: 600000, path: `${OUT}/${name}.png` })
+      console.log(name, JSON.stringify(await state()), `${Math.round((Date.now() - T0) / 1000)}s`)
     }
     // Real input.
     const key = async (k) => { await page.keyboard.press(k); await page.waitForTimeout(1200) }
+    /**
+     * A press where the element is drawn: the mouse's click or a finger's tap at the middle of its box, as a person
+     * presses what they see. (After a placement in VIEW, Playwright's own click on the workshop's PLACE kept reporting
+     * the bottom strip in the way, though the button's drawn middle was free and a mouse click there placed.) What is
+     * on top there is checked first, and anything else in the way is logged.
+     */
+    const pressAt = async (el, label) => {
+      await el.scrollIntoViewIfNeeded({ timeout: 5000 }).catch(() => {})
+      // A page that stops answering is caught here: where its code is, then the run goes on.
+      let answered = false
+      const watch = setTimeout(() => { if (!answered) void stackNow(`page not answering before ${label}`) }, 30000)
+      const at = await el.evaluate((b) => {
+        const r = b.getBoundingClientRect()
+        const x = r.x + r.width / 2, y = r.y + r.height / 2
+        const t = document.elementFromPoint(x, y)
+        const name = (e) => e ? `${e.tagName.toLowerCase()}${typeof e.className === 'string' && e.className ? '.' + e.className.split(' ')[0] : ''}` : 'nothing'
+        return { x, y, on: t === b || b.contains(t), top: name(t), disabled: !!b.disabled }
+      }).catch(() => null)
+      answered = true; clearTimeout(watch)
+      if (!at) { console.log('  gone', label); return false }
+      if (!at.on) console.log('  covered', label, 'by', at.top)
+      if (at.disabled) console.log('  disabled', label)
+      if (process.env.PROBE_PRESS) await page.evaluate(() => {
+        window.__pressLog = []
+        const caps = [...document.querySelectorAll('*')].filter((e) => { try { return e.hasPointerCapture(1) } catch { return false } }).map((e) => e.className || e.tagName)
+        window.__pressLog.push('captures ' + JSON.stringify(caps) + ' lock ' + (document.pointerLockElement ? (document.pointerLockElement.className || document.pointerLockElement.tagName) : 'none') + ' active ' + (document.activeElement?.className || document.activeElement?.tagName))
+        for (const t of ['pointerdown', 'mousedown', 'pointerup', 'click']) window.addEventListener(t, (e) => window.__pressLog.push(`${t} -> ${e.target.className || e.target.tagName} ${e.defaultPrevented ? 'prevented' : ''}`), { capture: true, once: true })
+      })
+      if (touch) await page.touchscreen.tap(at.x, at.y)
+      // As a hand does: onto the button, a moment, then the click (a click at once, with no time over the button, lost
+      // the first press on TURN's Y: the card's hover redraw takes the button from under the press).
+      else { await page.mouse.move(at.x, at.y, { steps: 4 }); await page.waitForTimeout(300); await page.mouse.down(); await page.waitForTimeout(60); await page.mouse.up() }
+      await page.waitForTimeout(1200)
+      if (process.env.PROBE_PRESS) console.log('  press', label, JSON.stringify(await page.evaluate(() => window.__pressLog)))
+      return true
+    }
     const tapSel = async (sel, label) => {
       const el = page.locator(sel).filter({ visible: true }).first()
       if (!(await el.count())) { console.log('  missing', label ?? sel); return false }
-      // A loaded machine can keep a button moving (its glow) past a short wait: a longer one, then the press at its place.
-      const press = (o) => (touch ? el.tap(o) : el.click(o))
-      await press({ timeout: 15000 }).catch(async (e) => {
-        console.log('  press waited', label ?? sel, e.message.split('\n')[0])
-        await press({ timeout: 15000, force: true }).catch((e2) => console.log('  press failed', label ?? sel, e2.message.split('\n')[0]))
-      })
-      await page.waitForTimeout(1200)
-      return true
+      return pressAt(el, label ?? sel)
     }
     const tapLoc = async (loc, label) => {
       const el = loc.filter({ visible: true }).first()
       if (!(await el.count())) { console.log('  missing', label); return false }
-      if (touch) await el.tap({ timeout: 5000 }).catch((e) => console.log('  tap failed', label, e.message.split('\n')[0]))
-      else await el.click({ timeout: 5000 }).catch((e) => console.log('  click failed', label, e.message.split('\n')[0]))
-      await page.waitForTimeout(1200)
-      return true
+      return pressAt(el, label)
     }
     const tapText = (text) => tapLoc(page.getByText(text, { exact: true }), text)
     const ui = () => page.evaluate(() => [...document.querySelectorAll('button')].filter((b) => b.offsetParent !== null).map((b) => (b.getAttribute('aria-label') || b.textContent || '').trim().slice(0, 28)).filter(Boolean).join(' | '))

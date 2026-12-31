@@ -1,5 +1,5 @@
 /**
- * wellVectors.test.ts - DECK-0010 §8.12's own vectors (cyberspace decks/gravity-well-vectors.json, master f3dc81d1, with the from tag of #167),
+ * wellVectors.test.ts - DECK-0010 §8.12's own vectors (cyberspace decks/gravity-well-vectors.json, cyberspace #167 at cf375c9),
  * read by this client's code: the pooling, the falloff and its pulls, every field case (each well felt or not, W, G,
  * the up and whether it held), by the reference port (wellRules fieldAt) and by the frame's own field (wellField,
  * which allocates nothing) alike, and every entry case's verdict and reason. A port agrees within 1e-6.

@@ -41,7 +41,7 @@ import { rideCapabilityIssue } from '../lib/proofCapability'
 import { PAYMENT_SECONDS } from '../lib/crossover'
 import { satsLabel } from '../lib/cloud'
 import { useNow } from '../hooks/useNow'
-import { useRideQuote } from './useRideQuote'
+import { repriceRide, useRideQuote } from './useRideQuote'
 
 /** Ride estimates run to hours and days; raw seconds read as noise. */
 function formatDuration(ms: number): string {
@@ -450,6 +450,9 @@ export async function startHosakaRide(offer: RideOffer): Promise<void> {
       asOf: planned.asOf,
       toCoordHex: coordToHex(stopCoordExact(planned.destStop)),
       estSeconds: offer.estSeconds,
+      // The price on the button pressed: HOSAKA may charge no more, and a higher one comes back to the button.
+      approvedMsats: offer.costMsats,
+      onRepriced: (costMsats) => repriceRide(useCyberspace.getState().cloudPrefs.apiUrl, offer.fromHeight, offer.toHeight, costMsats),
       cancelled: () => stops !== asked,
     })
     if (signed) useHyperspace.getState().setDestination(null)

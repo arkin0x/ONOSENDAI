@@ -610,6 +610,23 @@ describe('leaving', () => {
 })
 
 describe('the ship\'s turn while held (ruling 3)', () => {
+  it('RIGHT SHIP while held: home now (belly to the core, nose along the lane) over 0.8 s, and the button goes', async () => {
+    await onTheRing()
+    frames(3000)
+    orbitLookBy(1.2, 0.6)
+    frames(32)
+    rightShipFrame({ axis: 'y', dir: 1 })
+    expect(useRightShip.getState().shows).toBe(true)
+    expect(rightShip({ axis: 'y', dir: 1 })).toBe(true)
+    frames(400)
+    expect(angle(orbitShip.nose, unitV())).toBeGreaterThan(0.05)
+    frames(600)
+    expect(orbitHeld()).toBe(true)
+    expect(angle(orbitShip.nose, unitV())).toBeLessThan(1e-3)
+    rightShipFrame({ axis: 'y', dir: 1 })
+    expect(useRightShip.getState().shows).toBe(false)
+  })
+
   it('a drag turns the ship, which stays turned for 5 minutes, then goes home over 10', async () => {
     await onTheRing()
     frames(3000)
@@ -736,6 +753,7 @@ import { orbitCamera, unOrbitCamera } from '../../scene/orbitRoll'
 import { hearOrbitForTest } from '../orbitSounds'
 import { useOrbitDocked } from '../shipOrbit'
 import { shipAtt, shipTurn } from '../shipAttitude'
+import { rightShip, rightShipFrame, useRightShip } from '../rightShip'
 import { beepGap, tubeHideAt, tubeShowAt, ORBIT_BEEP_FAST_S, ORBIT_BEEP_SLOW_S } from '../../lib/ships/orbit'
 
 /** The canonical view's axes (lib/space.ts canonicalQuaternion): screen right +X, up +Y, looking along +Z (render out is -Z). */

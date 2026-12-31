@@ -472,7 +472,9 @@ for (const S of SIZES.length ? SIZES : ['1440x900']) {
         await farther(more)
         await pressPlaceTwice()
         await frame('air', `${name}-ghost`)
-        await hide(); await page.waitForTimeout(2500)
+        // E (the key HIDE shows; on a phone the PLACE button): the mouse stays put, so the ghost is placed where it was seen.
+        console.log(`  air ${name} aim before the press`, JSON.stringify((await state()).aim))
+        await place(); await page.waitForTimeout(2500)
         await frame('air', `${name}-placed`)
         if (more) await nearer(more)
       }

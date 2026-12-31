@@ -179,6 +179,9 @@ async function fly(size) {
   await thr(1)
   await view(true)
   await run(600)
+  // The menu's panels closed (a wide screen may open with them up), so the pictures are the flight's.
+  await page.evaluate(() => { const m = document.querySelector('.hamburger-menu[aria-expanded="true"]'); if (m) m.click() })
+  await run(300)
 
   // A. A well set a ring's radius below the path, the path meeting its upright ring along its top: held, then round it.
   await place(showAt - 4, 0, 'shots-a', ring)
@@ -334,7 +337,7 @@ async function fly(size) {
   const done = await shot('16-rightship-done', 'upright, the button gone')
   const flat = (v) => { const n = Math.hypot(v[0], v[2]) || 1; return [v[0] / n, 0, v[2] / n] }
   check(`${size}: upright, heading kept, button gone`, done.worldUp > 0.999 && !done.shows && dotv(flat(done.nose), flat(before.nose)) > 0.99, `top up ${done.worldUp.toFixed(4)}`)
-  writeFileSync(`${OUT}/${size}-attitude.json`, JSON.stringify({ docked, loop, before, mid, done, boxes }, null, 1))
+  writeFileSync(`${OUT}/${size}-attitude.json`, JSON.stringify({ loop, before, mid, done, boxes }, null, 1))
   await ctx.close()
 }
 

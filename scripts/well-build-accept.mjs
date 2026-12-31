@@ -234,6 +234,8 @@ for (const S of SIZES.length ? SIZES : ['1440x900']) {
     const place = async () => {
       if (!touch) return key('e')
       // The pad's own PLACE (a bare [aria-label^="Place"] also meets the tools' group, "Place, smash and survey", whose middle is SURVEY).
+      // With the cards up the pad's PLACE is gone: the cards' main button (HIDE, the key E on a keyboard) places.
+      if (!(await page.locator('button.terrain-act--place').filter({ visible: true }).count()) && await page.locator('.deploybar__deploy').filter({ visible: true }).count()) return tapSel('.deploybar__deploy', 'cards HIDE')
       const ok = await tapSel('button.terrain-act--place', 'touch PLACE')
       if (!ok) console.log('  touch ui:', await ui())
     }
@@ -568,9 +570,10 @@ for (const S of SIZES.length ? SIZES : ['1440x900']) {
           const scene = `nudge-${where}-${view}`
           await standAt(where)
           await clearWell()
-          await toView(view === 'free' ? '3p' : '1p')
+          await toView('1p')
           await pressPlaceTwice()
-          if (view === 'free') await toView('free')
+          // VIEW over the cards: their own GO / VIEW button, the shard staying where it was lined up.
+          if (view === 'free') { await tapSel('.deploybar__over .terraindock__btn--view', 'cards VIEW'); await page.waitForTimeout(2500) }
           await frame(scene, 'ghost')
           if (!(await tapSel('.nudgebtn', 'NUDGE'))) console.log('  touch ui:', await ui())
           let prev = (await aimMove(null)).cell

@@ -7,7 +7,8 @@
  *   well8-prize        the Well 8 they make
  *   well8-bar          the six Wells on the bar, Well 8 in hand
  *   well8-place-card   PLACE with Well 8 in hand: the gravity well card, 8 cores only
- *   well8-placed       the gravity well of 8 cores standing where it was placed, Well 8 gone from the bag
+ *   well8-placed       the gravity well of 8 cores standing where it was placed, its core 16 gibsons across, Well 8 gone from the bag
+ *   well1-beside-well8 a Well 1 placed in front of it: a well of one core, its core 2 gibsons across, beside the 8
  *   well8-picked-up    PLACE on it again: picked up, Well 8 back in the bag, no well
  * In LOCAL with a throwaway key; every socket is answered here and every other host blocked, so nothing reaches a relay.
  *
@@ -160,7 +161,7 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name ==
   const blocks = await page.evaluate(async () => {
     const { WELL_RECIPES } = await import('/src/lib/gravityWell/wellItem.ts')
     const a = WELL_RECIPES.get(8), [X, , Z] = a.size, out = []
-    a.cells.forEach((id, i) => { if (id) out.push([(i % X) - 2, Math.floor(i / (X * Z)) - 2, (Math.floor(i / X) % Z) + 9, id]) })
+    a.cells.forEach((id, i) => { if (id) out.push([(i % X) - 2, Math.floor(i / (X * Z)) - 2, (Math.floor(i / X) % Z) + 6, id]) })
     return out
   })
   await page.evaluate(async () => { (await import('/src/store/useTerrain.ts')).useTerrain.getState().carry(41, 20) })
@@ -201,6 +202,22 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name ==
   await aim()
   await page.waitForTimeout(5000)
   await shot('well8-placed')
+
+  // A Well 1 set down in front of it, to compare: a core of radius 1 beside one of radius 8.
+  await hold(78)
+  const near = [cell[0] - 2, cell[1] - 1, cell[2] - 11]
+  await page.evaluate(async (near) => { (await import('/src/store/useTerrain.ts')).useTerrain.getState().place(null, { cell: near, eye: null }) }, near)
+  await page.waitForTimeout(1200)
+  await page.locator('.wellplace__place').click().catch(() => console.log(`[${name}] no card for Well 1`))
+  let two = ''
+  for (let i = 0; i < 20 && !/cores 8,1|cores 1,8/.test(two); i++) { await page.waitForTimeout(500); two = await page.evaluate(async () => { const g = await import('/src/store/useGravityWells.ts'); const me = (await import('/src/store/useCyberspace.ts')).useCyberspace.getState().identity.pubkey; return `cores ${g.ownWellsStanding(me).map((x) => x.fields.cores).join(',')}` }) }
+  check(name, 'a Well 1 placed beside it is a well of 1 core', /cores 8,1|cores 1,8/.test(two), two)
+  await hold(COMPILER); await aim()
+  await page.waitForTimeout(4000)
+  await shot('well1-beside-well8')
+  await hold(78)
+  await page.evaluate(async (near) => { (await import('/src/store/useTerrain.ts')).useTerrain.getState().place(null, { cell: near, eye: null }) }, near)
+  await page.waitForTimeout(1500)
 
   // 6. PLACE on it again with a Well in hand: picked up, the Well back.
   await hold(WELL_8)

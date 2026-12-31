@@ -223,6 +223,8 @@ export function makesOf(card: { source?: string; rowKey: string; record: { id: s
     const hidden = hiddenPrizeOf(card.lookup)
     return hidden && isVehiclePrize(hidden) ? 'vehicles' : 'shards'
   }
+  // A Well is an object you place, as the Aurora is, not blocks to build with: with the tools (lib/gravityWell/wellItem.ts).
+  if (wellItemByCard(card.record.id)) return 'tools'
   if (materialByCard(card.record.id)) return 'materials'
   if (isVehicleCard(card.record.id) || isShipCard(card.rowKey)) return 'vehicles'
   return toolRank(card.rowKey) >= 0 ? 'tools' : null

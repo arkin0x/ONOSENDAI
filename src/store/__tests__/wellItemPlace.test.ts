@@ -2,8 +2,8 @@
  * wellItemPlace.test.ts - a gravity well placed from a Well (lib/gravityWell/wellItem.ts) through the well's own
  * placing (store/useGravityWells.ts), everything it reaches stubbed as gravityWells.test.ts stubs it: the card opened by
  * a Well in hand is that Well's size alone; placing makes a well of x cores in your bag of the room and takes the Well,
- * never a core; picking it up gives the Well back, and a well placed with cores before the Wells came gives its cores
- * back as it always did. A write that fails gives the Well back. On a preview with the Wells' grant it is a test well,
+ * never a core, its entry marked `["from", "well"]` and the mark carried by a strength change; picking it up gives the
+ * Well back, and a well placed from cores (no mark) gives its cores back, whenever either was placed. A write that fails gives the Well back. On a preview with the Wells' grant it is a test well,
  * kept on that preview only.
  */
 
@@ -12,13 +12,12 @@ import { finalizeEvent, generateSecretKey, getPublicKey } from 'nostr-tools/pure
 import type { NostrEvent } from '../../lib/events'
 import type { Position } from '../../lib/space'
 import { roomBaseOf } from '../../lib/aurora/auroraEntry'
-import { WELL_ITEM_SINCE } from '../../lib/gravityWell/wellItem'
 import { setWellsGrantForTest } from '../../lib/gravityWell/wellGrant'
 import type { RoomBags } from '../useAuroras'
 import { ownWellEntries, ownWellRooms, resetOwnWellsForTest } from '../wellOwn'
 import { testWellsIn } from '../wellTest'
 import {
-  NO_CORES, NO_WELL, beginWellPlacing, ownWellStandingAt, pickUpWell, placeWell, resetGravityWellsForTest, setWellDeps, setWellSay, takeRoom,
+  NO_CORES, NO_WELL, beginWellPlacing, ownWellStandingAt, pickUpWell, placeWell, resetGravityWellsForTest, runHeldWritesForTest, setWellDeps, setWellSay, setWellStrength, takeRoom,
   useGravityWells, type WellDeps,
 } from '../useGravityWells'
 
@@ -28,8 +27,7 @@ const LOOKUP = '7'.repeat(64)
 const KEY = new Uint8Array(32).fill(9)
 const BASE: Position = roomBaseOf({ x: (1n << 70n) + 0x5000n, y: (1n << 60n) + 0x3000n, z: (1n << 72n) + 0x9000n })
 const HEAD: Position = { x: BASE.x + 100n, y: BASE.y + 100n, z: BASE.z + 100n }
-/** An hour after the Wells came. */
-const T1 = (WELL_ITEM_SINCE + 3600) * 1000
+const T1 = 1_798_800_000_000
 
 let now = T1
 let cores = 0
@@ -111,7 +109,9 @@ describe('placing a well from a Well', () => {
     expect(tag(entry, 'cores')).toBe('8')
     expect(tag(entry, 'strength')).toBe('2')
     expect(Number(tag(entry, 'placed'))).toBe(Math.floor(now / 1000))
-    expect(entry.tags.map((t) => t[0])).toEqual(['version', 'C', 'cores', 'strength', 'placed', '-'])
+    // Marked as placed from a Well (§8.12.4), after placed and before the protected tag.
+    expect(entry.tags.map((t) => t[0])).toEqual(['version', 'C', 'cores', 'strength', 'placed', 'from', '-'])
+    expect(tag(entry, 'from')).toBe('well')
     expect(ownWellStandingAt(at, 1)).not.toBeNull()
     // The GRAVITY WELL step reads your own wells (store/useLadder.ts gatherFacts): this one counts.
     expect(Object.values(ownWellRooms(ME)).some((r) => r.entries.length > 0)).toBe(true)
@@ -131,33 +131,61 @@ describe('placing a well from a Well', () => {
     }
   })
 
-  it('picking it up gives the Well back, never cores', async () => {
+  it('picking it up gives the Well back, never cores; a strength change before keeps the mark', async () => {
     items = { 16: 1 }
     beginWellPlacing(HEAD, 0, HEAD, 16)
     placeWell(16, '1', HEAD)
     await flush()
     expect(items[16]).toBe(0)
     now += 5_000
-    expect(await pickUpWell(LOOKUP, ownWellEntries(ME, LOOKUP)[0].id)).toBe(true)
+    expect(setWellStrength(LOOKUP, ownWellEntries(ME, LOOKUP)[0].id, '2')).toBeNull()
+    await flush()
+    const changed = ownWellEntries(ME, LOOKUP)[0]
+    expect([tag(changed, 'strength'), tag(changed, 'from')]).toEqual(['2', 'well'])
+    expect(itemSpend).toHaveBeenCalledTimes(1)
+    now += 5_000
+    expect(await pickUpWell(LOOKUP, changed.id)).toBe(true)
     expect(itemBack).toHaveBeenCalledWith(16)
     expect(items[16]).toBe(1)
     expect(back).not.toHaveBeenCalled()
-    expect(tag(ownWellEntries(ME, LOOKUP)[0], 'status')).toBe('out')
+    const out = ownWellEntries(ME, LOOKUP)[0]
+    expect([tag(out, 'status'), tag(out, 'from')]).toEqual(['out', 'well'])
   })
 
-  it('a well placed with cores before the Wells came gives its cores back, as it always did', async () => {
-    now = (WELL_ITEM_SINCE - 86_400) * 1000
+  it('a well placed from cores carries no mark and gives its cores back, however recently it was placed', async () => {
     cores = 4
     beginWellPlacing(HEAD, 0, HEAD)
     placeWell(4, '1', HEAD)
     await flush()
     expect(cores).toBe(0)
-    // Picked up today.
-    now = T1
-    expect(await pickUpWell(LOOKUP, ownWellEntries(ME, LOOKUP)[0].id)).toBe(true)
+    const [entry] = ownWellEntries(ME, LOOKUP)
+    expect(entry.tags.map((t) => t[0])).toEqual(['version', 'C', 'cores', 'strength', 'placed', '-'])
+    now += 1_000
+    expect(await pickUpWell(LOOKUP, entry.id)).toBe(true)
     expect(back).toHaveBeenCalledWith(4, false)
     expect(cores).toBe(4)
     expect(itemBack).not.toHaveBeenCalled()
+    expect(items[4]).toBeUndefined()
+  })
+
+  it('a picked-up entry re-used by a placement takes that placement\'s own mark: from cores, then from a Well', async () => {
+    cores = 2
+    beginWellPlacing(HEAD, 0, HEAD)
+    placeWell(2, '1', HEAD)
+    await flush()
+    await pickUpWell(LOOKUP, ownWellEntries(ME, LOOKUP)[0].id)
+    expect(cores).toBe(2)
+    now += 60_000
+    await runHeldWritesForTest()
+    items = { 2: 1 }
+    beginWellPlacing({ ...HEAD, x: HEAD.x + 3n }, 0, HEAD, 2)
+    expect(placeWell(2, '1', HEAD)).toBeNull()
+    await flush()
+    const entries = ownWellEntries(ME, LOOKUP)
+    expect(entries).toHaveLength(1)
+    expect([tag(entries[0], 'status'), tag(entries[0], 'from')]).toEqual([undefined, 'well'])
+    expect(cores).toBe(2)
+    expect(items[2]).toBe(0)
   })
 
   it('cores in hand no longer open the card on their own after the Wells (PLACE sets them down as blocks), but the old way still pays in cores', () => {

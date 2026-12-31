@@ -1,5 +1,5 @@
 /**
- * wellVectors.test.ts - DECK-0010 §8.12's own vectors (cyberspace decks/gravity-well-vectors.json, master f3dc81d1),
+ * wellVectors.test.ts - DECK-0010 §8.12's own vectors (cyberspace decks/gravity-well-vectors.json, master f3dc81d1, with the from tag of #167),
  * read by this client's code: the pooling, the falloff and its pulls, every field case (each well felt or not, W, G,
  * the up and whether it held), by the reference port (wellRules fieldAt) and by the frame's own field (wellField,
  * which allocates nothing) alike, and every entry case's verdict and reason. A port agrees within 1e-6.
@@ -10,7 +10,7 @@ import { coordToXyz, hexToCoord, type Plane } from 'cyberspace-core'
 import vectors from './fixtures/gravity-well-vectors.json'
 import {
   CORE_BLOCK, CORE_STEPS, GIBSONS_PER_CORE, MAX_WELLS, STRENGTHS, UP_HOLD, WELL_HEIGHT, WELL_KIND, checkWellShape, coreRadiusOf, falloff,
-  fieldAt, pool, radiusOf, strengthOf, upTarget, type FieldWell, type Strength,
+  fieldAt, placedFromWell, pool, radiusOf, strengthOf, upTarget, type FieldWell, type Strength,
 } from '../wellRules'
 import { NOW, W_OUT, WellField, vec3 } from '../wellField'
 import type { Position } from '../../space'
@@ -105,6 +105,8 @@ describe('the entry checks (§8.12.4, §8.12.8)', () => {
       expect(r.ok).toBe(e.valid)
       if (r.ok) expect(r.standing).toBe(e.standing)
       else expect(r.reason).toBe(e.reason)
+      // Placed from a Well (§8.12.4): what the owner's pick-up gives back, never a reason to drop an entry.
+      if (r.ok) expect(placedFromWell(e.entry)).toBe((e as { from_well?: boolean }).from_well)
     })
   }
 })

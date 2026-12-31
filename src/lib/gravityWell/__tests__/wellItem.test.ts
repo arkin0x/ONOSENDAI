@@ -14,6 +14,7 @@ import { compile, BARE_REACH, type SmashDeps } from '../../blueprint/smash'
 import { cardBuildsOf, gameBuilds, knownName, toldRecipes } from '../../blueprint/knownBuilds'
 import { gameGifts, giftDue } from '../../blueprint/gameBlueprint'
 import { gameNoDeploy, gamePrizeName, makesOf } from '../../blueprint/gameCard'
+import { blueprintMark } from '../../blueprint/itemMark'
 import { keyOf } from '../../blueprint/keyClient'
 import { isPrize, type Arrangement } from '../../blueprint/format'
 import { unlocked } from '../../blueprint/unlockRules'
@@ -25,11 +26,11 @@ import { materialByCard, madeAbout } from '../../materials/materialRecipes'
 import { onePiece } from '../../materials/craft/one'
 import { grantAsked } from '../../flare/flareGrant'
 import { KINDS, blockName, isMade } from '../../terrain/blocks'
-import { CORE_BLOCK } from '../wellRules'
+import { CORE_BLOCK, fieldsOf, pickUpFields, placedFromWell, placingFields, strengthFields, wellTemplate } from '../wellRules'
 import { WELL_CORES } from '../wellCore'
 import { setWellsGrantForTest } from '../wellGrant'
 import {
-  WELL_ITEMS, WELL_ITEM_RELEASED, WELL_ITEM_SINCE, WELL_RECIPES, WELL_SHELL, isWellItem, setWellItemsReleasedForTest, wellBackAsItem,
+  WELL_ITEMS, WELL_ITEM_RELEASED, WELL_RECIPES, WELL_SHELL, isWellItem, setWellItemsReleasedForTest,
   wellBuild, wellItemOf, wellItemsOpen,
 } from '../wellItem'
 
@@ -126,14 +127,31 @@ describe('the six Wells', () => {
     expect(wellItemOf(arrangementFrom(blocksOf(eight).filter((b) => b.at.every((v) => v >= 1 && v <= 3))))).toBeNull()
     expect(wellItemOf(arrangementFrom([...blocksOf(eight), { at: [5, 2, 2], id: CHROMEBLADE }]))).toBeNull()
   })
+})
 
-  it('a well placed since the Wells came gives its Well back; one placed with cores before them, its cores', () => {
-    expect(wellBackAsItem(WELL_ITEM_SINCE)).toBe(true)
-    expect(wellBackAsItem(WELL_ITEM_SINCE + 86_400)).toBe(true)
-    expect(wellBackAsItem(WELL_ITEM_SINCE - 1)).toBe(false)
-    // 2.66.1 (2026-12-30T05:08:04Z) placed the last wells with cores; 2.69.0 (2026-12-31T08:18:33Z) is the line.
-    expect(WELL_ITEM_SINCE).toBeGreaterThan(Date.parse('2026-12-30T05:08:04Z') / 1000)
-    expect(WELL_ITEM_SINCE).toBe(Date.parse('2026-12-31T08:18:33Z') / 1000)
+describe('the entry says it was placed from a Well (§8.12.4)', () => {
+  const at = { x: 1n << 70n, y: 1n << 60n, z: 1n << 72n }
+  it('["from", "well"] after placed, carried by a strength change and a pick-up; absent from cores', () => {
+    const t = wellTemplate(placingFields(at, 0, 8, '1', 1_800_000_000, true))
+    expect(t.tags.map((x) => x[0])).toEqual(['version', 'C', 'cores', 'strength', 'placed', 'from', '-'])
+    const f = fieldsOf(t)!
+    expect(f.fromWell).toBe(true)
+    const later = wellTemplate(strengthFields(f, '2', 1_800_000_100))
+    expect(placedFromWell(later)).toBe(true)
+    const out = wellTemplate(pickUpFields(fieldsOf(later)!, 1_800_000_200))
+    expect(out.tags.map((x) => x[0])).toEqual(['version', 'C', 'cores', 'strength', 'placed', 'from', 'status', '-'])
+    const cores = wellTemplate(placingFields(at, 0, 8, '1', 1_800_000_000))
+    expect(cores.tags.map((x) => x[0])).toEqual(['version', 'C', 'cores', 'strength', 'placed', '-'])
+    expect(placedFromWell(cores)).toBe(false)
+    expect('fromWell' in fieldsOf(cores)!).toBe(false)
+  })
+  it('only exactly one ["from", "well"] counts: twice, another value or an extra element is from cores', () => {
+    const base = wellTemplate(placingFields(at, 0, 4, '1', 1_800_000_000)).tags
+    const withTags = (...extra: string[][]) => ({ tags: [...base.slice(0, 5), ...extra, ['-']] })
+    expect(placedFromWell(withTags(['from', 'well']))).toBe(true)
+    expect(placedFromWell(withTags(['from', 'well'], ['from', 'well']))).toBe(false)
+    expect(placedFromWell(withTags(['from', 'cores']))).toBe(false)
+    expect(placedFromWell(withTags(['from', 'well', 'x']))).toBe(false)
   })
 })
 
@@ -195,7 +213,9 @@ describe('compiling one, and its blueprint', () => {
       expect(gamePrizeName(g.cardId)).toBe(w.name)
       expect(gameNoDeploy({ record: { id: g.cardId } })).toMatch(/gravity well of \d+ Singularity core/)
       expect(gameNoDeploy({ record: { id: g.cardId } })).not.toMatch(/Everyone gets this one/)
-      expect(makesOf({ source: 'game', rowKey: `game/${g.cardId}`, record: { id: g.cardId } })).toBe('materials')
+      expect(makesOf({ source: 'game', rowKey: `game/${g.cardId}`, record: { id: g.cardId } })).toBe('tools')
+      // An object you place, as the Aurora is: the ITEM mark, never MATERIAL.
+      expect(blueprintMark({ source: 'game', prizeKind: 'block', record: { id: g.cardId } })).toBe('tool')
       expect(madeAbout(w.id)).toMatch(/ready to place/)
     }
   })

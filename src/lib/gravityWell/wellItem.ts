@@ -15,7 +15,7 @@
  * material is, one stack a size. In the hand and in the bag it is a sculpted piece (lib/materials/craft/build.ts
  * wellItem), never a cube. It is never set in a layer: PLACE with one in hand opens the gravity well's card and places a
  * well of x cores (store/useGravityWells.ts, DECK-0010 §8.12), taking the Well; picking that well up gives the Well
- * back (wellBackAsItem).
+ * back, by the entry's own `["from", "well"]` (lib/gravityWell/wellRules.ts placedFromWell, DECK-0010 §8.12.4).
  *
  * Compiling a Well Core x teaches the blueprint of the Well of the same size (owner, 2026-12-31: "When you build a Well
  * Core x, you should get the recipe for Well x"): its card is due once a Well Core x was ever collected, on any device
@@ -133,17 +133,6 @@ export function wellItemOf(a: Arrangement | null): WellItemDef | null {
   for (let i = 0; i < r.cells.length; i++) if (a.cells[i] !== r.cells[i]) return null
   return w
 }
-
-/**
- * When the Wells came: a well placed from then on came from a Well, and its pick-up gives the Well back; one placed
- * before was placed with Singularity cores (until 2.66.1, 2026-12-30), and gives its cores back, as it always did. The
- * moment 2.69.0 went live (2026-12-31T08:18:33Z), after the last build that placed wells with cores and before any that
- * places one from a Well.
- */
-export const WELL_ITEM_SINCE = 1_798_705_113
-
-/** Whether a well placed at `placed` (its entry's placement time, unix seconds) gives a Well back when it is picked up, and not its cores. */
-export const wellBackAsItem = (placed: number): boolean => placed >= WELL_ITEM_SINCE
 
 /** What a Well is, on its card. */
 export const wellItemAbout = (w: Pick<WellItemDef, 'x'>): string =>

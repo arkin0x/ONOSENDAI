@@ -14,6 +14,7 @@
 
 import { Hammer, Layers, type LucideIcon } from 'lucide-react'
 import type { BlueprintCard } from './blueprintDb'
+import { wellItemByCard } from '../gravityWell/wellItem'
 
 /** The Compiler's orange: its ring glows (compilerBreaker.sno.json, built-in palette 117), Rustband's edge too. */
 export const ITEM_ORANGE = '#f47000'
@@ -27,13 +28,17 @@ export const BLUEPRINT_MARKS: Readonly<Record<BlueprintMark, { color: string; Ic
   material: { color: '#dfe8f0', Icon: Layers, chip: 'MATERIAL', said: 'a material blueprint', title: 'A material blueprint: its prize is blocks to build with' },
 }
 
-/** Whether a card is an item blueprint, by its prize's kind (a tool or an item). */
-export function isItemBlueprint(card: Pick<BlueprintCard, 'prizeKind' | 'source'>): boolean {
+/**
+ * Whether a card is an item blueprint, by its prize's kind (a tool or an item). A Well's prize is a block (made block 78
+ * to 83), but it is an object you place, as the Aurora is, so the game's Well cards are items too (lib/gravityWell/wellItem.ts).
+ */
+export function isItemBlueprint(card: Pick<BlueprintCard, 'prizeKind' | 'source'> & { record?: { id?: string } }): boolean {
+  if (card.source === 'game' && wellItemByCard(card.record?.id)) return true
   return card.prizeKind === 'tool' || card.prizeKind === 'item' || (card.source === 'game' && card.prizeKind !== 'block')
 }
 
 /** The mark a card wears, or none: only the game makes materials, so a material's is always the game's own. */
-export function blueprintMark(card: Pick<BlueprintCard, 'prizeKind' | 'source'>): BlueprintMark | null {
+export function blueprintMark(card: Pick<BlueprintCard, 'prizeKind' | 'source'> & { record?: { id?: string } }): BlueprintMark | null {
   return isItemBlueprint(card) ? 'tool' : card.source === 'game' && card.prizeKind === 'block' ? 'material' : null
 }
 

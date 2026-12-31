@@ -46,7 +46,7 @@ import {
   placementKey, readWellRoom, strengthFields, strengthOf, wellKey, wellOrder, wellTemplate, type Strength, type Well, type WellFields, type WellMutes,
   type WellReadContext,
 } from '../lib/gravityWell/wellRules'
-import { wellBackAsItem, wellItemOfCores } from '../lib/gravityWell/wellItem'
+import { wellItemOfCores } from '../lib/gravityWell/wellItem'
 import { wellsGranted } from '../lib/gravityWell/wellGrant'
 import type { AppliedWell } from '../lib/gravityWell/wellField'
 import { goneWith, ownWellRooms, ownWellsIn, pendingWellRooms, setOwnWells, keepRelayWells, onOwnWells, updateOwnWells, wellLine, type OwnWells } from './wellOwn'
@@ -430,8 +430,8 @@ function failureOf(err: unknown): 'retry' | 'pause' {
 }
 
 /**
- * What a change of a well takes out of what you hold, or gives back (negative): Singularity cores, as a well placed
- * before the Wells came was paid, or one Well of x cores (lib/gravityWell/wellItem.ts). A strength change pays nothing.
+ * What a change of a well takes out of what you hold, or gives back (negative): one Well of x cores
+ * (lib/gravityWell/wellItem.ts), or Singularity cores, as a well placed from cores was paid. A strength change pays nothing.
  */
 export type WellPay = { cores: number } | { item: number; n: number }
 const PAYS_NOTHING: WellPay = { cores: 0 }
@@ -448,10 +448,10 @@ function pay(p: WellPay, test: boolean, undo = false): void {
   else if (n < 0) deps.cores.back(-n, test)
 }
 /**
- * What picking up well `f` gives back: the Well it came from, placed since the Wells came (wellBackAsItem), or the
- * Singularity cores a well placed before them was paid with.
+ * What picking up well `f` gives back: the Well it was placed from, as its entry says (`["from", "well"]`, §8.12.4),
+ * else the Singularity cores it was placed with. Read from the entry, so every device gives back the same.
  */
-const pickUpPay = (f: Pick<WellFields, 'cores' | 'placed'>): WellPay => (wellBackAsItem(f.placed) ? { item: f.cores, n: -1 } : { cores: -f.cores })
+const pickUpPay = (f: Pick<WellFields, 'cores' | 'fromWell'>): WellPay => (f.fromWell ? { item: f.cores, n: -1 } : { cores: -f.cores })
 
 /**
  * A test well's change (store/wellTest.ts): signed like any well so it is read and drawn alike, then kept on this
@@ -730,7 +730,7 @@ export function placeWell(cores: number, strength: Strength, head: Position): st
     } catch (err) { writing = false; sayHook(failedNow('place', err)); return }
     if (test) {
       writing = false
-      await writeTest(rk.lookupId, rk.key, placingFields(aim.at, aim.plane, cores, strength, Math.floor(deps.now() / 1000)), null, paid, 'place')
+      await writeTest(rk.lookupId, rk.key, placingFields(aim.at, aim.plane, cores, strength, Math.floor(deps.now() / 1000), 'item' in paid), null, paid, 'place')
       return
     }
     // The relays' copy of your bag first: a picked-up entry it holds is re-used too, not only one this device knows.
@@ -745,7 +745,7 @@ export function placeWell(cores: number, strength: Strength, head: Position): st
     // out of the bag, and that device would carry the standing copy back (a bag cannot say which line a re-use
     // retired: §8.12.4 allows no tag for it). It is re-used by the next placing, once its pick-up is out.
     const out = was?.entries.filter((e) => fieldsOf(e)?.out && !was.pending.includes(e.id)).sort((a, b) => a.created_at - b.created_at)[0] ?? null
-    await writeOwn(rk.lookupId, rk.key, placingFields(aim.at, aim.plane, cores, strength, Math.floor(deps.now() / 1000)), out?.id ?? null, paid, 'place', true)
+    await writeOwn(rk.lookupId, rk.key, placingFields(aim.at, aim.plane, cores, strength, Math.floor(deps.now() / 1000), 'item' in paid), out?.id ?? null, paid, 'place', true)
   })()
   return null
 }
@@ -775,8 +775,8 @@ export function setWellStrength(lookupId: string, id: string, strength: Strength
 }
 
 /**
- * Pick your well up: marked out, kept in the bag, and back in what you hold: its Well, placed since the Wells came, or
- * the cores a well placed before them took (pickUpPay).
+ * Pick your well up: marked out, kept in the bag, and back in what you hold: the Well it was placed from, or the cores
+ * a well placed from cores took (pickUpPay, by its entry's `from`).
  */
 export async function pickUpWell(lookupId: string, id: string): Promise<boolean> {
   const w = ownWell(lookupId, id)

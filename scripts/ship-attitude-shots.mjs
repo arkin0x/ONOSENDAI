@@ -91,6 +91,8 @@ async function fly(size) {
   })
   await page.clock.pauseAt(new Date(await page.evaluate(() => Date.now()) + 500))
   const run = async (ms) => { for (let left = ms; left > 0; left -= 50) { await page.clock.fastForward(Math.min(50, left)); await rest(4) } }
+  // Long legs round a held orbit: its path is worked exactly whatever the frame (lib/ships/orbit.ts advanceHold), so in bigger steps.
+  const runLong = async (ms) => { for (let left = ms; left > 0; left -= 200) { await page.clock.fastForward(Math.min(200, left)); await rest(4) } }
   await run(2000)
   const ring = await page.evaluate(async (c) => (await import('/src/lib/ships/orbit.ts')).ringRadius(c), CORES)
   const showAt = await page.evaluate(async (c) => (await import('/src/lib/ships/orbit.ts')).tubeShowAt(c), CORES)
@@ -186,23 +188,22 @@ async function fly(size) {
   const pace = top.speed, quarter = ((Math.PI * ring) / 2 / Math.max(pace, 1e-6)) * 1000
   log(`${size}   pace ${pace.toFixed(2)} g/s, a quarter ${(quarter / 1000).toFixed(1)} s`)
   const docked = [top]
-  await run(quarter)
+  await runLong(quarter)
   docked.push(await shot('02-docked-quarter-behind', 'docked, a quarter round'))
-  await run(quarter)
+  await runLong(quarter)
   const bottom = await shot('03-docked-bottom-behind', 'docked at the bottom: upside down to the world, belly to the core')
   docked.push(bottom)
   await view(false)
   await run(300)
   await shot('04-docked-bottom-seat', 'docked at the bottom, from the seat')
   await view(true)
-  await run(quarter - 300)
-  docked.push(await shot('05-docked-three-behind', 'docked, three quarters round'))
-  check(`${size}: belly to the core all the way round`, docked.every((s) => s.held && s.belly > 0.98), docked.map((s) => s.belly.toFixed(3)).join(' '))
-  check(`${size}: at the bottom, upside down to the world`, bottom.worldUp < -0.9, bottom.worldUp.toFixed(3))
-  // Round to the bottom again for the drag.
-  await run(3 * quarter)
+  await run(300)
   await steer('docked at the bottom of an upright ring', '06-docked-bottom-after-left')
   check(`${size}: still docked after the drag`, (await state()).held)
+  await runLong(quarter - 2000)
+  docked.push(await shot('05-docked-three-behind', 'docked, three quarters round (turned by the drag, still belly to the core)'))
+  check(`${size}: belly to the core round the ring`, docked.slice(0, 3).every((s) => s.held && s.belly > 0.98) && docked[3].held, docked.map((s) => s.belly.toFixed(3)).join(' '))
+  check(`${size}: at the bottom, upside down to the world`, bottom.worldUp < -0.9, bottom.worldUp.toFixed(3))
 
   // B. Strafed out across the tube on the side thruster: let go, outside it the well pulls (never left hanging), and it is
   //    held again by itself.

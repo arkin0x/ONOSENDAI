@@ -41,11 +41,9 @@ vi.mock('../../lib/relay', async (orig) => {
 // A ship is granted only on a preview host: this is one.
 vi.mock('../../lib/blueprint/devGrant', async (orig) => ({ ...(await orig<typeof import('../../lib/blueprint/devGrant')>()), previewHost: () => true }))
 
-import { newShard, type ShardModel } from 'sno-core/shards'
-import { withConstrain } from '../../lib/walkConstrain'
 import { useCyberspace } from '../useCyberspace'
 import { useWalk } from '../useWalk'
-import { useShards, type WorldItem } from '../useShards'
+import { useShards } from '../useShards'
 import { useWorkshop } from '../useWorkshop'
 import { useTerrain } from '../useTerrain'
 import { useToast } from '../useToast'
@@ -74,22 +72,6 @@ const identityOriginal = useCyberspace.getState().identity
 type V3 = [number, number, number]
 function rel(start: Position, p: Position = useCyberspace.getState().cursor): V3 {
   return [Number(p.x - start.x), Number(p.y - start.y), Number(p.z - start.z)]
-}
-
-/** A closed box from `lo` to `hi`, in gibsons from the shard's origin (as walkFluid.test.ts builds them). */
-function box(lo: V3, hi: V3): ShardModel {
-  const vertices: ShardModel['vertices'] = []
-  const faces: Array<[number, number, number]> = []
-  for (const x of [lo[0], hi[0]]) for (const y of [lo[1], hi[1]]) for (const z of [lo[2], hi[2]]) vertices.push({ p: [x, y, z], c: [1, 1, 1] })
-  for (const [a, b, c, d] of [[0, 1, 3, 2], [4, 6, 7, 5], [0, 4, 5, 1], [2, 3, 7, 6], [0, 2, 6, 4], [1, 5, 7, 3]]) faces.push([a, b, c], [a, c, d])
-  return withConstrain({ ...newShard('Floor'), mode: 'solid', vertices, faces }, 'all')
-}
-/** A wide floor under the start. */
-function floor(start: Position): void {
-  const plane = useCyberspace.getState().plane as WorldItem['plane']
-  const shard = box([-200, -1, -200], [200, 0, 200])
-  const items: WorldItem[] = [{ key: 'floor', type: 'shard', at: { x: start.x, y: start.y - 1n, z: start.z }, plane, height: 84, mine: false, shard }]
-  useShards.setState({ worldItems: () => items })
 }
 
 let clock = 1_000_000

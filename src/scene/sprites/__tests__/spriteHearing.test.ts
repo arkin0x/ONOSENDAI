@@ -7,7 +7,7 @@ import { describe, expect, it } from 'vitest'
 import { Matrix4, Vector3 } from 'three'
 import { avatarInFrame, SpriteHearing } from '../spriteHearing'
 import type { FieldFrame, FieldSprite } from '../spriteField'
-import { HEAR_GIBSONS, HEAR_MAX, hearRadius, type HeardSprite } from '../../../lib/sprites/spriteSound'
+import { HEAR_GIBSONS, HEAR_MAX, LEAD_S, hearRadius, type HeardSprite } from '../../../lib/sprites/spriteSound'
 
 const sprite = (id: string, kindId: string): FieldSprite => ({ id, kindId } as unknown as FieldSprite)
 
@@ -74,6 +74,25 @@ describe('hearing the sprites near you', () => {
     // The same sprite standing still there is not heard.
     hearSprites(frame([[22, 10, 10]], [0]), f, me, [1, 0, 0], out)
     expect(out).toHaveLength(0)
+  })
+
+  it('a fast traveller coming straight at you is heard about LEAD_S before it reaches you, its speed read as it comes', () => {
+    for (const speed of [9, 20, HEAR_MAX / LEAD_S]) {
+      const ears = new SpriteHearing()
+      const out: HeardSprite[] = []
+      let firstLeft = -1
+      // From 90 gibsons off (inside the frame's reach), a look every tenth of a second, as scene/Sprites.tsx hears.
+      for (let k = 0; k <= 200; k++) {
+        const t = k * 0.1
+        const x = 90 - speed * t
+        if (x < 0) break
+        ears.hear(frame([[x + 10, 10, 10]], [0], undefined, [[x, 0, 0]]), f, me, [1, 0, 0], out, t)
+        if (out.length > 0 && firstLeft < 0) firstLeft = x / speed
+      }
+      // Heard by LEAD_S out, give or take one look and the speed being read in.
+      expect(firstLeft, `${speed} g/s`).toBeGreaterThanOrEqual(LEAD_S - 0.15)
+      expect(firstLeft * speed).toBeLessThanOrEqual(HEAR_MAX)
+    }
   })
 
   it('the view moving does not make a still sprite fast: speed is read from its units, not where it is drawn', () => {

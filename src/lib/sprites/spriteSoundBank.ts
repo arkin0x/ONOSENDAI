@@ -1,19 +1,22 @@
 /**
  * spriteSoundBank.ts - the sprites near you, heard (owner, 2026-12-25; lib/sprites/spriteSound.ts holds the rules,
- * lib/sprites/spriteVoices.ts the sounds).
+ * lib/sprites/spriteLoops.ts the recorded loops).
  *
  * scene/Sprites.tsx hands `update` the sprites near your avatar a few times a second. The nearest MAX_VOICES in range
- * sound, each its kind's own sound, as loud as hearGain says for how near it is, times its level, panned to where it
- * is as you face. Each comes in and goes out smoothly (FADE_S): one that leaves range, or that a nearer one takes the
- * place of, fades out and its nodes are stopped and let go. Nothing is made for a sprite out of range, and with none
- * in range there is not one node.
+ * sound, each its kind's own loop, as loud as hearGain says for how near it is, panned to where it is as you face.
+ * Each comes in smoothly (FADE_S) once its file has come (fetched the first time its kind is chosen). One a nearer one
+ * takes the place of goes out in FADE_S. One that leaves range, goes out of view or is gone (it vanished, or the
+ * frame no longer lists it) trails off over TAIL_S from where it was last heard, never cut short (owner, 2026-12-31:
+ * "some of them disappear very quickly"), and keeps its place among the MAX_VOICES while it does, so a quick one
+ * passing is heard out. If it comes back in the meantime it carries on. Nothing is made for a sprite out of range,
+ * and with none in range there is not one node.
  *
  * It goes through the one audio context (lib/audioContext) and the Sound effects gates (lib/sfx.ts sfxAllowed: the
  * Settings switch, MUTE ALL, TV, a hidden page): while any is shut, every voice fades out at once and none starts
  * (installSpriteSoundGates hears a mute or the page hidden even while no frame is drawn, and a watchdog fades every
  * voice out when the updates stop, as they do under the workshop bench or a game). While the browser holds sound
- * back nothing is made, and it is asked to let it out (lib/audioWake). Each sound peaks at SPRITE_PEAK touching
- * it (its SOUND_LEVEL), and those sounding together are turned down alike past TOGETHER_MOST.
+ * back nothing is made, and it is asked to let it out (lib/audioWake). Every loop is at LOOP_GAIN touching it, so
+ * none peaks past SPRITE_PEAK, and those sounding together are turned down alike past TOGETHER_MOST.
  */
 
 import { audioContext } from '../audioContext'
@@ -22,10 +25,15 @@ import { sfxAllowed } from '../sfx'
 import { useSoundMutes } from '../../store/useSoundMutes'
 import { useSfxSwitch } from '../../store/sfxSwitch'
 import { MAX_VOICES, pickVoices, type HeardSprite } from './spriteSound'
-import { SOUND_LEVEL, SOUND_VOICES, varyOf, type SpriteVoice } from './spriteVoices'
+import { LOOP_GAIN, spriteLoopFiles, startLoop, type SpriteLoopFiles, type SpriteVoice } from './spriteLoops'
 
 /** How long a voice takes to come in or go out, about, seconds (a time constant of a third of it). */
 export const FADE_S = 0.3
+/**
+ * How long a sprite that leaves range, goes out of view or is gone trails off, seconds, from where it was last heard:
+ * by then it is under a hundredth of its last level (a time constant of a fifth of it), and its place is free.
+ */
+export const TAIL_S = 1.5
 /** How far a pan is drawn in toward the middle: a sprite beside you is heard to that side, never in one ear only. */
 export const PAN_SHARE = 0.7
 /**
@@ -51,6 +59,8 @@ interface Live {
   /** The level and pan last sent. */
   gain: number
   pan: number
+  /** Trailing off since it left: its place is kept until this time on the context's clock. Absent while heard. */
+  tailUntil?: number
 }
 
 export interface BankDeps {
@@ -64,6 +74,8 @@ export interface BankDeps {
   later: (f: () => void, ms: number) => void
   /** The clock the watchdog reads, ms. */
   clock: () => number
+  /** The loops' files, fetched as they are first needed. */
+  files: Pick<SpriteLoopFiles, 'get'>
 }
 
 const DEPS: BankDeps = {
@@ -72,6 +84,7 @@ const DEPS: BankDeps = {
   wake: wakeAudio,
   later: (f, ms) => { setTimeout(f, ms) },
   clock: () => performance.now(),
+  files: spriteLoopFiles,
 }
 
 export class SpriteSoundBank {
@@ -83,22 +96,22 @@ export class SpriteSoundBank {
     this.deps = { ...DEPS, ...deps }
   }
 
-  /** How many sprites sound now. */
+  /** How many sprites sound now, those trailing off included. */
   get voices(): number { return this.live.size }
 
-  /** Which sprites sound now, and their sounds (for tests and checks). */
-  sounding(): { id: string; sound: string; gain: number }[] {
-    return [...this.live].map(([id, l]) => ({ id, sound: l.sound, gain: l.gain }))
+  /** Which sprites sound now, their sounds, and whether each is trailing off (for tests and checks). */
+  sounding(): { id: string; sound: string; gain: number; tail: boolean }[] {
+    return [...this.live].map(([id, l]) => ({ id, sound: l.sound, gain: l.gain, tail: l.tailUntil !== undefined }))
   }
 
-  /** The sprites near you now: the nearest in range sound, the rest go quiet. */
+  /** The sprites near you now: the nearest in range sound, those gone trail off, the rest go quiet. */
   update(heard: readonly HeardSprite[]): void {
     this.updated = this.deps.clock()
     try {
       if (!this.deps.allowed()) { this.silence(); return }
-      const pick = pickVoices(heard, MAX_VOICES, this.live)
-      if (pick.length === 0 && this.live.size === 0) return
-      const ac = pick.length > 0 ? this.deps.context() : this.contextIfMade()
+      const all = pickVoices(heard, Infinity, this.live)
+      if (all.length === 0 && this.live.size === 0) return
+      const ac = all.length > 0 ? this.deps.context() : this.contextIfMade()
       if (!ac) { this.drop(); return }
       if (ac.state !== 'running') {
         if (ac.state !== 'closed') this.deps.wake(ac)
@@ -106,13 +119,24 @@ export class SpriteSoundBank {
         return
       }
       const now = ac.currentTime
+      const inRange = new Map(all.map((p) => [p.id, p]))
+      for (const [id, l] of this.live) {
+        const p = inRange.get(id)
+        if (p && p.sound === l.sound) l.tailUntil = undefined
+        else if (!p && l.tailUntil === undefined) this.trail(l, now)
+        else if (p) this.fadeOut(id, l, now)
+      }
+      this.reap(now)
+      let tails = 0
+      for (const l of this.live.values()) if (l.tailUntil !== undefined) tails++
+      const pick = all.slice(0, Math.max(0, MAX_VOICES - tails))
       const keep = new Set(pick.map((p) => p.id))
-      for (const [id, l] of this.live) if (!keep.has(id) || pick.find((p) => p.id === id)?.sound !== l.sound) this.fadeOut(id, l, now)
+      for (const [id, l] of this.live) if (l.tailUntil === undefined && !keep.has(id)) this.fadeOut(id, l, now)
       let together = 0
       for (const p of pick) together += p.gain
       const share = together > TOGETHER_MOST ? TOGETHER_MOST / together : 1
       for (const p of pick) {
-        const gain = p.gain * share * (SOUND_LEVEL[p.sound] ?? 0)
+        const gain = p.gain * share * LOOP_GAIN
         const pan = Math.max(-1, Math.min(1, p.pan)) * PAN_SHARE
         let l = this.live.get(p.id)
         if (!l) {
@@ -128,16 +152,20 @@ export class SpriteSoundBank {
           l.panner.pan.setTargetAtTime(pan, now, FADE_S / 3)
           l.pan = pan
         }
-        l.voice.tick(now)
       }
     } catch {
       this.drop()
     }
   }
 
-  /** The watchdog: no update for STALE_MS (the frames have stopped), every voice fades out. */
+  /** The watchdog: no update for STALE_MS (the frames have stopped), every voice fades out; tails that are done are let go. */
   watch(): void {
-    if (this.live.size > 0 && this.deps.clock() - this.updated > STALE_MS) this.silence()
+    if (this.live.size === 0) return
+    if (this.deps.clock() - this.updated > STALE_MS) { this.silence(); return }
+    try {
+      const ac = this.contextIfMade()
+      if (ac) this.reap(ac.currentTime)
+    } catch { this.drop() }
   }
 
   /** Every voice fades out at once and stops: the gates shut, the scene gone. */
@@ -154,8 +182,8 @@ export class SpriteSoundBank {
   }
 
   private start(ac: AudioContext, id: string, sound: string, now: number): Live | null {
-    const design = SOUND_VOICES[sound]
-    if (!design) return null
+    const buffer = this.deps.files.get(ac, sound)
+    if (!buffer) return null
     const level = ac.createGain()
     level.gain.setValueAtTime(0, now)
     let panner: StereoPannerNode | null = null
@@ -165,10 +193,26 @@ export class SpriteSoundBank {
       level.connect(panner)
       panner.connect(ac.destination)
     } else level.connect(ac.destination)
-    const voice = design(ac, level, now, varyOf(id))
+    const voice = startLoop(ac, level, buffer, sound, id, now)
+    if (!voice) {
+      try { level.disconnect(); panner?.disconnect() } catch { /* gone already */ }
+      return null
+    }
     const l: Live = { sound, voice, level, panner, gain: 0, pan: 0 }
     this.live.set(id, l)
     return l
+  }
+
+  /** A sprite gone, out of view or out of range: it trails off from its last level, where it was last heard. */
+  private trail(l: Live, now: number): void {
+    l.tailUntil = now + TAIL_S
+    l.level.gain.setTargetAtTime(0, now, TAIL_S / 5)
+    l.gain = 0
+  }
+
+  /** Let go of the tails that are done: their places are free. */
+  private reap(now: number): void {
+    for (const [id, l] of this.live) if (l.tailUntil !== undefined && now >= l.tailUntil) this.fadeOut(id, l, now)
   }
 
   private fadeOut(id: string, l: Live, now: number): void {

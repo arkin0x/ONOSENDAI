@@ -4,11 +4,12 @@
  *
  * - Heard only within its hearing radius of you, measured from your avatar to the sprite's body (its centre less its
  *   radius, so a wide swarm is heard at its edge, not only at its heart): silent there and beyond, rising smoothly
- *   toward you (hearGain), and quiet even touching it (the level is in lib/sprites/spriteVoices.ts).
- * - The radius is HEAR_GIBSONS for a small, slow sprite and grows with its size and its speed (hearRadius; owner,
- *   2026-12-27: "5 gibsons may be too short depending on the size of the sprite and its speed. Scale this radius
- *   appropriately"): a big one is heard further off, and a fast one about LEAD_S before it reaches you, never past
- *   HEAR_MAX.
+ *   toward you (hearGain), and quiet even touching it (the level is in lib/sprites/spriteLoops.ts).
+ * - The radius is HEAR_GIBSONS for a small, slow sprite and grows with its size (hearRadius; owner, 2026-12-27: "5
+ *   gibsons may be too short depending on the size of the sprite and its speed. Scale this radius appropriately"),
+ *   and a moving one is heard LEAD_S before it reaches you, never past HEAR_MAX (owner, 2026-12-31: "the faster the
+ *   sprite is, the farther the range you can hear it at needs to be so you get a hint and hear it before it's gone,
+ *   and hopefully, before it arrives").
  * - Every kind its own sound: SOUND_OF maps each kind's id (lib/sprites/kinds.ts) to its sound, one to one. A kind
  *   this table does not have (one from a later version of the app) is silent.
  * - Only the MAX_VOICES loudest sprites in range sound at once (pickVoices): never dozens.
@@ -22,15 +23,20 @@ import { KINDS } from './kinds'
 export const HEAR_GIBSONS = 5
 /** The radius grows by this share of the sprite's body radius: a wide swarm or wall is heard from further. */
 export const SIZE_SHARE = 0.5
-/** And by how far the sprite goes in this many seconds: a fast one is heard about this long before it is on you. */
-export const LEAD_S = 1.2
-/** The most any radius grows to, gibsons. */
-export const HEAR_MAX = 24
+/** A moving sprite is heard this many seconds before it reaches you: its radius is at least its speed times this. */
+export const LEAD_S = 2
+/** The most any radius grows to, gibsons: room for the fast travellers' LEAD_S. */
+export const HEAR_MAX = 64
 
-/** A sprite's hearing radius, gibsons: HEAR_GIBSONS, grown by its body radius `rho` and its `speed` (gibsons a second), to HEAR_MAX at most. */
+/**
+ * A sprite's hearing radius, gibsons: the size rule (HEAR_GIBSONS, grown by its body radius `rho`) or how far it goes
+ * in LEAD_S at its `speed` (gibsons a second), whichever is further, to HEAR_MAX at most.
+ */
 export function hearRadius(rho: number, speed: number): number {
-  const grow = SIZE_SHARE * (rho > 0 ? rho : 0) + LEAD_S * (speed > 0 ? speed : 0)
-  return Number.isFinite(grow) ? Math.min(HEAR_MAX, HEAR_GIBSONS + grow) : HEAR_GIBSONS
+  const size = HEAR_GIBSONS + SIZE_SHARE * (rho > 0 ? rho : 0)
+  const lead = LEAD_S * (speed > 0 ? speed : 0)
+  const r = Math.max(size, lead)
+  return Number.isFinite(r) ? Math.min(HEAR_MAX, r) : HEAR_GIBSONS
 }
 
 /** The most sprites sounding at once, the nearest first. */

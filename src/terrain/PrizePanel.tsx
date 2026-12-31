@@ -22,9 +22,9 @@
 
 import { ITEM_ORANGE, isItemPrize } from '../lib/blueprint/itemMark'
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
-import { Bomb, Boxes, Hammer, Music, PackageCheck, Rocket, Sparkles } from 'lucide-react'
+import { Bomb, Boxes, Crosshair, Hammer, Music, PackageCheck, Rocket, Sparkles } from 'lucide-react'
 import { isShipPrize } from '../lib/ships/shipDef'
-import { isAuroraPrize, isBlockPrize, isFlarePrize, isMissilePrize, isPodPrize, isQuarryPlusPrize, isQuarryPrize, isSalvagePrize, isVoidsirenPrize, toolWhat } from '../lib/blueprint/gameCard'
+import { isAmmoCanPrize, isAuroraPrize, isBlockPrize, isFlarePrize, isMissilePrize, isPodPrize, isQuarryPlusPrize, isQuarryPrize, isSalvagePrize, isVoidsirenPrize, toolWhat } from '../lib/blueprint/gameCard'
 import { salvageArt } from './salvageArt'
 import voidsirenIcon from '../assets/voidsiren.png'
 import { Chamfer } from '../hud/ui/Chamfer'
@@ -129,10 +129,9 @@ export async function takeAllWithFlight(toys: ToyRow[]): Promise<void> {
   for (const t of [...toys].sort((a, b) => rank(a) - rank(b))) await takeWithFlight(t.rowKey)
 }
 
-/** A maker's name for a prize: their profile's, a short npub, or the game's own for a starter recipe. */
+/** A player's name for a prize they drew: their profile's, or a short npub. The game's own prizes say no maker. */
 function MakerName({ maker }: { maker: string }): JSX.Element {
-  const profile = useProfile(maker === 'game' ? null : maker)
-  if (maker === 'game') return <>a starter recipe</>
+  const profile = useProfile(maker)
   return <>{profile?.name?.trim() || shortNpub(maker)}</>
 }
 
@@ -190,7 +189,7 @@ export function PrizeCardView({ prize, name, glow, by, what, take, onClose, keyO
       <div className="modal prize-modal" role="dialog" aria-modal="true" aria-label={name} onPointerDown={onClose}>
         <div className="modal__card prize-card" onPointerDown={(e) => e.stopPropagation()} style={{ ['--prize-glow' as string]: glow }}>
           <div className="prize-card__head">
-            {isBlockPrize(prize) ? <Swatch id={prize.block} size={18} /> : isQuarryPrize(prize) ? <Bomb size={16} strokeWidth={2} aria-hidden /> : isAuroraPrize(prize) ? <Sparkles size={16} strokeWidth={2} aria-hidden /> : isVoidsirenPrize(prize) ? <Music size={16} strokeWidth={2} aria-hidden /> : isPodPrize(prize) || isMissilePrize(prize) || isShipPrize(prize) ? <Rocket size={16} strokeWidth={2} aria-hidden /> : prize.type === 'tool' ? <Hammer size={16} strokeWidth={2} aria-hidden /> : <Boxes size={16} strokeWidth={2} aria-hidden />}
+            {isBlockPrize(prize) ? <Swatch id={prize.block} size={18} /> : isQuarryPrize(prize) ? <Bomb size={16} strokeWidth={2} aria-hidden /> : isAuroraPrize(prize) ? <Sparkles size={16} strokeWidth={2} aria-hidden /> : isVoidsirenPrize(prize) ? <Music size={16} strokeWidth={2} aria-hidden /> : isAmmoCanPrize(prize) ? <Crosshair size={16} strokeWidth={2} aria-hidden /> : isPodPrize(prize) || isMissilePrize(prize) || isShipPrize(prize) ? <Rocket size={16} strokeWidth={2} aria-hidden /> : prize.type === 'tool' ? <Hammer size={16} strokeWidth={2} aria-hidden /> : <Boxes size={16} strokeWidth={2} aria-hidden />}
             <h2>{name}</h2>
             {isItemPrize(prize) && <span className="item-chip" style={{ ['--item' as string]: ITEM_ORANGE }}>ITEM</span>}
             <ModalClose onClose={onClose} />
@@ -221,7 +220,7 @@ export function PrizeCard(): JSX.Element | null {
   return (
     <PrizeCardView
       prize={toy.prize} name={prizeName(toy)} glow={toy.maker === 'game' ? GAME_GLOW : authorColour(toy.maker)} keyOf={toy.rowKey} maker={toy.maker}
-      by={toy.maker === 'game' ? 'From its own recipe' : <>From {toy.name}, by <MakerName maker={toy.maker} /></>}
+      by={toy.maker === 'game' ? undefined : <>From {toy.name}, by <MakerName maker={toy.maker} /></>}
       what={prizeWhat(toy.prize)} take={() => void takeWithFlight(toy.rowKey)} onClose={close}
     />
   )
@@ -260,7 +259,7 @@ export function PrizePicker({ here }: { here: ToyRow[] }): JSX.Element | null {
                   </span>
                   <span className="prize-row__text">
                     <span className="prize-row__name">{prizeName(t)}</span>
-                    <span className="prize-row__by">{t.maker === 'game' ? 'From its own recipe' : <>From {t.name}, by <MakerName maker={t.maker} /></>}</span>
+                    {t.maker !== 'game' && <span className="prize-row__by">From {t.name}, by <MakerName maker={t.maker} /></span>}
                   </span>
                   <button className="prize-row__take" onClick={() => void takeWithFlight(t.rowKey)}>TAKE</button>
                 </li>

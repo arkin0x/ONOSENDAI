@@ -20,6 +20,7 @@
  * | asking | nothing in WALK | what shipWish asked for this frame, gibsons a second: what the fuel is worked out from |
  * | wall | walkFluid substep | a grid line this machine cannot cross: met as a wall, before the step is taken |
  * | onStop | useWalk stop | the walk stopped (a step that did not land, STOP): the throttle goes to zero |
+ * | frozen | walkFluid wishNow | its WORK PAD is set down (store/workPadStore.ts): nothing it asks moves it, until the pad is stowed |
  *
  * Not seated, nothing here is read and WALK is exactly what it was.
  */
@@ -35,6 +36,12 @@ export const shipDrive = {
   thrust: 0,
   /** The throttle's own side push, -1 (left) to 1 (right). */
   side: 0,
+  /** A kind with an analog band (the Brawler's): its sides already eased, -1 to 1, in place of the holds and the push; null for every other. */
+  analogSide: null as number | null,
+  /** What a full side push is then, gibsons a second (the band's top). */
+  sideTop: 0,
+  /** The seat's weapons aim from the ship seen from outside (VIEW behind you): its launchers at their own place, no seat dip. */
+  outsideAim: false,
   /** Gibsons a second per second. */
   accel: 0,
   decel: 0,
@@ -50,6 +57,8 @@ export const shipDrive = {
   onStop: null as (() => void) | null,
   /** GRAVITY switched while seated (it is held off in a ship): the choice to go back to on getting out. */
   onGravity: null as ((on: boolean) => void) | null,
+  /** Its WORK PAD is set down (store/workPadStore.ts): it cannot fly or thrust until the pad is stowed. */
+  frozen: false,
 }
 
 /** Everything back to "no ship": for getting out, and for tests. */
@@ -58,8 +67,12 @@ export function resetShipDrive(): void {
   shipDrive.cruise = 0
   shipDrive.thrust = 0
   shipDrive.side = 0
+  shipDrive.analogSide = null
+  shipDrive.sideTop = 0
+  shipDrive.outsideAim = false
   shipDrive.accel = 0
   shipDrive.decel = 0
   shipDrive.cap = Infinity
   shipDrive.asking = 0
+  shipDrive.frozen = false
 }

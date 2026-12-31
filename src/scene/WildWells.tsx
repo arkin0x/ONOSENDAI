@@ -7,7 +7,8 @@
  * | the core | a placed well's polished silver ball (scene/wellCore.ts, scene/silverEnv.ts), cracked where a placed one is cut into panels: jagged crags, some with an orange to red ember in them, every well its own way (scene/wellCrags.ts; a pair's two cores apart, a nearer copy as its original), at its true size, where its orbit puts it now |
  * | the ring | the placed wells' faint pale ring, facing you; for a few seconds after each new Bitcoin block it brightens softly and fades back (owner, 2026-12-25: the look only) |
  * | the lens | the sky behind the core bent round it, a dark ring of nothing hugging the core (scene/WildLens.tsx): drawn after the scene, so only what lies behind the well moves |
- * | far off | while the core is under 3 pixels across, a pale point, never brighter than the brightest stars; past four reaches, the path ahead (the next twelfth of a lap) as a thin line fading to nothing, so a pilot can see which way it goes and lead it |
+ * | its size, from far off | the ring's quad tells it (lib/gravityWell/farSize.ts, scene/GravityWells.tsx WELL_RING_FRAGMENT; owner, 2026-12-27): a small well a modest ring or two, a large one and a giant a brighter, wider ring with fainter rings beyond and a soft violet halo reaching many core radii out; a core too small to see keeps a least size by its size, an ember at its heart. Within about a reach nothing of this shows |
+ * | far off | while the core is under 3 pixels across, a pale point, never brighter than the brightest stars; past four reaches, its tail (where it was over the last twelfth of a lap: lib/wildWells/tail.ts; owner, 2026-12-27: "the tail on wells should show where it has been") as a thin line from the core's edge, brightest there and fading to nothing into the past |
  * | inside the core | the placed wells' dark swirl over the picture |
  *
  * Seen from twice the size's plain sight (lib/wildWells SIGHT), fading in from there; past what the camera reaches it
@@ -20,6 +21,7 @@ import { useFrame } from '@react-three/fiber'
 import { AdditiveBlending, BackSide, BufferAttribute, BufferGeometry, Group, Line, Matrix4, Mesh, Points, ShaderMaterial, Vector3, Vector4, type PerspectiveCamera } from 'three'
 import type { ViewAxes } from '../lib/space'
 import { SIGHT, stateAt, wildKey, type WildWell } from '../lib/wildWells/wildWells'
+import { TAIL_POINTS, tailInto } from '../lib/wildWells/tail'
 import { wildWellsOn } from '../lib/wildWells/switch'
 import { startWildWells, useWildWells } from '../store/useWildWells'
 import { wildClock } from '../store/wildClock'
@@ -31,10 +33,12 @@ import { CORE_VERTEX, coreFragment, coreGeometry, surfaceAmount } from './wellCo
 import { latticeOf } from './wellSurface'
 import { WELL_CRAGS, cragsOf } from './wellCrags'
 import { CRISP_LINE_BLEND } from './shardFaces'
-import { WellMirror, INSIDE_FRAGMENT, INSIDE_FROM, INSIDE_TO, INSIDE_VERTEX, NEAR_FROM, NEAR_TO, RING_AT, RING_GEOMETRY, RING_VERTEX, RING_WIDTH, RING_ALPHA } from './GravityWells'
+import { WellMirror, HEART_EMBER, INSIDE_FRAGMENT, INSIDE_FROM, INSIDE_TO, INSIDE_VERTEX, NEAR_FROM, NEAR_TO, RING_AT, RING_GEOMETRY, RING_HALF, RING_VERTEX, WELL_RING_FRAGMENT, ringFar, ringUniforms } from './GravityWells'
+import { farSign } from '../lib/gravityWell/farSize'
 import { keepOutOfViews } from './portalRegistry'
 import { lensSlot, type LensSlot } from './wildLensRegistry'
 import { registerMirrorWell, type MirrorWell } from './wellMirror'
+import { hideWellMark, placeWellMark, useWellMark, wellMarkIdOf } from './wellMarkRegistry'
 
 const CORE_FRAGMENT = coreFragment(WELL_CRAGS)
 
@@ -52,11 +56,10 @@ const FAINT = 0.45
 const POINT_UNDER_PX = 3
 /** The point's size, pixels, and its colour: pale, a little cool, under the brightest stars. */
 const POINT_PX = 2.5
-/** The path ahead: this share of a lap, in this many points, and only past this many reaches away. */
-const PATH_SHARE = 1 / 12
-const PATH_POINTS = 48
+/** The tail (lib/wildWells/tail.ts: TAIL_SHARE of a lap behind, TAIL_POINTS points), only past this many reaches away. */
+const PATH_POINTS = TAIL_POINTS
 const PATH_FROM_REACHES = 4
-/** The path's brightest, at the well, fading to nothing at its end. */
+/** The tail's brightest, at the well, fading to nothing at its oldest. */
 const PATH_ALPHA = 0.32
 /** A new block: the ring comes up over BLOCK_RISE_S, back down over BLOCK_FALL_S, at most this many times brighter. */
 const BLOCK_RISE_S = 0.6
@@ -82,21 +85,6 @@ export function seenAt(d: number, tier: number): number {
   const t = (d - s) / s
   return FAINT * (1 - t) * (1 - t)
 }
-
-const RING_FRAGMENT = `
-uniform float uFade;
-uniform float uAt;
-uniform float uWidth;
-varying vec2 vP;
-void main() {
-  float r = length(vP);
-  float d = abs(r - uAt) / max(uWidth, 1e-4);
-  float band = exp(-d * d * 2.5);
-  float inner = smoothstep(uAt * 0.55, uAt, r) * (1.0 - smoothstep(uAt, 1.0, r)) * 0.1;
-  float a = clamp((band + inner) * ${RING_ALPHA.toFixed(3)} * uFade, 0.0, 1.0);
-  if (a < 0.002) discard;
-  gl_FragColor = vec4(vec3(0.86, 0.9, 0.96), a);
-}`
 
 const POINT_VERTEX = `
 uniform float uSize;
@@ -146,12 +134,13 @@ function WildLook({ well, member, axes }: { well: WildWell; member: 0 | 1; axes:
     uniforms: { uFade: { value: 0 }, uReflOn: { value: 0 }, uRefl: { value: null }, uReflD: { value: 1 }, uCentre: { value: new Vector3() }, uGib: { value: 1 }, uDetail: { value: 0 }, uLattice: { value: new Vector4().fromArray(latticeOf(rc)) }, uCrag: { value: new Vector4().fromArray(cragsOf(cragId, rc)) }, ...silverUniforms() },
     transparent: false, depthWrite: true, toneMapped: false, fog: false, ...CRISP_LINE_BLEND,
   }), [rc, cragId])
-  const half = RING_AT + RING_WIDTH * 4
+  // The ring's quad, and from far off the sign of the well's size in it (lib/gravityWell/farSize.ts), an ember at its heart.
   const ringMat = useMemo(() => new ShaderMaterial({
-    vertexShader: RING_VERTEX, fragmentShader: RING_FRAGMENT,
-    uniforms: { uFade: { value: 0 }, uAt: { value: RING_AT / half }, uWidth: { value: RING_WIDTH / half } },
+    vertexShader: RING_VERTEX, fragmentShader: WELL_RING_FRAGMENT,
+    uniforms: ringUniforms(HEART_EMBER),
     transparent: true, depthWrite: false, toneMapped: false, fog: false, ...CRISP_LINE_BLEND,
-  }), [half])
+  }), [])
+  const sign = useMemo(() => farSign(rc, RING_AT, RING_HALF), [rc])
   const insideMat = useMemo(() => new ShaderMaterial({
     vertexShader: INSIDE_VERTEX, fragmentShader: INSIDE_FRAGMENT,
     uniforms: { uInside: { value: 0 }, uTime: { value: 0 }, uRes: { value: [1, 1] } },
@@ -189,6 +178,8 @@ function WildLook({ well, member, axes }: { well: WildWell; member: 0 | 1; axes:
   }, [mirror])
   // The lens's slot for this member (scene/WildLens.tsx reads them all).
   const slot = useMemo<LensSlot>(() => lensSlot(), [])
+  // Where it is on screen for the HUD's mark over a watched well (hud/WatchedWellMarks.tsx): the first core of a pair.
+  const mark = useWellMark(wellMarkIdOf(well.id, member))
   useEffect(() => () => { slot.free() }, [slot])
 
   const m = useMemo(() => new Matrix4(), [])
@@ -198,7 +189,7 @@ function WildLook({ well, member, axes }: { well: WildWell; member: 0 | 1; axes:
   const ez = useMemo(() => new Vector3(), [])
   const centre = useMemo(() => new Vector3(), [])
   const drawn = useMemo(() => new Vector3(), [])
-  const scratch = useMemo(() => ({ p: new Float64Array(6), v: new Float64Array(6), q: new Float64Array(6), qv: new Float64Array(6), ndc: new Vector3() }), [])
+  const scratch = useMemo(() => ({ p: new Float64Array(6), v: new Float64Array(6), q: new Float64Array(6), qv: new Float64Array(6), ndc: new Vector3(), tail: new Float64Array(PATH_POINTS * 3) }), [])
   const placedFor = useRef<{ anchor: unknown; zoom: number; axes: ViewAxes | null }>({ anchor: null, zoom: NaN, axes: null })
   useFrame((state) => {
     const g = group.current, c = core.current, r = ring.current, pt = point.current, ln = path.current
@@ -229,6 +220,7 @@ function WildLook({ well, member, axes }: { well: WildWell; member: 0 | 1; axes:
     if (g.visible !== on) g.visible = on
     slot.strength = 0
     mirror.shown = false
+    hideWellMark(mark)
     if (!on) return
     // Past what the camera reaches: nearer along the same line, smaller by as much.
     const s = d > FAR_DRAW ? FAR_DRAW / d : 1
@@ -251,23 +243,25 @@ function WildLook({ well, member, axes }: { well: WildWell; member: 0 | 1; axes:
     const away = dG / rc
     const outside = away >= NEAR_TO ? 1 : away <= NEAR_FROM ? 0 : (away - NEAR_FROM) / (NEAR_TO - NEAR_FROM)
     const glow = blockGlow((performance.now() - useWildWells.getState().blockAt) / 1000)
-    r.scale.setScalar(rcDraw * half)
+    r.scale.setScalar(rcDraw * ringFar(ringMat, sign, rc, away, px))
     r.quaternion.copy(cam.quaternion)
-    ringMat.uniforms.uFade.value = seen * outside * (1 + BLOCK_GAIN * glow)
+    ringMat.uniforms.uFade.value = seen * outside
+    ringMat.uniforms.uBlock.value = 1 + BLOCK_GAIN * glow
     if (r.visible !== outside > 0) r.visible = outside > 0
     // Too small to see as a ball: the pale point.
     const showPoint = px * 2 < POINT_UNDER_PX
     if (pt.visible !== showPoint) pt.visible = showPoint
     if (showPoint) pointMat.uniforms.uFade.value = 0.85 * seen
-    // The path ahead, far enough off that it never clutters a close view.
+    // Its tail, where it has been, far enough off that it never clutters a close view: from the core's edge, brightest
+    // there, fading into the past.
     const showPath = dG > PATH_FROM_REACHES * well.reach
     if (ln.visible !== showPath) ln.visible = showPath
     if (showPath) {
       const arr = (pathGeo.attributes.position as BufferAttribute).array as Float32Array
-      const span = PATH_SHARE * well.P * 1000
+      const t = scratch.tail
+      tailInto(well, member, now, rc, t, scratch)
       for (let i = 0; i < PATH_POINTS; i++) {
-        stateAt(well, now + (i / (PATH_POINTS - 1)) * span, scratch.q, scratch.qv)
-        const dx = (scratch.q[j] - p[j]) * s, dy = (scratch.q[j + 1] - p[j + 1]) * s, dz = (scratch.q[j + 2] - p[j + 2]) * s
+        const dx = t[3 * i] * s, dy = t[3 * i + 1] * s, dz = t[3 * i + 2] * s
         arr[3 * i] = ex.x * dx + ey.x * dy + ez.x * dz
         arr[3 * i + 1] = ex.y * dx + ey.y * dy + ez.y * dz
         arr[3 * i + 2] = ex.z * dx + ey.z * dy + ez.z * dz
@@ -300,6 +294,7 @@ function WildLook({ well, member, axes }: { well: WildWell; member: 0 | 1; axes:
     slot.dist = d * s
     slot.reach = rcDraw
     slot.strength = ahead ? seen * outside : 0
+    placeWellMark(mark, slot, ahead, seen)
   })
   return (
     <group ref={group} visible={false}>

@@ -2,8 +2,12 @@
  * watch.ts - the wild wells you WATCH (owner, 2026-12-26: "wild wells should show the gravity chip. inside, the wild
  * well should have a watch button to put it in the codex"), and which of them are here.
  *
- * DEVICE-LOCAL, as a watched sprite (store/spriteWatch.ts): nothing is published, no event of any kind. A mark is the
- * well's id, when WATCH was pressed and the block then. The id names the well for ever (its size and its region:
+ * A mark also says which name of the wells it was made under (WELL_NAME); a draft-era one (none) is never read as a well.
+ *
+ * KEPT PER IDENTITY on the device, and on your other devices through your private player record (store/playerSync.ts:
+ * sealed to you, nothing readable on the relay). A mark is the well's id, when WATCH was pressed and the block then.
+ * UNWATCH leaves a tombstone (`off`): no later than when it was pressed and never before the mark it took off, so a
+ * copy on another device that still has the mark does not bring it back, and a watch pressed after it stands. The id names the well for ever (its size and its region:
  * wildWells.ts wellOf), and where it is at any moment comes from the id and the world clock alone, so a watched well is
  * followed as it drifts, and how far it has drifted since is worked out, never kept: no place is stored.
  *
@@ -14,21 +18,57 @@
 import type { Plane } from 'cyberspace-core'
 import type { Position } from '../space'
 import { formatDistance } from 'sno-core/scale'
-import { T0_MS, TIERS, stateAt, wellOf, wildKey, type WildWell } from './wildWells'
+import { radiusOf } from '../gravityWell/wellRules'
+import { PLAIN_COUNT_MAX, roundedLog2 } from '../terrain/starredChunk'
+import { T0_MS, TIERS, stateAt, wellOf, wildKey, type Orbit, type WildWell } from './wildWells'
 
 /** The record's prefix; the pubkey follows (lib/kvStore.ts MOVED_PREFIXES). */
 export const WILD_WATCH_PREFIX = 'onosendai:wildwatch:'
 
-/** A watch: when WATCH was pressed (Unix ms, the world clock), and the block then (-1 while not known). */
+/**
+ * The name the wild wells are worked out under now (wildWells.ts DOMAIN, CYBERSPACE_WILD_WELL_V1; owner, 2026-12-30:
+ * "ship wells v1"). Every watch made from 2.66.0 on carries it.
+ */
+export const WELL_NAME = 'v1'
+
+/**
+ * A watch: when WATCH was pressed (Unix ms, the world clock), the block then (-1 while not known), and the wells' name
+ * it was made under. A watch with no name is a draft-era one (CYBERSPACE_WILD_WELL_DRAFT, before 2.66.0): its id named
+ * a well that has moved, and the same region may hold another well now, so it is never read as a well. The CODEX shows
+ * it once as moved and takes it off, on every device (terrain/BagCodexWells.tsx, store/wildWatch.ts dropDraftWatches).
+ */
 export interface WildMark {
   at: number
   block: number
+  name?: typeof WELL_NAME
 }
+
+/** Whether `m` is a watch made under the wells' name now (not a draft-era one). */
+export const isCurrentMark = (m: WildMark | null | undefined): boolean => !!m && m.name === WELL_NAME
+
+/** The watches made under the wells' name now, by id: the wells you watch. */
+export function currentWatched(r: WildWatchRecord): Record<string, WildMark> {
+  const out: Record<string, WildMark> = {}
+  for (const [id, m] of Object.entries(r.watched)) if (isCurrentMark(m)) out[id] = m
+  return out
+}
+
+/** The draft-era watches, by id: wells that moved with the update, never read as wells. */
+export function draftWatched(r: WildWatchRecord): Record<string, WildMark> {
+  const out: Record<string, WildMark> = {}
+  for (const [id, m] of Object.entries(r.watched)) if (!isCurrentMark(m)) out[id] = m
+  return out
+}
+
+/** The watch of `id` made under the wells' name now, or null (none, or a draft-era one). */
+export const currentMark = (r: WildWatchRecord, id: string): WildMark | null => (isCurrentMark(r.watched[id]) ? r.watched[id] : null)
 
 export interface WildWatchRecord {
   v: 1
   /** Each watched well's mark, by its id. */
   watched: Readonly<Record<string, WildMark>>
+  /** Each well taken off the list, by its id, with when (Unix ms): a mark made at or before it is gone. */
+  off?: Readonly<Record<string, number>>
 }
 
 export const NO_WILD_WATCH: WildWatchRecord = { v: 1, watched: {} }
@@ -47,30 +87,78 @@ export function readWildWatch(text: string | null): WildWatchRecord {
   let raw: unknown
   try { raw = JSON.parse(text) } catch { return NO_WILD_WATCH }
   const w = (raw as { watched?: unknown } | null)?.watched
-  if (!w || typeof w !== 'object') return NO_WILD_WATCH
+  const o = (raw as { off?: unknown } | null)?.off
+  const off: Record<string, number> = {}
+  if (o && typeof o === 'object') for (const [id, t] of Object.entries(o as Record<string, unknown>)) if (isWildId(id) && typeof t === 'number' && Number.isFinite(t) && t >= 0) off[id] = t
   const watched: Record<string, WildMark> = {}
-  for (const [id, m] of Object.entries(w as Record<string, unknown>)) {
-    const at = (m as { at?: unknown } | null)?.at
-    const block = (m as { block?: unknown } | null)?.block
-    if (!isWildId(id) || typeof at !== 'number' || !Number.isFinite(at)) continue
-    watched[id] = { at, block: typeof block === 'number' && Number.isInteger(block) && block >= 0 ? block : -1 }
+  if (w && typeof w === 'object') {
+    for (const [id, m] of Object.entries(w as Record<string, unknown>)) {
+      const mark = readWildMark(m)
+      if (!isWildId(id) || !mark || mark.at <= (off[id] ?? -1)) continue
+      watched[id] = mark
+    }
   }
-  return { v: 1, watched }
+  return Object.keys(off).length > 0 ? { v: 1, watched, off } : { v: 1, watched }
+}
+
+/** A mark read back, or null. */
+export function readWildMark(m: unknown): WildMark | null {
+  const at = (m as { at?: unknown } | null)?.at
+  const block = (m as { block?: unknown } | null)?.block
+  if (typeof at !== 'number' || !Number.isFinite(at) || at < 0) return null
+  const name = (m as { name?: unknown } | null)?.name
+  return { at, block: typeof block === 'number' && Number.isInteger(block) && block >= 0 ? block : -1, ...(name === WELL_NAME ? { name: WELL_NAME } : {}) }
 }
 
 export const writeWildWatch = (r: WildWatchRecord): string => JSON.stringify(r)
 
-/** Watched from `mark`; one already watched keeps its first mark. */
+/**
+ * Watched from `mark`, under the wells' name now; one already watched keeps its first mark. A draft-era watch of the
+ * same id is no watch of this well: the new mark takes its place, later than it, so a merge keeps the new one. Always
+ * later than the last UNWATCH of it, though a clock was set back.
+ */
 export function withWildWatch(r: WildWatchRecord, id: string, mark: WildMark): WildWatchRecord {
-  if (!isWildId(id) || r.watched[id] !== undefined) return r
-  return { v: 1, watched: { ...r.watched, [id]: mark } }
+  if (!isWildId(id) || isCurrentMark(r.watched[id])) return r
+  const gone = r.off?.[id]
+  const old = r.watched[id]
+  let at = gone !== undefined && gone >= mark.at ? gone + 1 : mark.at
+  if (old && old.at >= at) at = old.at + 1
+  return { ...r, v: 1, watched: { ...r.watched, [id]: { at, block: mark.block, name: WELL_NAME } } }
 }
 
-export function withoutWildWatch(r: WildWatchRecord, id: string): WildWatchRecord {
-  if (r.watched[id] === undefined) return r
+/** Watched no more, from `now` (Unix ms): a tombstone at least as late as the mark, so no copy of that mark comes back. */
+export function withoutWildWatch(r: WildWatchRecord, id: string, now = 0): WildWatchRecord {
+  const mark = r.watched[id]
+  if (mark === undefined) return r
   const watched = { ...r.watched }
   delete watched[id]
-  return { v: 1, watched }
+  return { v: 1, watched, off: { ...r.off, [id]: Math.max(now, mark.at, r.off?.[id] ?? 0) } }
+}
+
+/**
+ * The draft-era watches among `ids` taken off from `now` (Unix ms), as UNWATCH takes one off: a tombstone each, so no
+ * copy of the old mark on another device brings it back. A watch of the same id made under the wells' name now stays.
+ */
+export function withoutDraftWatches(r: WildWatchRecord, ids: readonly string[], now = 0): WildWatchRecord {
+  return ids.reduce((acc, id) => (acc.watched[id] === undefined || isCurrentMark(acc.watched[id]) ? acc : withoutWildWatch(acc, id, now)), r)
+}
+
+/**
+ * Two copies of one identity's record as one (another device's, another tab's): each tombstone the later, and each
+ * well watched in either by the later mark that no tombstone covers. Which comes first makes no difference.
+ */
+export function mergeWildWatch(a: WildWatchRecord, b: WildWatchRecord): WildWatchRecord {
+  const off: Record<string, number> = { ...a.off }
+  for (const [id, t] of Object.entries(b.off ?? {})) off[id] = Math.max(off[id] ?? -1, t)
+  const watched: Record<string, WildMark> = {}
+  for (const id of new Set([...Object.keys(a.watched), ...Object.keys(b.watched)])) {
+    const live = [a.watched[id], b.watched[id]].filter((m): m is WildMark => !!m && m.at > (off[id] ?? -1))
+    if (live.length === 0) continue
+    // The later mark; on a tie, one made under the wells' name now, then the higher block.
+    const [x, y] = live
+    watched[id] = !y || x.at > y.at || (x.at === y.at && (isCurrentMark(x) !== isCurrentMark(y) ? isCurrentMark(x) : x.block >= y.block)) ? x : y
+  }
+  return Object.keys(off).length > 0 ? { v: 1, watched, off } : { v: 1, watched }
 }
 
 /** The well an id names, worked out again from its region (null for an id that names none). */
@@ -92,11 +180,34 @@ export function memberDistances(w: WildWell, at: Position, t: number): number[] 
   return w.pair ? [d0, Math.hypot(ox + p[3], oy + p[4], oz + p[5])] : [d0]
 }
 
-/** Where member 0's core centre is at time `t` (Unix ms), gibsons from its region's base corner. */
-function centreAt(w: WildWell, t: number): [number, number, number] {
+/** Where its nearer member's core centre is at time `t` (Unix ms), from the gibson `at`: a gibson (a single well: itself). */
+export function nearerMemberAt(w: WildWell, at: Position, t: number): Position {
   const p = new Float64Array(6), v = new Float64Array(6)
   stateAt(w, t, p, v)
-  return [p[0], p[1], p[2]]
+  const d = memberDistances(w, at, t)
+  const j = d.length > 1 && d[1] < d[0] ? 3 : 0
+  return { x: w.bx + BigInt(Math.floor(p[j])), y: w.by + BigInt(Math.floor(p[j + 1])), z: w.bz + BigInt(Math.floor(p[j + 2])) }
+}
+
+/**
+ * A distance in gibsons and in metres (owner, 2026-12-27: "we need gibsons as well as the metric for distance"): the
+ * gibsons in full up to 2^17 and as a power of 2 past it, as the app writes long counts (lib/terrain/starredChunk.ts
+ * countWords), the metres as every marker says a distance: "8,220 gibsons · 954 nm", "2^72 gibsons · 31800 AU".
+ */
+export function farBothWords(gibsons: number): string {
+  if (!Number.isFinite(gibsons)) return DISTANCE_NOT_KNOWN
+  const n = BigInt(Math.max(0, Math.round(gibsons)))
+  const g = n > PLAIN_COUNT_MAX ? `2^${roundedLog2(n)}` : n.toLocaleString('en-US')
+  return `${g} ${n === 1n ? 'gibson' : 'gibsons'} · ${farWords(gibsons)}`
+}
+
+/** Scratch for centreAt: a target on a wild well asks where it is every frame (scene/TargetProjector.tsx). */
+const centreP = new Float64Array(6), centreV = new Float64Array(6)
+
+/** Where member 0's core centre is at time `t` (Unix ms), gibsons from its region's base corner. */
+function centreAt(w: WildWell, t: number): [number, number, number] {
+  stateAt(w, t, centreP, centreV)
+  return [centreP[0], centreP[1], centreP[2]]
 }
 
 /** How far a well has drifted between two moments (Unix ms), gibsons, as the crow flies. */
@@ -107,8 +218,8 @@ export function driftBetween(w: WildWell, from: number, to: number): number {
 
 /** The gibson member 0's core centre is in at time `t` (Unix ms): where a ROUTE to it looks. */
 export function wildCentreAt(w: WildWell, t: number): Position {
-  const c = centreAt(w, t)
-  return { x: w.bx + BigInt(Math.floor(c[0])), y: w.by + BigInt(Math.floor(c[1])), z: w.bz + BigInt(Math.floor(c[2])) }
+  stateAt(w, t, centreP, centreV)
+  return { x: w.bx + BigInt(Math.floor(centreP[0])), y: w.by + BigInt(Math.floor(centreP[1])), z: w.bz + BigInt(Math.floor(centreP[2])) }
 }
 
 /** The wild wells whose pull reaches the gibson `at` in `plane` at time `t`: those the room chip shows. */
@@ -139,6 +250,93 @@ export function wildCyclical(w: Pick<WildWell, 'P' | 'Pp'>): boolean {
 /** Where the well's HOME is, gibsons from its region's base: member 0 at time zero (wildWells.ts T0_MS), where each cycle begins. */
 export function wildHomeOffset(w: WildWell): [number, number, number] {
   return centreAt(w, T0_MS)
+}
+
+/** Where the well's HOME is, a gibson: what VIEW HOME looks at (owner, 2026-12-27: "we need a home button too"). */
+export function wildHomeAt(w: WildWell): Position {
+  return wildCentreAt(w, T0_MS)
+}
+
+/**
+ * The orbit a well of it travels, gibsons: the ellipse's long and short radii (a pair's two wells circle on it at half
+ * size, wildWells.ts stateAt).
+ */
+export function orbitRadii(w: Pick<WildWell, 'a' | 'b' | 'pair'>): [number, number] {
+  const k = w.pair ? 0.5 : 1
+  return [w.a * k, w.b * k]
+}
+
+/** Under this share of its long radius, an orbit is flat enough that its short radius is said too. */
+export const ORBIT_FLAT_UNDER = 0.9
+
+/**
+ * A well's orbit in gibsons and in metres (owner, 2026-12-27: "orbit radius in gibsons and metric"): its long radius,
+ * and its short one too when it is flat, the metres as every marker says a distance (sno-core formatDistance):
+ * "2,048 gibsons · 238 nm", "2,048 × 1,610 gibsons · 238 × 187 nm". Gibsons spelled out, as the rest of the HUD says
+ * them: a lone G beside a well reads as gravity.
+ */
+export function orbitWords(w: Pick<WildWell, 'a' | 'b' | 'pair'>): string {
+  const [a, b] = orbitRadii(w)
+  const g = (n: number): string => Math.round(n).toLocaleString('en-US')
+  const m = (n: number): string => formatDistance(BigInt(Math.max(1, Math.round(n))))
+  if (!(b < a * ORBIT_FLAT_UNDER)) return `${g(a)} gibsons · ${m(a)}`
+  const ma = m(a), mb = m(b)
+  const ua = ma.slice(ma.lastIndexOf(' ') + 1), ub = mb.slice(mb.lastIndexOf(' ') + 1)
+  const metres = ua === ub ? `${ma.slice(0, ma.lastIndexOf(' '))} × ${mb}` : `${ma} × ${mb}`
+  return `${g(a)} × ${g(b)} gibsons · ${metres}`
+}
+
+/** Scratch for wildSpeedAt: the chip's SPEED asks a few times a second, and nothing is allocated for it. */
+const speedP = new Float64Array(6), speedV = new Float64Array(6)
+
+/**
+ * How fast a well goes at Unix time `t` (ms), gibsons a second (owner, 2026-12-29: "I want to see the speed in Gibson's
+ * per second of a wild well in the well stats"): its velocity's length, the exact derivative stateAt gives. It goes
+ * round its ellipse at an even angle, not an even speed, so its speed rises and falls through each lap; a pair's two
+ * wells go the same speed, opposite ways.
+ */
+export function wildSpeedAt(w: Orbit, t: number): number {
+  stateAt(w, t, speedP, speedV)
+  return Math.hypot(speedV[0], speedV[1], speedV[2])
+}
+
+/**
+ * The slowest and fastest a well goes, gibsons a second, worked out exactly. Its velocity in the ellipse's own (turning)
+ * axes U and V is -sin(th) (A th' + B ps') U + cos(th) (A ps' + B th') V, with th' its angle's rate and ps' the
+ * ellipse's turning: the speed depends on th alone, and is at its ends where sin(th) or cos(th) is 0.
+ */
+export function wildSpeedRange(w: Pick<WildWell, 'a' | 'b' | 'P' | 'Pp' | 'pair' | 'sense'>): [number, number] {
+  const [A, B] = orbitRadii(w)
+  const thd = (w.sense * 2 * Math.PI) / w.P
+  const psd = (2 * Math.PI) / w.Pp
+  const s1 = Math.abs(A * thd + B * psd), s2 = Math.abs(A * psd + B * thd)
+  return [Math.min(s1, s2), Math.max(s1, s2)]
+}
+
+/** A well's speed as its details say it: always a tenth, so the number never changes width as it moves ("3.4 g/s"). */
+export function speedWords(gps: number): string {
+  const s = Number.isFinite(gps) ? Math.max(0, gps) : 0
+  return `${s.toFixed(1)} g/s`
+}
+
+/** The range of a well's speed, as the CODEX says it: "2.1 to 3.4 g/s", or one speed when both ends read the same. */
+export function speedRangeWords(w: Pick<WildWell, 'a' | 'b' | 'P' | 'Pp' | 'pair' | 'sense'>): string {
+  const [lo, hi] = wildSpeedRange(w).map((s) => s.toFixed(1))
+  return lo === hi ? `${lo} g/s` : `${lo} to ${hi} g/s`
+}
+
+/** A count of gibsons as the details say one: "2,048 gibsons". */
+export function gibsonsWords(n: number): string {
+  const r = Math.max(0, Math.round(n))
+  return `${r.toLocaleString('en-US')} ${r === 1 ? 'gibson' : 'gibsons'}`
+}
+
+/**
+ * A well's EFFECT (owner, 2026-12-27: "the distance where you start getting pulled toward it"): its pull's reach, the
+ * very radius the pull itself uses (lib/gravityWell/wellRules.ts radiusOf, wellField.ts), placed or wild.
+ */
+export function effectWords(cores: number): string {
+  return gibsonsWords(radiusOf(cores))
 }
 
 /** How far the well's HOME is from the gibson `at`, gibsons. */

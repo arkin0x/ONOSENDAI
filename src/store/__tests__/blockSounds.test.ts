@@ -41,7 +41,6 @@ vi.mock('../../lib/sfxFiles', async (orig) => {
 import { useCyberspace } from '../useCyberspace'
 import { useWalk } from '../useWalk'
 import { setTerrainSession, terrainSession, useTerrain } from '../useTerrain'
-import { CORE_BLOCK } from '../../lib/gravityWell/wellRules'
 import { sfx } from '../../lib/sfx'
 import { chunkKey, chunkOf } from '../../lib/terrain/coords'
 import { EMPTY } from '../../lib/terrain/blocks'
@@ -88,9 +87,9 @@ beforeEach(async () => {
 afterEach(() => { play.mockRestore() })
 
 describe('the block sounds', () => {
-  it('opening TERRAIN fetches the files, the rare tiers\' with them', async () => {
+  it('opening TERRAIN fetches the files, the wells\' and the rare tiers\' with them', async () => {
     await T().enter()
-    expect(files.banks).toEqual(['blocks', 'rare'])
+    expect(files.banks).toEqual(['blocks', 'wells', 'rare'])
   })
 
   it('opening TERRAIN under MUTE ALL, Sound effects off or TV fetches nothing', async () => {
@@ -143,23 +142,14 @@ describe('the block sounds', () => {
 describe('the rare blocks (owner, 2026-12-11: "special sounds for mining rare blocks")', () => {
   /**
    * A rare block of your own at `c`, by TERRAIN's own way: the ground there mined, the kind carried, chosen and placed
-   * back. Singularity cores are the one kind PLACE no longer sets as a block: they pool into a gravity well
-   * (DECK-0010 §8.12.3, store/useGravityWells.ts), so a core is set in the ground directly, as a block of yours.
+   * back. Singularity cores too: PLACE sets them as a block like any other (owner, 2026-12-30).
    */
   function rareAt(c: [number, number, number], id: number): void {
     expect(T().mine(hitAt(...c))).toBe(true)
-    if (id === CORE_BLOCK) {
-      // Set in the ground and in your own layer, as a core placed by you before wells would stand there.
-      const world = terrainSession!.world
-      expect(world.setCs(c[0], c[1], c[2], id)).not.toBeNull()
-      const at = world.locate(c[0], c[1], c[2])
-      ;(at.slot as unknown as { own: Uint8Array }).own[at.cell] = id
-    } else {
-      T().carry(id, 1)
-      T().assignSlot(id, 2)
-      T().selectSlot(2)
-      expect(T().place({ cell: [c[0], c[1] - 1, c[2]], normal: [0, 1, 0], distance: 1 })).toBe(true)
-    }
+    T().carry(id, 1)
+    T().assignSlot(id, 2)
+    T().selectSlot(2)
+    expect(T().place({ cell: [c[0], c[1] - 1, c[2]], normal: [0, 1, 0], distance: 1 })).toBe(true)
     expect(terrainSession!.world.blockCs(c[0], c[1], c[2])).toBe(id)
   }
 

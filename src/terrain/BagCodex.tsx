@@ -21,13 +21,16 @@
  * it on your profile, UNPIN takes it off (store/codexPins.ts: one signature, your kind 0, the main relay alone). PIN
  * is offered in LIVE alone, once your pins are read; in LOCAL it stands off, with nothing said.
  *
+ * Back from something a row showed in the world (a well's VIEW WELL or ORBIT, a sprite card's VIEW or ROUTE), the CODEX
+ * opens as it was: the same section, its list scrolled where it was (terrain/codexBack.ts).
+ *
  * LANDFALLS shows the LANDFALLS_SHOWN most recent, newest first, under the count of them all: a long chain may have
  * hundreds, and each is a globe drawn. While the chain is still being read, the tiles shown stay where they are and a
  * new one only joins at the end; they are put in order again once the read is done (heldLandfalls). Tiles are drawn
  * again only when what they show changed (memo).
  */
 
-import { memo, useEffect, useMemo, useRef, useState } from 'react'
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { ChartColumn, Landmark, Layers, Bird, Pin, PinOff } from 'lucide-react'
 import {
   CODEX_SECTIONS, FAMOUS_BLOCKS, MADE_ENTRIES, NEBULA_ENTRIES, RARE_ENTRIES, heightWords, landfallEntry, landfallsOf, madeFirstKey, rareFirstKey,
@@ -51,6 +54,7 @@ import { CodexWells } from './BagCodexWells'
 import { CircleLetterG } from '../hud/ui/CircleLetterG'
 import type { LucideIcon } from 'lucide-react'
 import { wildWellsOn } from '../lib/wildWells/switch'
+import { codexList, codexPlaceWaiting, noteCodexSection, scrollCodexBack } from './codexBack'
 
 // The wells' circle-letter-g is drawn as lucide draws its icons (hud/ui/CircleLetterG.tsx), with the same props.
 const ICONS: Record<CodexSection, LucideIcon> = { ground: Layers, sprites: Bird, wells: CircleLetterG as unknown as LucideIcon, stats: ChartColumn, landmarks: Landmark }
@@ -74,7 +78,12 @@ export const LANDFALLS_SHOWN = 24
 interface Tile { entry: CodexEntry; first: number | null; found: boolean; coordHex?: string }
 
 export function BagCodex(): JSX.Element {
-  const [chosen, setSection] = useState<CodexSection>(lastSection)
+  // Back from something shown in the world (terrain/codexBack.ts): the section it was on, and its list where it was.
+  const [place] = useState(() => codexPlaceWaiting())
+  const [chosen, setSection] = useState<CodexSection>(() => {
+    if (place) lastSection = place.section
+    return lastSection
+  })
   const wells = wildWellsOn()
   const section: CodexSection = chosen === 'wells' && !wells ? 'ground' : chosen
   const [picked, setPicked] = useState<string | null>(null)
@@ -101,13 +110,16 @@ export function BagCodex(): JSX.Element {
   // the record is read when STATS is shown, as before.
   useEffect(() => { if (me && useCyberspace.getState().signerKind === 'local') nudgeMining('panel') }, [me])
   useEscape('modal', picked !== null, () => setPicked(null))
+  useEffect(() => { noteCodexSection(section) }, [section])
+  // Its list where it was, once, as it opens: each section's list hands itself over as it mounts (codexList).
+  useLayoutEffect(() => { if (place) scrollCodexBack(place) }, [place])
   return (
     <div className="codex">
       <div className="codex__bar">
         <ChipTabs tabs={wells ? SECTION_TABS : NO_WELLS_TABS} value={section} onChange={show} label="Codex sections" className="codex__sections" tabClass="bagshards__chip codex__section" dataName="section" />
       </div>
       {section === 'stats'
-        ? <div className="codex__scroll codex__scroll--stats"><MiningStats /></div>
+        ? <div className="codex__scroll codex__scroll--stats" ref={codexList}><MiningStats /></div>
         : section === 'sprites'
           ? <CodexSprites />
           : section === 'wells'
@@ -137,7 +149,7 @@ function EntriesSection({ section, picked, onPick }: { section: Exclude<CodexSec
     <>
       <PinLine pick={pick?.entry ?? null} />
       {/* Its own list per section (key): another section opens at its top, never at the last one's scroll. */}
-      <div className="codex__scroll" key={section}>
+      <div className="codex__scroll" key={section} ref={codexList}>
         {groups.map((g) => {
           const found = g.total === null ? g.count : g.tiles.filter((t) => t.found).length
           return (

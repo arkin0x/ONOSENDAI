@@ -806,6 +806,9 @@ describe('VIEW\'s keys past the tour (owner, 2026-12-04): W A S D, R, F and C fl
 
   it('leaving VIEW (Tab back to MAIN) with W held lets the fly go', () => {
     inView()
+    // The cursor home first: with it off you, Tab is RECALL's and VIEW stays (owner, 2026-12-27).
+    press('Tab')
+    expect(currentPadMode()).toBe('view')
     press('KeyW')
     expect(fly().key).toBe(1)
     press('Tab')
@@ -829,6 +832,9 @@ describe('VIEW\'s keys past the tour (owner, 2026-12-04): W A S D, R, F and C fl
     } finally {
       useCyberspace.setState({ cancel: real, proof: { ...S().proof, status: 'idle' } })
     }
+    expect(fly().key).toBe(1)
+    press('Tab')
+    expect(currentPadMode(), 'no proof, the cursor away: Tab brings it home and VIEW stays (owner, 2026-12-27)').toBe('view')
     expect(fly().key).toBe(1)
     press('Tab')
     expect(currentPadMode(), 'no proof: Tab leaves VIEW mid-fly').toBe('terrain')
@@ -1345,6 +1351,10 @@ describe('the keys behind you in VIEW (owner, 2026-12-21): the walk\'s, and none
       press('ArrowRight')
       expect(currentPadMode()).toBe('view')
       expect(S().cursor).not.toEqual(S().position)
+      // RECALL with the cursor off you brings it home and VIEW stays (owner, 2026-12-27); again, behind you.
+      press('KeyV')
+      expect(currentPadMode()).toBe('view')
+      expect(S().cursor).toEqual(S().position)
       press('KeyV')
       expect(following()).toBe(true)
       press('KeyQ')

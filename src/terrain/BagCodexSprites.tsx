@@ -35,6 +35,7 @@ import { TRAIL_SEEN_ID } from '../lib/sprites/constants'
 import { stirColourOf } from '../lib/sprites/stirring'
 import { trailSpecimenOf } from '../lib/sprites/trailFollower'
 import { rarestStirColour, useStirColours } from '../store/stirColours'
+import { codexList } from './codexBack'
 
 /** The first letter a capital: a row's value begins its line. */
 const capital = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1)
@@ -68,7 +69,7 @@ export function CodexSprites(): JSX.Element {
   const kinds = useMemo(() => kindTiles(mine ?? { seen: {} }), [mine])
   const kindsFound = kinds.filter((k) => k.count > 0).length
   return (
-    <div className="codex__scroll codex__scroll--sprites">
+    <div className="codex__scroll codex__scroll--sprites" ref={codexList}>
       <section className="codex__group" aria-label="WATCHING">
         <h3 className="bagsection codex__head">
           <span className="bagsection__word">WATCHING</span>

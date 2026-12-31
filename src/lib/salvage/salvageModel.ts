@@ -28,6 +28,9 @@ const RINGS: ReadonlyArray<{ body: Rgb; edge: Rgb; lit: Rgb }> = [
 const SPUR = { body: rgb('#b34a0a'), edge: rgb('#ff9a3c') }
 const STONE = { dark: rgb('#7a0a8c'), mid: rgb('#c81fd6'), lit: rgb('#ff7dff') }
 
+/** A ring's band at `thin` 1, in its radii: its inner edge's deepest (at its points) and its outer edge's furthest, and its half height. */
+export const RING_BAND_EDGES = { inner: 0.09, outer: 0.16, half: 0.085 } as const
+
 /** How far each ring's middle is from the stone; each clears the one inside it. */
 export const RING_RADII: readonly [number, number, number] = [1, 1.2, 1.4]
 
@@ -73,20 +76,24 @@ const swell = (a: number): number => {
   return q + 0.5 * h
 }
 
-/** One ring in the XZ plane about the origin, radius `r`, its parts turned into place by `put`. */
-function ring(s: Soup, r: number, look: (typeof RINGS)[number], put: (p: V) => V, spurs: boolean): void {
+/**
+ * One ring in the XZ plane about the origin, radius `r`, its parts turned into place by `put`. `thin` scales its band
+ * (how far its edges stand in and out from `r`, and its height) about its middle line, the same faces and colours: 1 is
+ * every tool's own; the Brawler's launchers wear a slimmer band (lib/ships/brawler/rings.ts RING_BAND).
+ */
+function ring(s: Soup, r: number, look: (typeof RINGS)[number], put: (p: V) => V, spurs: boolean, thin = 1): void {
   const at = (rad: number, y: number, a: number): V => put([Math.cos(a) * rad, y, Math.sin(a) * rad])
   for (let i = 0; i < SEGMENTS; i++) {
     const a = (2 * Math.PI * i) / SEGMENTS, b = (2 * Math.PI * (i + 1)) / SEGMENTS
-    const out = (x: number): number => r + 0.075 + 0.085 * swell(x)
-    const inn = (x: number): number => r - 0.06 - 0.03 * swell(x)
-    const high = (x: number): number => 0.05 + 0.035 * swell(x)
+    const out = (x: number): number => r + thin * (0.075 + 0.085 * swell(x))
+    const inn = (x: number): number => r - thin * (0.06 + 0.03 * swell(x))
+    const high = (x: number): number => thin * (0.05 + 0.035 * swell(x))
     for (const y of [1, -1]) {
       const q = (p1: V, p2: V, p3: V, p4: V, k: Rgb): void => (y > 0 ? s.quad(p1, p2, p3, p4, k) : s.quad(p4, p3, p2, p1, k))
       const oa = at(out(a), 0, a), ob = at(out(b), 0, b), ia = at(inn(a), 0, a), ib = at(inn(b), 0, b)
-      const ha = at(r + 0.028, y * high(a), a), hb = at(r + 0.028, y * high(b), b)
-      const la = at(r - 0.018, y * high(a), a), lb = at(r - 0.018, y * high(b), b)
-      const ga = at(r + 0.005, y * high(a) * 0.62, a), gb = at(r + 0.005, y * high(b) * 0.62, b)
+      const ha = at(r + thin * 0.028, y * high(a), a), hb = at(r + thin * 0.028, y * high(b), b)
+      const la = at(r - thin * 0.018, y * high(a), a), lb = at(r - thin * 0.018, y * high(b), b)
+      const ga = at(r + thin * 0.005, y * high(a) * 0.62, a), gb = at(r + thin * 0.005, y * high(b) * 0.62, b)
       // Out to the outer edge, the groove's two lit walls, and in to the inner edge.
       q(oa, ob, hb, ha, i % 12 === 0 || i % 12 === 11 ? look.edge : look.body)
       q(ha, hb, gb, ga, look.lit)
@@ -172,5 +179,15 @@ export function wornRings(tool: keyof typeof WORN, tier: 1 | 2 | 3): ToyGeometry
       }, false)
     }
   }
+  return toy(s)
+}
+
+/**
+ * One ring alone, the `tier`'s own (1, 2 or 3), a unit round the origin in the XZ plane, with no spurs: for a tool that
+ * turns its rings itself (the Brawler's launchers, lib/ships/brawler/rings.ts). `thin`: its band scaled (ring's `thin`).
+ */
+export function salvageRing(tier: 1 | 2 | 3, thin = 1): ToyGeometry {
+  const s = new Soup()
+  ring(s, 1, RINGS[tier - 1], (p) => p, false, thin)
   return toy(s)
 }

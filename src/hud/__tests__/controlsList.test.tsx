@@ -76,10 +76,10 @@ describe('the controls list in VIEW', () => {
     on = await mount(createElement(Controls))
   })
 
-  it('NUDGE open: W up, S down, R into the screen, F out of it, and X the scale', () => {
+  it('NUDGE open: W up, S down, R into the screen, F out of it, and X the scale above 2^0, else recall', () => {
     const l = list()
     expect(l['NUDGE open']).toContain('W up, A left, S or C down, D right, R into the screen, F out of it')
-    expect(l['X (NUDGE open)']).toBe('scale back to 2^0')
+    expect(l['X (NUDGE open)']).toBe('scale back to 2^0 (RESET ZOOM); at 2^0, recall')
   })
 
   it('placing: its own rows, none of NUDGE\'s, X the way home, and no SCAN; VIEW\'s again after', async () => {

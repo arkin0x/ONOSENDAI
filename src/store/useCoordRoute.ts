@@ -19,7 +19,8 @@
  * looked up among the loaded anchors as they arrive. A port's root is its
  * own stop coordinate, so the view is already there and only gains the
  * block's name; a landfall's root or any block's hash is not where the stop
- * is, so the view moves to the stop and a toast says why.
+ * is, so the view moves to the stop and a toast says why. Block 500,000 is
+ * the Cyber City, whole, as the tutorial frames it (store/cityView.ts).
  *
  * When the view the link opened ends (RETURN, another place, a spectation),
  * the address goes back to the site's root, so a reload does not reopen it.
@@ -35,9 +36,11 @@ import { create } from 'zustand'
 import { coordToXyz, type Plane } from 'cyberspace-core'
 import { coordPlace, frameScale, parseCoordRoute, prefixRegion, type PrefixRegion } from '../lib/coordRoute'
 import { rowByLandfallCoord, rowByRootOrHash, stopAt } from '../lib/hyperspace/compactIndex'
+import { CITY_COORD, CITY_HEIGHT, CITY_LABEL, isCityLook, isCityPort } from '../lib/hyperspace/city'
 import { stopCoordExact, type Stop } from '../lib/hyperspace/stops'
 import { hexToBytes } from '../lib/events'
 import { MAX_SCALE_EXP, type Position } from '../lib/space'
+import { viewCity } from './cityView'
 import { useCyberspace } from './useCyberspace'
 import { getStopIndex, stopScale, useHyperspace, viewHyperspace } from './useHyperspace'
 import { BRIEF_TOAST_MS, useToast } from './useToast'
@@ -142,10 +145,14 @@ export function startCoordRoute(loc: Pick<Location, 'pathname' | 'search' | 'has
     cs.viewAt(region.center, 0, label, frameScale(region.maxHeight, MAX_SCALE_EXP), { named: { position: { ...region.center }, plane: null } })
   } else {
     const { position, plane } = coordPlace(route.hex)
-    const label = `C/${route.hex.slice(0, 8)}…${route.hex.slice(-4)}`
+    // The Cyber City's own link: the city, whole, at once. Its place is known, so it never waits for the block list, and
+    // the list coming in only brings the block's toast (landOnCity). The spot its view looks at, copied off it, is the city too.
+    const city = !keepZoom && (isCityPort(position, plane) || isCityLook(position, plane))
+    const label = city ? CITY_LABEL : `C/${route.hex.slice(0, 8)}…${route.hex.slice(-4)}`
     useCoordRoute.setState({ region: null, label })
-    cs.viewAt(position, plane, label)
-    stops.push(watchForBlock(route.hex, keepZoom))
+    if (city) viewCity()
+    else cs.viewAt(position, plane, label)
+    stops.push(watchForBlock(city ? CITY_COORD : route.hex, keepZoom, useCyberspace.getState().scaleExp))
   }
 
   // The link's view ended: anything that replaced its focus, or cleared it.
@@ -202,9 +209,10 @@ export function watchCoordRouteHistory(events: Pick<Window, 'addEventListener' |
 
 /**
  * Look for a block whose merkle root or hash is `hex` among the anchors, now
- * and as more load, until one matches or the link's view ends.
+ * and as more load, until one matches or the link's view ends. `openedAt` is
+ * the zoom the link opened at, so a zoom made by hand since is known.
  */
-function watchForBlock(hex: string, keepZoom: boolean): () => void {
+function watchForBlock(hex: string, keepZoom: boolean, openedAt: number): () => void {
   const bytes = hexToBytes(hex)
   let timer: ReturnType<typeof setTimeout> | null = null
   let last = 0
@@ -221,7 +229,9 @@ function watchForBlock(hex: string, keepZoom: boolean): () => void {
     if (row === -1) return
     done = true
     unsub()
-    landOnStop(stopAt(index, row), keepZoom)
+    const stop = stopAt(index, row)
+    if (stop.height === CITY_HEIGHT && !keepZoom) landOnCity(stop, openedAt)
+    else landOnStop(stop, keepZoom)
   }
   const schedule = (): void => {
     if (done || timer !== null) return
@@ -246,6 +256,23 @@ function landOnStop(stop: Stop, keepZoom: boolean): void {
   viewHyperspace(at.position, at.plane, label, keepZoom ? undefined : stopScale(stop), stop.height)
   // arkinox's words (2026-10-14). The title names the kind of stop, which
   // also says where the view is, whether or not it had to move there.
+  useToast.getState().show(blockToast(stop))
+}
+
+/**
+ * The link named block 500,000. By its port the city is in view already and
+ * stays exactly as the player has it; by its hash the view goes there now, at
+ * a zoom made by hand since the link opened if there was one.
+ */
+function landOnCity(stop: Stop, openedAt: number): void {
+  const cs = useCyberspace.getState()
+  const linkLabel = useCoordRoute.getState().label
+  if (linkLabel === null || cs.focus?.label !== linkLabel) return
+  if (linkLabel !== CITY_LABEL) {
+    useCoordRoute.setState({ label: CITY_LABEL })
+    if (cs.scaleExp === openedAt) viewCity()
+    else { const at = stopPlace(stop); viewHyperspace(at.position, at.plane, CITY_LABEL, cs.scaleExp, stop.height) }
+  }
   useToast.getState().show(blockToast(stop))
 }
 

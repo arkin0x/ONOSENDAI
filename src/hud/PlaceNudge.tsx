@@ -32,6 +32,7 @@ import { EARTH_SCALE_EXP } from '../lib/hyperspace/interest'
 import { MAX_SCALE_EXP } from '../lib/space'
 import type { MoveName } from '../lib/moves'
 import { PLACE_PAD_KEYS, cursorMoveKeys } from './cursorMoves'
+import { pressNearestKey } from './padGap'
 
 /** The six arrows' moves, in the pad's order. */
 const MOVES: readonly MoveName[] = ['away', 'up', 'toward', 'left', 'down', 'right']
@@ -102,7 +103,7 @@ export function PlaceNudgePad({ inView }: { inView: boolean }): JSX.Element | nu
   // In VIEW the zoom steps repeat while held, as VIEW's do; from GO a press goes across once.
   const zoom = (delta: number) => (inView ? bind(() => { void nudgeZoom(delta) }) : tap(() => { void nudgeZoom(delta) }))
   return (
-    <div className="touchpad touchpad--mode-view touchpad--nudge touchpad--place is-open" role="group" aria-label="Nudge what is being placed">
+    <div className="touchpad touchpad--mode-view touchpad--nudge touchpad--place is-open" role="group" aria-label="Nudge what is being placed" onPointerDown={pressNearestKey}>
       <button type="button" className={`touchpad__key touchpad__key--region chamfered${regionOn ? ' is-on' : ''}`} title="Region: pick a region for a private speakeasy" aria-label="Region selector" aria-pressed={regionOn} {...tap(() => { void nudgeRegion() })}>
         <Scan size={16} strokeWidth={2.25} aria-hidden />
       </button>

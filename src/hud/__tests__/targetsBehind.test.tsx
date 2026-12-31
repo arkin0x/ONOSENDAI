@@ -299,11 +299,16 @@ describe('a target in front', () => {
     expect(markers.get('earth')!.dataset.mode).toBe('on')
     expect(markers.get('earth')!.dataset.side).toBe('')
     expect(markers.get('earth')!.dataset.flip).toBe('no')
-    // Out of frame to the right: the chevron, its name to its right as always.
+    // Out of frame to the right: the chevron, its name left of it, on the screen (owner, 2026-12-27: a target is always
+    // visible; release review of #1657: the name ran off the right side on a phone).
     place('earth', { x: 3, y: 0.1, ...dir(1, 0, -1) })
     frame()
     expect(markers.get('earth')!.dataset.mode).toBe('off')
     expect(markers.get('earth')!.dataset.side).toBe('')
+    expect(markers.get('earth')!.dataset.flip).toBe('yes')
+    // Out to the left: its name to its right, as always.
+    place('earth', { x: -3, y: 0.1, ...dir(-1, 0, -1) })
+    frame()
     expect(markers.get('earth')!.dataset.flip).toBe('no')
   })
 

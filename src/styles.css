@@ -5020,6 +5020,12 @@ select.avatars__input option:checked {
   .orbsquare.walklook { width: 88px; height: 88px; }
   .orbsquare.walklook .benchorb--inside { padding-bottom: 6px; }
 }
+/* While TERRAIN is on, the ball's picture stands under what you hold (owner, 2026-12-27: "I like the position, but I don't like
+   them being covered"; hud/WalkLookSphere.tsx): the button keeps its place over everything and takes the drag, drawing
+   nothing; a copy of the ball in the same place, touching nothing, is drawn at the hand's layer (.terrain-compiler,
+   .terrain-held: z-index 0, later in the page), so the Compiler, the Hammer or a block in hand shows over it. */
+.orbsquare.walklook.is-under > .benchorb--inside { visibility: hidden; }
+.orbsquare.walklook.walklook--picture { z-index: 0; pointer-events: none; cursor: default; }
 
 /* VIEW's fly, forward over back (ViewFlyButtons.tsx; arkinox, 2026-11-02):
    the LOOK ball's glass, at the menu button's size, in the dock above the
@@ -5844,7 +5850,7 @@ select.avatars__input option:checked {
   padding: 0;
 }
 
-.touchpad__key:active {
+.touchpad__key:is(:active, .is-pressed) {
   background: rgba(0, 229, 255, 0.3);
   border-color: var(--accent, #00e5ff);
 }
@@ -5912,7 +5918,7 @@ select.avatars__input option:checked {
   background-image: linear-gradient(rgba(0, 229, 255, 0.16), rgba(0, 229, 255, 0.16));
 }
 
-.touchpad__hub:active {
+.touchpad__hub:is(:active, .is-pressed) {
   background-image: linear-gradient(rgba(0, 229, 255, 0.3), rgba(0, 229, 255, 0.3));
   border-color: var(--accent, #00e5ff);
 }
@@ -7565,6 +7571,12 @@ input.dcard__typed { box-sizing: content-box; height: 1em; background: rgba(6, 1
   overflow: hidden;
 }
 
+/* The marks over the wild wells you watch (hud/WatchedWellMarks.tsx): under the panels, as the target markers are; white,
+   thin, the same size at any distance. */
+.wellmarks { position: absolute; inset: 0; pointer-events: none; z-index: 0; overflow: hidden; }
+.wellmark { position: absolute; top: 0; left: 0; display: inline-flex; align-items: center; gap: 4px; color: #fff; font-size: 10px; line-height: 12px; letter-spacing: 0.1em; font-variant-numeric: tabular-nums; text-shadow: 0 0 3px rgba(0, 0, 0, 0.8); will-change: transform, opacity; }
+.wellmark svg { flex: none; filter: drop-shadow(0 0 2px rgba(0, 0, 0, 0.8)); }
+
 .target {
   position: absolute;
   top: 0;
@@ -7575,7 +7587,7 @@ input.dcard__typed { box-sizing: content-box; height: 1em; background: rgba(6, 1
   will-change: transform;
 }
 
-/* The HUD target (a saved chunk or place) is drawn over the other markers: where two meet, its name is the one read. */
+/* The HUD target (a saved chunk, place or well) is drawn over the other markers: where two meet, its name is the one read. */
 .target[data-target^='starred-'] { z-index: 1; }
 
 /* Everything hangs off the marker's own centre. */
@@ -13071,11 +13083,11 @@ a.feed__act { text-decoration: none; }
  * yellow, WALK red, over the same dark ground, so what a press will do is
  * readable before it is pressed. A tint layered as an image over the key's
  * own background, and not while pressed, so the pressed flash is unchanged. */
-.touchpad--mode-hop .touchpad__key:not(:active),
+.touchpad--mode-hop .touchpad__key:not(:active, .is-pressed),
 .touchops--mode-hop .touchops__cancel:not(:active) {
   background-image: linear-gradient(rgba(0, 229, 255, 0.09), rgba(0, 229, 255, 0.09));
 }
-.touchpad--mode-view .touchpad__key:not(:active),
+.touchpad--mode-view .touchpad__key:not(:active, .is-pressed),
 .touchops--mode-view .touchops__cancel:not(:active) {
   background-image: linear-gradient(rgba(255, 176, 32, 0.16), rgba(255, 176, 32, 0.16));
   border-color: rgba(255, 176, 32, 0.35);
@@ -13504,6 +13516,15 @@ a.feed__act { text-decoration: none; }
     bottom: max(calc(50% + 18px), calc(var(--walkside-bottom) + var(--walkside-lift) + var(--air-raise, 0px)));
   }
 }
+/* With TERRAIN on there, the right thumb's column (SMASH, SURVEY, PLACE: 44 + 44 + 54 tall with its two 4px gaps, from
+   --tools-bottom) stands under the ball's side: the ball stands a gap over the column's top, never under SMASH (review of
+   #1622: what you hold is drawn over the ball's picture, and SMASH over it too, so SMASH must not be where the ball's
+   button takes the finger), and never past the top of the screen. */
+@media (max-height: 520px) {
+  .app:has(.terrainview) .orbsquare.walklook {
+    bottom: min(calc(100% - 88px - 8px), max(calc(50% + 18px), calc(var(--walkside-bottom) + var(--walkside-lift) + var(--air-raise, 0px)), calc(var(--tools-bottom) + 150px + var(--routeov-gap))));
+  }
+}
 
 /* BUILD: white, the build cursor's color (--build; lib/palette.ts BUILD), as
  * HOP is blue, VIEW yellow and WALK red (arkinox, 2026-11-02: "Build mode
@@ -13547,14 +13568,14 @@ a.feed__act { text-decoration: none; }
   --scan: #a98bff;
   --scan-rgb: 169, 139, 255;
 }
-.touchpad--mode-scan .touchpad__key:not(:active),
+.touchpad--mode-scan .touchpad__key:not(:active, .is-pressed),
 .touchops--mode-scan .touchops__cancel:not(:active) {
   background-image: linear-gradient(rgba(var(--scan-rgb), 0.16), rgba(var(--scan-rgb), 0.16));
   border-color: rgba(var(--scan-rgb), 0.42);
 }
 .touchpad--mode-scan .touchpad__key,
 .touchops--mode-scan .touchops__cancel { color: var(--scan); }
-.touchpad--mode-scan .touchpad__key:active {
+.touchpad--mode-scan .touchpad__key:is(:active, .is-pressed) {
   background: rgba(var(--scan-rgb), 0.32);
   border-color: var(--scan);
 }
@@ -16925,7 +16946,36 @@ body:has(.terrainview.is-bag) :is(.terrain-crosshair, .terrain-crosshair-ring) {
 /* A watched wild well's row (BagCodexWells.tsx): not a button itself, its ROUTE, ORBIT and UNWATCH are, a sprite card's. */
 .codexwatch__row--well .codexwatch__hit { cursor: default; align-items: flex-start; }
 .codexwatch__acts { margin: 8px 0 0; }
+/* VIEW WELL on one line in its half of the row, as ROUTE was: the words a little closer, never wrapped. */
+.codexwatch__acts .spritecard__view { white-space: nowrap; gap: 5px; padding: 0 6px; letter-spacing: 0.1em; }
 .codexwatch__acts .spritecard__route.is-on { --fill: rgba(0, 229, 255, 0.18); --border-c: var(--accent); }
+/* A wild well's details (BagCodexWells.tsx WellDetails; owner, 2026-12-27: "We don't need all that empty space under
+   the well picture. use it."): its picture with its name and first facts beside it, the rest of its facts across the
+   whole width under them, then its buttons in one row under everything, as wide as each other; four (UNWATCH too) two
+   and two. Its labels one width, so the values start in one line. */
+.codexwatch__hit--well { display: grid; grid-template-columns: auto minmax(0, 1fr); grid-template-areas: "art words" "more more" "acts acts"; column-gap: 12px; row-gap: 6px; align-items: center; }
+.codexwatch__hit--well > .chamfer { grid-area: art; }
+.codexwatch__hit--well > .codexwatch__words { grid-area: words; }
+.codexwatch__hit--well .codexwatch__facts { grid-template-columns: 58px minmax(0, 1fr); }
+/* A label beside its value's first line, as tall as that line: a value that wraps goes on under it, the label stays put. */
+.codexwatch__hit--well .codexwatch__label { align-self: start; line-height: 15px; }
+.codexwatch__hit--well > .codexwatch__facts--all { grid-area: more; margin-top: 0; align-self: start; }
+.codexwatch__hit--well > .codexwatch__acts { grid-area: acts; display: grid; grid-template-columns: repeat(auto-fit, minmax(88px, 1fr)); gap: 8px; margin: 0; }
+.codexwatch__hit--well > .codexwatch__acts:has(> :nth-child(4)) { grid-template-columns: 1fr 1fr; }
+/* Five (TARGET with UNWATCH, in the CODEX): two rows of three. */
+.codexwatch__hit--well > .codexwatch__acts:has(> :nth-child(5)) { grid-template-columns: repeat(3, 1fr); }
+.codexwatch__acts .spritecard__target svg { color: var(--accent); }
+.codexwatch__acts .spritecard__target.is-on { --fill: rgba(0, 229, 255, 0.18); --border-c: var(--accent); }
+.codexwatch__hit--well .codexwatch__acts .spritecard__view { padding: 0 5px; }
+/* A long value (a flat orbit's gibsons and metres): its metres on a line of their own under its gibsons where the line
+   is too narrow for both, starting in the value column, never cut off. The dot between them shows only while they share
+   a line: a part's dot sits in the room before it, and a part that starts a line has that room clipped away. */
+.codexwatch__value--wrap { white-space: normal; }
+.codexwatch__parts { display: flex; flex-wrap: wrap; margin-left: -1.6em; }
+.codexwatch__parts > span { position: relative; padding-left: 1.6em; white-space: nowrap; }
+.codexwatch__parts > span::before { content: '\00b7'; position: absolute; left: 0.5em; }
+/* The way to it and to its HOME, SAVED's arrow (terrain/SavedChunks.tsx Arrow), before the distance. */
+.codexwatch__value .saved-arrow { color: #fff; margin-right: 5px; vertical-align: -1px; }
 /* PIN: the bag's PLACE look, its icon before its word, one width whatever it says. */
 .codex__pin { min-width: 96px; }
 /* MINING in the CODEX: the menu's tiles as they were, scrolling under the chips. */
@@ -17050,15 +17100,16 @@ body:has(.terrainview.is-bag) :is(.terrain-crosshair, .terrain-crosshair-ring) {
 .chiptabs__tab > svg { flex: none; }
 .chiptabs__count { font-variant-numeric: tabular-nums; color: rgba(255, 255, 255, 0.6); }
 .chiptabs__tab.is-on .chiptabs__count { color: inherit; }
-/* BLUEPRINTS' six tabs (hud/blueprint/BlueprintsModal.tsx; owner, 2026-12-23): one row across the card, or on a phone two
-   rows of three of one width; never a sideways scroll. The chip's height and look, its words closer to its edges. */
+/* BLUEPRINTS' seven tabs (hud/blueprint/BlueprintsModal.tsx; owner, 2026-12-23, and VEHICLES 2026-12-29): two rows at
+   every size, TOOLS VEHICLES MATERIALS SHARDS over OBTAINED MY DESIGNS BUILT (seven in one row no longer fit the card on
+   a desktop), each row filling the card's width with tabs of one width, none narrower than its words; never a sideways
+   scroll. The break between the rows is the strip's own ::after, ordered between them. */
 .bp-lists__tab { gap: 4px; padding: 0 2px; letter-spacing: 0; }
-.bp-lists > .bp-lists__tab { flex: 1 1 auto; }
+.bp-lists { flex-wrap: wrap; overflow: visible; }
+.bp-lists::after { content: ''; flex: 0 0 100%; height: 0; order: 1; }
+.bp-lists > .bp-lists__tab { flex: 1 1 0; min-width: max-content; }
+.bp-lists > .bp-lists__tab:nth-child(n + 5) { order: 2; }
 .bagpick > .bp-lists__tab { flex: none; padding: 0 8px; }
-@media (max-width: 519.98px) {
-  .bp-lists { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
-  .bp-lists__tab { letter-spacing: 0.04em; }
-}
 @media (max-width: 359.98px) {
   .bp-lists__tab { padding: 0 1px; font-size: 10px; letter-spacing: 0; }
 }
@@ -18720,6 +18771,12 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
   .terrain-tools .terrain-act .terrain-key { position: absolute; top: 2px; right: 2px; margin: 0; padding: 0 2px; font-size: 7.5px; line-height: 1.2; opacity: 0.7; }
   .terrain-tools .terrain-act--survey { padding-top: 2px; }
   .terrain-tools .terrain-act--survey svg { width: 13px; height: 13px; }
+  /* REPORT above ULTRASURVEY (round 11): on a phone the ship's dash display sits just over the cluster, so here it is a
+     short bar across both columns, its icon and word in one row, clear of the display. */
+  .app:has(.terrainview) .terrain-tools .terrain-tools__slot .terrain-act.terrain-act--split-up-up { inset: auto 0 calc(100% + 3px) calc(-100% - 8px); width: auto; height: 24px; min-height: 0; flex-direction: row; gap: 5px; }
+}
+@media (max-width: 379px) and (min-height: 521px) {
+  .app:has(.terrainview) .terrain-tools .terrain-tools__slot .terrain-act.terrain-act--split-up-up { left: -50px; }
 }
 .terrain-act--smash .terrain-act__bar { background: rgba(255, 154, 60, 0.2); }
 .terrain-act--smash .terrain-act__bar::after { background: linear-gradient(90deg, #ff5a1a, #ffd27a, #fff); }
@@ -20195,6 +20252,115 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 }
 .survey-star__undo { margin-left: auto; }
 
+/* The ULTRASURVEY report (terrain/UltraReport.tsx; owner, 2026-12-29): the field card's paper and ink over the chunks
+   round you. The cubes are fine amber lines with faces lit from above in three tones (top brightest), a soft glow round
+   them, gaps between, never a solid block: scanned chunks lit, unscanned ones dark glass, yours edged in white. A FIND's
+   row carries a small copy with only its chunk lit, then its chunk's star. */
+.ureport__head-gap { flex: 1 1 auto; }
+.ureport__tray { display: flex; align-items: center; justify-content: center; gap: 22px; padding: 12px 14px 10px; }
+.ureport-cubes { display: block; width: 132px; height: auto; overflow: visible; filter: drop-shadow(0 0 3px rgba(255, 160, 50, 0.45)); }
+.ureport-cube polygon { stroke-width: 0.7; stroke-linejoin: round; }
+.ureport-cube.is-lit .ureport-cube__f0 { fill: rgba(255, 220, 150, 0.82); }
+.ureport-cube.is-lit .ureport-cube__f1 { fill: rgba(255, 181, 71, 0.62); }
+.ureport-cube.is-lit .ureport-cube__f2 { fill: rgba(200, 112, 58, 0.62); }
+.ureport-cube.is-lit polygon { stroke: #ffe2a8; }
+.ureport-cube.is-dark polygon { fill: rgba(8, 5, 2, 0.42); stroke: rgba(211, 154, 60, 0.3); }
+.ureport-cube.is-dark .ureport-cube__f0 { fill: rgba(40, 27, 14, 0.5); }
+.ureport-cube.is-none polygon { fill: none; stroke: rgba(211, 154, 60, 0.12); stroke-dasharray: 2 2; }
+.ureport-cube.is-here polygon { stroke: #fff6e4; stroke-width: 1.1; }
+.ureport-cube.is-dark.is-here polygon { stroke: rgba(255, 246, 228, 0.7); }
+.ureport__count { display: grid; grid-template-columns: auto; row-gap: 2px; align-content: center; }
+.ureport__count .survey-card__value { font-size: 20px; line-height: 1.1; }
+.ureport__count .survey-card__value + .survey-card__label { margin-top: 8px; }
+/* FINDS by kind (owner, 2026-12-29, round 2): a kind's row as the card's, its totals over its chunks, and a chevron in
+   the star's column that turns as it opens; open, its chunks' rows under it on a dashed copper lead, each a small copy
+   of the cubes, that chunk's visible and buried, MINED, LEFT and its star. The star's column is kept clear in the
+   section's heading too, so MINED and LEFT stand over their numbers in every row. */
+.survey-card__section.has-star { padding-right: 36px; }
+.ureport-group { display: flex; flex-direction: column; }
+.ureport-group__head {
+  width: 100%;
+  grid-template-columns: 34px minmax(0, auto) minmax(4px, 1fr) 40px 46px 26px;
+  padding-right: 2px;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  background: transparent;
+  border: 0;
+  cursor: pointer;
+}
+.ureport-group__head .survey-row__seen { grid-column: 2 / -2; }
+.ureport-group__head:hover, .ureport-group__head:focus-visible { background: linear-gradient(90deg, rgba(255, 181, 71, 0.14), transparent 80%); outline: none; }
+.ureport-group__head.is-prized:hover, .ureport-group__head.is-prized:focus-visible { background: linear-gradient(90deg, rgba(255, 181, 71, 0.22), transparent 80%); }
+.ureport-group__chev {
+  grid-column: -2;
+  grid-row: 1 / span 2;
+  display: inline-grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  color: var(--sv-amber);
+  border: 1px solid rgba(255, 181, 71, 0.45);
+}
+.ureport-group__chev svg { transition: transform 200ms ease; }
+.ureport-group.is-open .ureport-group__chev { color: var(--sv-ink); border-color: var(--sv-amber); }
+.ureport-group.is-open .ureport-group__chev svg { transform: rotate(90deg); }
+/* Folded to no height while closed, eased open to its rows' height: only what is under it moves, and smoothly. */
+.ureport-group__body { display: grid; grid-template-rows: 0fr; transition: grid-template-rows 220ms ease; }
+.ureport-group.is-open > .ureport-group__body { grid-template-rows: 1fr; }
+.ureport-group__clip { min-height: 0; overflow: hidden; }
+.ureport-group__chunks {
+  list-style: none;
+  margin: 0 0 0 17px;
+  padding: 3px 0 5px 9px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  border-left: 1px dashed rgba(200, 112, 58, 0.55);
+}
+@media (prefers-reduced-motion: reduce) {
+  .ureport-group__body, .ureport-group__chev svg { transition: none; }
+}
+/* The report sums 27 chunks, so LEFT runs to seven figures ("104,308"): its column a little wider here than on a
+   chunk's card, in every row and in both headings alike, so the numbers stay inside it and under LEFT. */
+.ureport .survey-card__section-n:last-child { width: 54px; }
+.ureport .survey-row { grid-template-columns: 34px minmax(0, auto) minmax(4px, 1fr) 40px 54px; }
+.ureport .ureport-group__head { grid-template-columns: 34px minmax(0, auto) minmax(4px, 1fr) 40px 54px 26px; }
+.ureport .ureport-find__open { grid-template-columns: 38px minmax(0, auto) minmax(4px, 1fr) 40px 54px; }
+.ureport-find { display: flex; align-items: center; gap: 6px; }
+.ureport-find__open {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: grid;
+  /* Cubes, then the visible line with its leader to MINED and LEFT, and the buried line under it. */
+  grid-template-columns: 38px minmax(0, auto) minmax(4px, 1fr) 40px 46px;
+  grid-template-rows: 16px 13px;
+  align-items: center;
+  column-gap: 8px;
+  row-gap: 1px;
+  min-height: 38px;
+  padding: 2px 4px 2px 2px;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  background: transparent;
+  border: 0;
+  cursor: pointer;
+}
+.ureport-find__open:hover, .ureport-find__open:focus-visible { background: linear-gradient(90deg, rgba(255, 181, 71, 0.14), transparent 80%); outline: none; }
+.ureport-find__open > .ureport-cubes { grid-row: 1 / span 2; width: 38px; filter: drop-shadow(0 0 2px rgba(255, 160, 50, 0.35)); }
+.ureport-find__vis, .ureport-find__bur { font-variant-numeric: tabular-nums; letter-spacing: 0.02em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ureport-find__vis { font-size: 11px; line-height: 16px; color: var(--sv-ink); }
+.ureport-find__bur { grid-column: 2 / -1; grid-row: 2; font-size: 9px; line-height: 13px; color: var(--sv-copper); }
+.ureport-find__vis.is-none, .ureport-find__bur.is-none { color: var(--sv-dim); }
+.ureport-cubes.is-small .ureport-cube polygon { stroke-width: 0.9; }
+.ureport-cube.is-faint polygon { fill: none; stroke: rgba(211, 154, 60, 0.3); }
+.ureport-cube.is-pick .ureport-cube__f0 { fill: #ffe2a8; }
+.ureport-cube.is-pick .ureport-cube__f1 { fill: #ffb547; }
+.ureport-cube.is-pick .ureport-cube__f2 { fill: #c8703a; }
+.ureport-cube.is-pick polygon { stroke: #fff6e4; }
+.ureport-find__star { margin-left: 0; }
+
 /* SAVED CHUNKS (terrain/SavedChunks.tsx): the field card, a list of saved chunks, then one chunk's view. */
 /* 504px: room for GLYPH beside TARGET and VIEW on a chunk's row, its name as wide as it was. */
 .saved-card { width: min(504px, 100%); }
@@ -20717,6 +20883,143 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
   .terrain-act--develop { animation: none; }
   .terrain-tools__slot--smash > .terrain-act--smash { transition: none; }
 }
+/* ===== A seat's WEAPON (store/useSeatWeapon.ts; owner, 2026-12-28; the Brawler's first) ===== */
+/* In SMASH's place, PLACE's kept empty, so nothing moves getting in or out. A tap splits it where it stands: WEAPON
+   fades, FIRE comes up in its place and LAUNCH slides down out of it into the slot under it (SURVEY's, empty in a
+   seat), as DEVELOP rises out of SURVEY (owner, 2026-12-28: "the fire and launch buttons fade in where it was"). */
+.terrain-tools--weapon > .is-kept { visibility: hidden; pointer-events: none; }
+.terrain-tools--weapon > .terrain-tools__slot--split { position: relative; }
+.terrain-act--weapon { transition: opacity 150ms ease-out; }
+.terrain-act--weapon.is-split { opacity: 0; pointer-events: none; }
+.terrain-act--split { position: absolute; inset: 0; height: 100%; animation: terrain-weapon-in 200ms cubic-bezier(0.2, 0.8, 0.2, 1) both; }
+.terrain-act--split-down { animation-name: terrain-weapon-down; animation-delay: 40ms; }
+/* HARDPOINT's menu (round 9, lib/ships/splitMenu.ts): the button stays, turned into BACK; a hold sent left stands beside
+   it, a button's width and a gap out, sliding out from under it. */
+.terrain-act--split-left { inset: 0 calc(100% + 8px) 0 auto; width: 100%; animation-name: terrain-weapon-left; }
+@keyframes terrain-weapon-left { from { opacity: 0; transform: translateX(60%); } to { opacity: 1; transform: none; } }
+/* A narrow phone (360 px): a button's width and a gap would reach into the throttle's plate, so the hold sent left is
+   a little narrower and closer (round 9: clear of the throttle at 360x780). */
+/* UTILITY's WORK PAD (splitMenu.ts UTILITY_MENU): up and to the left, in the slot beside HARDPOINT's, sliding out from
+   under UTILITY. */
+.terrain-act--split-up-left { inset: 0 calc(100% + 8px) 0 auto; width: 100%; animation-name: terrain-weapon-up-left; animation-delay: 40ms; }
+@keyframes terrain-weapon-up-left { from { opacity: 0; transform: translate(60%, 48px) scale(0.92); } to { opacity: 1; transform: none; } }
+@media (max-width: 379px) { .app:has(.terrainview) .terrain-tools .terrain-act:is(.terrain-act--split-left, .terrain-act--split-up-left) { right: calc(100% + 4px); width: 46px; letter-spacing: 0.02em; } }
+/* A ship's own colours (shipDef.ts ShipKind seatButtons, splitMenu.ts seatButtonStyle): the cluster's buttons in its
+   main colour, their holds in its second, on a dark plate, words and icons white. */
+.terrain-tools--themed .terrain-act { --terrain-key-plate: var(--seat-bg); --terrain-key-tint: transparent; --terrain-key-line: var(--seat-main); --terrain-key-lit: var(--seat-main); color: #fff; }
+.terrain-tools--themed .terrain-act--split { --terrain-key-line: var(--seat-sub); --terrain-key-lit: var(--seat-sub); }
+.terrain-tools--themed .terrain-act:is(:active, .is-holding) { color: #fff; }
+.terrain-tools--themed .terrain-act--split.is-holding { --terrain-line: var(--seat-sub); filter: drop-shadow(0 0 6px var(--seat-sub)); }
+/* A hold whose key is down (store/seatKeys.ts; owner, 2026-12-29, round 10): lit as pressed, whatever the hold does. */
+.terrain-act--split.is-keyed { --terrain-line: var(--terrain-key-lit); --terrain-face: rgba(255, 138, 36, 0.2); color: var(--terrain-key-lit); }
+.terrain-tools--themed .terrain-act--split.is-keyed { --terrain-line: var(--seat-sub); color: #fff; filter: drop-shadow(0 0 6px var(--seat-sub)); }
+/* Folding (lib/ships/splitMenu.ts foldSplit), the one way a menu closes (BACK, Esc, a tap elsewhere, its key let go):
+   each hold slides back into its button the way it came out, no longer pressable. */
+.terrain-act--split.is-folding { pointer-events: none; animation: terrain-weapon-fold 160ms cubic-bezier(0.4, 0, 1, 1) both; }
+.terrain-act--split-down.is-folding { animation-name: terrain-weapon-down-fold; }
+.terrain-act--split-left.is-folding { animation-name: terrain-weapon-left-fold; }
+.terrain-act--split-up.is-folding { animation-name: terrain-weapon-up-fold; }
+.terrain-act--split-up-left.is-folding { animation-name: terrain-weapon-up-left-fold; }
+@keyframes terrain-weapon-fold { from { transform: none; opacity: 1; } to { transform: scale(0.92); opacity: 0; } }
+@keyframes terrain-weapon-down-fold { from { transform: none; opacity: 1; } to { transform: translateY(-48px) scale(0.92); opacity: 0; } }
+@keyframes terrain-weapon-left-fold { from { transform: none; opacity: 1; } to { transform: translateX(60%); opacity: 0; } }
+@keyframes terrain-weapon-up-fold { from { transform: none; opacity: 1; } to { transform: translateY(48px) scale(0.92); opacity: 0; } }
+@keyframes terrain-weapon-up-left-fold { from { transform: none; opacity: 1; } to { transform: translate(60%, 48px) scale(0.92); opacity: 0; } }
+.terrain-act--split[aria-disabled="true"] { opacity: 0.42; }
+@keyframes terrain-weapon-in {
+  from { transform: scale(0.92); opacity: 0; }
+  to { transform: none; opacity: 1; }
+}
+@keyframes terrain-weapon-down {
+  from { transform: translateY(-48px) scale(0.92); opacity: 0; }
+  to { transform: none; opacity: 1; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .terrain-act--split, .terrain-act--weapon { animation: none; transition: none; }
+  .terrain-act--split.is-folding { animation: none; opacity: 0; }
+}
+/* ===== A seat's UTILITY (store/useSeatUtility.ts; owner, 2026-12-28, RULED; 2026-12-29 a menu as HARDPOINT's) ===== */
+/* Under HARDPOINT, in SURVEY's slot (empty in a seat). A tap turns it into BACK where it stands (splitMenu.ts
+   UTILITY_MENU): GATHER slides out to its left, ULTRASURVEY up into HARDPOINT's slot (HARDPOINT hidden while it is
+   open) and the WORK PAD up and to the left. HARDPOINT open hides UTILITY the same way, FIRE coming down into its slot.
+   So the seat's column keeps its two rows, clear of the dash HUD and the hotbar. */
+.terrain-tools__slot--survey > .terrain-act--utility { height: 100%; }
+.terrain-act--split-up { animation-name: terrain-weapon-up; animation-delay: 40ms; }
+/* ULTRASURVEY's eleven letters in the right thumb's narrow column: a touch smaller and tighter, so the word stays whole. */
+.app:has(.terrainview) .terrain-tools .terrain-act.terrain-act--ultra { font-size: 7px; letter-spacing: 0; }
+@keyframes terrain-weapon-up {
+  from { transform: translateY(48px) scale(0.92); opacity: 0; }
+  to { transform: none; opacity: 1; }
+}
+.terrain-act--gather { --terrain-line: rgba(120, 230, 255, 0.75); color: #c8f4ff; }
+.terrain-act--gather.is-holding { --terrain-line: #8ff0ff; --terrain-face: rgba(120, 230, 255, 0.22); color: #fff; }
+.terrain-act--ultra { --terrain-line: rgba(255, 194, 89, 0.75); color: #ffe2b0; }
+.terrain-act--ultra .terrain-act__bar { background: rgba(255, 194, 89, 0.2); }
+.terrain-act--ultra .terrain-act__bar::after { background: linear-gradient(90deg, #ff8a24, #ffc259, #fff0d2); }
+.terrain-act--ultra.is-holding { --terrain-line: #ffc259; color: #fff; }
+.terrain-act--ultra.is-holding .terrain-act__bar::after { animation: terrain-hold var(--hold-ms, 10s) linear forwards; }
+.terrain-act--pad { --terrain-line: rgba(160, 235, 255, 0.6); color: #d4f6ff; }
+.terrain-act--pad.is-on { --terrain-line: #a8f2ff; --terrain-face: rgba(140, 230, 255, 0.24); color: #fff; }
+/* In a ship's own colours (ShipKind seatButtons; owner, 2026-12-29: "completely themed (color wise) with the ship"):
+   GATHER, ULTRASURVEY and the WORK PAD drop their own lines and faces for the holds' colour on the dark plate. */
+.terrain-tools--themed .terrain-act:is(.terrain-act--gather, .terrain-act--ultra, .terrain-act--pad) { --terrain-line: var(--terrain-key-line); --terrain-face: var(--terrain-key-plate); color: #fff; }
+.terrain-tools--themed .terrain-act.terrain-act--pad.is-on { --terrain-line: var(--seat-sub); filter: drop-shadow(0 0 6px var(--seat-sub)); }
+/* The WORK PAD's warm-up (round 11, store/workPadStore.ts holdWorkPad): its bar fills over the kind's pad holdMs, in the
+   pad's cyan, or the ship's holds' colour where it has its own. */
+.terrain-act--pad .terrain-act__bar { background: rgba(160, 235, 255, 0.2); }
+.terrain-act--pad .terrain-act__bar::after { background: #a8f2ff; }
+.terrain-tools--themed .terrain-act--pad .terrain-act__bar { background: color-mix(in srgb, var(--seat-sub) 22%, transparent); }
+.terrain-tools--themed .terrain-act--pad .terrain-act__bar::after { background: var(--seat-sub); }
+.terrain-act--pad.is-holding .terrain-act__bar::after { animation: terrain-hold var(--hold-ms, 2s) linear forwards; }
+/* REPORT (round 11, splitMenu.ts UTILITY_MENU 'up-up'): above ULTRASURVEY, a slot higher, a button's height and a gap
+   over HARDPOINT's slot, rising out of the slot under it. */
+.terrain-act--split-up-up { inset: auto 0 calc(100% + 8px) 0; height: 100%; animation-name: terrain-weapon-up-up; animation-delay: 60ms; }
+.terrain-act--split-up-up.is-folding { animation-name: terrain-weapon-up-up-fold; }
+@keyframes terrain-weapon-up-up { from { opacity: 0; transform: translateY(96px) scale(0.92); } to { opacity: 1; transform: none; } }
+@keyframes terrain-weapon-up-up-fold { from { transform: none; opacity: 1; } to { transform: translateY(96px) scale(0.92); opacity: 0; } }
+.terrain-act--report { --terrain-line: rgba(255, 194, 89, 0.75); color: #ffe2b0; }
+.terrain-tools--themed .terrain-act.terrain-act--report { --terrain-line: var(--terrain-key-line); --terrain-face: var(--terrain-key-plate); color: #fff; }
+/* The pad set down (round 11: "an indicator next to the UTILITY button. it goes away when UTILITY or HARDPOINT opens"):
+   a small chip to UTILITY's left, its icon alone, in the ship's holds' colour (the Brawler's throttle orange), or the
+   pad's cyan. Never pressed: the pad is stowed from the throttle's plate or WORK PAD. */
+.seat-pad-mark {
+  position: absolute;
+  top: 50%;
+  right: calc(100% + 8px);
+  width: 30px;
+  height: 30px;
+  translate: 0 -50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  --chamfer: 6px;
+  --border-c: #a8f2ff;
+  --fill: rgba(5, 6, 8, 0.82);
+  color: #a8f2ff;
+  pointer-events: none;
+  animation: seat-pad-mark-in 180ms ease-out both;
+}
+.terrain-tools--themed .seat-pad-mark { --border-c: var(--seat-sub); --fill: var(--seat-bg); color: var(--seat-sub); filter: drop-shadow(0 0 5px color-mix(in srgb, var(--seat-sub) 55%, transparent)); }
+@keyframes seat-pad-mark-in { from { opacity: 0; transform: scale(0.85); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) { .seat-pad-mark { animation: none; } }
+/* ULTRASURVEY's cluster at the flight point (hud/UltraHud.tsx): the 27 chunks as wireframe cubes in the dash's amber,
+   drawing in over the hold, a pulse ringing out at the burst, each filling as its survey lands. */
+.ultra-hud { position: fixed; left: 50%; top: 50%; width: 150px; height: 150px; translate: -50% -50%; pointer-events: none; z-index: 6; }
+.ultra-hud__svg { width: 100%; height: 100%; overflow: visible; filter: drop-shadow(0 0 2.5px rgba(255, 160, 50, 0.6)); }
+.ultra-hud__track { fill: none; stroke: rgba(255, 194, 89, 0.16); stroke-width: 1; }
+.ultra-hud__arc { fill: none; stroke: #ffc259; stroke-width: 1.4; stroke-linecap: round; }
+.ultra-hud__pulse { fill: none; stroke: #fff0d2; stroke-width: 1.6; }
+.ultra-hud__cube polygon { fill: rgba(255, 194, 89, calc(0.05 + 0.5 * var(--hit, 0))); stroke: rgba(255, 194, 89, 0.85); stroke-width: 0.8; stroke-linejoin: miter; }
+.ultra-hud__cube.is-none polygon { fill: none; stroke: rgba(255, 194, 89, 0.22); }
+.ultra-hud__cube.is-before polygon { fill: rgba(255, 194, 89, 0.16); stroke: rgba(255, 194, 89, 0.45); }
+.ultra-hud__cube.is-done polygon { fill: rgba(255, 194, 89, 0.55); stroke: #fff0d2; }
+.ultra-hud__cube.is-hit polygon { stroke: #fff0d2; }
+.ultra-hud__count { position: absolute; left: 50%; top: calc(50% + 62px); translate: -50% 0; padding: 1px 6px; font: 400 12px 'Monaspace Krypton', ui-monospace, monospace; letter-spacing: 0.08em; color: #ffc259; text-shadow: 0 0 4px rgba(255, 160, 50, 0.6), 0 1px 2px rgba(0, 0, 0, 0.8); }
+/* FIRE: the gatling's two-second spin-up fills its bar in the tracers' yellow. */
+.terrain-act--fire .terrain-act__bar { background: rgba(255, 214, 92, 0.2); }
+.terrain-act--fire .terrain-act__bar::after { background: linear-gradient(90deg, #ffb400, #ffe27a, #fff); }
+.terrain-act--fire.is-holding { --terrain-line: #ffd65c; color: #fff; }
+.terrain-act--fire.is-holding .terrain-act__bar::after { animation: terrain-hold var(--hold-ms, 2s) linear forwards; }
 /* A key only a keyboard uses (DEVELOP's Shift): shown on a desktop, never on a touch screen. */
 @media (hover: none), (pointer: coarse) {
   .terrainview .terrain-key--desktop { display: none; }
@@ -21145,6 +21448,9 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 .spritecard__view svg { color: var(--accent); }
 .spritecard__view:hover, .spritecard__view:focus-visible { --fill: rgba(0, 229, 255, 0.18); --border-c: var(--accent); outline: none; }
 .spritecard__view:disabled { opacity: 0.4; cursor: default; }
+/* CODEX, back to the CODEX from what one of its rows showed (hud/CodexBackButton.tsx): the row's own button, in the
+   instruments under the status row, where a view's bar stands; it opts back into the pointer, as the bars do. */
+.codexback { pointer-events: auto; align-self: flex-start; width: max-content; padding: 0 12px; }
 /* ROUTE under VIEW HOME and WATCH beside it, and under both what watching shows: how far it has travelled since, and
    the block it was following then. The readout keeps its place and its height whether or not the sprite is watched,
    so WATCH moves nothing. Watched, the button is lit in the sprite's own colour. */
@@ -21265,9 +21571,14 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 @media (prefers-reduced-motion: reduce) {
   .aurora-mark { animation: none; filter: drop-shadow(0 0 3px var(--aurora, #fff)); opacity: 1; }
 }
-.auroralist { width: min(280px, calc(100vw - var(--instruments-x) - var(--compass-reserve) - var(--hud-shift-l, 0px) - var(--hud-shift-r, 0px))); }
-.auroralist .presence__list { margin-top: 4px; max-height: min(220px, 36vh); }
-.auroralist__row { gap: 8px; flex-wrap: wrap; min-height: 32px; }
+/* The list (owner, 2026-12-27: "is not very good. please improve"): each row its name line, a line per well with its
+   facts, then its actions, every one a bordered chamfered button 30px high; a hairline between rows, the same room
+   above and under each. --auroralist-max: the panel's widest, wider on a phone on its side (the card beside it follows). */
+.statchip-wrap--aurora { --auroralist-max: 300px; }
+.auroralist { width: min(var(--auroralist-max, 300px), calc(100vw - var(--instruments-x) - var(--compass-reserve) - var(--hud-shift-l, 0px) - var(--hud-shift-r, 0px))); }
+.auroralist .presence__list { margin-top: 4px; padding-top: 0; gap: 0; max-height: min(320px, 44vh); }
+.auroralist__row { flex: none; gap: 6px 8px; flex-wrap: wrap; min-height: 32px; padding: 8px 0; }
+.auroralist__list > li + li { border-top: 1px solid rgba(255, 255, 255, 0.1); }
 .auroralist__row.is-off .auroralist__swatch, .auroralist__row.is-muted .auroralist__swatch { opacity: 0.35; }
 .auroralist__row.is-muted .auroralist__name { color: var(--dim); }
 .auroralist__name { flex: 1 1 auto; min-width: 0; }
@@ -21279,23 +21590,123 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 }
 .auroralist__acts { flex: none; display: inline-flex; align-items: center; gap: 6px; }
 .auroralist__act {
-  display: inline-flex; align-items: center; justify-content: center; gap: 4px;
-  min-width: 28px; height: 28px; padding: 0 4px;
-  border: 0; background: none; color: var(--fg); font: inherit; font-size: 10px; font-weight: 700; letter-spacing: 0.06em;
-  cursor: pointer; opacity: 0.85;
+  display: inline-flex; align-items: center; justify-content: center; gap: 5px;
+  min-width: 30px; height: 30px; padding: 0 6px;
+  --chamfer: 6px; --fill: var(--hudplate-fill); --border-c: var(--hudplate-line);
+  border: 0; color: var(--fg); font: inherit; font-size: 10px; font-weight: 700; letter-spacing: 0.08em;
+  cursor: pointer;
 }
-.auroralist__act:hover, .auroralist__act:focus-visible, .auroralist__act.is-on { opacity: 1; color: var(--accent, #00e5ff); }
+.auroralist__act--word { padding: 0 10px; }
+.auroralist__act:hover, .auroralist__act:focus-visible, .auroralist__act.is-on { --border-c: var(--accent, #00e5ff); color: var(--accent, #00e5ff); outline: none; }
 .auroralist__act:disabled { opacity: 0.4; cursor: default; }
 .auroralist__switch { transform: scale(0.85); }
 .auroralist__ask { flex: 1 0 100%; display: flex; justify-content: flex-end; gap: 6px; padding: 2px 0 4px; }
 .auroralist__choice {
-  display: inline-flex; align-items: center; gap: 5px;
-  height: 26px; padding: 0 10px;
-  --chamfer: 5px; --fill: var(--hudplate-fill); --border-c: var(--hudplate-line);
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  height: 30px; padding: 0 10px; white-space: nowrap;
+  --chamfer: 6px; --fill: var(--hudplate-fill); --border-c: var(--hudplate-line);
   border: 0; background: none; color: var(--fg); font: inherit; font-size: 10.5px; font-weight: 700; letter-spacing: 0.08em; cursor: pointer;
 }
 .auroralist__choice--danger { --border-c: rgba(255, 79, 123, 0.75); color: #ff8aa6; }
 .auroralist__choice:disabled { opacity: 0.5; cursor: default; }
+/* A wild well's DETAILS, WATCH and TARGET, and a placed well's TARGET (AuroraChip.tsx): the panel's bordered choices, lit while on. */
+.auroralist__choice:is(.welllist__wildact, .welllist__target).is-on { --border-c: var(--accent, #00e5ff); color: var(--accent, #00e5ff); }
+.auroralist__choice:is(.welllist__wildact, .welllist__target) svg, .welllist__pickup svg { color: var(--accent, #00e5ff); }
+.auroralist__choice:not(:disabled):is(:hover, :focus-visible) { --border-c: var(--accent, #00e5ff); outline: none; }
+/* Its details, as the CODEX's WELLS row shows them, under the row across the panel; the list has the room for them
+   while they are open, and scrolls past that, as it does. */
+.welllist__details { flex: 1 0 100%; display: block; padding: 4px 0 4px; }
+.welllist__details .codexwatch__hit { cursor: default; align-items: flex-start; padding: 4px 0; }
+.welllist__details .codexwatch__acts { margin-bottom: 0; }
+.auroralist .presence__list:has(.welllist__details) { max-height: min(440px, calc(100dvh - 140px)); }
+/* On a phone on its side the walking pad stands bottom left, under the panel (not far right, as :root assumes for the
+   other pads): with a wild well listed the panel ends
+   above it (the pad's top is 204px up), and its list scrolls inside. Its details open in a card beside the panel
+   (AuroraChip.tsx WildDetails card), on the panel's top line, ending above the reticle at the screen's middle. */
+@media (orientation: landscape) and (max-height: 520px) {
+  .auroralist:has(.welllist__row--wild) { --hudpanel-bottom: 206px; display: flex; flex-direction: column; overflow: hidden; }
+  .auroralist:has(.welllist__row--wild) .presence__list { flex: 1 1 auto; min-height: 0; max-height: none; margin-top: 0; margin-bottom: 2px; padding-top: 3px; }
+  /* The panel wider, so a well's actions end its facts' line, and each row is its name line and that: two lines. */
+  .statchip-wrap--aurora { --auroralist-max: 340px; }
+  .auroralist .presence__droptop { padding-top: 4px; padding-bottom: 0; }
+  .auroralist:has(.welllist__row--wild) .auroralist__list { margin-bottom: 0; padding-top: 0; }
+  .auroralist__row { padding: 1px 0; row-gap: 2px; scroll-snap-align: start; }
+  /* Scrolled in whole rows: a row is all in view or out of it, never cut through its buttons. */
+  .auroralist .presence__list { scroll-snap-type: y mandatory; }
+  .welllist__well :is(.welllist__wellacts, .welllist__wildacts) { flex: 0 0 auto; display: flex; margin-left: auto; gap: 6px; }
+  .welllist__well :is(.auroralist__choice, .welllist__strength) { height: 28px; }
+  .welllist__well .auroralist__choice { padding: 0 8px; gap: 5px; }
+  .welllist__well .welllist__strength { min-width: 30px; padding: 0 6px; }
+  /* Your well's row in its two lines, EFFECT and all (coordinator, 2026-12-27: "keep each well row to the height it had
+     before"): its strengths and PICK UP on its name's line, where another's switches are, tightened to fit (PICK UP its
+     arrow alone, its word kept for screen readers); its cores and EFFECT on the line under. Two wells of yours: each
+     keeps its own line of buttons. A name too long for the buttons beside it puts them on a line of their own, whole. Its
+     facts start under its name, its triangle under its picture, as upright. */
+  .welllist__row:has(> .welllist__wells > .welllist__well:only-child > .welllist__wellacts) > .welllist__wells, .welllist__row:has(> .welllist__wells > .welllist__well:only-child > .welllist__wellacts) .welllist__well { display: contents; }
+  .welllist__row:has(> .welllist__wells > .welllist__well:only-child > .welllist__wellacts) .welllist__wellacts { order: 1; }
+  .welllist__row:has(> .welllist__wells > .welllist__well:only-child > .welllist__wellacts)::after { content: ''; order: 2; flex-basis: 100%; }
+  .welllist__row:has(> .welllist__wells > .welllist__well:only-child > .welllist__wellacts) :is(.welllist__pull, .welllist__facts) { order: 3; }
+  .welllist__row:has(> .welllist__wells > .welllist__well:only-child > .welllist__wellacts) .welllist__pull { margin-left: 0; }
+  .welllist__row:has(> .welllist__wells > .welllist__well:only-child > .welllist__wellacts) .auroralist__refusal { order: 4; flex-basis: 100%; }
+  .welllist__well .welllist__pickup { width: 30px; padding: 0; justify-content: center; }
+  .welllist__pickup-word { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+}
+/* A shorter phone on its side (844 by 390): the room between the chip and MOVE holds two whole rows only with the rows a
+   little tighter, its buttons 24px tall, rather than the list running over MOVE. */
+@media (orientation: landscape) and (max-height: 400px) {
+  .auroralist:has(.welllist__row--wild) .presence__list { padding-top: 1px; }
+  .auroralist__row { padding: 0; row-gap: 0; }
+  .welllist__well :is(.auroralist__choice, .welllist__strength), .welllist__row .auroralist__act { height: 24px; }
+}
+.welllist__card {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: calc(min(var(--auroralist-max, 300px), calc(100vw - var(--instruments-x) - var(--compass-reserve) - var(--hud-shift-l, 0px) - var(--hud-shift-r, 0px))) + 8px);
+  z-index: var(--hudpanel-z);
+  pointer-events: auto;
+  width: max-content;
+  /* Up to the compass itself (the panels' reserve, .instruments .hudpanel), not the stack's wider one. */
+  max-width: calc(100vw - var(--auroralist-max, 300px) - 16px - var(--compass-right) - var(--compass-size) - 8px);
+  max-height: calc(50dvh - 30px - max(12px, env(safe-area-inset-top, 0px)) - var(--statusrow-h, var(--row-h, 44px)) - 6px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 4px 6px;
+  --fill: var(--hudplate-panel);
+  --border-c: var(--hudplate-line);
+}
+.welllist__card .codexwatch__hit { cursor: default; align-items: flex-start; padding: 0; gap: 8px; }
+/* The panel's row names it: the card is the facts, and ROUTE and ORBIT beside them. */
+.welllist__card .codexwatch__name, .welllist__card .codexwatch__kind { display: none; }
+/* Its facts beside the picture, the rest under it, its buttons a column at the right: the card no taller than its facts. */
+.welllist__card .codexwatch__hit--well { grid-template-columns: auto minmax(0, 1fr) auto; grid-template-areas: "art more acts"; column-gap: 8px; row-gap: 2px; align-items: start; }
+/* The row it opens from already names it: no name or size line, so its table starts at the card's top. */
+.welllist__card .codexwatch__words { display: none; }
+.welllist__card .codexwatch__hit--well > .codexwatch__acts { display: flex; flex-direction: column; gap: 6px; }
+/* Every fact in the card's height on a phone on its side, a line a little closer. */
+.welllist__card .codexwatch__facts { row-gap: 0; }
+/* Lines 12px tall, so all seven facts, and a giant's flat orbit on two lines, fit above the reticle. */
+.welllist__card .codexwatch__value, .welllist__card .codexwatch__hit--well .codexwatch__label { line-height: 12px; }
+/* Its picture small, the row's UNWATCH says it is watched: no pin over the ball. */
+.welllist__card .codex-frame__pin { display: none; }
+.welllist__card .codexwatch__hit--well > .codexwatch__acts > * { flex: none; height: 30px; }
+.welllist__card .codexwatch__facts { margin-top: 0; column-gap: 8px; }
+.welllist__card .codexwatch__label { letter-spacing: 0.1em; }
+.welllist__card .codexwatch__acts { display: flex; flex-direction: column; gap: 6px; margin: 0; }
+.welllist__card .spritecard__view { min-width: 0; padding-left: 8px; padding-right: 8px; }
+@media (orientation: landscape) and (max-height: 400px) {
+  /* The details card on a shorter phone on its side (844 by 390, 812 by 375): every fact and button whole above the
+     reticle, a flat orbit's gibsons and metres on one line. Its picture gives its width to the facts (the row beside it
+     is the well's), the values set a little closer, and the buttons a little shorter. */
+  /* Room for a giant's flat orbit wrapped onto a second line: the card may end 20px over the reticle's middle, still
+     clear of its 20px ring. */
+  .welllist__card { max-height: calc(50dvh - 20px - max(12px, env(safe-area-inset-top, 0px)) - var(--statusrow-h, var(--row-h, 44px)) - 6px); }
+  .welllist__card .codexwatch__hit--well { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "more acts"; }
+  .welllist__card .codexwatch__hit--well .codexwatch__facts { grid-template-columns: 50px minmax(0, 1fr); column-gap: 6px; }
+  .welllist__card .codexwatch__hit--well > .chamfer { display: none; }
+  .welllist__card .codexwatch__value { font-size: 10.5px; letter-spacing: 0; }
+  .welllist__card .codexwatch__hit--well > .codexwatch__acts { gap: 3px; }
+  .welllist__card .codexwatch__hit--well > .codexwatch__acts > * { height: 26px; }
+}
 .auroralist__refusal, .aurorapick__refusal { flex: 1 0 100%; font-size: 10.5px; color: #ffb547; }
 .aurorapick { display: flex; flex-direction: column; gap: 10px; padding: 8px 10px 10px; }
 /* The sky as it will look: the colour as drawn at its brightest, to black at the horizon. */
@@ -21342,17 +21753,47 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 
 /* Gravity wells in the room chip's list (AuroraChip.tsx WellRow; DECK-0010 §8.12). The chip holds still while nothing pulls. */
 .aurora-mark.is-still { animation: none; filter: none; opacity: 0.6; }
-.welllist__wells { flex: 1 0 100%; display: flex; flex-direction: column; gap: 4px; padding: 0 0 4px 28px; }
+.welllist__wells { flex: 1 0 100%; display: flex; flex-direction: column; gap: 6px; padding: 0 0 0 28px; }
 /* A wild well's place for a face: the well's own mark, the size of a face (AuroraChip.tsx WildWellRow). */
 .welllist__wild-mark { flex: none; display: inline-grid; place-items: center; width: 20px; height: 20px; color: rgba(255, 255, 255, 0.85); }
-.welllist__well { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-height: 26px; }
-.welllist__size { flex: 1 1 auto; min-width: 0; font-size: 10.5px; letter-spacing: 0.08em; color: var(--fg); }
-.welllist__strength-shown { font-size: 10.5px; letter-spacing: 0.08em; color: var(--dim); font-variant-numeric: tabular-nums; }
+.welllist__well { display: flex; align-items: center; gap: 6px 8px; flex-wrap: wrap; min-height: 22px; }
+/* Its facts, white: its cores, a dim dot, its pull. */
+.welllist__size { flex: none; font-size: 10.5px; letter-spacing: 0.08em; color: #fff; white-space: nowrap; }
+.welllist__strength-shown { flex: none; font-size: 10.5px; letter-spacing: 0.08em; color: #fff; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.welllist__strength-shown::before { content: '\00b7'; margin-right: 8px; color: var(--dim); }
+/* A well's code (lib/wildWells/wellCode.ts): four hex digits, white, the digits all one width. After a name, a dot before it;
+   at the start of a placed well's cores, in the same unbroken run, a dot after it. */
+.wellcode { font-variant-numeric: tabular-nums; letter-spacing: 0.08em; color: #fff; white-space: nowrap; }
+.wellcode--name::before { content: '\00b7'; margin: 0 0.45em; color: var(--dim); }
+.welllist__code::after { content: '\00b7'; margin: 0 8px; color: var(--dim); }
+/* A placed well's EFFECT, how far its pull reaches: the details' small label, then its value. */
+.welllist__effect { flex: none; display: inline-flex; align-items: baseline; gap: 6px; white-space: nowrap; }
+/* A placed well's facts (cores, pull, EFFECT) in a run of their own after its triangle: a dim dot between each two on a
+   line, and none leading a line where the run breaks (another's well, upright, has EFFECT on a line of its own). Each
+   dot hangs in the gap before its fact, so a fact starting a line has its dot outside the run, clipped. */
+.welllist__facts { --facts-sep: 20px; flex: 1 1 0; min-width: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 6px var(--facts-sep); overflow-x: clip; }
+.welllist__facts > * + * { position: relative; }
+.welllist__facts > * + *::before { content: '\00b7'; position: absolute; top: 50%; left: calc(var(--facts-sep) / -2); margin: 0; transform: translate(-50%, -50%); font-size: 10.5px; line-height: 1; letter-spacing: 0; color: var(--dim); }
+.welllist__effect-value { font-size: 10.5px; letter-spacing: 0.08em; color: #fff; font-variant-numeric: tabular-nums; }
+/* Its actions: your well's strengths at the start of a line of their own, TARGET and PICK UP at its end; someone else's
+   well its TARGET alone at the end; a wild well's DETAILS, WATCH and TARGET thirds of a line, as a sprite card's halves. */
+.welllist__wellacts { flex: 1 0 100%; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.welllist__wellacts > .welllist__target { margin-left: auto; }
+/* Your well, upright: its three strengths on a line, then TARGET and PICK UP a labelled pair of halves under them. (On a
+   phone on its side the row keeps its two lines: the block above.) */
+@media not all and (orientation: landscape) and (max-height: 520px) {
+  .welllist__wellacts:has(> .welllist__pickup) { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 8px; }
+  .welllist__wellacts:has(> .welllist__pickup) > .welllist__strengths { grid-column: 1 / -1; }
+  .welllist__wellacts:has(> .welllist__pickup) > :is(.welllist__target, .welllist__pickup) { margin-left: 0; min-width: 0; }
+}
+.welllist__wildacts { flex: 1 0 100%; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+/* Three across the panel's width, each whole: a little tighter inside. */
+.welllist__wildacts > .auroralist__choice { padding: 0 4px; gap: 4px; }
 .welllist__row.is-off .welllist__wells, .welllist__row.is-muted .welllist__wells { opacity: 0.45; }
 .welllist__strengths { display: inline-flex; gap: 4px; }
 .welllist__strength {
-  min-width: 38px; height: 24px; padding: 0 6px;
-  --chamfer: 5px; --fill: var(--hudplate-fill); --border-c: var(--hudplate-line);
+  min-width: 40px; height: 30px; padding: 0 6px;
+  --chamfer: 6px; --fill: var(--hudplate-fill); --border-c: var(--hudplate-line);
   border: 0; color: var(--fg); font: inherit; font-size: 10px; letter-spacing: 0.06em; font-variant-numeric: tabular-nums; cursor: pointer;
 }
 .welllist__strength.is-on { --border-c: #fff; color: #fff; font-weight: 700; }
@@ -21363,12 +21804,21 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 /* Its opacity alone, glow and all: the browser fades it without painting it again. */
 @keyframes pullmark { 0%, 100% { opacity: 0.55; } 50% { opacity: 1; } }
 @media (prefers-reduced-motion: reduce) { .pullmark { animation: none; } }
+/* Gravity off, a well would pull you were it on (owner, 2026-12-27): the same triangle as an outline, red, a little dimmer. */
+.pullmark.is-would { color: #e8202c; fill: none; filter: drop-shadow(0 0 4px rgba(255, 45, 45, 0.5)); animation-name: pullmark-would; }
+@keyframes pullmark-would { 0%, 100% { opacity: 0.45; } 50% { opacity: 0.8; } }
+@media (prefers-reduced-motion: reduce) { .pullmark.is-would { opacity: 0.8; } }
 .statchip--aurora { position: relative; }
-.statchip__pull { position: absolute; top: 1px; right: 1px; pointer-events: none; }
-/* The count reads clear under the triangle; a transform, so the row keeps its width and place. */
-.statchip__plus--under { transform: translateY(8px); }
+/* The chip grows to hold it (owner, 2026-12-27: "sized appropriately"), after the marks and the count: the row's last
+   chip, so nothing else moves. Whether the chip fits the row is measured with its room in (statchip-wrap--measure), so
+   it never leaves the row as a well starts to pull. */
+.statchip__pullslot { display: none; flex: none; width: 18px; height: 18px; margin-right: -2px; pointer-events: none; }
+.statchip__pullslot.is-on, .statchip-wrap--measure .statchip__pullslot { display: inline-flex; }
 /* In the space under the owner's picture, so a well's line is exactly as wide as it was. */
 .welllist__pull { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; margin-left: -28px; }
+/* A pair's two, stacked in that same place, in order: 14px each, the column 20px wide and 28px high. */
+.welllist__pulls { flex: none; display: flex; flex-direction: column; width: 20px; margin-left: -28px; }
+.welllist__pulls .welllist__pull { width: 20px; height: 14px; margin-left: 0; }
 
 /* Placing a gravity well (WellPlaceCard.tsx): over the hotbar, as a deploy card stands. It lives inside .terrainview,
    which lets the pointer through to the scene: the card takes it back, so a click or a tap (the captured mouse's
@@ -21857,6 +22307,14 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 /* The tools are first person's: they, the hint over them and the thing in hand step aside, their places kept. */
 .terrainview.is-behind :is(.terrain-tools, .terrain-hint, .terrain-smash-preview) { visibility: hidden; pointer-events: none; }
 .terrainview.is-behind .terrain-tools * { visibility: hidden !important; pointer-events: none !important; }
+/* A seat's WEAPON stays behind you (owner, 2026-12-28: "i cant use the weapons in 3rd person"): FIRE and LAUNCH aim
+   from the ship's nose there. Its kept places stay empty. */
+.terrainview.is-weapon-behind .terrain-tools--weapon { visibility: visible; pointer-events: auto; }
+.terrainview.is-weapon-behind .terrain-tools--weapon > .terrain-tools__slot--smash,
+.terrainview.is-weapon-behind .terrain-tools--weapon > .terrain-tools__slot--smash *,
+.terrainview.is-weapon-behind .terrain-tools--weapon > .terrain-tools__slot--split,
+.terrainview.is-weapon-behind .terrain-tools--weapon > .terrain-tools__slot--split * { visibility: visible !important; pointer-events: auto !important; }
+.terrainview.is-weapon-behind .terrain-tools--weapon .terrain-act--weapon.is-split { pointer-events: none !important; }
 body:has(.terrainview.is-behind) :is(.terrain-held, .terrain-compiler, .terrain-held-vignette, .terrain-held-halo) { visibility: hidden !important; }
 /* Two columns between the star and STOP, held empty on MAIN and in VIEW alike for HOP HERE (TerrainDock.tsx DockBack;
    owner, 2026-12-03: "that 2-wide slot is reserved for HOP HERE"). */
@@ -22021,6 +22479,9 @@ body:has(.terrainview.is-behind) :is(.terrain-held, .terrain-compiler, .terrain-
   /* The cards' NUDGE pad is no thumb button: a mouse opens it from NUDGE over the cards, in GO as in VIEW (hud/PlaceNudge.tsx). */
   .app:has(.terraindock:not(.terraindock--touch)) :is(.touchpad:not(.touchpad--place), .walkside) { display: none; }
   .app:has(.terraindock:not(.terraindock--touch)) .terrain-tools > :is(.terrain-act--place, .terrain-tools__slot--smash, .terrain-tools__slot--survey) { visibility: hidden; pointer-events: none; }
+  /* A seat's WEAPON stays with a mouse (store/useSeatWeapon.ts): its holds carry their keys (R, F), and nothing else on
+     the screen says the seat has them. */
+  .app:has(.terraindock:not(.terraindock--touch)) .terrain-tools--weapon > :is(.terrain-tools__slot--smash, .terrain-tools__slot--split) { visibility: visible; pointer-events: auto; }
   /* The distance for a mouse (and the wheel) at its own size, in its place beside PLACE's cell, as before: no JUMP or
      DOWN here to tuck it under. */
   .app:has(.terraindock:not(.terraindock--touch)) .terrain-tools > .terrain-tools__slot--air { grid-column: 1; grid-row: 3; align-self: end; position: relative; left: auto; bottom: auto; width: auto; height: 38px; }
@@ -22310,6 +22771,45 @@ body:has(.terrainview.is-behind) :is(.terrain-held, .terrain-compiler, .terrain-
 /* Held, the lit button's dark words would sit on the dark held fill and vanish: they take the border's colour. */
 .touchops__hop.is-holding { color: var(--accent, #00e5ff); }
 .touchops__hop.is-holding.is-offload { color: var(--cloud, #ffd27d); }
+/* ---------- VIEW's cursor readout, beside the cursor (hud/CursorReadout.tsx, hud/cursorTag.ts; owner, 2026-12-13 and 2026-12-27) ----------
+ * DIST, OPS, K, CELL and LCA in the scene next to the cursor while it is off your avatar in VIEW: white words over the
+ * scene on a faint chamfered shade (no frame), small dim labels, LCA's axes gray but for the largest, white (owner,
+ * 2026-12-28). scene/CursorTagAnchor.tsx moves and scales it each frame (transform only, from its top left corner), so
+ * it is never laid out again as it moves; hidden until it has a place. */
+.cursortag {
+  position: fixed;
+  left: 0;
+  top: 0;
+  /* Over the scene, under every HUD box (the menu columns are z-index 1): it is the scene's word, not a control. */
+  z-index: 0;
+  box-sizing: border-box;
+  pointer-events: none;
+  transform-origin: 0 0;
+  visibility: hidden;
+  padding: 3px 7px 4px;
+  --chamfer: 5px;
+  background: rgba(0, 0, 0, 0.32);
+  color: #fff;
+  font-family: var(--mono);
+  font-size: 11px;
+  line-height: 1.3;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.9);
+  will-change: transform;
+}
+.cursortag.is-placed { visibility: visible; }
+.cursortag__line { display: block; }
+.cursortag__k { color: rgba(255, 255, 255, 0.55); font-size: 9px; letter-spacing: 0.12em; margin-right: 0.5ch; }
+.cursortag__k + .cursortag__v + .cursortag__k { margin-left: 1.2ch; }
+.cursortag__sub { color: rgba(255, 255, 255, 0.7); margin-left: 1ch; }
+.cursortag__axis { margin-right: 0.9ch; }
+.cursortag__axis:last-child { margin-right: 0; }
+.cursortag__axisname { font-weight: 700; margin-right: 0.15ch; }
+/* LCA: every axis gray like the metric above it, the largest white (every one tied for it). */
+.cursortag__axis { color: rgba(255, 255, 255, 0.7); }
+.cursortag__axis.is-top { color: #fff; }
 /* SCAN, VIEW's visor (TouchControls toggleScanVisor; PROPOSAL-v2.md 2.2): over the row's right end, across from NUDGE,
    the same plate and height; lit purple while on, SCAN's own colour. */
 .scanvisor {
@@ -22579,8 +23079,8 @@ body:has(.terrainview.is-behind) :is(.terrain-held, .terrain-compiler, .terrain-
   border-radius: 0;
   background-image: none;
 }
-.app .touchpad .touchpad__key.chamfered:active,
-.app .touchpad .touchpad__hub.chamfered:active { --fill: var(--hudplate-press); --border-c: var(--accent, #00e5ff); }
+.app .touchpad .touchpad__key.chamfered:is(:active, .is-pressed),
+.app .touchpad .touchpad__hub.chamfered:is(:active, .is-pressed) { --fill: var(--hudplate-press); --border-c: var(--accent, #00e5ff); }
 .app .touchpad .touchpad__key.chamfered:disabled { --border-c: rgba(0, 229, 255, 0.18); }
 .app .touchpad .touchpad__key.chamfered:focus-visible,
 .app .touchpad .touchpad__hub.chamfered:focus-visible { outline: none; --border-w: 2px; --border-c: #fff; }
@@ -22987,8 +23487,20 @@ body:has(.terrainview.is-behind) :is(.terrain-held, .terrain-compiler, .terrain-
   color: var(--warn, #ffb020);
 }
 .touchops--viewdock > .touchops__cancel.touchops__recall .terrain-key { position: static; }
-/* X is the 2^x's while NUDGE is open (store/nudgeReset.ts): its box keeps its room. */
-.touchops__cancel.is-keyless .terrain-key { visibility: hidden; }
+/* RESET ZOOM (store/nudgeReset.ts) in RECALL's room: the word box keeps RECALL's width (an unseen RECALL holds it, never
+   read out), so the icon and the X stand exactly where they stand for RECALL; the words sit on one line over it, centred,
+   a touch smaller and without the spacing, across the gaps but never onto the icon or the key. */
+.touchops--viewdock > .touchops__cancel.touchops__recall.is-zoomreset .touchops__word { position: relative; }
+.touchops--viewdock > .touchops__cancel.touchops__recall.is-zoomreset .touchops__word::before { content: 'RECALL' / ''; visibility: hidden; }
+.touchops--viewdock > .touchops__cancel.touchops__recall.is-zoomreset .touchops__fit {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  white-space: nowrap;
+  font-size: 0.875em;
+  letter-spacing: 0;
+}
 /* With SCAN on, ROUTE and HOP HERE stand down: SCAN's status line takes their three columns. */
 .app:has(.terraindock--view) .scanorbs__line { left: calc(6 * (var(--dock-slot) + var(--dock-gap))); right: 0; }
 
@@ -23298,7 +23810,7 @@ body:has(.terrainview.is-behind) :is(.terrain-held, .terrain-compiler, .terrain-
 .instruments:has(.presence--drop) :is(.statchip--presence, .presence--drop),
 .instruments:has(.nowplaying__drop) :is(.statchip--audio, .nowplaying__drop),
 .instruments:has(.flarelist) :is(.statchip--flare, .flarelist),
-.instruments:has(.auroralist) :is(.statchip--aurora, .auroralist),
+.instruments:has(.auroralist) :is(.statchip--aurora, .auroralist, .welllist__card),
 .instruments:has(.nextcard) :is(.nextchip-wrap, .nextchip, .nextcard),
 .instruments:has(.livechip__drop) :is(.statchip--live, .livechip__drop),
 .instruments:has(.hudnotices__rest) .hudnotices,
@@ -23874,6 +24386,49 @@ body:has(.terrainview.is-behind) :is(.terrain-held, .terrain-compiler, .terrain-
 /* Its card open, the rest of the stack is out of sight: "One chip open" above. */
 @media (prefers-reduced-motion: reduce) { .nextchip__plate { transition: none; } }
 
+/* The HUD target's chip (hud/TargetChip.tsx; owner, 2026-12-28: "a small chip in the hud that simply lets you cancel
+ * your target. it should have the orange target icon"). Right of the fold arrow on its row, the arrow's plate (26px,
+ * the 6px chamfer, the HUD plate's line and glass, the same hover, press and focus) and the arrow's width on a touch
+ * screen, TARGET's Crosshair in the gold a lit TARGET and the marker wear, with the dark edge every mark over the scene
+ * has. Nothing after it, so its coming and going moves nothing. It fades as the chips fold (it would cross the arrow
+ * sliding off with them) and back as they return. */
+.targetchip-wrap { position: relative; display: flex; flex: none; pointer-events: none; }
+.targetchip {
+  position: relative;
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  width: 40px;
+  height: 26px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: #ffcf4a;
+  cursor: pointer;
+  pointer-events: auto;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+/* A finger's 44 to tap, as the arrow's: 7px over the plate, 11px under it, 2px either side (the row's gap is 6px). */
+.targetchip::after { content: ''; position: absolute; inset: -7px -2px -11px; }
+.targetchip__plate { position: absolute; inset: 0; --chamfer: 6px; }
+.targetchip__icon { position: relative; flex: none; filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.9)); }
+.targetchip:active .targetchip__plate { --fill: var(--hudplate-press); }
+.targetchip:focus-visible { outline: none; }
+.targetchip:focus-visible .targetchip__plate { --border-w: 2px; --border-c: #fff; }
+@media (hover: hover) and (pointer: fine) {
+  .targetchip:hover .targetchip__plate { --border-c: var(--accent, #00e5ff); }
+}
+.instruments--leaving .foldrow > .targetchip-wrap,
+.instruments--arriving .foldrow > .targetchip-wrap { opacity: 0; }
+.instruments--leaving .foldrow > .targetchip-wrap *,
+.instruments--arriving .foldrow > .targetchip-wrap * { pointer-events: none !important; }
+.instruments--leaving .foldrow > .targetchip-wrap { transition: opacity 160ms ease-in; }
+.instruments--entering .foldrow > .targetchip-wrap { transition: opacity var(--fold-slide) ease-out 120ms; }
+
 /* The NEXT card (hud/NextChip.tsx GoalCard): laid over what is under the chip (.hudpanel, as XOR BITS' grid), never
  * pushing it. The badge's medal on the left at the card size, the name on the title line with the shared ✕, the
  * directions under it in plain white, and OPEN BADGES small at the foot, chamfered in the house cyan. Drawn after the
@@ -24146,6 +24701,65 @@ body:has(.terrainview.is-behind) :is(.terrain-held, .terrain-compiler, .terrain-
 .ship-throttle.is-burn .ship-throttle__handle { filter: drop-shadow(0 0 8px rgba(255, 154, 60, 0.9)) drop-shadow(0 2px 4px rgba(0, 0, 0, 0.6)); }
 .ship-throttle.is-burn .ship-throttle__handle polygon { fill: rgba(255, 154, 60, 0.4); stroke: #ffb03c; }
 .ship-throttle.is-reverse .ship-throttle__handle polygon { fill: rgba(255, 255, 255, 0.16); stroke: #fff; }
+/* A throttle with an analog band (lib/ships/analogThrottle.ts; owner, 2026-12-28, the Brawler's: "a custom orange
+   throttle UI"): the same lever in orange, its foot a wedge that fills as the lever eases up and empties as it springs back. */
+.ship-throttle.is-analog.is-orange { --stick-rgb: 255, 138, 36; }
+.ship-throttle__wedge { fill: rgba(var(--stick-rgb), 0.08); stroke: rgba(var(--stick-rgb), 0.45); stroke-width: 1; stroke-linejoin: miter; }
+.ship-throttle__wedge.is-lit { fill: rgba(var(--stick-rgb), 0.62); stroke: rgb(var(--stick-rgb)); filter: drop-shadow(0 0 4px rgba(var(--stick-rgb), 0.8)); }
+.ship-throttle.is-analog .ship-throttle__notch.is-zero { stroke: rgba(var(--stick-rgb), 0.8); }
+/* ===== Seated on a phone held upright (owner, 2026-12-28: "inside the ship we can shore up the space between the
+   hotbar and the jump/down buttons in order to free up space for the hud and ui") ===== */
+/* JUMP and DOWN, and WEAPON (FIRE and LAUNCH when it is open), come down together as one group, each keeping its place
+   beside the others (owner: "moving the jump/down buttons down includes the weapon button down too"). They drop by
+   the height of PLACE's row, empty in a seat, and its gap (--seat-drop): LAUNCH, the group's lowest, then stands where
+   PLACE did, 8px over the hotbar, and the dash HUD over them is clear of every one (lib/ships/brawler/hud.ts
+   SEAT_CONTROLS_PX). Every ship's seat; a mouse has no JUMP or DOWN, and its WEAPON keeps its place. */
+@media (hover: none) and (orientation: portrait), (pointer: coarse) and (orientation: portrait) {
+  .app:has(.ship-throttle):not(:has(.terraindock:not(.terraindock--touch))) { --seat-drop: 58px; }
+  .app:has(.ship-throttle):not(:has(.terraindock:not(.terraindock--touch))) :is(.walkside, .terrain-tools--weapon) { transform: translateY(var(--seat-drop)); }
+  /* VIEW's speed plate (terrain/ShipSpeed.tsx) stood in PLACE's empty row, where LAUNCH now opens: over WEAPON instead,
+     8px clear of its top (its slot's top is 150px over --tools-bottom, less the drop). */
+  .app:has(.ship-throttle):has(.terrain-tools--weapon):not(:has(.terraindock:not(.terraindock--touch))) .ship-speed { bottom: calc(var(--tools-bottom, 120px) + 150px - var(--seat-drop) + 8px); }
+  /* The Brawler's throttle in the middle of the room left of its dash HUD (owner: "the throttle ui has a wide gap on
+     the left side. it could be centered between the left edge of the screen and the ship hud resting position"). Its
+     plate is 94px wide, 14px in from each side of the lever's box; the HUD starts at min(33% of the width, 128px)
+     (brawler/hud.ts brawlerHudLayout, THROTTLE_PX); the box's own left is the walk pad's. */
+  .ship-throttle.is-analog.is-orange { left: calc((min(33vw, 128px) - 94px) / 2 - 14px - var(--walkpad-left)); }
+}
+/* The ship's WORK PAD set down (store/workPadStore.ts; owner, 2026-12-29): the same plate, its shape, size and outline,
+   holds STOW WORKPAD in place of the lever; a tap stows the pad. White words on the plate's dark glass. */
+.ship-throttle.is-stow { cursor: pointer; }
+.ship-throttle.is-stow .ship-throttle__plate { fill: rgba(6, 14, 22, 0.62); }
+.ship-throttle.is-stow:active .ship-throttle__plate { fill: rgba(var(--stick-rgb), 0.24); }
+.ship-throttle__stow {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  color: #fff;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.18em;
+  padding-left: 0.18em;
+  text-shadow: 0 0 3px #000, 0 1px 3px #000;
+  pointer-events: none;
+}
+.ship-throttle__stow > span:nth-child(2) { font-size: 9px; letter-spacing: 0.14em; }
+.ship-throttle__stow .terrain-key { margin-top: 4px; }
+/* W or S pressed while the pad holds the ship (store/useShip.ts useThrustBlocked): one short pulse of the plate, its
+   outline and fill lit in the lever's colour and back, replayed on each press, so the player sees why nothing moved. */
+.ship-throttle.is-stow.is-pulse { animation: stow-pulse 560ms ease-out 1; }
+.ship-throttle.is-stow.is-pulse .ship-throttle__plate { animation: stow-pulse-plate 560ms ease-out 1; }
+@keyframes stow-pulse {
+  0%, 100% { filter: none; }
+  25% { filter: drop-shadow(0 0 10px rgba(var(--stick-rgb), 0.85)) brightness(1.3); }
+}
+@keyframes stow-pulse-plate {
+  25% { fill: rgba(var(--stick-rgb), 0.3); stroke: rgb(var(--stick-rgb)); stroke-width: 2.5; }
+}
 .ship-throttle__word {
   position: absolute;
   left: 0;
@@ -24272,6 +24886,18 @@ body:has(.terrainview.is-behind) :is(.terrain-held, .terrain-compiler, .terrain-
 .terrain-shipkeys__gap { display: inline-block; width: 10px; }
 /* No box of its own: the names lie in the chip's row exactly as they did. */
 .terrain-shipkeys__keys { display: contents; }
+/* STOW WORKPAD (store/workPadStore.ts): the throttle chip's own insides kept unseen so it keeps its size, the words over them. */
+.terrain-shipkeys--stow { position: relative; cursor: pointer; }
+.terrain-shipkeys__ghost { display: contents; visibility: hidden; }
+.terrain-shipkeys__stow { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; gap: 6px; color: #fff; white-space: nowrap; }
+/* Its pulse, on W or S while the pad holds the ship: a wash of its own mint over the fill and back, under the words
+   (the chip is clipped to its chamfer, so a glow outside it would not show). */
+.terrain-shipkeys--stow::after { content: ''; position: absolute; inset: 0; z-index: 0; background: rgba(124, 255, 196, 0); pointer-events: none; }
+.terrain-shipkeys--stow .terrain-shipkeys__stow { z-index: 1; }
+.terrain-shipkeys--stow.is-pulse::after { animation: stow-pulse-chip 560ms ease-out 1; }
+.terrain-shipkeys--stow.is-pulse .terrain-shipkeys__stow { animation: stow-pulse-words 560ms ease-out 1; }
+@keyframes stow-pulse-chip { 25% { background: rgba(124, 255, 196, 0.34); } }
+@keyframes stow-pulse-words { 25% { text-shadow: 0 0 6px rgba(124, 255, 196, 0.9); } }
 
 /* ---- MELODY LOCKS (hud/melody/): the pads, the marks and the music bar. ----
    Every pad is cut and lined by the house chamfer; its note's light is a layer

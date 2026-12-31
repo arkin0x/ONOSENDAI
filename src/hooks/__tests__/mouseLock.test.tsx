@@ -751,9 +751,9 @@ describe('a key closing its card (owner, 2026-12-03: "pressing G to close the Fi
     expect(recaptureSoon()).toBe(true)
     vi.advanceTimersByTime(100)
     expect(mouseLocked()).toBe(true)
-    // Every listener it added is gone (those left are the page's own: the last input's keydown, hooks/useFingerInput.ts,
-    // and the handoff's visibilitychange, hooks/cursorHandoff.ts).
-    expect(win.count('keydown')).toBe(1)
+    // Every listener it added is gone (the one left is the page's own: the handoff's visibilitychange,
+    // hooks/cursorHandoff.ts; the last input, hooks/useFingerInput.ts, hears no keys).
+    expect(win.count('keydown')).toBe(0)
     expect(doc.count('visibilitychange')).toBe(1)
   })
 

@@ -375,8 +375,9 @@ describe('a paid hop from a ship, parked in a free VIEW', () => {
         const head = S().prevEventId
         await halt()
         await vi.waitFor(() => expect(['idle', 'error']).toContain(S().cloud.status))
-        recall()
-        if (seat() !== 'step 0') recall()
+        // RECALL stops what was left, brings the cursor (still on the hop's end) home with VIEW staying (owner,
+        // 2026-12-27), and then is the controls.
+        for (let i = 0; i < 3 && seat() !== 'step 0'; i++) recall()
         await flies()
         await vi.waitFor(() => expect(asking()).not.toBeNull(), { timeout: 20_000 })
         await quiet(100)

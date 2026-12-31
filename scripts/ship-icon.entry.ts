@@ -32,6 +32,7 @@ import { BackSide, Box3, Color, CubeTexture, DataTexture, DataUtils, FloatType, 
 import { shipFlight } from '../src/lib/ships/flight'
 import { shipOutside } from '../src/lib/ships/outside'
 import { shipKind } from '../src/lib/ships/shipDef'
+import { SHIP_PARTS } from '../src/lib/ships/looks'
 import { cubeDirection } from '../src/lib/ships/skiff/sky'
 
 const q = new URLSearchParams(location.search)
@@ -259,4 +260,11 @@ function main(): void {
   }
   tick()
 }
-try { main() } catch (e) { W.__error = String(e); W.__ready = true }
+// A ship whose model comes in a chunk of its own (lib/ships/looks.ts ShipParts model: the Brawler's) is fetched first,
+// so it is parked in the bay whole and not as the empty pieces it is until its model has come.
+async function start(): Promise<void> {
+  const model = SHIP_PARTS[q.get('ship') ?? '']?.model
+  if (model && !model.loaded()) await model.load()
+  main()
+}
+start().catch((e) => { W.__error = String(e); W.__ready = true })

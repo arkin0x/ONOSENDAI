@@ -97,6 +97,31 @@ export function toolsRest(): boolean {
 }
 
 /**
+ * Whether a seat's WEAPON rests now: as the tools do, but never while VIEW is behind a ship you sit in (owner, 2026-12-28:
+ * "i cant use the weapons in 3rd person"): FIRE and LAUNCH aim from the ship's nose there (scene/TerrainLayer.tsx).
+ */
+export function weaponsRest(): boolean {
+  return toolsRest() && !(following() && shipDrive.seated)
+}
+
+/**
+ * How a seat with a WEAPON aims (scene/TerrainLayer.tsx), from whether you are seated (`flying`), whether the tools
+ * otherwise rest (`resting`: toolsRest, or looking back along the chain), whether VIEW is behind you (`behind`:
+ * following) and whether the camera is out there now (`out`: followCam applied). 'ship': from the ship as drawn behind
+ * it; 'camera': through the camera, which is at your eye; null: not at all.
+ *
+ * VIEW behind a ship whose camera has slid back into the cockpit for want of room (scene/followCam.ts squeezed) is still
+ * VIEW behind you: the seat aims through the camera at its eye, so FIRE and LAUNCH held go on firing with no break and
+ * no reset (owner, 2026-12-29, round 11: "chain gun or swarm pod will stop firing until the camera has enough room
+ * again. i think it should keep going").
+ */
+export function seatAimOf(flying: boolean, resting: boolean, behind: boolean, out: boolean): 'ship' | 'camera' | null {
+  if (!flying) return null
+  if (behind) return out ? 'ship' : 'camera'
+  return resting ? null : 'camera'
+}
+
+/**
  * Whether you are being carried or are in the air: on a moving object or landing the steps of one, in a jump or a fall,
  * off a gravity well's ground.
  * Letting go of you now would end it (a ride goes back to where it was boarded), so a gesture waits (viewToggle letGo).

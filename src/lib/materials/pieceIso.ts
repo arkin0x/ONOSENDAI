@@ -10,6 +10,8 @@
  * projection (draw.ts isoRaw), so a picture laid at `isoSheetPlace` sits exactly in its cell.
  */
 
+import { materialPicture } from './materialPictures'
+import { materialTint } from './materialTints'
 import { PIECE_ISO } from './pieceIso.gen'
 
 const C = Math.cos(Math.PI / 6)
@@ -36,9 +38,11 @@ const listeners = new Set<() => void>()
 /**
  * A material's piece for the isometric drawing, or null: for a block that has none, and until its picture has loaded
  * (the drawing shows the tinted cell alone meanwhile, and `onPieceIso` hears when to draw again). Each is made once.
+ * A material whose tint asks for its icon (materialTints.ts `icon`) gets its flat picture instead, the bag's, which the
+ * drawing stands upright in the cell.
  */
 export function pieceIso(id: number): CanvasImageSource | null {
-  const url = PIECE_ISO[id]
+  const url = materialTint(id)?.icon ? materialPicture(id) : PIECE_ISO[id]
   if (!url || typeof Image === 'undefined') return null
   let img = images.get(id)
   if (!img) {

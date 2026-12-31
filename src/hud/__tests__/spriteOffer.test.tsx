@@ -374,8 +374,8 @@ describe('the card', () => {
     const intros = m.all().filter((h) => h.props.className === 'spritecard__intro').map((h) => textOf(h))
     expect(intros).toHaveLength(1)
     expect(intros[0]).toMatch(/small swarm of lights that crawls along a route/)
-    expect(intros[0]).toMatch(/colour is its own: white is the most common, and rarer colours turn up less often/)
-    expect(intros[0]).toMatch(/where several other people have travelled in the last day/)
+    expect(intros[0]).toMatch(/color is its own: white is the most common, and rarer colors turn up less often/)
+    expect(intros[0]).toMatch(/where several other people have traveled in the last day/)
     expect(intros[0]).toMatch(/now and then one follows your own trail/)
     // Never "only" other people's routes: one may follow your own trail.
     expect(intros[0]).not.toMatch(/\bonly\b/)

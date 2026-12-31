@@ -60,6 +60,8 @@ import { useBlueprintTool } from './useBlueprintTool'
 import { walkLookDirection } from './walkFluid'
 import { BRIEF_TOAST_MS, useToast } from './useToast'
 import { setTerrainWalls } from './walkWalls'
+import { escapeState } from '../lib/ships/ultrasurvey'
+import { PAD_FULL, PAD_MAX_BLOCKS, SHIP_IN_WAY, layoutAt, layoutCount, layoutWith, padAreaAt, padWall, shipTakes, type PadLayout, type PadSpot } from '../lib/ships/workPad'
 import { takeSceneTaps, usePad } from './usePad'
 import { CELLS, chunkOf, chunkKey, parseChunkKey, type ChunkBase } from '../lib/terrain/coords'
 import { RING, TerrainWorld, REACH, type Change, type ChunkSlot } from '../lib/terrain/world'
@@ -76,7 +78,7 @@ import { MATERIALS_RELEASED, materialsSwitched } from '../lib/materials/released
 import { withMaterialKit } from '../lib/materials/materialGrant'
 import { terrainWallItems } from '../lib/terrain/walls'
 import {
-  coresBack, coresSpent, testCoresOf, wellCoresOf, withCoreGrant, withTestCoresClamped, AURORA_ID, COMPILER_ID, FOLD_AT, HOTBAR_SLOTS, POD_ID, QUARRY_ID, QUARRY_PLUS_ID, chargesOf, chargesPlusOnBar, aurorasHeld, isAurora, carriedInto, isPod, isShip, ownsShip, shipsOpened, withBuiltShip, withShip, withBuiltVoidsiren, withoutGrantedShips, missilesHeld, ownsPod, spentMissile, withMissiles, withPod, withoutPod, emptyInventory, isCompiler, isHammer, isQuarry, withHammer, HAMMER_ID, openTerrainDb, placeable, readOwner, slotsFromNewer, withCharges, withChargesPlus, withCompiler, withoutCompiler, writeSurveyed, readDestroyedRow, readSwarmWall, writeDestroyed, writeMadeHeld, writeSwarmWall, writeBag, putInventory,
+  coresBack, coresSpent, testCoresOf, wellCoresOf, withCoreGrant, withTestCoresClamped, AURORA_ID, COMPILER_ID, FOLD_AT, HOTBAR_SLOTS, POD_ID, QUARRY_ID, QUARRY_PLUS_ID, chargesOf, chargesPlusOnBar, aurorasHeld, isAurora, carriedInto, isPod, isShip, ownsShip, shipsOpened, withBuiltShip, withShip, withBuiltVoidsiren, withoutGrantedShips, missilesHeld, ownsPod, spentMissile, roundsHeld, spentRounds, ammoCansHeld, openedCan, withAmmoCans, withMissiles, withPod, withoutPod, emptyInventory, isCompiler, isHammer, isQuarry, withHammer, HAMMER_ID, openTerrainDb, placeable, readOwner, slotsFromNewer, withCharges, withChargesPlus, withCompiler, withoutCompiler, writeSurveyed, readDestroyedRow, readSwarmWall, writeDestroyed, writeMadeHeld, writeSwarmWall, writeBag, putInventory,
   type ChunkSurvey, type Inventory, type OpRow,
 } from '../lib/terrain/terrainDb'
 import { foldStored, onChunkNote, readChunk, writeEdits, type CellEdit, type ChunkEdits, type EditsKept, type FoldAsk, type Owed, type PutRows, type StepRow } from '../lib/terrain/chunkStore'
@@ -85,13 +87,14 @@ import { compilerGranted, previewHost } from '../lib/blueprint/devGrant'
 import { shipGranted } from '../lib/ships/shipGrant'
 import { shipReleased } from '../lib/ships/released'
 import { SHIP_KINDS, shipByItem, type ShipKind } from '../lib/ships/shipDef'
+import { AMMO_CAN_ROUNDS } from '../lib/ships/ammoCan'
 import { TEST_MISSILES, markSwarmHeld, whenSwarmScanned, noteForcedLocal, noteGrantBar, swarmAskedThisVisit, swarmGranted, swarmLocalDone, takeForcedLocal, takeGrantBar } from '../lib/swarm/swarmGrant'
 import { flareBlockOfSlot, flareSlotOf, isFlareSlot } from '../lib/flare/flareItem'
 import { VOIDSIREN_ID, isVoidsiren, noteVoidsirenBar, withCovered, withVoidsiren, withoutCovered } from '../lib/voidsiren/item'
 import { flaresHeld } from '../lib/flare/flareGrant'
 import { lightFlare, ownFlareAt, putOutFlare, setFlareSay } from './useFlares'
 import { ownAuroraStandingAt, pickUpAurora, placeAurora, setAuroraSay } from './useAuroras'
-import { beginWellPlacing, cancelWellPlacing, ownWellStandingAt, pickUpWell, setWellCores, setWellSay, useGravityWells } from './useGravityWells'
+import { cancelWellPlacing, ownWellStandingAt, pickUpWell, setWellCores, setWellSay, useGravityWells } from './useGravityWells'
 import { CORE_BLOCK } from '../lib/gravityWell/wellRules'
 import type { Plane } from 'cyberspace-core'
 import type { Position, ViewAxes } from '../lib/space'
@@ -116,7 +119,7 @@ import { flushInventorySoon, inventoryRecordFor, loadedInventory, noteDelta, hol
 import { LOOK_LINGER_MS, lookCentre, lookKeeps, lookRing, type LookHeld } from '../terrain/lookCentre'
 import { TOUR_BUILDS_NOTHING, tourBuildsNothing } from './tourBuilds'
 import { pulseSlot } from '../terrain/slotPulseState'
-import { ahead, beside, chunkRank, FOOT_LEAN, fullOffsets, fullRank, keptMax } from '../terrain/ahead'
+import { ahead, beside, chunkDist, chunkRank, fullMax, fullOffsets, meshWanted, setFullFit } from '../terrain/ahead'
 import { wallsNear, wallsStillHold, type WallsGiven } from '../terrain/wallsHold'
 import { fieldRing } from '../terrain/fieldRing'
 import { preloadSfx, preloadToolSfx, sfx } from '../lib/sfx'
@@ -299,7 +302,8 @@ export interface TerrainState {
   /** The mode TERRAIN was entered from: the way back, which the mode button names (store/padMode.ts). */
   from: PadMode
   /** SURVEY a chunk, by key. */
-  survey: (key: string) => Promise<void>
+  /** `anyReach`: ULTRASURVEY's 27 chunks, past the reach rule (owner, 2026-12-29: see claimChunk). */
+  survey: (key: string, opts?: { anyReach?: boolean }) => Promise<void>
   /**
    * DEVELOP a chunk, by key (DECK-0009 §3.10a): claim it on open ground, a
    * flat plot with no generated rock, ore or rare blocks, to build on with
@@ -372,6 +376,13 @@ export interface TerrainState {
   gainMissiles: (n: number) => void
   /** One missile spent at a launch (store/useSwarm.ts): a preview's test missile first. False with none left. */
   spendMissile: () => boolean
+  /**
+   * `n` gatling rounds spent (terrainDb.ts spentRounds): how many were. Too few left for them and an Ammo Can held, a can
+   * opens first, by itself (lib/ships/ammoCan.ts): one can fewer and its rounds yours, in the same change.
+   */
+  spendRounds: (n: number) => number
+  /** `n` more Ammo Cans (a compile of their recipe gives one): a count, in the bag. */
+  gainAmmoCans: (n: number) => void
   /**
    * A swarm pod strike (lib/swarm/swarmRules.ts planStrike): the cells given emptied as edits in your own layer in one
    * batch, as a Quarry Charge's blast is, with no reach check (missiles only, RULED 12-14) but only in the chunks you
@@ -853,7 +864,7 @@ function claimRefused(key: string, choice: 'survey' | 'develop'): string | null 
  * where it is offered (developOffered), asked again once your published
  * layer here is read.
  */
-async function claimChunk(key: string, choice: 'survey' | 'develop', taken?: () => void): Promise<void> {
+async function claimChunk(key: string, choice: 'survey' | 'develop', taken?: () => void, anyReach = false): Promise<void> {
   const st = useTerrain.getState()
   const s = terrainSession
   if (!s || st.surveying.includes(key)) return
@@ -867,7 +878,9 @@ async function claimChunk(key: string, choice: 'survey' | 'develop', taken?: () 
   if (!slot) return
   if (!slot.inSpace) { st.say('That chunk is past the edge of cyberspace.'); return }
   if (slot.own || s.building.has(key)) return
-  if (!slotInReach(s, key)) { st.say(OUT_OF_REACH); return }
+  // ULTRASURVEY skips the reach rule (owner, 2026-12-29: "we honestly can't enforce that; it's just a recommendation, and I
+  // think it's ok to break that in this case"): the Brawler surveys all 27 chunks round it, not only the 8 in reach.
+  if (!anyReach && !slotInReach(s, key)) { st.say(OUT_OF_REACH); return }
   // A plane this release cannot write is never claimed (§3.10): asked now, and again once what your published layer holds here is read.
   if (lockedHere(s, slot)) { st.say(NEWER_NEEDED); return }
   const develop = choice === 'develop'
@@ -974,7 +987,7 @@ export const useTerrain = create<TerrainState>((set, get) => ({
     void syncTerrain()
   },
 
-  survey: (key) => claimChunk(key, 'survey'),
+  survey: (key, opts) => claimChunk(key, 'survey', undefined, opts?.anyReach === true),
 
   develop: (key, taken) => claimChunk(key, 'develop', taken),
 
@@ -985,6 +998,8 @@ export const useTerrain = create<TerrainState>((set, get) => ({
     if (tourBuildsNothing()) { get().say(TOUR_BUILDS_NOTHING); return false }
     if (!cellInReach(s, hit.cell)) { get().say(OUT_OF_REACH); return false }
     const [dx, dy, dz] = hit.cell
+    // A block a ship's WORK PAD holds (store/workPadStore.ts): out of the pad, into the bag. Never the chunks', never published.
+    if (padMine(s, hit.cell)) return true
     const id = s.world.blockCs(dx, dy, dz)
     if (id <= EMPTY) return false
     // A chunk someone else surveyed is yours to build in at once (surveyShown); one nobody surveyed is never drawn.
@@ -1100,7 +1115,7 @@ export const useTerrain = create<TerrainState>((set, get) => ({
       // Your own gravity well's centre where PLACE aims, the same way: picked up, its cores back (DECK-0010 §8.12.9).
       const well = ownWellStandingAt(at, s.plane as Plane)
       if (well) {
-        if ((pickUpHand(inv, id) || id === CORE_BLOCK) && cellInReach(s, target.cell)) { void pickUpWell(well.lookupId, well.id); return true }
+        if (pickUpHand(inv, id) && cellInReach(s, target.cell)) { void pickUpWell(well.lookupId, well.id); return true }
         return false
       }
     }
@@ -1109,8 +1124,7 @@ export const useTerrain = create<TerrainState>((set, get) => ({
     // A ship in hand places nothing, and never changes the slot under you (store/useShip.ts: another slot is the way out).
     if (isShip(id)) return false
     if (isCompiler(id) || isHammer(id) || isPod(id)) {
-      // Never Singularity cores: they open the well's card, which only cores chosen in the hand do (DECK-0010 §8.12.3).
-      const at = inv.hotbar.findIndex((h, i) => i !== inv.slot && !!h && !isCompiler(h) && !isQuarry(h) && !isPod(h) && !isShip(h) && h !== CORE_BLOCK && (inv.counts[h] ?? 0) > 0)
+      const at = inv.hotbar.findIndex((h, i) => i !== inv.slot && !!h && !isCompiler(h) && !isQuarry(h) && !isPod(h) && !isShip(h) && (inv.counts[h] ?? 0) > 0)
       if (at < 0) { get().say('Nothing to place: mine a block.'); return false }
       inv = { ...inv, slot: at }
       id = inv.hotbar[at]
@@ -1121,17 +1135,26 @@ export const useTerrain = create<TerrainState>((set, get) => ({
     if (!isQuarry(id) && !isFlareSlot(id) && !isAurora(id) && (!id || !(inv.counts[id] > 0))) { get().say(id ? `No ${blockName(id)} left.` : 'Nothing to place: mine a block.'); return false }
     const cell = target.cell
     const [dx, dy, dz] = cell
-    if (target.kind === 'air') {
-      // In open air: never into a block, never inside your own body (lib/terrain/airPlace.ts).
-      const problem = airProblem(cell, (c) => isSolid(s.world.blockCs(c[0], c[1], c[2])), bodyCells(offsetOf(s, headNow()), air?.eye ?? null))
-      if (problem) { get().say(problem); return false }
+    // PLACE's one rule, the cursor's ghost's too (placeRule): refused with its word, or a block of the pad's own.
+    const rule = placeRule(s, cell, id, target.kind === 'air' ? air?.eye ?? null : undefined)
+    if (rule.why !== null) { if (rule.why) get().say(rule.why); return false }
+    // In a ship's WORK PAD (store/workPadStore.ts): a block placed there is the pad's own, kept with the ship in your bag,
+    // never the chunks', never published (owner, RULED 2026-12-29). Flares, Auroras and charges stand as anywhere.
+    {
+      const pad = rule.pad
+      if (pad) {
+        const left = inv.counts[id] - 1
+        const counts = { ...inv.counts }
+        if (left > 0) counts[id] = left
+        else delete counts[id]
+        saveInventory({ ...inv, counts, pads: { ...inv.pads, [pad.kind]: layoutWith(inv.pads?.[pad.kind], pad.u, pad.h, pad.v, id, padStamp(inv.pads?.[pad.kind])) } })
+        count('placed')
+        noteMining({ type: 'place', air: target.kind === 'air' }, s.owner)
+        sfx.play(isMade(id) ? 'madePlace' : 'place')
+        return true
+      }
     }
-    if (!cellInReach(s, cell)) { get().say(OUT_OF_REACH); return false }
-    // Open space, or a liquid, which a placed block takes the place of.
-    if (isSolid(s.world.blockCs(dx, dy, dz))) return false
     const slot = s.world.slotAtCs(dx, dy, dz)
-    // Never where you stand: the walk's own gibson. Asked first, so a refused place never surveys the chunk for you.
-    if (walkerAt(s, cell)) { get().say('Step back to place it.'); return false }
     if (isFlareSlot(id)) {
       // A beacon flare stands in the cell like a charge, writes nothing in the layer, and is lit there: its work begins
       // (store/useFlares.ts). It is never spent; it is back in the bag when it goes out. Anywhere in reach, surveyed or
@@ -1141,15 +1164,6 @@ export const useTerrain = create<TerrainState>((set, get) => ({
       const o = s.world.origin
       const at = { x: o.x + BigInt(dx), y: o.y + BigInt(dy), z: o.z + BigInt(dz) }
       const why = lightFlare(flareBlockOfSlot(id), at, s.plane as Plane)
-      if (why) { get().say(why); return false }
-      return true
-    }
-    if (id === CORE_BLOCK) {
-      // Singularity cores are not set as a block: they pool into a gravity well, placed from the card that opens here
-      // (hud/WellPlaceCard.tsx), an entry in your bag of the room (store/useGravityWells.ts; DECK-0010 §8.12.3).
-      const o = s.world.origin
-      const at = { x: o.x + BigInt(dx), y: o.y + BigInt(dy), z: o.z + BigInt(dz) }
-      const why = beginWellPlacing(at, s.plane as Plane, headNow())
       if (why) { get().say(why); return false }
       return true
     }
@@ -1174,6 +1188,8 @@ export const useTerrain = create<TerrainState>((set, get) => ({
       return true
     }
     // Stored and shared as every placed block is: one change in your layer, whether or not it touches another block.
+    // Singularity cores too, one to a cell (owner, 2026-12-30: "just make singularity cores place like normal blocks"):
+    // PLACE never makes a gravity well; wells already standing are read, drawn, pull and are picked up as before.
     const change = s.world.setCs(dx, dy, dz, id)
     if (!change) return false
     const tied = record(s, change, [id, -1])
@@ -1387,6 +1403,26 @@ export const useTerrain = create<TerrainState>((set, get) => ({
     return true
   },
 
+  spendRounds: (n) => {
+    let inv = get().inventory
+    if (!(n > 0)) return 0
+    // The rounds run out with a can in the bag: it opens (one change, so the can and its rounds are synced together).
+    if (roundsHeld(inv) < n && ammoCansHeld(inv) > 0) inv = openedCan(inv, AMMO_CAN_ROUNDS)
+    const had = roundsHeld(inv)
+    if (had <= 0) return 0
+    const next = spentRounds(inv, n)
+    if (next === inv) return 0
+    // Many a second while FIRE is held: the count at once, its row written at most every INVENTORY_WRITE_MS (as missiles).
+    saveInventory(next, true)
+    return had - roundsHeld(next)
+  },
+
+  gainAmmoCans: (n) => {
+    const inv = get().inventory
+    const next = withAmmoCans(inv, ammoCansHeld(inv) + Math.max(0, Math.floor(n)))
+    if (next !== inv) saveInventory(next)
+  },
+
   testWall: (ahead = 24) => {
     const s = terrainSession
     const look = terrainCursor.look, eye = terrainCursor.eye
@@ -1515,6 +1551,12 @@ export const useTerrain = create<TerrainState>((set, get) => ({
     // The tour builds nothing (store/tourBuilds.ts): a smash clears nothing.
     if (tourBuildsNothing()) return TOUR_BUILDS_NOTHING
     if (cells.some((c) => !cellInReach(s, c))) return OUT_OF_REACH
+    // A ship's WORK PAD's own blocks go from its layout in your bag (store/workPadStore.ts): only the rest are the field's.
+    const ofPad = padCells(s, cells)
+    if (ofPad.length) {
+      if (ofPad.length === cells.length) { before?.(); padTake(s, ofPad); return null }
+      cells = cells.filter((c) => !ofPad.includes(c))
+    }
     const slots = new Set<ChunkSlot | null>(cells.map((c) => s.world.slotAtCs(c[0], c[1], c[2])))
     for (const sl of slots) if (lockedHere(s, sl)) return NEWER_NEEDED
     for (const sl of slots) if (!mayBuild(s, sl)) return 'Survey this chunk first.'
@@ -1523,6 +1565,7 @@ export const useTerrain = create<TerrainState>((set, get) => ({
     // Nothing refuses it any more: only now does a chunk shown to you become yours (review of #1413).
     for (const sl of slots) surveyShown(s, sl)
     before?.()
+    if (ofPad.length) padTake(s, ofPad)
     const changes: Change[] = []
     for (const [dx, dy, dz] of cells) {
       const change = s.world.setCs(dx, dy, dz, EMPTY)
@@ -1576,6 +1619,84 @@ function restoreZoom(): void {
   if (z !== null && useCyberspace.getState().scaleExp !== z) useCyberspace.setState({ scaleExp: z })
 }
 
+/** A WORK PAD layout's next stamp: now, and always later than the one it replaces (two changes in one millisecond stay in order). */
+const padStamp = (l: PadLayout | undefined): number => Math.max(Date.now(), (l?.t ?? 0) + 1)
+
+/** The cells of `cells` that hold a block of a ship's WORK PAD (store/workPadStore.ts). */
+function padCells(s: TerrainSession, cells: ReadonlyArray<readonly [number, number, number]>): Array<readonly [number, number, number]> {
+  if (!padWall.items.length) return []
+  const inv = useTerrain.getState().inventory
+  return cells.filter((c) => { const p = padAreaAt(s, c[0], c[1], c[2]); return !!p && layoutAt(inv.pads?.[p.kind], p.u, p.h, p.v) > 0 })
+}
+
+/** Take blocks out of a ship's WORK PAD (a smash spends them: nothing comes back to the bag). */
+function padTake(s: TerrainSession, cells: ReadonlyArray<readonly [number, number, number]>): void {
+  const inv = useTerrain.getState().inventory
+  let pads = inv.pads ?? {}
+  for (const c of cells) {
+    const p = padAreaAt(s, c[0], c[1], c[2])
+    if (p) pads = { ...pads, [p.kind]: layoutWith(pads[p.kind], p.u, p.h, p.v, 0, padStamp(pads[p.kind])) }
+  }
+  if (pads !== inv.pads) saveInventory({ ...inv, pads })
+}
+
+/** MINE on a block of a ship's WORK PAD: out of its layout and into the bag, in one change. False when the cell holds none. */
+function padMine(s: TerrainSession, cell: readonly [number, number, number]): boolean {
+  const p = padAreaAt(s, cell[0], cell[1], cell[2])
+  const inv = useTerrain.getState().inventory
+  const id = p ? layoutAt(inv.pads?.[p.kind], p.u, p.h, p.v) : 0
+  if (!p || id <= EMPTY) return false
+  const carried = carriedInto(inv, id, 1)
+  saveInventory({ ...carried, pads: { ...inv.pads, [p.kind]: layoutWith(inv.pads?.[p.kind], p.u, p.h, p.v, 0, padStamp(inv.pads?.[p.kind])) } })
+  count('mined')
+  noteMining({ type: 'mine', kind: kindId(id) }, s.owner)
+  preloadSfx(true)
+  sfx.play(rareSoundOf(id) ?? (isMade(id) ? 'madeMine' : 'mine'))
+  return true
+}
+
+/** What PLACE says when the cell is the walk's own gibson. */
+export const STEP_BACK = 'Step back to place it.'
+/** What the ghost's answer is when PLACE would refuse without a word (a block already there). */
+const TAKEN = 'Something is already there.'
+
+/**
+ * PLACE's one rule for a cell, shared by PLACE (place, above) and the cursor's ghost (airRefusal), so the two can never
+ * disagree (owner, 2026-12-29: "the placement cursor is red but i get no error when building with air place"). For a
+ * block of `id` at `cell`, from the air ghost when `eye` is given (its eye, or null), else from a block's face:
+ *
+ * | Asked | Refused with (`why`) |
+ * |---|---|
+ * | in open air: into a block, or into your own body | lib/terrain/airPlace.ts airProblem's word |
+ * | out of reach | OUT_OF_REACH |
+ * | a block of the field already there | nothing said ('') |
+ * | in the room of a ship left standing by its WORK PAD | SHIP_IN_WAY |
+ * | the walk's own gibson | STEP_BACK |
+ * | in a WORK PAD's area (a block, not a flare, core, Aurora or charge): a block of the pad's there, or the pad full | nothing said (''), or PAD_FULL |
+ *
+ * Otherwise `why` is null, and `pad` is the pad's cell when the block would be the pad's own (nothing of the chunk's has
+ * a say there); else what the chunk says (a survey, a newer build) is each caller's to ask, as before.
+ */
+export function placeRule(s: TerrainSession, cell: readonly [number, number, number], id: number, eye?: readonly [number, number, number] | null): { why: string | null; pad: PadSpot | null } {
+  const [x, y, z] = cell
+  if (eye !== undefined) {
+    const problem = airProblem(cell, (c) => isSolid(s.world.blockCs(c[0], c[1], c[2])), bodyCells(offsetOf(s, headNow()), eye))
+    if (problem) return { why: problem, pad: null }
+  }
+  if (!cellInReach(s, cell)) return { why: OUT_OF_REACH, pad: null }
+  // Open space, or a liquid, which a placed block takes the place of.
+  if (isSolid(s.world.blockCs(x, y, z))) return { why: '', pad: null }
+  if (shipTakes(s, x, y, z)) return { why: SHIP_IN_WAY, pad: null }
+  // Never where you stand: the walk's own gibson. Asked before the chunk's say, so a refused place never surveys it for you.
+  if (walkerAt(s, cell)) return { why: STEP_BACK, pad: null }
+  const pad = padAreaAt(s, x, y, z)
+  if (!pad || isFlareSlot(id) || isAurora(id) || isQuarry(id)) return { why: null, pad: null }
+  const inv = useTerrain.getState().inventory
+  if (layoutAt(inv.pads?.[pad.kind], pad.u, pad.h, pad.v)) return { why: '', pad: null }
+  if (layoutCount(inv.pads?.[pad.kind]) >= PAD_MAX_BLOCKS) return { why: PAD_FULL, pad: null }
+  return { why: null, pad }
+}
+
 /** Whether a cell (cs offsets) is the walk's own gibson: where you stand. */
 export function walkerAt(s: TerrainSession, cell: readonly [number, number, number]): boolean {
   const w = offsetOf(s, headNow())
@@ -1592,11 +1713,14 @@ export interface AirAim { cell: Cell; eye: readonly [number, number, number] | n
  * nothing is surveyed or changed.
  */
 export function airRefusal(s: TerrainSession, air: AirAim): string | null {
-  const problem = airProblem(air.cell, (c) => isSolid(s.world.blockCs(c[0], c[1], c[2])), bodyCells(offsetOf(s, headNow()), air.eye))
-  if (problem) return problem
-  if (!cellInReach(s, air.cell)) return OUT_OF_REACH
-  // A beacon flare in hand stands anywhere in reach: it writes no block (place).
   const inv = useTerrain.getState().inventory
+  // PLACE's own rule (placeRule), for what PLACE would put down from this hand.
+  const rule = placeRule(s, air.cell, placeable(inv) ?? inv.hotbar[inv.slot], air.eye ?? null)
+  if (rule.why !== null) return rule.why || TAKEN
+  // A block of a WORK PAD's own: nothing of the chunk's has a say (owner, 2026-12-29: "the placement cursor is red but
+  // i get no error when building with air place").
+  if (rule.pad) return null
+  // A beacon flare in hand stands anywhere in reach: it writes no block (place).
   if (isFlareSlot(inv.hotbar[inv.slot])) return null
   // An Aurora in hand too, within its 16 gibsons (store/useAuroras.ts).
   if (isAurora(inv.hotbar[inv.slot])) return null
@@ -2941,12 +3065,33 @@ async function syncOnce(): Promise<TerrainSession | null> {
   }
   // The device's ring (terrain/fieldRing.ts): the chunks past DRAW_RING, the relay's, come from the device alone.
   const drawRing = fieldRing()
-  // While you walk or fly in first person: as many, leaning the way you go (terrain/ahead.ts).
+  // While you walk or fly in first person: every chunk with blocks within the radius, whichever way you look, as many
+  // as the budget allows, the first ranked first (terrain/ahead.ts).
   const leaning = ahead.on && useCyberspace.getState().walking
-  if (leaning) for (const off of fullOffsets()) {
-    const o = world.origin
-    const k = chunkKey({ x: o.x + BigInt(32 * off[0]), y: o.y + BigInt(32 * off[1]), z: o.z + BigInt(32 * off[2]), plane })
-    if (s.surveyedKeys.has(k) || shared.has(k)) want.add(world.slotAt(off[0], off[1], off[2], true)!)
+  if (leaning) {
+    const most = fullMax()
+    // The nearest first, every way round: if not all fit, the radius drawn in full stops short of the first left out,
+    // so no chunk inside it is ever coarse for where it lies on the screen (terrain/ahead.ts A BUDGET).
+    const near: Array<{ off: [number, number, number]; d: number }> = []
+    for (const off of fullOffsets()) {
+      const k = offsetKey(world, off, plane)
+      if (!s.surveyedKeys.has(k) && !shared.has(k)) continue
+      if (beside(off)) want.add(world.slotAt(off[0], off[1], off[2], true)!)
+      else near.push({ off, d: chunkDist(off) })
+    }
+    near.sort((a, b) => a.d - b.d)
+    let fit = Infinity
+    for (let i = 0; i < near.length; i++) {
+      if (want.size >= most) {
+        // Those as far as the first left out go too: the radius ends just short of them.
+        const out = near[i].d
+        for (let j = i - 1; j >= 0 && near[j].d >= out - 1e-6; j--) want.delete(world.slotAt(near[j].off[0], near[j].off[1], near[j].off[2], true)!)
+        fit = Math.max(0, out - 1e-3)
+        break
+      }
+      want.add(world.slotAt(near[i].off[0], near[i].off[1], near[i].off[2], true)!)
+    }
+    setFullFit(fit)
   }
   else for (let cy = -drawRing; cy <= drawRing; cy++) for (let cz = -drawRing; cz <= drawRing; cz++) for (let cx = -drawRing; cx <= drawRing; cx++) {
     const o = world.origin
@@ -2983,12 +3128,12 @@ async function syncOnce(): Promise<TerrainSession | null> {
   // Held for the look centre and not wanted now: kept a while (the give on the way out, terrain/lookCentre.ts).
   const keepLook = lookKeeps(lookHeld, wantedLook, lc, now, drawRing)
   if (keepLook.size && !lookLinger) lookLinger = setTimeout(() => { lookLinger = null; void syncTerrain() }, LOOK_LINGER_MS + 100)
-  // Leaning ahead: what is no longer drawn stays made, hidden (scene/TerrainLayer.tsx), the last wanted let go first past keptMax.
+  // Leaning ahead: what is made and no longer wanted stays made while it is still drawn in full (terrain/ahead.ts
+  // keepRank), the last ranked let go first past the budget: the farthest, never the near ones.
   const kept = new Set<ChunkSlot>()
   if (leaning) {
-    const spare = world.slots.filter((sl) => sl.blocks && !want.has(sl)).sort((a, b) => chunkRank(a.off, FOOT_LEAN) - chunkRank(b.off, FOOT_LEAN))
-    // Kept by a rounder measure than they are drawn by: a look aside or back finds them.
-    for (const sl of spare.slice(0, Math.max(0, keptMax() - want.size))) if (chunkRank(sl.off, FOOT_LEAN) <= KEPT_RANK * fullRank()) kept.add(sl)
+    const spare = world.slots.filter((sl) => sl.blocks && !want.has(sl)).sort((a, b) => chunkRank(a.off) - chunkRank(b.off))
+    for (const sl of spare.slice(0, Math.max(0, fullMax() - want.size))) if (meshWanted(sl.off)) kept.add(sl)
   }
   // Far chunks folded and let go; a chunk being built stays until it lands.
   for (const slot of world.slots) {
@@ -3041,8 +3186,24 @@ function lookChunkMoved(s: TerrainSession, plane: number, lc: readonly number[] 
   return now.some((v, i) => v !== lc[i])
 }
 
-/** Chunks made and no longer drawn are kept out to this many times the rank drawn in full. */
-const KEPT_RANK = 2.5
+/**
+ * The chunk key of a field offset, kept per field: the radius at the largest setting holds thousands of offsets, each
+ * a key of three big numbers, worked out again at every half chunk you travel.
+ */
+const offsetKeys = new WeakMap<object, Map<string, string>>()
+function offsetKey(world: TerrainWorld, off: readonly number[], plane: number): string {
+  let m = offsetKeys.get(world)
+  if (!m) { m = new Map(); offsetKeys.set(world, m) }
+  const id = `${off[0]},${off[1]},${off[2]},${plane}`
+  let k = m.get(id)
+  if (k === undefined) {
+    const o = world.origin
+    k = chunkKey({ x: o.x + BigInt(32 * off[0]), y: o.y + BigInt(32 * off[1]), z: o.z + BigInt(32 * off[2]), plane })
+    if (m.size > 20_000) m.clear()
+    m.set(id, k)
+  }
+  return k
+}
 
 const dist = (a: readonly number[], b: readonly number[]): number => Math.max(Math.abs(a[0] - b[0]), Math.abs(a[1] - b[1]), Math.abs(a[2] - b[2]))
 
@@ -3093,6 +3254,7 @@ function wallsStale(world: TerrainWorld): boolean {
 }
 /** The blocks' walls with STAY IN THIS CHUNK's wall after them (terrain/stayLock.ts), kept while neither changed. */
 let stayMemo: { items: ReturnType<typeof terrainWallItems>; stay: ReturnType<typeof stayWallFor>; out: ReturnType<typeof terrainWallItems> } | null = null
+const NO_WALLS: ReturnType<typeof terrainWallItems> = []
 
 /**
  * WALK's walls hear of the field's chunks (lib/terrain/walls.ts), so WALK walks on blocks: the same list while nothing
@@ -3124,10 +3286,24 @@ function publishWalls(): void {
       } else wallsGiven = cell && ahead.on ? { at: performance.now(), cell, near: wallsNear(travelSpeed()) } : null
     }
     const stay = useTerrain.getState().active ? stayWallFor(s.owner, plane) : null
-    if (!stay) return wallMemo.items
-    if (stayMemo?.items !== wallMemo.items || stayMemo.stay !== stay) stayMemo = { items: wallMemo.items, stay, out: [...wallMemo.items, stay] }
+    // THE WAY OUT (lib/ships/ultrasurvey.ts): a ship sealed in where its gatling cannot dig flies through the blocks.
+    // (A ship's WORK PAD is WALK's extra solids, given by store/workPadStore.ts: walkWalls setExtraWalls.)
+    const blocks = escapeState.on ? NO_WALLS : wallMemo.items
+    if (!stay) return blocks
+    if (stayMemo?.items !== blocks || stayMemo.stay !== stay) stayMemo = { items: blocks, stay, out: [...blocks, stay] }
     return stayMemo.out
   })
+}
+
+/** Whether SURVEY would fill a chunk: one nobody has surveyed for you, in reach (surveyTarget's rule). */
+function surveyOpen(s: TerrainSession, sl: ChunkSlot, anyReach = false): boolean {
+  return sl.inSpace && !sl.own && !s.unknown.has(sl.key) && (anyReach || slotInReach(s, sl.key)) && (!surveyedForYou(sl.key) || homeWaiting(s, sl))
+}
+
+/** Whether SURVEY would fill the chunk `key` (ULTRASURVEY's skip: store/useSeatUtility.ts), `anyReach` past the reach rule. Changes nothing. */
+export function surveyOpenKey(key: string, s: TerrainSession | null = terrainSession, anyReach = false): boolean {
+  const sl = s?.world.slotByKey(key)
+  return !!s && !!sl && surveyOpen(s, sl, anyReach)
 }
 
 /**
@@ -3141,7 +3317,7 @@ export function surveyTarget(s: TerrainSession | null = terrainSession): string 
   const here = s.world.slotAtCs(w[0], w[1], w[2])
   // Only chunks nobody has surveyed for you: one someone else surveyed is built in at once (surveyShown), except in your own
   // home, where a chunk only others claimed waits for your SURVEY or DEVELOP (homeWaiting).
-  const open = (sl: ChunkSlot): boolean => sl.inSpace && !sl.own && !s.unknown.has(sl.key) && slotInReach(s, sl.key) && (!surveyedForYou(sl.key) || homeWaiting(s, sl))
+  const open = (sl: ChunkSlot): boolean => surveyOpen(s, sl)
   if (here && open(here)) return here.key
   const look = walkLookDirection()
   if (!look.valid) return null
@@ -3180,10 +3356,25 @@ export function cardChunkHere(s: TerrainSession | null = terrainSession): string
   const w = offsetOf(s, headNow())
   const here = s.world.slotAtCs(w[0], w[1], w[2])
   // Its blocks stay drawn while it is built again (a reground at another revision): CARD stays with them (review of #956).
-  if (!here || !here.inSpace || !here.blocks) return null
-  // A chunk of your own home only others claimed is SURVEY's (homeWaiting), not a card.
-  if (homeWaiting(s, here)) return null
-  return s.surveyedKeys.has(here.key) || surveyedForYou(here.key) ? here.key : null
+  if (!here?.blocks) return null
+  return slotSurveyed(s, here) ? here.key : null
+}
+
+/**
+ * Whether a chunk is surveyed for you (by you, or counted as surveyed from someone else's layer), so it has a survey
+ * card: CARD's rule (cardChunkHere), and what the ULTRASURVEY report lights (terrain/surveyCardState.ts reportCells).
+ * A chunk of your own home only others claimed is SURVEY's (homeWaiting), not a card.
+ */
+export function slotSurveyed(s: TerrainSession, slot: ChunkSlot): boolean {
+  if (!slot.inSpace || homeWaiting(s, slot)) return false
+  return s.surveyedKeys.has(slot.key) || surveyedForYou(slot.key)
+}
+
+/** The key of the chunk you stand in, surveyed or not; null with no field or no chunk loaded there. */
+export function chunkKeyHere(s: TerrainSession | null = terrainSession): string | null {
+  if (!s) return null
+  const w = offsetOf(s, headNow())
+  return s.world.slotAtCs(w[0], w[1], w[2])?.key ?? null
 }
 
 /**

@@ -435,19 +435,23 @@ describe('the bag\'s BLUEPRINTS', () => {
     // Quarry Charge+, a ship and the Voidsiren are earned, not starter recipes.
     const plus: ToyRow = { ...toy('Quarry Charge+'), prize: { type: 'tool', tool: 'quarry-charge-plus', count: 7 } }
     const siren: ToyRow = { ...toy('Voidsiren'), prize: { type: 'tool', tool: 'voidsiren' } }, ship: ToyRow = { ...toy('Sailfin'), prize: { type: 'tool', tool: 'ship', ship: 'sailfin' } }
-    holdBlueprints([shrine], [toy('Compiler'), plus, siren, ship])
+    const theirs: ToyRow = { ...toy('Lantern'), prize: { type: 'block', block: 5, count: 8 }, maker: me }
+    holdBlueprints([shrine], [toy('Compiler'), plus, siren, ship, theirs])
     const m = await mountItemsAndBag()
     await m.press(/^BLUEPRINTS · 1$/)
-    await m.press(/^BUILT 5$/)
+    await m.press(/^BUILT 6$/)
     expect(m.says('WAITING TO BE TAKEN')).toBe(true)
     const prizes = rows(m).filter((r) => r.props['data-prize'] !== undefined), prize = prizes.find((r) => textOf(r).includes('Compiler'))!
     for (const name of ['Quarry Charge+', 'Voidsiren', 'Sailfin']) {
       const earned = textOf(prizes.find((r) => textOf(r).includes(name))!)
-      expect(earned, name).toContain('from its own recipe')
-      expect(earned, name).not.toContain('starter')
+      expect(earned, name).not.toContain('recipe')
+      expect(earned, name).not.toMatch(/\bby\b|·/)
+      expect(earned, name).toContain('built ')
     }
     expect(textOf(prize)).toContain('Compiler')
     expect(textOf(prize)).toContain('by a starter recipe')
+    // A prize drawn from a player's blueprint still names them.
+    expect(textOf(prizes.find((r) => textOf(r).includes('Lantern'))!)).toMatch(/by .+· built /)
     expect(under(prize, (n) => n.type === 'button').map(textOf)).toEqual(['TAKE'])
     expect(m.says('YOU HAVE BUILT')).toBe(true)
     expect(textOf(rowOf(m, shrine.rowKey))).toContain('BUILT 2 TIMES')
@@ -583,7 +587,7 @@ describe('TOOLS, MATERIALS and SHARDS: the obtained by what they make (owner, 20
 
   it('the game\'s own are tools and materials, every one of them; every player\'s is a shard\'s, whatever its prize shows or its title says', async () => {
     const mats = new Set(MATERIAL_GIFTS.map((g) => g.cardId))
-    for (const g of [...GAME_GIFTS, ...SHIP_GIFTS, ...SALVAGE_GIFTS, ...MATERIAL_GIFTS]) expect(makesOf(await game(g, 1)), g.cardId).toBe(mats.has(g.cardId) ? 'materials' : 'tools')
+    for (const g of [...GAME_GIFTS, ...SHIP_GIFTS, ...SALVAGE_GIFTS, ...MATERIAL_GIFTS]) expect(makesOf(await game(g, 1)), g.cardId).toBe(mats.has(g.cardId) ? 'materials' : SHIP_GIFTS.includes(g) ? 'vehicles' : 'tools')
     for (const reveal of ['hidden', 'description', 'silhouette', 'render'] as const) {
       const card = theirs('The Compiler', 1, reveal)
       expect(cardViews(card), reveal).not.toBeNull()
@@ -624,6 +628,29 @@ describe('TOOLS, MATERIALS and SHARDS: the obtained by what they make (owner, 20
     await m.unmount()
   })
 
+  it('VEHICLES (owner, 2026-12-29), after TOOLS: every ship\'s blueprint, a found card whose lookup is a hidden vehicle recipe among them, the same row as before', async () => {
+    const { setHiddenRecipesForTest } = await import('../../lib/blueprint/hiddenRecipes')
+    const compiler = await game(GAME_GIFTS[0]!, OLD + 1)
+    const ships = await Promise.all(SHIP_GIFTS.map((g, i) => game(g, OLD + 2 + i)))
+    const wreck = theirs('An old hull', OLD + 9, 'hidden')
+    const cipher = theirs('Pocket Cipher', OLD + 10, 'hidden')
+    // A hidden recipe that yields a vehicle (as the Skiff's does; its real lookup is not needed here).
+    setHiddenRecipesForTest([{ title: 'A ship', prizes: { [wreck.lookup]: { type: 'tool', tool: 'ship', ship: 'skiff' } } }])
+    try {
+      expect(makesOf(wreck)).toBe('vehicles')
+      expect(makesOf(cipher)).toBe('shards')
+      holdBlueprints([compiler, ...ships, wreck, cipher])
+      const m = await openBlueprints()
+      const tabs = m.buttons(/^(TOOLS|VEHICLES|MATERIALS|SHARDS|OBTAINED|MY DESIGNS|BUILT) \d+$/).map(textOf)
+      expect(tabs.slice(0, 4)).toEqual(['TOOLS 1', 'VEHICLES ' + (ships.length + 1), 'MATERIALS 0', 'SHARDS 1'])
+      await m.press(/^VEHICLES \d+$/)
+      expect(new Set(keys(m))).toEqual(new Set([...ships, wreck].map((c) => c.rowKey)))
+      // The found card's row is the one it had in SHARDS before: its own title and nothing of a recipe.
+      expect(textOf(rowOf(m, wreck.rowKey))).toContain('An old hull')
+      await m.unmount()
+    } finally { setHiddenRecipesForTest() }
+  })
+
   it('a tile or a NEW BLUEPRINT chip opens the tab its card is in, a design just made MY DESIGNS, and a placement comes back to the one picked', async () => {
     const compiler = await game(GAME_GIFTS[0]!, OLD + 1)
     const coil = await game(MATERIAL_GIFTS[4]!, OLD + 2)
@@ -662,7 +689,7 @@ describe('TOOLS, MATERIALS and SHARDS: the obtained by what they make (owner, 20
     holdBlueprints([compiler, { ...cipher, archived: OLD + 9 }])
     const m = await openBlueprints()
     const row = m.all().find((h) => h.props['aria-label'] === 'Blueprints to show')!
-    expect(under(row, (n) => n.type === 'button').map(textOf)).toEqual(['TOOLS 1', 'MATERIALS 0', 'SHARDS 0', 'OBTAINED 1', 'MY DESIGNS 0', 'BUILT 0'])
+    expect(under(row, (n) => n.type === 'button').map(textOf)).toEqual(['TOOLS 1', 'VEHICLES 0', 'MATERIALS 0', 'SHARDS 0', 'OBTAINED 1', 'MY DESIGNS 0', 'BUILT 0'])
     await m.press(/^ARCHIVED 1$/)
     expect(keys(m)).toEqual([cipher.rowKey])
     await press(buttonIn(rowOf(m, cipher.rowKey), 'UNARCHIVE'))

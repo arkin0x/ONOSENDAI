@@ -49,6 +49,41 @@ export function parseViewAt(text: string, plane: Plane): ViewTarget | null {
   return { position: { x, y, z }, plane, label: parts.map(short).join(', ') }
 }
 
+/**
+ * The block a typed string names, or null: "500000", "500,000", "block 500000". Read only after parseViewAt and the
+ * /C/ links have had their say, so it takes nothing from them: "50,100" is a latitude and a longitude, "1,000,000"
+ * three axis values and 64 digits a coordinate. With "block" in front any of them is the block.
+ */
+export function parseBlock(text: string): number | null {
+  const m = /^(?:block\s*#?\s*)?(\d{1,3}(?:,\d{3})+|\d+)$/i.exec(text.trim())
+  return m ? Number(m[1].replace(/,/g, '')) : null
+}
+
+/** Whether a typed string is the Cyber City's name. */
+export function namesCity(text: string): boolean {
+  return /^(?:the\s+)?cyber\s*city$/i.test(text.trim())
+}
+
+/**
+ * Why a block's number cannot be viewed, or null when it can: not `known`, and the list (`status`, useHyperspace's sync)
+ * failed, is still coming, or is in without it. Past the newest block `tip` is said unless the list failed: `tip` is
+ * then only the last one heard of.
+ */
+export function whyNoBlock(height: number, tip: number | null, known: boolean, status: string): string | null {
+  if (known) return null
+  if (status === 'error') return 'Blocks did not load.'
+  if (tip !== null && height > tip) return `The newest block is ${tip}.`
+  return status === 'ready' ? 'That block did not load.' : 'Blocks are still loading.'
+}
+
+/** Why text with no letters in it, so never a place's name, is nothing the View box can show: a few words for the player. */
+export function whyNoPlace(text: string): string {
+  const nums = text.trim().split(/[\s,]+/).filter(Boolean)
+  if (nums.length === 2 && nums.every((n) => /^[+-]?\d+(\.\d+)?°?$/.test(n))) return 'Latitude goes to 90, longitude to 180.'
+  if (nums.length === 3 && nums.every((n) => /^\d+$/.test(n))) return 'Past the edge of cyberspace.'
+  return 'Not a place, a coordinate or a block.'
+}
+
 /** "19342813102987152433021963" reads as "19342…21963". */
 function short(n: string): string {
   return n.length > 12 ? `${n.slice(0, 5)}…${n.slice(-5)}` : n

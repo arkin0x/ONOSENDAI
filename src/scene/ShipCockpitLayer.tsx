@@ -10,12 +10,16 @@ import { useEffect } from 'react'
 import { useShip } from '../store/useShip'
 import { useTerrain } from '../store/useTerrain'
 import { shipLook } from '../lib/ships/flight'
-import { shipByItem } from '../lib/ships/shipDef'
+import { SHIP_KINDS, shipByItem } from '../lib/ships/shipDef'
+import { ownsShip } from '../lib/terrain/terrainDb'
 import { prepareShip, sitInShip, useShipReady } from '../lib/ships/ready'
 import '../lib/ships/looks'
 import { ShipCockpit } from './ships/ShipCockpit'
 import { useCyberspace } from '../store/useCyberspace'
 import { useFollowView } from '../store/followView'
+
+/** How long after the page has settled a model of a ship you own is fetched (ms): nothing of the first frames waits on it. */
+const MODEL_AFTER_MS = 8000
 
 export function ShipCockpitLayer(): JSX.Element | null {
   const kind = useShip((s) => s.seated)
@@ -33,6 +37,15 @@ export function ShipCockpitLayer(): JSX.Element | null {
   useEffect(() => {
     if (walking && bar) for (const id of bar.split(',')) prepareShip(id)
   }, [walking, bar])
+  // A ship whose model comes in a chunk of its own (flight.ts ShipLook model) is fetched for a player who owns one, once
+  // the page has settled, wherever it is in the bag: its card and toy are ready then. Nobody else fetches it until it
+  // is wanted (lib/ships/looks.ts).
+  const owned = useTerrain((s) => SHIP_KINDS.filter((k) => shipLook(k.id).model && ownsShip(s.inventory, k.id)).map((k) => k.id).join())
+  useEffect(() => {
+    if (!owned) return
+    const t = setTimeout(() => { for (const id of owned.split(',')) shipLook(id).model?.load().catch(() => undefined) }, MODEL_AFTER_MS)
+    return () => clearTimeout(t)
+  }, [owned])
   const ready = useShipReady(seat, 'seat')
   if (!kind || !inside || outside || !ready) return null
   // Each kind's own cockpit, display and lights (lib/ships/looks.ts SHIP_PARTS); a kind with none has the plain frame (terrain/ShipCockpit.tsx).

@@ -6,9 +6,9 @@
  */
 import type { SfxVoice } from './sfx'
 
-/** A second of white noise for `ac`, made once: the rustle and the scrape below are cut from it. */
+/** A second of white noise for `ac`, made once: the rustle and the scrape below are cut from it (and the wells' air, lib/sfxWell.ts). */
 const noises = new WeakMap<AudioContext, AudioBuffer>()
-function noise(ac: AudioContext): AudioBuffer {
+export function noise(ac: AudioContext): AudioBuffer {
   let b = noises.get(ac)
   if (!b) {
     b = ac.createBuffer(1, Math.floor(ac.sampleRate), ac.sampleRate)

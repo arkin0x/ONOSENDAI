@@ -155,7 +155,7 @@ describe('the Missile Battery card', () => {
     expect(isBatteryPrize(p)).toBe(true)
     expect(isBatteryPrize(MISSILE_GIFT.prize as { type: 'tool'; tool: string; count: number })).toBe(false)
     expect(toolName(p)).toBe('Missiles')
-    expect(toolWhat(p)).toBe('Four hundred missiles. They show on the Swarm Pod\'s slot.')
+    expect(toolWhat(p)).toBe('Four hundred missiles, the ammunition the Swarm Pod fires.')
     expect(toolWhat({ type: 'tool', tool: 'missile', count: 50 })).toContain('Fifty missiles')
     expect(prizeName({ prize: p, name: BATTERY_NAME })).toBe('400 Missiles')
   })

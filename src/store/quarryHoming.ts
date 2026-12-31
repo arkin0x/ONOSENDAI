@@ -23,7 +23,8 @@
  *   or the walk passing over it, takes it from the drops in one step, so it
  *   is carried exactly once: the other finds it gone.
  * - Drops further than HOME_RADIUS float as they always did, and set off once
- *   you come within it.
+ *   you come within it, or once a ship's GATHER beam takes them (lib/ships/
+ *   gatherBeam.ts: its forward cone, while held).
  * - While pickups wait for a busy storage (useQuarry landing), none sets off: it
  *   would arrive with nowhere to go. They float until the bag has the last ones.
  * - With reduced motion a drop does not fly: it fades where it is for
@@ -43,6 +44,7 @@ import { fieldLoaded, headNow, terrainSession, type TerrainSession } from './use
 import { useCyberspace } from './useCyberspace'
 import { dropRests, useQuarry } from './useQuarry'
 import { walkFall, walkFallUp, walkGlide } from '../lib/walkEye'
+import { beamPulls, gatherBeam } from '../lib/ships/gatherBeam'
 import { dropChance, dropPlace, flightMs, homeDelay, homeDistance, homesFrom, type Drop } from '../lib/terrain/quarry'
 
 /** One drop's flight: when it sets off and arrives (Date.now() ms), how far it had to go, and its arc's lean (-1 to 1). */
@@ -167,7 +169,8 @@ export function tickHoming(now: number = Date.now(), reduced: boolean = reducedN
     if (busy || d.plane !== s.plane || d.expires <= now) continue
     const at = dropPlace(d, o)
     const dist = homeDistance(at.x - bodyPoint.x, at.y - bodyPoint.y, at.z - bodyPoint.z)
-    if (!homesFrom(dist) || dropRests(d, now)) continue
+    // Within reach of you, or in a ship's GATHER beam (lib/ships/gatherBeam.ts): the same flight, the same pickup.
+    if ((!homesFrom(dist) && !beamPulls(at.x, at.y, at.z)) || dropRests(d, now)) continue
     const chance = dropChance(at.x, at.y, at.z)
     const start = now + homeDelay(dist, chance, reduced)
     flights.set(d, { start, arrive: start + flightMs(dist, reduced), len: dist, side: chance * 2 - 1, reduced })
@@ -178,6 +181,8 @@ export function tickHoming(now: number = Date.now(), reduced: boolean = reducedN
   if (!due.length || (inAir && now - lastBatch < BATCH_MS)) { due.length = 0; return 0 }
   lastBatch = now
   const n = q.collectDrops(due, true)
+  // Docked while a ship's GATHER beam is held: its clunk (lib/ships/gatherBeam.ts).
+  if (n > 0 && gatherBeam.held) gatherBeam.onCatch?.(n)
   // Arrived: carried now, or already taken by the walk. Either way its flight is over.
   for (const d of due) flights.delete(d)
   due.length = 0

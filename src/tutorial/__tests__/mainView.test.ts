@@ -783,6 +783,14 @@ describe('HOP HERE kept ready on a hop step', () => {
     await settle(0)
     expect(tut().stepNote).toBe(backToChestNote(false))
     expect(tut().stepHighlight).toBe(CONTROLS.recall.at)
+    // RECALL brings the cursor back to you, still in VIEW (owner, 2026-12-27): the chest in sight again, nothing to say.
+    recall()
+    await settle(20)
+    expect(useCyberspace.getState().viewing()).toBe(true)
+    expect(following()).toBe(false)
+    expect(tut().stepNote).toBe(null)
+    expect(tut().stepHighlight).toBe(null)
+    // RECALL again, behind you: VIEW is the way to your own eyes.
     recall()
     await settle(20)
     expect(following()).toBe(true)

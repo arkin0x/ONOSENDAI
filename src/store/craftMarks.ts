@@ -11,7 +11,8 @@
  * the identity on screen (store/shardMark.ts).
  *
  * KEPT PER IDENTITY IN INDEXEDDB through lib/kvStore.ts (`onosendai:craft-marks:<pubkey>`, in its MOVED_PREFIXES), read
- * synchronously from memory; never published, never deleted. A mark keeps its first time.
+ * synchronously from memory; never deleted. A mark keeps its first time. Your other devices get them in your private
+ * player record (store/playerSync.ts, sealed to you).
  */
 
 import { kvGet, kvSet } from '../lib/kvStore'
@@ -40,6 +41,18 @@ export function noteCraft(owner: string, item: string, at: number = Math.floor(D
   const had = craftMarks(owner)
   if (had[item] !== undefined) return
   try { kvSet(CRAFT_MARKS_PREFIX + owner, JSON.stringify({ ...had, [item]: at })) } catch { /* refused: not kept */ }
+  for (const fn of [...listeners]) { try { fn() } catch { /* a listener's own trouble */ } }
+}
+
+/** Marks another device of `owner`'s made (the player record): each by its earliest time. */
+export function adoptCraftMarks(owner: string, other: Readonly<Record<string, number>>): void {
+  if (!owner) return
+  const had = craftMarks(owner)
+  const next = { ...had }
+  let fresh = false
+  for (const [k, t] of Object.entries(other)) if (next[k] === undefined || t < next[k]) { next[k] = t; fresh = true }
+  if (!fresh) return
+  try { kvSet(CRAFT_MARKS_PREFIX + owner, JSON.stringify(next)) } catch { return }
   for (const fn of [...listeners]) { try { fn() } catch { /* a listener's own trouble */ } }
 }
 

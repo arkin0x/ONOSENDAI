@@ -9,7 +9,10 @@
 import type { Object3D } from 'three'
 import { FOLLOW_DISTANCE, FOLLOW_DISTANCE_PER_CELL } from '../followSettings'
 import { shipFlight } from './flight'
-import { SAILFIN, SKIFF } from './shipDef'
+import { BRAWLER, SAILFIN, SKIFF } from './shipDef'
+import { BRAWLER_ENGINE, BRAWLER_GLOWS, BRAWLER_REACH, BRAWLER_SCALE, BRAWLER_SPAN, BRAWLER_TIPS } from './brawler/model'
+import type { GlowLight } from './shipGlow'
+import { buildBrawlerOutside } from './brawler/brawlerOutside'
 import { SAILFIN_ENGINE, SAILFIN_REACH, SAILFIN_SPAN, SAILFIN_TIPS } from './sailfin/model'
 import { buildSailfinOutside } from './sailfin/sailfinOutside'
 import { SKIFF_REACH } from './skiff/model'
@@ -28,6 +31,16 @@ export interface ShipOutsideLook {
   /** Wing tip to wing tip at scale 1, and how far behind the eye the tips are: what the camera frames on a narrow screen (shipViewShare). */
   span?: number
   tips?: number
+  /**
+   * The rear view in front of it (rearView.ts), as a share of the distance it stands behind: 1, the same, when left
+   * out. The one thing of the rear view a ship may have its own of.
+   */
+  rearShare?: number
+  /**
+   * Its lights glowing onto the blocks round it (lib/ships/shipGlow.ts; owner, 2026-12-29, round 10), at most
+   * SHIP_GLOWS: each its place from the pilot's eye in these axes at scale 1, its colour, strength and reach. Empty: none.
+   */
+  glowLights: readonly GlowLight[]
 }
 
 const LOOKS: Record<string, ShipOutsideLook> = {
@@ -40,6 +53,7 @@ const LOOKS: Record<string, ShipOutsideLook> = {
     span: 9.5,
     tips: 2.8,
     build: (lite) => buildSkiffOutside({ lite }),
+    glowLights: [],
   },
   // The Sailfin (sailfin/sailfinOutside.ts): its own fire, lights and leaning blade, which read the flight themselves.
   [SAILFIN.id]: {
@@ -49,6 +63,18 @@ const LOOKS: Record<string, ShipOutsideLook> = {
     span: SAILFIN_SPAN,
     tips: SAILFIN_TIPS,
     build: (lite) => buildSailfinOutside({ cruise: Math.max(...SAILFIN.steps), lite }),
+    glowLights: [],
+  },
+  // The Brawler (brawler/brawlerOutside.ts): twice the Sailfin's size, its three violet exhausts its own fire.
+  [BRAWLER.id]: {
+    scale: BRAWLER_SCALE,
+    reach: BRAWLER_REACH,
+    engine: { at: [0, BRAWLER_ENGINE[1], BRAWLER_ENGINE[2]], size: 0 },
+    span: BRAWLER_SPAN,
+    tips: BRAWLER_TIPS,
+    build: (lite) => buildBrawlerOutside({ cruise: Math.max(...BRAWLER.steps), lite }),
+    // Red each side, violet ahead, yellow above, green below and violet behind (brawler/model.ts BRAWLER_GLOWS).
+    glowLights: BRAWLER_GLOWS,
   },
 }
 
@@ -60,6 +86,12 @@ export function shipOutside(id: string): ShipOutsideLook | null {
 export function shipReach(id: string): number {
   const l = LOOKS[id]
   return l ? l.reach * l.scale : 0
+}
+
+/** The share of the distance behind the ship `id` the camera stands at with the rear view swung `swing` (0 to 1) of the way round. */
+export function rearShare(id: string, swing: number): number {
+  const k = LOOKS[id]?.rearShare ?? 1
+  return 1 + (k - 1) * Math.min(1, Math.max(0, swing))
 }
 
 /** How much of the screen's width the ship fills from behind on a phone held upright, at rest. */

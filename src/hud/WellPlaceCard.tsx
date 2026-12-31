@@ -1,7 +1,8 @@
 /**
- * WellPlaceCard.tsx - placing a gravity well (DECK-0010 §8.12.3; the owner's rulings of 2026-12-16): PLACE with
- * Singularity cores in hand aims at a cell near you and opens this card over the hotbar, as a deploy card does. Two
- * choices and PLACE:
+ * WellPlaceCard.tsx - placing a gravity well (DECK-0010 §8.12.3; the owner's rulings of 2026-12-16). Nothing opens it
+ * now: PLACE with Singularity cores in hand sets a core down as a block (owner, 2026-12-30), and a new well waits for
+ * its own blueprint. Opened (store/useGravityWells.ts beginWellPlacing), it aims at a cell near you and stands over the
+ * hotbar, as a deploy card does. Two choices and PLACE:
  *
  * | Row | Choices |
  * |---|---|

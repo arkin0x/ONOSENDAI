@@ -68,8 +68,8 @@ export interface HoldLookWindow { addEventListener: Listen; removeEventListener:
 
 /** What the button does as its finger goes. */
 export interface HoldLookEnds {
-  /** The finger lifted: the hold ends as letting go of the button ends it. */
-  up: () => void
+  /** The finger lifted: the hold ends as letting go of the button ends it. `at`, the lift's event time (none for a missed lift). */
+  up: (at?: number) => void
   /** The system cancelled the touch; `up` when not given. */
   cancel?: () => void
   /**
@@ -152,7 +152,7 @@ export function holdLook(press: HoldLookPress, button: HoldLookButton | null, en
     f.stop()
     if (ev.type === 'pointercancel') { (ends.cancel ?? ends.up)(); return }
     swallowClick(button, win, now, e.clientX, e.clientY)
-    ends.up()
+    ends.up(e.timeStamp)
   }
   const f: Finger = {
     looking: false,

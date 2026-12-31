@@ -188,7 +188,7 @@ export function MenuBody({ currentId, onOpen, onImport, importing, paste: box, s
           face's color. One finger turns the view, two pan and pinch; a two-finger tap undoes and a
           three-finger tap redoes. Stamps keep their own corners even where they touch, so a red block against a
           blue one keeps a crisp edge. The arrows on the left set LEVEL, the height the placing tools work at.
-          Under GRID, PLACE SCALE MULTIPLIER says how big one grid unit is in the world, from a picometre to
+          Under GRID, PLACE SCALE MULTIPLIER says how big one grid unit is in the world, from a picometer to
           the width of a sector, and GRID SIZE is how far the grid reaches from the origin. PLACE shows
           the object at true size before you place it. IMPORT, at the top of this sheet, brings a 3D file
           ({IMPORT_FORMATS_LABEL}) into this shard, its longest side half of GRID SIZE, standing on the level;

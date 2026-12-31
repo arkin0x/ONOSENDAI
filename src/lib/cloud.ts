@@ -223,6 +223,13 @@ export interface PendingCloudJob {
   keysPending?: true
   /** Where prevEventId stands in its chain, so that whether it has lost its place can be told without it (lib/paidHead.ts). Absent on a record of a build before 2026-12-24. */
   boughtAt?: BoughtAt
+  /**
+   * The price the person approved for this job, in msats: none of its invoices together may ask for more (approvedCap,
+   * driveCloudJob). Absent on a record of an earlier build.
+   */
+  approvedMsats?: number
+  /** What this job's own invoices have brought in so far, in msats: a later invoice may ask only for the rest of approvedMsats. */
+  paidMsats?: number
 }
 
 export interface PendingRide {
@@ -365,6 +372,8 @@ export function loadCloudJob(pubkey: string): PendingCloudJob | null {
       ...(ride ? { ride } : {}),
       ...(r.keysPending === true && r.action === 'hop' ? { keysPending: true as const } : {}),
       ...(bought ? { boughtAt: bought } : {}),
+      ...(typeof r.approvedMsats === 'number' && Number.isFinite(r.approvedMsats) && r.approvedMsats >= 0 ? { approvedMsats: r.approvedMsats } : {}),
+      ...(typeof r.paidMsats === 'number' && Number.isFinite(r.paidMsats) && r.paidMsats >= 0 ? { paidMsats: r.paidMsats } : {}),
     }
   } catch {
     return null
@@ -578,7 +587,7 @@ export function formatClock(ms: number): string {
   return `${m}:${String(s % 60).padStart(2, '0')}`
 }
 
-export type CloudFlowCode = 'invoice_expired' | 'invoice_refused' | 'no_invoice' | 'payment_loop' | 'job_failed' | 'head_moved' | 'verification' | 'over_cap' | 'signing'
+export type CloudFlowCode = 'invoice_expired' | 'invoice_refused' | 'no_invoice' | 'payment_loop' | 'job_failed' | 'head_moved' | 'verification' | 'over_cap' | 'signing' | 'price_above_approved'
 
 /** A failure of the flow itself rather than of one request. */
 export class CloudFlowError extends Error {
@@ -588,6 +597,51 @@ export class CloudFlowError extends Error {
     this.name = 'CloudFlowError'
     this.code = code
   }
+}
+
+/**
+ * What an approval of `msats` lets HOSAKA ask for: whole sats, rounded up, as a node invoices and as the price was shown.
+ * A price a fraction of a sat over the quote (the rate moved under it) is the price that was approved.
+ */
+export function approvedCap(msats: number): number {
+  return Math.ceil(Math.max(0, msats) / 1000) * 1000
+}
+
+/**
+ * HOSAKA asks more than the person approved: nothing more is shown or paid for that job, and the price goes back to
+ * the person for a fresh yes, never an automatic one. `costMsats` is HOSAKA's price now (null when it named none).
+ */
+export class PriceAboveApproved extends CloudFlowError {
+  readonly costMsats: number | null
+  readonly approvedMsats: number
+  constructor(costMsats: number | null, approvedMsats: number) {
+    super('price_above_approved', costMsats === null
+      ? `HOSAKA asks more than the ${satsLabel(approvedMsats)} you approved.`
+      : `HOSAKA now asks ${satsLabel(costMsats)}, more than the ${satsLabel(approvedMsats)} you approved.`)
+    this.name = 'PriceAboveApproved'
+    this.costMsats = costMsats
+    this.approvedMsats = approvedMsats
+  }
+}
+
+/**
+ * The answer to a priced submit against the approved price: its cost, and the invoice it carries with what this job's
+ * invoices brought in before (`paidMsats`), may not pass approvedCap(approvedMsats). The refusal, or null when it fits.
+ */
+export function overApproved(job: Pick<HosakaJob, 'cost_msats' | 'payment_required' | 'deposit'>, approvedMsats: number, paidMsats = 0): PriceAboveApproved | null {
+  const cap = approvedCap(approvedMsats)
+  const cost = typeof job.cost_msats === 'number' && Number.isFinite(job.cost_msats) ? job.cost_msats : null
+  if (cost !== null && approvedCap(cost) > cap) return new PriceAboveApproved(cost, approvedMsats)
+  const asked = job.payment_required === true ? job.deposit?.amount_msats : undefined
+  if (typeof asked === 'number' && paidMsats + asked > cap) return new PriceAboveApproved(Math.max(cost ?? 0, paidMsats + asked), approvedMsats)
+  return null
+}
+
+/** A refusal of the price, from HOSAKA (409 price_above_approved) or from overApproved here; null for any other failure. */
+export function priceRefusalOf(err: unknown, approvedMsats: number): PriceAboveApproved | null {
+  if (err instanceof PriceAboveApproved) return err
+  const said = err instanceof HosakaError ? err.priceAboveApproved : null
+  return said ? new PriceAboveApproved(said.costMsats, approvedMsats) : null
 }
 
 /** Whether the pending record should survive this failure for RESUME. A
@@ -723,6 +777,10 @@ export async function driveCloudJob(
   for (let round = 0; round < PAYMENT_ROUNDS; round++) {
     if (record.stage === 'awaiting_payment') {
       if (!record.deposit) throw new CloudFlowError('no_invoice', 'HOSAKA wants payment but issued no invoice.')
+      // Never more than was approved, with what this job's invoices brought in already: not shown, not paid.
+      if (record.approvedMsats !== undefined && (record.paidMsats ?? 0) + record.deposit.amountMsats > approvedCap(record.approvedMsats)) {
+        throw new PriceAboveApproved(Math.max(record.costMsats, (record.paidMsats ?? 0) + record.deposit.amountMsats), record.approvedMsats)
+      }
       // A job's own invoice is a deposit like any other: open on disk before it is on screen, until HOSAKA says how it ended.
       saveCloudDeposit({ depositId: record.deposit.depositId, pubkey: record.pubkey, amountMsats: record.deposit.amountMsats, expiresAt: record.deposit.expiresAt, bolt11: record.deposit.bolt11, apiUrl: client.apiUrl })
       // Read before it is shown: one with no amount, for more than the job's price, or expired is never on screen.
@@ -751,7 +809,8 @@ export async function driveCloudJob(
       }
       endCloudDeposit(record.pubkey, dep)
       if (dep.status !== 'settled') throw new CloudFlowError('invoice_expired', invoiceOverWords(dep))
-      record = { ...record, stage: 'paid' }
+      const came = typeof dep.settled_msats === 'number' ? dep.settled_msats : record.deposit.amountMsats
+      record = { ...record, stage: 'paid', ...(record.approvedMsats !== undefined ? { paidMsats: (record.paidMsats ?? 0) + came } : {}) }
       hooks.onRecord(record)
     }
 

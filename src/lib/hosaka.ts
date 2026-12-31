@@ -483,6 +483,17 @@ export class HosakaError extends Error {
     return this.status === 503 && this.code === 'hop_paused'
   }
 
+  /**
+   * 409 price_above_approved: HOSAKA's price is above the max_cost_msats sent with the order, and nothing was made or
+   * charged. With its price now, in msats (null when it named none); null for any other answer.
+   */
+  get priceAboveApproved(): { costMsats: number | null } | null {
+    if (this.status !== 409 || this.code !== 'price_above_approved') return null
+    const d = this.detail !== null && typeof this.detail === 'object' ? (this.detail as Record<string, unknown>) : null
+    const cost = d?.cost_msats
+    return { costMsats: typeof cost === 'number' && Number.isFinite(cost) && cost >= 0 ? cost : null }
+  }
+
   /** A job HOSAKA will not run (400 job_not_runnable): it is failed, anything paid is back in the balance, and the record is worthless. */
   get jobNotRunnable(): boolean {
     return this.status === 400 && this.code === 'job_not_runnable'
@@ -719,8 +730,13 @@ export interface HosakaClient {
   /** Absent on a client built before providers presented themselves. */
   provider?: (signal?: AbortSignal) => Promise<HosakaProvider>
   quote: (action: HosakaAction, v1: HosakaCoord, v2: HosakaCoord, signal?: AbortSignal, wants?: HopWants) => Promise<HosakaQuote>
-  submitHop: (v1: HosakaCoord, v2: HosakaCoord, previousEventId: string, signal?: AbortSignal, wants?: HopWants) => Promise<HosakaJob>
-  submitSidestep: (v1: HosakaCoord, v2: HosakaCoord, previousEventId: string, signal?: AbortSignal) => Promise<HosakaJob>
+  /**
+   * `maxCostMsats` on every priced submit: the price the person approved. A HOSAKA that reads it answers 409
+   * price_above_approved, charging nothing, when its price is higher (HosakaError.priceAboveApproved); one that does
+   * not ignores it, and the answer's cost is checked here instead (lib/cloud.ts overApproved).
+   */
+  submitHop: (v1: HosakaCoord, v2: HosakaCoord, previousEventId: string, signal?: AbortSignal, wants?: HopWants, maxCostMsats?: number) => Promise<HosakaJob>
+  submitSidestep: (v1: HosakaCoord, v2: HosakaCoord, previousEventId: string, signal?: AbortSignal, maxCostMsats?: number) => Promise<HosakaJob>
   /**
    * The key to the aligned cube of side 2^height around a coordinate.
    *
@@ -728,7 +744,7 @@ export interface HosakaClient {
    * heights, which is a box, and everything is hidden in a cube. This computes
    * the cube, which is what actually opens anything.
    */
-  submitRegionKey: (at: { x: bigint; y: bigint; z: bigint }, height: number, signal?: AbortSignal) => Promise<HosakaJob>
+  submitRegionKey: (at: { x: bigint; y: bigint; z: bigint }, height: number, signal?: AbortSignal, maxCostMsats?: number) => Promise<HosakaJob>
   /** Prices a ride without buying it; public, so no signer prompt. */
   rideQuote: (fromHeight: number, toHeight: number, signal?: AbortSignal) => Promise<HosakaRideQuote>
   /**
@@ -736,7 +752,7 @@ export interface HosakaClient {
    * and a second tap on the same ride name the job the first one made.
    * `onSent`: the signed order is on its way, so from here on it may be charged.
    */
-  submitRide: (previousEventId: string, fromHeight: number, toHeight: number, signal?: AbortSignal, onSent?: () => void, mayAsk?: () => boolean) => Promise<HosakaJob>
+  submitRide: (previousEventId: string, fromHeight: number, toHeight: number, signal?: AbortSignal, onSent?: () => void, mayAsk?: () => boolean, maxCostMsats?: number) => Promise<HosakaJob>
   /** Reads with the poll token; no signature, so a bunker is never prompted per poll. */
   getJob: (jobId: string, pollToken: string, signal?: AbortSignal) => Promise<HosakaJob>
   /**
@@ -946,8 +962,10 @@ export function createHosaka(opts: HosakaClientOptions): HosakaClient {
    * included. `identity` names the job for its key when that is not the body
    * itself (a region key is its cube, whichever point inside was asked about).
    */
-  const submitPriced = async (action: HosakaAction, body: Record<string, unknown>, signal?: AbortSignal, identity?: Record<string, unknown>, onSent?: () => void, mayAsk?: () => boolean): Promise<HosakaJob> => {
+  const submitPriced = async (action: HosakaAction, body: Record<string, unknown>, signal?: AbortSignal, identity?: Record<string, unknown>, onSent?: () => void, mayAsk?: () => boolean, maxCostMsats?: number): Promise<HosakaJob> => {
     const key = idempotencyKeyFor(action, identity ?? body)
+    // Beside the order, never in its key: the same move approved at another price is still the same job.
+    const cap = typeof maxCostMsats === 'number' && Number.isFinite(maxCostMsats) && maxCostMsats >= 0 ? { max_cost_msats: Math.floor(maxCostMsats) } : {}
     // Once an answer was lost, or a 409 named a job, HOSAKA may hold this order, whatever the next try fails with.
     let mayBeOut = false
     let honored = false
@@ -973,7 +991,7 @@ export function createHosaka(opts: HosakaClientOptions): HosakaClient {
     }
     const once = async (): Promise<HosakaJob> => {
       try {
-        const job = await request<HosakaJob>(`/api/v1/${action}`, { method: 'POST', auth: true, body: { ...body, idempotency_key: key }, signal, onSent, mayAsk })
+        const job = await request<HosakaJob>(`/api/v1/${action}`, { method: 'POST', auth: true, body: { ...body, ...cap, idempotency_key: key }, signal, onSent, mayAsk })
         lastAnswerEchoed = job !== null && typeof job === 'object' && job.idempotency_key === key
         return job
       } catch (err) {
@@ -1013,8 +1031,8 @@ export function createHosaka(opts: HosakaClientOptions): HosakaClient {
     throw failed(lost)
   }
 
-  const submit = (action: HosakaAction, v1: HosakaCoord, v2: HosakaCoord, previousEventId: string, signal?: AbortSignal, wants?: HopWants): Promise<HosakaJob> =>
-    submitPriced(action, moveBody(v1, v2, previousEventId, wants), signal, moveIdentity(v1, v2, previousEventId))
+  const submit = (action: HosakaAction, v1: HosakaCoord, v2: HosakaCoord, previousEventId: string, signal?: AbortSignal, wants?: HopWants, maxCostMsats?: number): Promise<HosakaJob> =>
+    submitPriced(action, moveBody(v1, v2, previousEventId, wants), signal, moveIdentity(v1, v2, previousEventId), undefined, undefined, maxCostMsats)
 
   const claimPath = (depositId: string): string => `/api/v1/deposit/${depositId}/claim`
 
@@ -1027,12 +1045,12 @@ export function createHosaka(opts: HosakaClientOptions): HosakaClient {
     provider: (signal) => request<HosakaProvider>('/api/v1/provider', { method: 'GET', signal }),
     quote: (action, v1, v2, signal, wants) =>
       request<HosakaQuote>('/api/v1/quote', { method: 'POST', body: { action, v1, v2, ...wanted(wants) }, signal }),
-    submitHop: (v1, v2, previousEventId, signal, wants) => submit('hop', v1, v2, previousEventId, signal, wants),
-    submitSidestep: (v1, v2, previousEventId, signal) => submit('sidestep', v1, v2, previousEventId, signal),
-    submitRegionKey: (at, height, signal) => submitPriced('region_key', regionKeyBody(at, height), signal, regionKeyIdentity(at, height)),
+    submitHop: (v1, v2, previousEventId, signal, wants, maxCostMsats) => submit('hop', v1, v2, previousEventId, signal, wants, maxCostMsats),
+    submitSidestep: (v1, v2, previousEventId, signal, maxCostMsats) => submit('sidestep', v1, v2, previousEventId, signal, undefined, maxCostMsats),
+    submitRegionKey: (at, height, signal, maxCostMsats) => submitPriced('region_key', regionKeyBody(at, height), signal, regionKeyIdentity(at, height), undefined, undefined, maxCostMsats),
     rideQuote: (fromHeight, toHeight, signal) =>
       request<HosakaRideQuote>('/api/v1/ride/quote', { method: 'POST', body: { from_height: fromHeight, to_height: toHeight }, signal }),
-    submitRide: (previousEventId, fromHeight, toHeight, signal, onSent, mayAsk) => submitPriced('ride', rideBody(previousEventId, fromHeight, toHeight), signal, undefined, onSent, mayAsk),
+    submitRide: (previousEventId, fromHeight, toHeight, signal, onSent, mayAsk, maxCostMsats) => submitPriced('ride', rideBody(previousEventId, fromHeight, toHeight), signal, undefined, onSent, mayAsk, maxCostMsats),
     getJob,
     startJob: (jobId, signal) => signed<HosakaJob>(`/api/v1/jobs/${jobId}/start`, { method: 'POST', signal }),
     claimDeposit: (depositId, signal, mayAsk) => signed<HosakaDeposit>(claimPath(depositId), { method: 'POST', signal, mayAsk }),

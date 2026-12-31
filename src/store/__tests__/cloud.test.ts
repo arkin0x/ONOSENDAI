@@ -267,7 +267,7 @@ describe('cloud routes', () => {
 
     const s = S()
     expect(fake.quote).toHaveBeenCalledWith('hop', { ...from, plane: s.headPlane }, { ...to, plane: s.headPlane }, undefined, { destinationKeys: true })
-    expect(fake.submitHop).toHaveBeenCalledWith({ ...from, plane: s.headPlane }, { ...to, plane: s.headPlane }, head, expect.any(AbortSignal), { destinationKeys: true })
+    expect(fake.submitHop).toHaveBeenCalledWith({ ...from, plane: s.headPlane }, { ...to, plane: s.headPlane }, head, expect.any(AbortSignal), { destinationKeys: true }, 1000)
     expect(s.position).toEqual(to)
   })
 
@@ -287,7 +287,7 @@ describe('cloud routes', () => {
     expect(fake.quote).toHaveBeenCalledWith('hop', { ...from, plane: s.headPlane }, { ...to, plane: s.headPlane }, undefined, undefined)
     expect(fake.balance).toHaveBeenCalled()
     expect(fake.deposit).not.toHaveBeenCalled()          // the balance covered it
-    expect(fake.submitHop).toHaveBeenCalledWith({ ...from, plane: s.headPlane }, { ...to, plane: s.headPlane }, head, expect.any(AbortSignal), undefined)
+    expect(fake.submitHop).toHaveBeenCalledWith({ ...from, plane: s.headPlane }, { ...to, plane: s.headPlane }, head, expect.any(AbortSignal), undefined, 1000)
     expect(fake.waitForJob).toHaveBeenCalledWith('job-1', 'tok-job-1', expect.anything())
     expect(s.plan).toBeNull()
     expect(s.events).toHaveLength(before + 1)
@@ -436,6 +436,67 @@ describe('cloud routes', () => {
     expect(S().position).toEqual(to)
   })
 
+  describe('a step is bought at the price approved, never more (M-12)', () => {
+    const pending = (cost: number, invoice: number, id = 'job-1'): HosakaJob => ({
+      id, status: 'pending', cost_msats: cost, poll_token: `tok-${id}`, result: null, error: null, payment_required: true, amount_due_msats: invoice,
+      deposit: { deposit_id: `dep-${id}`, status: 'pending', amount_msats: invoice, bolt11: `lnbc-${id}`, payment_hash: 'h', created_at: 1, expires_at: Math.floor(Date.now() / 1000) + 3600, settled_at: null, settled_msats: null, preimage: null },
+    })
+
+    it('an answer asking more is never shown: the route asks PAY on the new price, though the budget would let it through', async () => {
+      const to = await lineUpH13()
+      const head = S().prevEventId
+      const from = S().position
+      fake.quote.mockResolvedValueOnce(quote('hop', 1000)).mockResolvedValueOnce(quote('hop', 3000))
+      fake.submitHop.mockResolvedValueOnce(pending(3000, 3000)).mockResolvedValueOnce(funded('job-2'))
+      fake.waitForJob.mockResolvedValue(completed(hopResult(from, to, S().plane, head), 'job-2'))
+
+      await S().commit()
+      await vi.waitFor(() => expect(S().cloud.status).toBe('confirm'))
+      expect(S().cloud.invoice).toBeNull()
+      expect(S().cloud.invoiceOpen).toBe(false)
+      expect(fake.waitForDeposit).not.toHaveBeenCalled()
+      expect(S().cloud.quote).toMatchObject({ costMsats: 3000, repriced: true })
+      expect(fake.submitHop).toHaveBeenCalledTimes(1)
+      expect(loadCloudJob(S().identity.pubkey)).toBeNull()
+
+      S().approveCloud()
+      await idle()
+      expect(fake.submitHop).toHaveBeenCalledTimes(2)
+      expect(fake.submitHop.mock.calls[1][5]).toBe(3000)
+      expect(S().position).toEqual(to)
+    })
+
+    it('HOSAKA\'s own refusal (409 price_above_approved) asks the same way, and nothing was charged', async () => {
+      const to = await lineUpH13()
+      fake.quote.mockResolvedValueOnce(quote('hop', 1000)).mockResolvedValueOnce(quote('hop', 4000))
+      fake.submitHop.mockRejectedValueOnce(new HosakaError(409, 'price_above_approved', 'price_above_approved', { error: 'price_above_approved', cost_msats: 4000, max_cost_msats: 1000 }))
+      await S().commit()
+      await vi.waitFor(() => expect(S().cloud.status).toBe('confirm'))
+      expect(S().cloud.quote).toMatchObject({ costMsats: 4000, repriced: true })
+      expect(S().plan?.status).toBe('funding')
+      expect(S().cursor).toEqual(to)
+      S().declineCloud()
+      expect(S().plan).toBeNull()
+      expect(fake.submitHop).toHaveBeenCalledTimes(1)
+    })
+
+    it('taken from the balance above the approval (a HOSAKA that ignores the cap): the paid step lands, it is said, and nothing further is bought without a yes', async () => {
+      const to = await lineUpH13()
+      const head = S().prevEventId
+      const from = S().position
+      fake.quote.mockResolvedValue(quote('hop', 1000))
+      fake.submitHop.mockResolvedValue({ ...funded(), cost_msats: 5000 })
+      fake.waitForJob.mockResolvedValue(completed(hopResult(from, to, S().plane, head)))
+      const shown: string[] = []
+      const off = useToast.subscribe((t) => { if (t.toast) shown.push(`${t.toast.label}: ${t.toast.meta}`) })
+      await S().commit()
+      await idle()
+      off()
+      expect(S().position).toEqual(to)
+      expect(shown).toContain('HOSAKA CHARGED MORE: HOSAKA now asks 5 sats, more than the 1 sat you approved. The rest of the route waits for your yes.')
+    })
+  })
+
   it('one invoice funds the route: the deposit is on disk before the invoice shows, then the step runs funded', async () => {
     const to = await lineUpH13()
     const before = S().events.length
@@ -471,7 +532,7 @@ describe('cloud routes', () => {
     settle.resolve(deposit('d1', 'settled'))
     await committed
     await idle()
-    expect(fake.submitHop).toHaveBeenCalledWith(expect.anything(), expect.anything(), head, expect.any(AbortSignal), undefined)
+    expect(fake.submitHop).toHaveBeenCalledWith(expect.anything(), expect.anything(), head, expect.any(AbortSignal), undefined, 1000)
     expect(fake.startJob).not.toHaveBeenCalled()         // funded from the balance: it started at once
     expect(S().events).toHaveLength(before + 1)
     expect(S().position).toEqual(to)
@@ -654,7 +715,7 @@ describe('cloud routes', () => {
     expect(fake.quote).toHaveBeenCalledTimes(1)
     expect(fake.quote).toHaveBeenCalledWith('sidestep', { ...from, x: edge, plane: s0.headPlane }, { ...from, x: landing, plane: s0.headPlane }, undefined, undefined)
     await vi.waitFor(() => { expect(S().position.x).toBe(landing) }, { timeout: 5000 })
-    expect(fake.submitSidestep).toHaveBeenCalledWith({ ...from, x: edge, plane: s0.headPlane }, { ...from, x: landing, plane: s0.headPlane }, expect.any(String), expect.any(AbortSignal))
+    expect(fake.submitSidestep).toHaveBeenCalledWith({ ...from, x: edge, plane: s0.headPlane }, { ...from, x: landing, plane: s0.headPlane }, expect.any(String), expect.any(AbortSignal), 1000)
     const ev = S().events[S().events.length - 1]
     const p = computeSidestepProof(edge, from.y, from.z, landing, from.y, from.z, s0.headPlane, ev.tags.find((t) => t[0] === 'e' && t[3] === 'previous')![1])
     expect(ev.tags.find((t) => t[0] === 'A')?.[1]).toBe('sidestep')
@@ -968,7 +1029,7 @@ describe('cloud routes', () => {
       fake.waitForJob.mockResolvedValue(completed(hopResult(from, to, other, prev)))
       await S().commit()
       await idle()
-      expect(fake.submitHop).toHaveBeenCalledWith({ ...from, plane: other }, { ...to, plane: other }, prev, expect.any(AbortSignal), undefined)
+      expect(fake.submitHop).toHaveBeenCalledWith({ ...from, plane: other }, { ...to, plane: other }, prev, expect.any(AbortSignal), undefined, 1000)
       expect(S().position).toEqual(to)
       expect(S().headPlane).toBe(other)
       expect(S().plane).toBe(other)

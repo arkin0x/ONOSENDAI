@@ -363,7 +363,7 @@ describe('a ride ordered, let go before HOSAKA answered, and taken up again with
     let answer = (_: unknown): void => {}
     const s = await paidAtX('ride', async (c, x) => {
       hosaka.submitRide.mockReset().mockImplementation((_p: string, _f: number, _t: number, _s: AbortSignal, onOut: () => void) => { onOut(); return new Promise((resolve) => { answer = resolve }) })
-      void c.S().rideViaHosaka({ previousId: x.id, fromHeight: 100, toHeight: 105, toCoordHex: positionHex(c.S().position, c.S().headPlane), estSeconds: null })
+      void c.S().rideViaHosaka({ previousId: x.id, fromHeight: 100, toHeight: 105, toCoordHex: positionHex(c.S().position, c.S().headPlane), estSeconds: null , approvedMsats: 21_000})
       await vi.waitFor(() => expect(hosaka.submitRide).toHaveBeenCalledTimes(1), SOON)
       c.S().cancelCloud()
       c.paid.resumePaidRide()
@@ -526,7 +526,7 @@ describe('a paid job whose move is not the one you stand at', () => {
     // Nor does another purchase write over it, with the panel empty.
     hosaka.submitRide.mockClear()
     s.other.store.useCyberspace.setState({ cloud: { ...s.other.S().cloud, job: null } })
-    await s.other.S().rideViaHosaka({ previousId: s.other.S().prevEventId!, fromHeight: 100, toHeight: 105, toCoordHex: positionHex(s.other.S().position, s.other.S().headPlane), estSeconds: null })
+    await s.other.S().rideViaHosaka({ previousId: s.other.S().prevEventId!, fromHeight: 100, toHeight: 105, toCoordHex: positionHex(s.other.S().position, s.other.S().headPlane), estSeconds: null , approvedMsats: 21_000})
     expect(hosaka.submitRide).not.toHaveBeenCalled()
     await tick(800)
     expect(s.record()?.jobId).toBe('job-paid')
@@ -584,7 +584,7 @@ describe('a paid job whose move is not the one you stand at', () => {
       const next = await signMove(c, 'x')
       if (where === 'in the panel') c.store.useCyberspace.setState({ cloud: { ...c.S().cloud, job: unpaid } })
       hosaka.submitRide.mockReset().mockImplementation(() => new Promise(() => {}))
-      void c.S().rideViaHosaka({ previousId: next, fromHeight: 100, toHeight: 105, toCoordHex: positionHex(c.S().position, c.S().headPlane), estSeconds: null })
+      void c.S().rideViaHosaka({ previousId: next, fromHeight: 100, toHeight: 105, toCoordHex: positionHex(c.S().position, c.S().headPlane), estSeconds: null , approvedMsats: 21_000})
       await vi.waitFor(() => expect(hosaka.submitRide).toHaveBeenCalledTimes(1), SOON)
       c.S().cancelCloud()
     })

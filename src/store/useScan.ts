@@ -106,6 +106,8 @@ export interface ScanState {
   job: ScanJob | null
   result: ScanResult | null
   confirm: ScanConfirm | null
+  /** HOSAKA asked more for this cube than the price approved: its price now, which SCAN asks a yes for, whatever the budget. */
+  repriced: { height: number; cube: string; sats: number } | null
   /** SCAN at the cursor's view, or where you are looking: from HOP, VIEW, or BUILD's cursor. */
   enter: () => void
   /**
@@ -136,8 +138,13 @@ export function scanRoute(height: number, range: ScanRange = currentScanRange())
   return height <= range.localMax ? 'local' : 'cloud'
 }
 
-/** HOSAKA's price for the cube at `height`, in sats; null when unknown. */
-export function scanPrice(height: number, s: Pick<CyberspaceState, 'cloud'> = useCyberspace.getState()): number | null {
+/**
+ * HOSAKA's price for the cube at `height`, in sats; null when unknown. Its ladder's, unless a purchase of this very
+ * cube was refused for asking more (ScanState.repriced): then the price HOSAKA asked, which is the one a yes is for.
+ */
+export function scanPrice(height: number, s: Pick<CyberspaceState, 'cloud'> & Partial<Pick<CyberspaceState, 'cursor' | 'anchorPlane'>> = useCyberspace.getState()): number | null {
+  const r = useScan.getState().repriced
+  if (r && r.height === height && s.cursor && s.anchorPlane !== undefined && r.cube === cubeKey(s.cursor, s.anchorPlane, height)) return r.sats
   return regionKeyQuote(height, s.cloud.provider)?.sats ?? null
 }
 
@@ -297,6 +304,7 @@ export const useScan = create<ScanState>((set, get) => ({
   job: null,
   result: null,
   confirm: null,
+  repriced: null,
 
   enter: () => {
     if (get().active) return
@@ -354,7 +362,8 @@ export const useScan = create<ScanState>((set, get) => ({
       const prefs = useCyberspace.getState().cloudPrefs
       const cube = cubeKey(at, plane, height)
       const armed = get().confirm
-      if ((needsAsk(prefs.mode, price, prefs.autoMaxSats) || shown?.confirmFirst) && !(armed && armed.cube === cube && armed.height === height && armed.sats === price)) {
+      const repriced = get().repriced?.cube === cube && get().repriced?.height === height
+      if ((needsAsk(prefs.mode, price, prefs.autoMaxSats) || shown?.confirmFirst || repriced) && !(armed && armed.cube === cube && armed.height === height && armed.sats === price)) {
         set({ confirm: { height, sats: price, cube }, result: null })
         return
       }
@@ -390,8 +399,16 @@ export const useScan = create<ScanState>((set, get) => ({
     // HOSAKA: the keyring's purchase as it stands, which holds the key as
     // bought and asks the relays with it. Asked again here for the count.
     const asked = Date.now()
-    const bought = await useSecrets.getState().buy(at, plane, height)
+    const bought = await useSecrets.getState().buy(at, plane, height, undefined, price)
     if (id !== serial) return
+    const again = useSecrets.getState().buyRepriced
+    if (!bought && again && again.height === height) {
+      // HOSAKA asks more than the price on the button: nothing was paid at it. The new price is on the button, armed for a yes.
+      const cube = cubeKey(at, plane, height)
+      set({ job: null, result: null, repriced: { height, cube, sats: again.sats }, confirm: { height, sats: again.sats, cube } })
+      return
+    }
+    if (bought) set({ repriced: null })
     if (!bought) {
       // Said already, with where the sats are (hud/FailureLine.tsx).
       if (keyFailedSince(asked)) { set({ job: null, result: null }); return }
@@ -420,7 +437,7 @@ export const useScan = create<ScanState>((set, get) => ({
 useCyberspace.subscribe((s, prev) => {
   const scan = useScan.getState()
   if (scan.active && !s.viewing()) { scan.exit(true); return }
-  if ((scan.result || scan.confirm) && (s.cursor !== prev.cursor || s.anchorPlane !== prev.anchorPlane)) useScan.setState({ result: null, confirm: null })
+  if ((scan.result || scan.confirm || scan.repriced) && (s.cursor !== prev.cursor || s.anchorPlane !== prev.anchorPlane)) useScan.setState({ result: null, confirm: null, repriced: null })
 })
 
 // Region mode is VIEW's tool: turned on in SCAN (a /C/ region link arriving), SCAN gives way to VIEW.

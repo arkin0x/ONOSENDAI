@@ -43,6 +43,7 @@ export type V3 = Float64Array
  * | ORBIT_HOME_S | 600 | then goes back to belly down, nose along the lane over this long, a straight lerp (ruling 3) |
  * | ORBIT_STEP_S | 1/120 | the circle's fixed step |
  * | ORBIT_ROLL_S | 1 | leaving, the ship rolls level about its nose over this long |
+ * | ORBIT_RECATCH_S | 1 | pushed out across the tube on the thrusters, held again this long after, the moment it is back in the tube (no need to fly away first) |
  * | ORBIT_SLIP | 1 gibson | a wall that holds the ship this far off its circle ends the orbit there |
  * | ORBIT_CATCH | 4 | how much faster than the pace a ship held back a moment (a crossing waiting) may catch up |
  * | PARK_BRAKE | 1 gibson/s/s | how gently a parked ship pulled by a well settles into the tube or onto the surface (ruling 6) |
@@ -66,6 +67,8 @@ export const ORBIT_IDLE_S = 300
 export const ORBIT_HOME_S = 600
 export const ORBIT_STEP_S = 1 / 120
 export const ORBIT_ROLL_S = 1
+/** Pushed out across the tube on the thrusters, a ship is held again this many seconds after, as soon as it is back in it. */
+export const ORBIT_RECATCH_S = 1
 export const ORBIT_SLIP = 1
 export const ORBIT_CATCH = 4
 export const PARK_BRAKE = 1
@@ -373,9 +376,11 @@ export interface Attitude {
   /** Being eased home as it is caught (ORBIT_SETTLE_S), from `ease`, `easeT` seconds in; null when not. */
   ease: Quaternion | null
   easeT: number
+  /** How long that ease takes, seconds: ORBIT_SETTLE_S as it is caught, RIGHT SHIP's own when that asks it. */
+  easeS: number
 }
 
-export const newAttitude = (): Attitude => ({ q: new Quaternion(), idle: 0, from: null, ease: null, easeT: 0 })
+export const newAttitude = (): Attitude => ({ q: new Quaternion(), idle: 0, from: null, ease: null, easeT: 0, easeS: ORBIT_SETTLE_S })
 
 const Y = new Vector3(0, 1, 0), X = new Vector3(1, 0, 0)
 const qa = new Quaternion(), qb = new Quaternion()
@@ -385,9 +390,22 @@ export function attitudeCaught(a: Attitude, q0: Quaternion): void {
   a.q.copy(q0)
   a.ease = q0.clone()
   a.easeT = 0
+  a.easeS = ORBIT_SETTLE_S
   a.idle = 0
   a.from = null
 }
+
+/** RIGHT SHIP while held: home now (belly to the core, nose along the lane, where ORBIT_HOME_S would take it), over `s` seconds. */
+export function attitudeRight(a: Attitude, s: number): void {
+  a.ease = a.q.clone()
+  a.easeT = 0
+  a.easeS = Math.max(1e-3, s)
+  a.idle = 0
+  a.from = null
+}
+
+/** How far the turn held is from home, radians. */
+export const attitudeOff = (a: Attitude): number => 2 * Math.acos(Math.min(1, Math.abs(a.q.w)))
 
 /** The player turns the ship `yaw` radians right and `pitch` radians down, about its own axes; it stays so. */
 export function attitudeTurn(a: Attitude, yaw: number, pitch: number): void {
@@ -403,7 +421,7 @@ export function attitudeStep(a: Attitude, dt: number): void {
   if (!(dt > 0)) return
   if (a.ease) {
     a.easeT += dt
-    const s = smooth01(a.easeT / ORBIT_SETTLE_S)
+    const s = smooth01(a.easeT / a.easeS)
     a.q.slerpQuaternions(a.ease, qa.identity(), s)
     if (s >= 1) { a.ease = null; a.q.identity() }
     return

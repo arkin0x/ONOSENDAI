@@ -53,6 +53,8 @@ import { STEP_DOWN_MAX, STEP_UP_MAX, standing, stepUpMax, walkStep } from './wal
 import { walkerBody } from './walkBody'
 import { DOUBLE_JUMP_SPEED, JUMP_SPEED, WALK_GRAVITY } from './walkGravity'
 import { groundFacing, shipDrive } from '../lib/ships/drive'
+import { shipAtt, shipAttBegin, shipAttEnd, shipAttFollow, shipAttStep } from './shipAttitude'
+import { rightShipFrame } from './rightShip'
 import { trackHold } from '../lib/track/hold'
 import { shipWellsAfter, shipWellsBefore, shipWellsDone, shipWellsFrame, shipWellsOff, shipWellsPush, shipWellsWall } from './shipWells'
 import { orbitEasesPull, orbitFrame, orbitOff, orbitSubstep } from './shipOrbit'
@@ -312,6 +314,14 @@ export function tickFluid(now: number = walkNow()): boolean {
     return false
   }
   const length = stepFor(cs.scaleExp)
+  // A ship that flies is one whole attitude (store/shipAttitude.ts): taken up as soon as there is a facing to start
+  // from, and the walk's facing is always its nose and right.
+  if (shipDrive.seated && !shipDrive.ground) {
+    if (shipAtt.on) shipAttFollow(upOf(walkDown()))
+    else if (walkFacing.valid) shipAttBegin(walkFacing.forward, walkFacing.right, upOf(walkDown()))
+  } else if (shipAtt.on) shipAttEnd(upOf(walkDown()))
+  shipAttStep(dt)
+  rightShipFrame(upOf(walkDown()))
   const gravity = useWalk.getState().gravity
   const g: AxisDirection = gravity ? walkDown() : WORLD_DOWN
   const falling = fallState() !== null
@@ -1211,14 +1221,17 @@ function shipWish(gravity = false, g: AxisDirection | null = null): Vec {
   const forward: Vec = walkFacing.valid ? walkFacing.forward : axisVec(moveDirection(axes, 'away'))
   const right: Vec = walkFacing.valid ? walkFacing.right : axisVec(moveDirection(axes, 'right'))
   const f = unitOf(forward)
-  const r = unitOf({ ...right, [up.axis]: 0 })
+  // Flying as one attitude (store/shipAttitude.ts): the side thrusters push along the ship's own right and the vertical
+  // ones along its own up, upside down or not; else level across the screen's up, as ever.
+  const att = shipAtt.on
+  const r = att ? { x: shipAtt.right[0], y: shipAtt.right[1], z: shipAtt.right[2] } : unitOf({ ...right, [up.axis]: 0 })
   const side = shipDrive.analogSide !== null ? Math.max(-1, Math.min(1, shipDrive.analogSide)) * shipDrive.sideTop : Math.max(-1, Math.min(1, level.strafe + shipDrive.side)) * shipDrive.thrust
   const lift = held.vert * shipDrive.thrust
   // The side and vertical thrusters as asked, for an orbit's push across its tube (store/shipOrbit.ts).
   shipAsk.side = side
   shipAsk.lift = lift
   const t: Vec = { x: f.x * shipDrive.cruise + r.x * side, y: f.y * shipDrive.cruise + r.y * side, z: f.z * shipDrive.cruise + r.z * side }
-  t[up.axis] += up.dir * lift
+  if (att) { t.x += shipAtt.up[0] * lift; t.y += shipAtt.up[1] * lift; t.z += shipAtt.up[2] * lift } else t[up.axis] += up.dir * lift
   const n = len(t)
   shipAsk.speed = Math.min(n, shipDrive.cap)
   // Before the cap: a sling under way holds the throttle's speed through a tank that runs dry (store/shipWells.ts).

@@ -68,6 +68,7 @@ import type { ShipKind } from '../lib/ships/shipDef'
 import type { Position } from '../lib/space'
 import { walkFacing } from '../lib/walkEye'
 import { upOf } from '../lib/walkDown'
+import { shipAtt, shipAttBegin, shipAttEnd } from './shipAttitude'
 import { useCyberspace } from './useCyberspace'
 import { rideUnderWay } from './rideRun'
 import { fallState, shipGravityHold, useWalk, walkDown } from './useWalk'
@@ -275,6 +276,9 @@ export function enterShip(kind: ShipKind): boolean {
   last.valid = false
   writeFlight(0)
   if (kind.ground?.view) tipLook(kind.ground.view)
+  // A ship that flies turns as one whole attitude from here, starting as you looked (store/shipAttitude.ts); a ground
+  // vehicle keeps the walk's own frame.
+  if (!kind.ground && walkFacing.valid) shipAttBegin(walkFacing.forward, walkFacing.right, upOf(walkDown()))
   try { shipLook(kind.id).sound?.enter() } catch { /* a sound that fails never keeps you out */ }
   startFrames()
   seatHooks.boarded?.(kind)
@@ -323,6 +327,8 @@ export function exitShip(): void {
   ignite(undefined)
   // Asked before the drive is reset: seated, the walk is fluid whatever your switch says (store/fluidSwitch.ts fluidOn).
   const fluid = useFluidWalk.getState()
+  // Upright again on the walk's own up, facing the nose laid flat (store/shipAttitude.ts).
+  shipAttEnd(upOf(walkDown()))
   const forWell = !gravityWas && !gravitySwitched && !shipGravityHolds.held?.() && fluid.on && !!wellHold.reachesHere?.()
   fuelExit()
   shipWellsSeat(null)
@@ -677,7 +683,7 @@ shipDrive.onGravity = (on) => {
 // ---------------------------------------------------------------------------
 // The flight as LOOK reads it (lib/ships/flight.ts), written every frame while seated.
 
-const last = { at: null as number | null, valid: false, pitch: 0, fx: 0, fy: 0, fz: 0, rx: 0, ry: 0, rz: 0 }
+const last = { at: null as number | null, valid: false, pitch: 0, fx: 0, fy: 0, fz: 0, rx: 0, ry: 0, rz: 0, ux: 0, uy: 1, uz: 0, att: false }
 let frame: number | null = null
 
 /** One frame: the flight state, the sound, and the throttle let go when WALK's input closes. */
@@ -756,7 +762,18 @@ function writeFlight(dt: number): void {
   const up = upOf(walkDown())
   const fw = walkFacing.forward, rt = walkFacing.right
   const pitch = walkFacing.valid ? Math.asin(Math.max(-1, Math.min(1, fw[up.axis] * up.dir))) : 0
-  if (dt > 0 && walkFacing.valid && last.valid) {
+  // A ship that flies as one attitude (store/shipAttitude.ts): its turn rates are about its OWN axes, the yaw about its
+  // up and the pitch about its right, whichever way up it is. Read against the world's up, a loop or an orbit round a
+  // well read as wild yaws as the nose passed straight up, and the ship leaned hard over on its own (owner, 2026-12-31:
+  // "when the ship is in the orbit, it's angled at a weird angle").
+  const own = shipAtt.on
+  if (own && dt > 0 && walkFacing.valid && last.valid && last.att) {
+    const sin = -(rt.x * last.fx + rt.y * last.fy + rt.z * last.fz)
+    const cos = rt.x * last.rx + rt.y * last.ry + rt.z * last.rz
+    f.yawRate = Math.atan2(sin, cos) / dt
+    f.pitchRate = Math.asin(Math.max(-1, Math.min(1, fw.x * last.ux + fw.y * last.uy + fw.z * last.uz))) / dt
+  } else if (own) { f.yawRate = 0; f.pitchRate = 0 }
+  else if (dt > 0 && walkFacing.valid && last.valid) {
     // Right swings toward the old back when turning right: the old forward's share of the new right, negated.
     const sin = -(rt.x * last.fx + rt.y * last.fy + rt.z * last.fz)
     const cos = rt.x * last.rx + rt.y * last.ry + rt.z * last.rz
@@ -773,6 +790,9 @@ function writeFlight(dt: number): void {
   last.fx = lv.x / ln; last.fy = lv.y / ln; last.fz = lv.z / ln
   last.rx = rt.x; last.ry = rt.y; last.rz = rt.z
   last.pitch = pitch
+  // Flying as one attitude, the old forward unlevelled and the old up are what the next frame's turn is read against.
+  last.att = own
+  if (own) { last.fx = fw.x; last.fy = fw.y; last.fz = fw.z; last.ux = shipAtt.up[0]; last.uy = shipAtt.up[1]; last.uz = shipAtt.up[2] }
   f.pitch = pitch
   // A ground vehicle: ACCEL, the lean into the turn, its fans and the chase camera's roll (lib/ships/ground/ride.ts).
   const g = k.ground

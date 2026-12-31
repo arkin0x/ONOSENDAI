@@ -27,14 +27,14 @@ import { shipDrive } from '../lib/ships/drive'
 import type { ShipKind } from '../lib/ships/shipDef'
 import { orbitsOn, setOrbitsSwitchForTest } from '../lib/ships/orbitSwitch'
 import {
-  ORBIT_CATCH, ORBIT_FADE_IN_S, ORBIT_FADE_OUT_S, ORBIT_PLANE_TAU_S, ORBIT_SLIP, advanceHold, angleIn, attitudeCaught, attitudeFrom, attitudeStep, attitudeTurn, attitudeWorld,
+  ORBIT_CATCH, ORBIT_RECATCH_S, ORBIT_FADE_IN_S, ORBIT_FADE_OUT_S, ORBIT_PLANE_TAU_S, ORBIT_SLIP, advanceHold, angleIn, attitudeCaught, attitudeOff, attitudeRight, attitudeFrom, attitudeStep, attitudeTurn, attitudeWorld,
   buildTop, catches, distanceToRing, easeNormal, holdLane, holdOut, holdPoint, holdSpeed, newAttitude, newHold, orbitPace, planeNormal, pushAcross,
   ringFrame, ringInRoom, ringRadius, startHold, triangleCount, tubeHalfWidth, tubeHideAt, tubeShowAt,
 } from '../lib/ships/orbit'
 import type { Position } from '../lib/space'
 import { upOf } from '../lib/walkDown'
 import { walkFacing } from '../lib/walkEye'
-import { faceWalkToward } from '../lib/walkLook'
+import { shipAtt, shipAttSet } from './shipAttitude'
 import { walkDown } from './useWalk'
 import { wellField } from './wellHold'
 import { hearLock, hearNear, quietOrbit } from './orbitSounds'
@@ -86,6 +86,8 @@ let kind: ShipKind | null = null
 let held = false
 /** After a wall or the thrusters let you go: not held again until you have been out of the tube. */
 let needOut = false
+/** Seconds left before a ship the thrusters pushed out of the tube may be held again (ORBIT_RECATCH_S). */
+let cool = 0
 /** The tube shows this frame (not yet held): the wells' pull on the ship is set aside. */
 let easing = false
 /** The tube showed last frame (not held): its own hide distance and turn-away angle hold it (hysteresis). */
@@ -124,6 +126,7 @@ export function orbitSeat(k: ShipKind | null): void { kind = k; endOrbit() }
 export function endOrbit(): void {
   held = false
   needOut = false
+  cool = 0
   easing = false
   showing = false
   dockedNow(false)
@@ -142,8 +145,20 @@ export function orbitOff(): void { if (held || orbitTube.fade > 0) endOrbit() }
 export function orbitLookBy(yaw: number, pitch: number): boolean {
   if (!held) return false
   attitudeTurn(att, yaw, pitch)
+  // The ship's attitude at once, so the picture this frame has the turn.
+  shipFrame()
   return true
 }
+
+/** RIGHT SHIP while held: home now, over `s` seconds (lib/ships/orbit.ts attitudeRight). False when not held. */
+export function orbitRight(s: number): boolean {
+  if (!held) return false
+  attitudeRight(att, s)
+  return true
+}
+
+/** How far the ship held is turned from home (belly to the core, nose along the lane), radians; 0 easing home or not held. */
+export const orbitTilt = (): number => (held && !att.ease ? attitudeOff(att) : 0)
 
 /** Whether a drag turns the ship rather than the view: held. */
 export const orbitTakesLook = (): boolean => held
@@ -163,12 +178,15 @@ function shipFrame(): void {
   crossInto(up, nose, right)
   orbitShip.nose.set(nose)
   orbitShip.up.set(up)
-  // The walk and the rig go by where the ship points (lib/walkEye.ts walkFacing, lib/walkLook.ts faceWalkToward), so the
-  // throttle sends it along its nose the moment it leaves.
-  walkFacing.forward = { x: nose[0], y: nose[1], z: nose[2] }
-  walkFacing.right = { x: right[0], y: right[1], z: right[2] }
-  walkFacing.valid = true
-  faceWalkToward({ x: nose[0], y: nose[1], z: nose[2] })
+  // The ship's one attitude (store/shipAttitude.ts) is the orbit's while held, and stays as it is when it lets go: no
+  // world up anywhere in an orbit. The walk goes by where the ship points (lib/walkEye.ts walkFacing), so the throttle
+  // sends it along its nose the moment it leaves.
+  if (shipAtt.on) shipAttSet(nose, up)
+  else {
+    walkFacing.forward = { x: nose[0], y: nose[1], z: nose[2] }
+    walkFacing.right = { x: right[0], y: right[1], z: right[2] }
+    walkFacing.valid = true
+  }
 }
 
 /** Dead at the centre on first sight: a plane through the line to the centre, any will do (as level as can be). */
@@ -181,8 +199,25 @@ function anyPlane(r: Float64Array, n: Float64Array): void {
   if (k > 1e-9) { n[0] /= k; n[1] /= k; n[2] /= k } else set(n, 0, 1, 0)
 }
 
-/** Let go. `stop`: stopped dead where it is (`vel` zeroed); else flying on as it goes. `wall`: not held again until out of the tube. */
-function release(vel: Vec, stop: boolean, wall: boolean): void {
+/**
+ * Flying straight on along `v` (its path; from rest, its nose), the ship comes into the tube: its line's nearest pass to the well's centre, ahead, is within the
+ * ring and the tube's half width, and in the ring's plane within that width.
+ */
+function intoTube(rel: Float64Array, v: Float64Array, n: Float64Array, R: number, w: number): boolean {
+  const s = Math.hypot(v[0], v[1], v[2])
+  if (!(s > 1e-9)) return false
+  const t = -(rel[0] * v[0] + rel[1] * v[1] + rel[2] * v[2]) / s
+  if (!(t > 0)) return false
+  const x = rel[0] + (v[0] / s) * t, y = rel[1] + (v[1] / s) * t, z = rel[2] + (v[2] / s) * t
+  return Math.hypot(x, y, z) <= R + w && Math.abs(x * n[0] + y * n[1] + z * n[2]) <= w
+}
+
+/**
+ * Let go. `stop`: stopped dead where it is (`vel` zeroed); else flying on as it goes. `wall`: not held again until out of
+ * the tube. `pushed` (the thrusters took it out across the tube): not held again for ORBIT_RECATCH_S, then at once.
+ */
+function release(vel: Vec, stop: boolean, wall: boolean, pushed = false): void {
+  if (pushed) cool = ORBIT_RECATCH_S
   held = false
   orbitTube.held = false
   orbitTube.heldFor = 0
@@ -221,6 +256,7 @@ export function orbitFrame(anchor: Position, frac: Vec, vel: Vec, step: number, 
   set(v, vel.x * step, vel.y * step, vel.z * step)
   const low = kind.steps[1] ?? 1
   easing = false
+  if (cool > 0) cool = Math.max(0, cool - dt)
   if (held) {
     const slot = wellField.slotOf(orbitTube.key)
     if (slot < 0 || !wellField.coreFrom(slot, anchor, pl, coreAt)) { release(vel, false, false); return false }
@@ -296,7 +332,7 @@ export function orbitFrame(anchor: Position, frac: Vec, vel: Vec, step: number, 
     const toward = s <= 0.5 ? 1 : -(v[0] * rel[0] + v[1] * rel[1] + v[2] * rel[2]) / (s * Math.max(d, 1e-9))
     const facing = d <= R + w || toward >= (showing ? AWAY_HIDE : AWAY_SHOW)
     show = lowest && facing && offered(slot, anchor, pl, coreAt, orbitTube.n, R, w)
-    if (show && !needOut) {
+    if (show && !needOut && cool <= 0) {
       if (f) set(nose, f.x, f.y, f.z)
       else if (s > 1e-6) set(nose, v[0] / s, v[1] / s, v[2] / s)
       else set(nose, orbitTube.e2[0], orbitTube.e2[1], orbitTube.e2[2])
@@ -305,9 +341,14 @@ export function orbitFrame(anchor: Position, frac: Vec, vel: Vec, step: number, 
         // As it is caught: its nose and its level up, in the lane's frame, eased home (belly to the core) from there.
         holdLane(hold, lane)
         holdOut(hold, out)
-        const u = upOf(walkDown())
-        set(up, 0, 0, 0)
-        up[u.axis === 'x' ? 0 : u.axis === 'y' ? 1 : 2] = u.dir
+        // The ship's own up as it flies (store/shipAttitude.ts), upside down or not; without one, the walk's facing's.
+        if (shipAtt.on) { nose.set(shipAtt.nose); up.set(shipAtt.up) }
+        else {
+          const u = upOf(walkDown())
+          set(up, 0, 0, 0)
+          up[u.axis === 'x' ? 0 : u.axis === 'y' ? 1 : 2] = u.dir
+          if (walkFacing.valid) { const r = walkFacing.right; crossInto(nose, [r.x, r.y, r.z], want); if (Math.hypot(want[0], want[1], want[2]) > 1e-3) up.set(want) }
+        }
         crossInto(nose, up, right)
         if (Math.hypot(right[0], right[1], right[2]) < 1e-3) up.set(out)
         attitudeFrom(nose, up, lane, out, q0)
@@ -321,10 +362,11 @@ export function orbitFrame(anchor: Position, frac: Vec, vel: Vec, step: number, 
         hearLock()
       }
     }
-    // The pull set aside wherever the tube shows: pulled only near the well, a ship aimed down the tube's line from where
-    // it first shows was bent round into a loose circle at the edge of the pull's reach and never reached it (pictures,
-    // 2026-12-31). Turned away from the well, the tube fades and the pull is back.
-    easing = show && !held
+    // The pull set aside only inside the tube, or flying straight into it (aimed down its line, as from where it first
+    // shows: pulled there, the ship was bent round into a loose circle and never reached it). Anywhere else the wells pull
+    // as ever: a ship pushed out across the tube on its side thrusters, flying on beside it, is pulled back in and caught
+    // again, never left hanging (owner, 2026-12-31: "I end up not being in orbit, but also not being pulled").
+    easing = show && !held && (toRing <= w || intoTube(rel, way, orbitTube.n, R, w))
   }
   showing = show && !held
   orbitTube.fade = show || held ? Math.min(1, orbitTube.fade + dt / ORBIT_FADE_IN_S) : Math.max(0, orbitTube.fade - dt / ORBIT_FADE_OUT_S)
@@ -358,7 +400,7 @@ export function orbitSubstep(anchor: Position, frac: Vec, vel: Vec, step: number
     holdLane(hold, lane)
     const sp = holdSpeed(hold)
     vel.x = (lane[0] * sp + push[0]) / step; vel.y = (lane[1] * sp + push[1]) / step; vel.z = (lane[2] * sp + push[2]) / step
-    release(vel, false, true)
+    release(vel, false, false, true)
     return false
   }
   was.set(q)

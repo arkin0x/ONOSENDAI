@@ -78,6 +78,7 @@ import { orbitCamera, orbitUp, unOrbitCamera } from './orbitRoll'
 import { OrbitTube } from './OrbitTube'
 import { orbitsOn } from '../lib/ships/orbitSwitch'
 import { orbitLookBy } from '../store/shipOrbit'
+import { shipAtt, shipAttAim, shipAttRotate, shipTurn } from '../store/shipAttitude'
 import { steerCamera, turnCamera, unturnCamera } from './mossTurn'
 import { GravityWells } from './GravityWells'
 import { WildWells } from './WildWells'
@@ -504,6 +505,8 @@ function ScreenAxes(): null {
       steerRight.current.set(1, 0, 0).applyQuaternion(steer.own)
       steerOut.current.set(0, 0, 1).applyQuaternion(steer.own)
       setWalkFacing(steerRight.current, steerOut.current, live.view === view ? axes : live.axes())
+    } else if (walking && shipAtt.on) {
+      // A ship that flies: the walk's facing is its attitude's (store/shipAttitude.ts), written as it turns.
     } else if (walking) setWalkFacing(right.current, out.current, live.view === view ? axes : live.axes())
     else walkFacing.valid = false
     // The permutation itself is claimScreenAxes, in space.ts, so the property
@@ -1682,18 +1685,41 @@ export function Rig(): JSX.Element {
         // A facing asked by the scene's stager (lib/walkLook.ts faceWalkToward: the tour's green box), once, before this frame's own turning.
         const face = takeWalkFace(s.axes())
         if (face) along.set(face[0], face[1], face[2])
+        // Flying, a facing asked (getting in, back in the cockpit from the work pad) points the ship, upright on the walk's up.
+        if (face && shipAtt.on) {
+          const ax = s.axes(), n = [0, 0, 0]
+          n[ax.right.axis === 'x' ? 0 : ax.right.axis === 'y' ? 1 : 2] = -face[0] * ax.right.dir
+          n[ax.up.axis === 'x' ? 0 : ax.up.axis === 'y' ? 1 : 2] = -face[1] * ax.up.dir
+          n[ax.out.axis === 'x' ? 0 : ax.out.axis === 'y' ? 1 : 2] = -face[2] * ax.out.dir
+          shipAttAim(n, upOf(walkDown()))
+        }
         // A moving object that carries you turns your facing with it (store/useWalk.ts, the ride): about your up, in cyberspace axes.
         const turn = takeWalkTurn()
-        if (turn) turnAbout(along, s.axes(), turn.axis, turn.rad)
+        // Flying, the whole ship turns (store/shipAttitude.ts); the line looked down follows below.
+        if (turn && shipAtt.on) shipAttRotate(turn.axis, turn.rad)
+        else if (turn) turnAbout(along, s.axes(), turn.axis, turn.rad)
         const [lx, ly] = takeWalkLook(handDt)
-        // Held in a parking orbit (store/shipOrbit.ts), a drag turns the ship, which stays turned (owner, ruling 3).
-        if (lx !== 0 || ly !== 0) { const k = lookRadPerPx(state.size.width); if (!orbitLookBy(lx * k, ly * k)) along.copy(orbitOffset(along, lx, ly, k)) }
+        // A ship that flies (store/shipAttitude.ts): a drag turns the ship about its own axes, no limit, nothing leveling
+        // it (owner, 2026-12-31); held in a parking orbit, the orbit's turn, which stays turned (ruling 3). On foot, the look.
+        const flying = shipAtt.on
+        const turnBy = (yaw: number, pitch: number, dx: number, dy: number, k: number): void => {
+          if (orbitLookBy(yaw, pitch)) return
+          if (flying) shipTurn(yaw, pitch)
+          else along.copy(orbitOffset(along, dx, dy, k))
+        }
+        if (lx !== 0 || ly !== 0) { const k = lookRadPerPx(state.size.width); turnBy(lx * k, ly * k, lx, ly, k) }
         // The stick pushed sideways behind you in VIEW, only were it to turn you (lib/followSettings.ts FOLLOW_STICK).
         const st = steerNow()
         if (st !== 0) walkSteerBy(st * Math.abs(st) * ((FOLLOW_STEER_DEG_S * Math.PI) / 180) * handDt)
         // LOOK's drags (hud/WalkLookSphere.tsx), already in radians.
         const [rx, ry] = takeWalkLookRad(handDt)
-        if ((rx !== 0 || ry !== 0) && !orbitLookBy(rx, ry)) along.copy(orbitOffset(along, rx, ry, 1))
+        if (rx !== 0 || ry !== 0) turnBy(rx, ry, rx, ry, 1)
+        // Flying, the line the rig looks down is the ship's nose, always (its camera is the ship's: scene/orbitRoll.ts).
+        if (flying) {
+          const ax = s.axes(), n = shipAtt.nose
+          const c3 = (a: 'x' | 'y' | 'z'): number => n[a === 'x' ? 0 : a === 'y' ? 1 : 2]
+          along.set(-c3(ax.right.axis) * ax.right.dir, -c3(ax.up.axis) * ax.up.dir, -c3(ax.out.axis) * ax.out.dir)
+        }
       }
       // The camera looks from the avatar's eye (lib/avatarEye.ts), not its
       // origin: above the floor the walker's point is in, turned with the

@@ -566,6 +566,47 @@ describe('leaving', () => {
     frames(300)
     expect(orbitHeld()).toBe(false)
   })
+  // Owner, 2026-12-31: "if I strafe far enough out of the gravity well, I end up not being in orbit, but also not being
+  // pulled, and it seems that I have to leave orbit far enough before I can get back into orbit".
+  for (const [what, sign] of [['out, away from the well', 1], ['in, toward the well', -1]] as const) {
+    it(`strafed ${what} past the tube and let go: the well pulls it (never left hanging), and it is held again by itself`, async () => {
+      await onTheRing()
+      frames(3000)
+      const W = BESIDE
+      pushSide(sign)
+      expect(until(() => !orbitHeld(), 3000)).toBeGreaterThan(0)
+      // On past the tube's edge, well clear of it.
+      until(() => Math.abs(dist(W) - R8) > tubeHalfWidth(R8) + 2, 4000)
+      pushSide(0)
+      expect(Math.abs(dist(W) - R8)).toBeGreaterThan(tubeHalfWidth(R8))
+      // Outside the tube, flying on beside it: the pull is not set aside.
+      let pulled = 0, eased = 0
+      const t = until(() => {
+        if (orbitHeld()) return true
+        if (Math.abs(dist(W) - R8) > tubeHalfWidth(R8)) { if (orbitEasesPull()) eased++; else pulled++ }
+        return false
+      }, 30_000)
+      expect(pulled).toBeGreaterThan(0)
+      expect(t).toBeGreaterThan(0)
+      // Back in the lowest gear's orbit, on the ring once settled.
+      frames(8000, 50)
+      expect(orbitHeld()).toBe(true)
+      expect(Math.abs(dist(W) - R8)).toBeLessThan(1e-6)
+      void eased
+    })
+  }
+
+  it('pushed out, back in the tube a moment later: held again after a second, not before', async () => {
+    await onTheRing()
+    frames(3000)
+    pushSide(1)
+    expect(until(() => !orbitHeld(), 3000)).toBeGreaterThan(0)
+    pushSide(-1)
+    frames(400)
+    pushSide(0)
+    expect(orbitHeld()).toBe(false)
+    expect(until(() => orbitHeld(), 3000)).toBeGreaterThan(0)
+  })
 })
 
 describe('the ship\'s turn while held (ruling 3)', () => {
@@ -694,6 +735,7 @@ import { PerspectiveCamera, Quaternion as Q3, Vector3 } from 'three'
 import { orbitCamera, unOrbitCamera } from '../../scene/orbitRoll'
 import { hearOrbitForTest } from '../orbitSounds'
 import { useOrbitDocked } from '../shipOrbit'
+import { shipAtt, shipTurn } from '../shipAttitude'
 import { beepGap, tubeHideAt, tubeShowAt, ORBIT_BEEP_FAST_S, ORBIT_BEEP_SLOW_S } from '../../lib/ships/orbit'
 
 /** The canonical view's axes (lib/space.ts canonicalQuaternion): screen right +X, up +Y, looking along +Z (render out is -Z). */
@@ -784,29 +826,24 @@ describe('steering: left turns left (owner, 2026-12-31)', () => {
     expect(shownFree).toBeGreaterThan(10)
   })
 
-  it('leaving: a drag is the view\'s again, and while the scene rolls the ship level a yaw left of the rig shows as left', async () => {
+  it('leaving: the ship keeps the attitude it had (nothing levels it), a drag is the ship\'s own again, and left shows as left', async () => {
     await onTheRing()
     frames(3000)
     orbitLookBy(0.7, 0.3)
     frames(32)
-    const last = drawn()
+    const nose = [...shipAtt.nose], up = [...shipAtt.up]
     setThrottle(2)
     flown(16)
     expect(orbitHeld()).toBe(false)
+    expect(shipAtt.on).toBe(true)
+    // No world up: it flies on turned as it was in the orbit.
+    expect(dotV(shipAtt.up, up)).toBeGreaterThan(0.99)
+    expect(dotV(shipAtt.nose, nose)).toBeGreaterThan(0.99)
     expect(orbitLookBy(-0.2, 0)).toBe(false)
-    // The rig's own camera, upright, along the nose (lib/walkLook.ts faceWalkToward), and the orbit's roll eased off it.
-    const n = [walkFacing.forward.x, walkFacing.forward.y, -walkFacing.forward.z]
-    const rig = new Q3().setFromRotationMatrix(new (await import('three')).Matrix4().lookAt(new Vector3(0, 0, 0), new Vector3(n[0], n[1], n[2]), new Vector3(0, 1, 0)))
-    const cam = new PerspectiveCamera()
-    cam.quaternion.copy(rig)
-    expect(orbitCamera(cam, CANON, new Q3(), 0.1)).toBe(true)
-    const a = cam.quaternion.clone()
-    unOrbitCamera(cam)
-    // The rig turns left about its up by 0.1 (a drag left), and the next frame draws.
-    cam.quaternion.premultiply(new Q3().setFromAxisAngle(new Vector3(0, 1, 0), 0.1))
-    expect(orbitCamera(cam, CANON, new Q3(), 0.001)).toBe(true)
-    expect(onScreen(a, cam.quaternion).x).toBeLessThan(0)
-    void last
+    const right = [...shipAtt.right], q0 = drawn()
+    shipTurn(-0.2, 0)
+    expect(dotV(shipAtt.nose, right)).toBeLessThan(-0.1)
+    expect(onScreen(q0, drawn()).x).toBeLessThan(0)
   })
 })
 

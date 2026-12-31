@@ -49,6 +49,7 @@ import { escapeSeatMenu } from '../store/useSeatWeapon'
 import { rideUnderWay } from '../store/rideRun'
 import { rideScreenOn } from '../store/rideScreen'
 import { recentreView } from '../hud/RecentreButton'
+import { rightShip, useRightShip } from '../store/rightShip'
 import { useEffect } from 'react'
 import { escapeTop, modalUp } from './useEscape'
 import { escFreedMouse, mouseInUse, mouseLocked } from './useMouseLock'
@@ -66,7 +67,8 @@ import { moveDirection, type MoveName } from '../lib/moves'
 import { ARROW_OWNERS, ROTATE_ARROWS, inScroller } from '../lib/rotateKeys'
 import { stepBuild } from '../store/buildStep'
 import { turnByKey } from '../store/buildTurnKey'
-import { useWalk } from '../store/useWalk'
+import { useWalk, walkDown } from '../store/useWalk'
+import { upOf } from '../lib/walkDown'
 import { viewVerticalKey, walkHeldDir, walkMove, type WalkKeyEvent } from '../lib/walkKeys'
 import { otherPadPress, pressDown, pressDownUnderGravity } from '../store/downGravity'
 import { mossLetGo } from '../store/mossCaught'
@@ -241,6 +243,8 @@ export function walkKeyDown(event: Pick<KeyboardEvent, 'code' | 'ctrlKey' | 'shi
       return true
     }
     if (event.code === 'KeyX') { event.preventDefault(); if (!event.repeat) allStop(); return true }
+    // H: RIGHT SHIP, as the button under the compass (store/rightShip.ts), while it shows.
+    if (event.code === 'KeyH' && !event.shiftKey) { event.preventDefault(); if (!event.repeat && useRightShip.getState().shows && walkInputOpen(true)) rightShip(upOf(walkDown())); return true }
     // R, which does nothing else in MAIN: a Glowcore into the tank of a ship that has one (hud/ShipRefuel.tsx). Never a held key's repeats.
     if (event.code === 'KeyR' && useFuelPlate.getState().on && !shipParked()) { event.preventDefault(); if (!event.repeat && walkInputOpen(true)) void refuel(); return true }
   }

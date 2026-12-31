@@ -140,6 +140,7 @@ import { CursorReadout } from './hud/CursorReadout'
 import { ViewMenu } from './hud/ViewMenu'
 import { MenuButton } from './hud/MenuButton'
 import { Compass3D } from './scene/Compass3D'
+import { RightShipButton } from './hud/RightShipButton'
 import { RecentreButton } from './hud/RecentreButton'
 import { PlaneChip } from './hud/PlaneChip'
 import { PresenceChip } from './hud/PresenceChip'
@@ -794,6 +795,8 @@ export default function App(): JSX.Element {
       </div>
       {/* Back to the default view while a pan holds it off the cursor: under the compass, in the view menu's place (hud/RecentreButton). */}
       {!crowded && !offerUp && !modalUp && !viewMenuOpen && <RecentreButton high={compassHidden} />}
+      {/* RIGHT SHIP: in a ship tipped off upright, under the compass, faded in and out in place (hud/RightShipButton). */}
+      <RightShipButton hidden={crowded || offerUp || modalUp || viewMenuOpen || compassHidden || noHudHides} />
       {/* Not while spectating: the spectate bar owns the bottom of the screen,
           and on a foldable's wide screen the folded CHAT chip sat on top of
           it. You cannot speak from someone else's head anyway. */}

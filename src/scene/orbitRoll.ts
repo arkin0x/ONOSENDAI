@@ -6,8 +6,9 @@
  * where that camera does) follow it. Before the next frame the rig's own camera is put back, as a gravity well's roll is
  * (scene/wellRoll.ts), so the orbit controls and the walk's look never see the turn.
  *
- * Let go, the ship rolls level about its nose over ORBIT_ROLL_S: the turn left between the orbit's last picture and the
- * rig's upright one (which the orbit pointed along the nose: lib/walkLook.ts faceWalkToward) eases to nothing.
+ * A ship that flies (store/shipAttitude.ts) is drawn by its one attitude the whole time it is flown, in an orbit or not
+ * (owner, 2026-12-31): the camera is that attitude, nothing levels it. Out of the seat, the picture eases over
+ * ORBIT_ROLL_S from the ship's last turn to the rig's upright one (you stand facing the nose laid flat).
  *
  * Display only. Nothing allocated in a frame.
  */
@@ -16,6 +17,7 @@ import { Matrix4, Quaternion, Vector3, type Camera } from 'three'
 import { ORBIT_ROLL_S } from '../lib/ships/orbit'
 import type { ViewAxes } from '../lib/space'
 import { orbitShip } from '../store/shipOrbit'
+import { shipAtt } from '../store/shipAttitude'
 
 const kept = { applied: false, quat: new Quaternion() }
 const target = new Quaternion()
@@ -59,9 +61,12 @@ function apply(camera: Camera, body: Quaternion, q: Quaternion): void {
  * when it turned it.
  */
 export function orbitCamera(camera: Camera, axes: ViewAxes, body: Quaternion, dt: number): boolean {
-  if (orbitShip.held) {
-    toRender(orbitShip.nose, axes, f).normalize()
-    toRender(orbitShip.up, axes, u)
+  // A ship that flies is one whole attitude (store/shipAttitude.ts), held in an orbit or not; without one (a test with no
+  // seat taken the usual way), the orbit's own turn.
+  const att = shipAtt.on
+  if (att || orbitShip.held) {
+    toRender(att ? shipAtt.nose : orbitShip.nose, axes, f).normalize()
+    toRender(att ? shipAtt.up : orbitShip.up, axes, u)
     r.crossVectors(f, u)
     if (r.lengthSq() < 1e-12) return false
     r.normalize()
@@ -88,7 +93,7 @@ export function orbitCamera(camera: Camera, axes: ViewAxes, body: Quaternion, dt
   return true
 }
 
-/** The ship's up as the camera is turned now, render space, into `out`; null when no orbit turns it. For VIEW behind you. */
+/** The ship's up as the camera is turned now, render space, into `out`; null when no ship turns it. For VIEW behind you. */
 export function orbitUp(out: Vector3): Vector3 | null {
   return kept.applied ? out.copy(shownUp) : null
 }

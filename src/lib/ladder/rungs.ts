@@ -28,7 +28,7 @@
  * | FLARE | Beacon Flare (any Cobaltine, Lumenwood, Glowcore or Canopy glass) | a Glowcore is among them, held since GLOWCORE: no reward |
  * | CHRONITE | Swarm Pod (a Chronite) | the same rule: no reward |
  * | SWARM POD | Missile (any Cinderrock, Basaltine, Frostshale or Prismite) | most hold one long before; the reward covers a player who never has |
- * | SINGULARITY, GRAVITY WELL | none | the well has no blueprint: it is placed straight from held cores |
+ * | SINGULARITY, GRAVITY WELL | none | no new well can be made until its blueprint exists (owner, 2026-12-30: cores place as blocks) |
  *
  * THE MISSILE BATTERY (#1354) comes after FIRST LAUNCH, and the builder's five after it (CREATE A SHARD, PLACE A SHARD,
  * FORGE AN ITEM, SEAL A ROOM, BUILD IN A ROOM; owner, 2026-12-19), none with a reward. The battery is its own craft,

@@ -573,7 +573,7 @@ export function ViewPanel(): JSX.Element {
         power-of-two boundaries around you, named by their heights (h3, h4, h5
         and up); a move that crosses a higher one costs more work. hX
         boundaries shows walls in first person on the faces of h13 and larger
-        boxes near you, in the color of that box and labelled with its height.
+        boxes near you, in the color of that box and labeled with its height.
         Far terrain draws blocks a long way off as simplified copies in their
         own colors, out to the distance you set; 0 turns it off. The blocks
         themselves are the same at any setting.

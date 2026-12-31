@@ -31,7 +31,7 @@ describe('the record: device-local, an id and a mark each', () => {
   })
   it('watched and unwatched, the first mark kept, read back as written, junk read as nothing', () => {
     const r1 = withWildWatch(NO_WILD_WATCH, w.id, { at: 5, block: 900 })
-    expect(withWildWatch(r1, w.id, { at: 9, block: 901 }).watched[w.id]).toEqual({ at: 5, block: 900 })
+    expect(withWildWatch(r1, w.id, { at: 9, block: 901 }).watched[w.id]).toEqual({ at: 5, block: 900, name: 'v1' })
     expect(withWildWatch(r1, 'nope', { at: 9, block: 1 })).toBe(r1)
     expect(readWildWatch(writeWildWatch(r1))).toEqual(r1)
     expect(withoutWildWatch(r1, w.id).watched).toEqual({})
@@ -44,7 +44,8 @@ describe('a watched well is followed by its id, never a place', () => {
   const wells = [...found(0, 3, false), ...found(0, 1, true), ...found(1, 1)]
   it('the id gives the very same well again', () => {
     for (const w of wells) expect(wildWellOfId(w.id)).toEqual(w)
-    expect(wildWellOfId('12:1,2,3:0')).toBeNull()
+    // A region with no well (CYBERSPACE_WILD_WELL_V1; under the draft name it was 12:1,2,3:0).
+    expect(wildWellOfId('12:1,2,4:0')).toBeNull()
   })
   it('reaches you within its reach of either core, not past it, and only in its plane', () => {
     const t = T0_MS + 123_456_789

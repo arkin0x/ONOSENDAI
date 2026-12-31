@@ -42,7 +42,7 @@ function twoWells(): [WildWell, WildWell] {
 const [a, b] = twoWells()
 const me = (): string => useCyberspace.getState().identity.pubkey
 const planeWas = useCyberspace.getState().anchorPlane
-const watch = (owner: string, ...ids: string[]): void => useWildWatch.setState({ owner, record: { v: 1, watched: Object.fromEntries(ids.map((id) => [id, { at: 1, block: 1 }])) } })
+const watch = (owner: string, ...ids: string[]): void => useWildWatch.setState({ owner, record: { v: 1, watched: Object.fromEntries(ids.map((id) => [id, { at: 1, block: 1, name: 'v1' as const }])) } })
 const marks = (m: { all: () => Host[] }): Host[] => m.all().filter((h) => String(h.props.className ?? '').split(' ').includes('wellmark'))
 
 beforeEach(() => {

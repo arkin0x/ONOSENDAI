@@ -138,7 +138,7 @@ describe('the card in each state', () => {
 
   it('cancelled by the hider', async () => {
     const html = await cardAfter({ status: 'void', title: 'T' })
-    expect(html).toContain('CANCELLED')
+    expect(html).toContain('CANCELED')
     expect(html).toContain('OPEN ON SITE')
   })
 

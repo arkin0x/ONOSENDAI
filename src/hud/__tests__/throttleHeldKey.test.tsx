@@ -110,7 +110,11 @@ describe('W held on a tablet\'s keyboard', () => {
     open = await mount(<Seat />)
     await thumb('pointerdown')
     expect(throttle()).toBe(true)
+    // A mouse MOVE right after a touch is a touch laptop's cursor jump, and keeps the fingers' controls
+    // (hooks/useFingerInput.ts MOUSE_AFTER_TOUCH_MS; owner, 2027-01-01); a mouse press takes them off at once.
     await fire('pointermove', { pointerType: 'mouse', pointerId: 1 })
+    expect(throttle()).toBe(true)
+    await fire('pointerdown', { pointerType: 'mouse', pointerId: 1 })
     expect(throttle()).toBe(false)
     await thumb('pointerdown')
     expect(throttle()).toBe(true)

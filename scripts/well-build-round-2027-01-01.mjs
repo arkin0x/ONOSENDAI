@@ -148,8 +148,20 @@ for (const S of SIZES.length ? SIZES : ['412x915', '1440x900']) {
       await walk(true)
       await page.waitForTimeout(8000)
     }
-    /** W held for `ms`, then let go and settled: one stretch of the walk. */
-    const stride = async (ms) => { await key('KeyW', true); await page.waitForTimeout(ms); await key('KeyW', false); await page.waitForTimeout(700) }
+    /**
+     * Short presses of W until the walker has gone `far` gibsons (or `polls` presses), then settled: one stretch of the
+     * walk. By distance, not time: a software-drawn page runs its frames slowly, and a short press can fall between two.
+     */
+    const stride = async (far = 0.9, polls = 20) => {
+      const from = await where()
+      for (let n = 0; n < polls; n++) {
+        await key('KeyW', true); await page.waitForTimeout(60); await key('KeyW', false)
+        await page.waitForTimeout(300)
+        const at = await where()
+        if (!from || !at || Math.hypot(at.d[0] - from.d[0], at.d[1] - from.d[1], at.d[2] - from.d[2]) >= far) break
+      }
+      await page.waitForTimeout(400)
+    }
     // The +y face's middle: cell (2, 32, 32) is under the spawn; i runs along +x there, j along +z.
     const F = 2
 
@@ -161,7 +173,7 @@ for (const S of SIZES.length ? SIZES : ['412x915', '1440x900']) {
       await look([1, -0.12, 0])
       await page.waitForTimeout(2500)
       const up = [await shot('stair-start')]
-      for (let n = 0; n < 9; n++) { await stride(110); up.push(await shot(null)) }
+      for (let n = 0; n < 12; n++) { await stride(0.7); up.push(await shot(null)); const at = await where(); if (at && at.d[0] > 9) break }
       await page.waitForTimeout(800)
       up.push(await shot('stair-top'))
       await strip(up, 'stair-up')
@@ -171,7 +183,7 @@ for (const S of SIZES.length ? SIZES : ['412x915', '1440x900']) {
       await look([-1, -0.12, 0])
       await page.waitForTimeout(2000)
       const down = [await shot(null)]
-      for (let n = 0; n < 11; n++) { await stride(110); down.push(await shot(null)) }
+      for (let n = 0; n < 14; n++) { await stride(0.7); down.push(await shot(null)); const at = await where(); if (at && at.d[0] < 1.5 && at.over < 0.01) break }
       await page.waitForTimeout(800)
       down.push(await shot('stair-bottom'))
       await strip(down, 'stair-down')
@@ -237,7 +249,7 @@ for (const S of SIZES.length ? SIZES : ['412x915', '1440x900']) {
       // slide along it, as anywhere, and round its corner).
       let last = -1
       for (let n = 0; n < 30; n++) {
-        await stride(150)
+        await stride(0.5, 4)
         const at = await where()
         if (at && at.d[0] > 4 && Math.abs(at.d[0] - last) < 0.02) break
         last = at ? at.d[0] : -1
@@ -250,7 +262,7 @@ for (const S of SIZES.length ? SIZES : ['412x915', '1440x900']) {
       await key('KeyS', true)
       for (let n = 0; n < 300; n++) {
         const at = await where()
-        if (at && at.d[0] < 2.6) break
+        if (at && at.d[0] < 3.0) break
         await page.waitForTimeout(20)
       }
       await key('KeyS', false)
@@ -266,7 +278,7 @@ for (const S of SIZES.length ? SIZES : ['412x915', '1440x900']) {
       // (A software-drawn page runs its frames slowly: waited for by where the walker is, not by the clock.)
       for (let n = 0; n < 300; n++) {
         const at = await where()
-        if (at && at.d[0] > 5.6) break
+        if (at && at.d[0] > 5 && at.over > 1.6) break
         await page.waitForTimeout(50)
       }
       await key('KeyW', false)

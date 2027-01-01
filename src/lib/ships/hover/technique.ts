@@ -7,7 +7,7 @@
  * | Technique | Whose | What |
  * |---|---|---|
  * | DRIFT | NOCTURNE | the nose turns and the path follows it only as the cushion grips (`grip`, a second's share): the hull slides on along its old way, sideways, and the slide costs speed. One airbrake out pivots the nose hard (`pivotDeg`): a tap swings the tail. Set the drift up early, catch it with the other airbrake |
- * | FLOAT HEIGHT | APSIS | the pilot raises and lowers the float in flight (R and F, the HEIGHT rocker on a phone). Low: quicker steering and its full top speed, but a dip's squeeze bottoms it out (sparks, a scrape, speed lost). High: floaty, rides the dips, but a crest or a ramp lifts it off, and air costs speed |
+ * | FLOAT HEIGHT | APSIS | the pilot raises and lowers the float in flight (SPACE and C; on a phone STEER slid up or down). Low: quicker steering and its full top speed, but a dip's squeeze bottoms it out (sparks, a scrape, speed lost). High: floaty, rides the dips, but a crest or a ramp lifts it off, and air costs speed |
  * | SOFT FLOAT | NOCTURNE | the hull on a soft spring over the surface's curve: it sinks in a dip, lifts over a crest and bobs after |
  * | NO JUMP | both | no JUMP: air comes only off the track's own shape |
  */
@@ -29,13 +29,19 @@ export const hoverExtra = {
   giveV: 0,
   /** The surface's curve under the craft, 1/gibsons: positive in a dip, negative over a crest. */
   curve: 0,
+  /** TURN: the turn the path took last frame, radians a second, positive right, and how fast it was changing. */
+  yaw: 0,
+  yawV: 0,
 }
 
 /** A crest's lift to launch with on the ride's next step, gibsons a second (scene/trackRide.ts, from hoverAfter). */
 export const hoverLaunch = { next: 0 }
 
-/** R and F held (hooks/useKeyboard.ts), and the HEIGHT rocker (hud/HoverHeightPad.tsx), -1 lower to 1 raise. */
-export const heightIn = { up: false, down: false, pad: 0 }
+/**
+ * FLOAT HEIGHT's inputs: SPACE and C held (hooks/useKeyboard.ts), raising and lowering it at its rate; and the float
+ * STEER's thumb asks, 0 to 1 (hud/HoverPads.tsx: APSIS's STEER slid up or down), or null with no thumb on it.
+ */
+export const heightIn = { up: false, down: false, to: null as number | null }
 
 const clamp = (x: number, a: number, b: number): number => Math.min(b, Math.max(a, Number.isFinite(x) ? x : 0))
 const D = Math.PI / 180
@@ -72,12 +78,51 @@ export function hoverTechnique<O extends { yaw: number; full: number; scrub: num
   const d = clamp(dt, 0, 0.25)
   if (t.height) {
     // FLOAT HEIGHT: raised and lowered at its rate, held where it is let go.
-    const want = open ? (heightIn.up ? 1 : 0) - (heightIn.down ? 1 : 0) + clamp(heightIn.pad, -1, 1) : 0
-    hoverExtra.height = clamp(hoverExtra.height + (clamp(want, -1, 1) * d) / Math.max(0.05, t.height.rateS), 0, 1)
+    const rate = d / Math.max(0.05, t.height.rateS)
+    const to = heightIn.to
+    if (open && to !== null && Number.isFinite(to)) {
+      // The thumb's float, followed at twice the keys' rate: it moves as the thumb does, never snaps.
+      hoverExtra.height = clamp(hoverExtra.height + clamp(clamp(to, 0, 1) - hoverExtra.height, -2 * rate, 2 * rate), 0, 1)
+    } else {
+      const want = open ? (heightIn.up ? 1 : 0) - (heightIn.down ? 1 : 0) : 0
+      hoverExtra.height = clamp(hoverExtra.height + want * rate, 0, 1)
+    }
     out.yaw *= heightSteer(hoverExtra.height, t)
   }
   const dr = t.drift
-  if (!dr) return out
+  if (dr) drift(d, out, steerYaw, brakeDiff, dr)
+  return turnEased(d, out, t)
+}
+
+/**
+ * TURN (profile.ts): the turn asked held softly under its most, then followed on a critically damped spring (no
+ * overshoot, no corner at either end: an S-curve in and out), 90% of the way in `inS` seconds, back toward straight in
+ * `outS`. UNDERTOW's (none) as asked.
+ */
+function turnEased<O extends { yaw: number }>(d: number, out: O, t: HoverTune): O {
+  const tn = t.turn
+  if (!tn) return out
+  const most = Math.max(1, tn.mostDeg) * D
+  const want = most * Math.tanh(clamp(out.yaw, -20, 20) / most)
+  const was = hoverExtra.yaw
+  const growing = Math.abs(want) > Math.abs(was) && want * was >= 0
+  // 90% of a step in 3.9 / w seconds, critically damped.
+  const w = 3.9 / Math.max(0.05, growing ? tn.inS : tn.outS)
+  // Sub-stepped so a long frame stays steady.
+  const n = Math.max(1, Math.ceil((d * w) / 0.2))
+  const h = d / n
+  let y = was, v = hoverExtra.yawV
+  for (let i = 0; i < n; i++) {
+    v += (w * w * (want - y) - 2 * w * v) * h
+    y += v * h
+  }
+  hoverExtra.yaw = Number.isFinite(y) ? y : 0
+  hoverExtra.yawV = Number.isFinite(v) ? v : 0
+  out.yaw = hoverExtra.yaw
+  return out
+}
+
+function drift(d: number, out: { yaw: number; full: number; scrub: number }, steerYaw: number, brakeDiff: number, dr: NonNullable<HoverTune['drift']>): void {
   // DRIFT: the nose turns by the steering and the airbrakes' pivot; the path turns toward the nose as the cushion grips.
   const nose = (Number.isFinite(steerYaw) ? steerYaw : 0) + clamp(brakeDiff, -1, 1) * dr.pivotDeg * D
   const grip = Math.max(0.05, dr.grip + dr.brakeGrip * clamp(out.full, 0, 1))
@@ -95,7 +140,6 @@ export function hoverTechnique<O extends { yaw: number; full: number; scrub: num
   live.turn = clamp(slip / Math.max(1e-3, most * 0.6), -1, 1)
   // Sliding sideways costs speed, the more the further round.
   out.scrub = clamp(out.scrub + dr.slipCost * Math.abs(Math.sin(slip)) * d, 0, 1)
-  return out
 }
 
 /** What the ride gives the techniques after its step (scene/trackRide.ts): the rider as the ride left it. */
@@ -108,6 +152,10 @@ export interface RiderNow {
 
 const upWas = [0, 1, 0]
 let had = false
+/** A crest launches only with the surface's up at least this near the course's (45 degrees). */
+const UPRIGHT = Math.SQRT1_2
+/** How far the drawn float is lifted on a wall's curl, gibsons at scale 1 (the rear's sag on a 16 g curl, and some). */
+const CURL_CLEAR = 0.35
 
 /**
  * After the ride's step and the float (scene/trackRide.ts, after hoverLook): the surface's curve, FLOAT HEIGHT's
@@ -142,12 +190,19 @@ export function hoverAfter(dt: number, r: RiderNow): { keep: number; launch: num
     if (hoverExtra.bottom > 0) keep *= 1 - clamp(h.bottomCost * hoverExtra.bottom * d, 0, 1)
     // High, a crest's lift beats the cushion's hold: off it goes.
     const hold = h.holdLow + (h.holdHigh - h.holdLow) * x
-    if (road && press < 0 && -press > hold) launch = Math.min(h.launchMost, (-press - hold) * h.launchK)
+    // Only off a crest under you the right way up, on the floor: rolled (the corkscrew), upside down or on a wall's curl
+    // a launch along your up would throw you off the track's underside (owner, 2027-01-01: "when the APSIS float is too
+    // low, I fall through the underside of the corkscrew").
+    const upright = Number.isFinite(r.up[1]) && r.up[1] > UPRIGHT && !(live.wall > 0)
+    if (road && upright && press < 0 && -press > hold) launch = Math.min(h.launchMost, (-press - hold) * h.launchK)
     // The top speed the height allows: anything over it eases down.
     const cap = t.top * heightTop(x, t)
     if (v > cap) keep *= 1 - clamp(((v - cap) / Math.max(1, v)) * 2 * d, 0, 1)
     hoverExtra.float = travel
-    live.float = road ? Math.max(0.05, travel - Math.min(travel, squat) * 0.8 - t.float.squat * clamp(v / t.top, 0, 1) * (1 - x)) : travel + 0.15
+    // Drawn never under the lowest float there is (a dip's squat and the speed's sink show as the sparks and the scrape,
+    // never as the hull in the track), and lifted on a wall's curl, where the hull's wide rear would cut into the curve.
+    const floor = t.floatControl.min + CURL_CLEAR * clamp(live.wall * 4, 0, 1)
+    live.float = road ? Math.max(floor, travel - Math.min(travel, squat) * 0.8 - t.float.squat * clamp(v / t.top, 0, 1) * (1 - x)) : travel + 0.15
     if (hoverExtra.bottom > 0) { live.lip = Math.max(live.lip, hoverExtra.bottom); live.lipSide = 0; live.squeeze = 1 }
   }
   const sp = t.spring
@@ -165,10 +220,10 @@ export function hoverAfter(dt: number, r: RiderNow): { keep: number; launch: num
 
 /** Everything at rest (getting out, a respawn). The height stays where the pilot left it, once back at its start. */
 export function techniqueReset(t: HoverTune = HOVER): void {
-  hoverExtra.slip = 0; hoverExtra.bottom = 0; hoverExtra.give = 0; hoverExtra.giveV = 0; hoverExtra.curve = 0
+  hoverExtra.slip = 0; hoverExtra.yaw = 0; hoverExtra.yawV = 0; hoverExtra.bottom = 0; hoverExtra.give = 0; hoverExtra.giveV = 0; hoverExtra.curve = 0
   hoverExtra.height = t.height ? t.height.start : 0.5
   hoverExtra.float = heightFloat(hoverExtra.height, t)
-  heightIn.up = false; heightIn.down = false; heightIn.pad = 0
+  heightIn.up = false; heightIn.down = false; heightIn.to = null
   hoverLaunch.next = 0
   had = false
 }

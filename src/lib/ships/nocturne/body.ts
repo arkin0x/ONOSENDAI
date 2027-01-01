@@ -56,7 +56,7 @@ const num = (v: number, or = 0): number => (Number.isFinite(v) ? v : or)
 const unit = (v: number): number => Math.min(1, Math.max(0, num(v)))
 const D = Math.PI / 180
 
-/** Build the craft. `lite`: the light craft (other people's, a reflection): nothing moves. `seat`: from the seat, the canopy's glass off and the dash in. */
+/** Build the craft. `lite`: the light craft (other people's, a reflection): nothing moves. `seat`: from the seat, the cab seen from inside (apsis/model.ts seatCab) and the dash in. */
 export function buildBody(opts: { lite?: boolean; seat?: boolean } = {}): HoverBody {
   const lite = !!opts.lite, seat = !!opts.seat
   const studio = studioCube()
@@ -73,7 +73,7 @@ export function buildBody(opts: { lite?: boolean; seat?: boolean } = {}): HoverB
   track.name = 'track'
   // The turn's waves wrap NOCTURNE's own hull (look.ts: the nose 9.2 ahead of the eye, the cape's tail points 6.2 behind,
   // 7.7 across), not UNDERTOW's.
-  const aura: UndertowField | null = lite ? null : buildField(seat ? NOSE_PADS : CAPE_PADS, VIOLET, { hull: WAVE_HULL })
+  const aura: UndertowField | null = lite ? null : buildField(seat ? NOSE_PADS : CAPE_PADS, VIOLET, { hull: WAVE_HULL, seat })
   const lens: NocturneLens | null = lite ? null : buildLens(CORE_Z, VIOLET)
   if (aura) track.add(aura.group)
   if (lens) track.add(lens.group)

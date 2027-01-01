@@ -22192,6 +22192,12 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 .hoverpad__wedge.is-lit { fill: rgba(var(--stick-rgb), 0.62); stroke: rgb(var(--stick-rgb)); filter: drop-shadow(0 0 4px rgba(var(--stick-rgb), 0.8)); }
 .hoverpad__brake { stroke: rgba(255, 255, 255, 0.4); stroke-width: 2; stroke-linecap: square; }
 .hoverpad__brake.is-lit { stroke: #ffb000; filter: drop-shadow(0 0 4px rgba(255, 176, 0, 0.9)); }
+/* APSIS's STEER (hud/HoverPads.tsx): the float up and down it, a faint upright line and a ladder each side lit to the float. */
+.hoversteer__float { stroke: rgba(var(--stick-rgb), 0.16); stroke-dasharray: 2 4; }
+.hoversteer__rung { stroke: rgba(255, 255, 255, 0.3); stroke-width: 2; stroke-linecap: square; }
+.hoversteer__rung.is-lit { stroke: rgb(var(--stick-rgb)); filter: drop-shadow(0 0 3px rgba(var(--stick-rgb), 0.85)); }
+.hoverpad__caps--steer.hoverpad__caps--float .hoverpad__cap--top { left: 50%; translate: -50% 0; flex-direction: row; top: 6px; }
+.hoverpad__caps--steer.hoverpad__caps--float .hoverpad__cap--bottom { left: 50%; translate: -50% 0; flex-direction: row; top: auto; bottom: 22px; }
 .hoverpad__handle { filter: drop-shadow(0 0 6px rgba(var(--stick-rgb), 0.65)) drop-shadow(0 2px 4px rgba(0, 0, 0, 0.6)); }
 .hoverpad__handle polygon { fill: rgba(var(--stick-rgb), 0.34); stroke: rgb(var(--stick-rgb)); stroke-width: 2; }
 .hoverpad__handle line { stroke: #fff; stroke-width: 2; stroke-linecap: square; }

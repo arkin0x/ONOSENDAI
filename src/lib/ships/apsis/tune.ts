@@ -23,8 +23,14 @@ export const APSIS_TUNE: HoverTune = {
   noseLeadDeg: 8,
   /** STEERING CAP: the quickest, about 77 deg/s at 256. */
   steer: { degS: 100, halfAt: 96, floor: 0.74 },
-  /** AIRBRAKES: a lighter bite, a little dearer. */
-  airbrakeBiteDeg: 28,
+  /**
+   * TURN (hover/profile.ts): held softly under 66 degrees a second and eased in (90% in 0.28 s), so a full stick at 256 gives
+   * about 60 (WRACKLINE's 256 corner asks 57) and never hooks late (owner, 2027-01-01: "starts out fine and then a split
+   * second later I'm hooking way too hard"; 108 degrees a second it was, the steering's airbrake biting on top).
+   */
+  turn: { mostDeg: 66, inS: 0.28, outS: 0.22 },
+  /** AIRBRAKES: a light bite (28 was: the steering's last tenth opened it and the turn jumped), a little dearer. */
+  airbrakeBiteDeg: 14,
   airbrakeCost: 0.09,
   airbrakeTau: 0.08,
   airbrakeFrom: 0.9,

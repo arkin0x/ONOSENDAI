@@ -15,7 +15,7 @@
  *
  * Craft space: nose -Z, up +Y, right +X, the track surface y = 0, a unit a gibson at scale 1.
  */
-import { THREE, D, Build, rod, tube, put, planar, VIOLET, shell, fin, tailUV, tailTex, tailMat, neon, liveryOf, ribbon, strip, span, airbrake, airbrakeFlat, sparksAt, dashPen, dashOf } from '../apsis/model'
+import { THREE, D, Build, rod, tube, put, planar, VIOLET, shell, fin, tailUV, tailTex, tailMat, neon, liveryOf, ribbon, strip, span, airbrake, airbrakeFlat, sparksAt, dashPen, dashOf, seatCab } from '../apsis/model'
 import { wear } from '../hornet/kit'
 
 export { VIOLET }
@@ -86,7 +86,7 @@ export function dashArt(c, brake) {
 }
 
 // ================================================================ the craft
-// o.cockpit: from the seat, the canopy glass off, the dash in, nothing of the hollow (body.ts adds the field's part the seat sees); o.lite: the light craft, fewer small parts and nothing that moves.
+// o.cockpit: from the seat, the cab seen from inside (apsis/model.ts seatCab), the dash in, nothing of the hollow (body.ts adds the field's part the seat sees); o.lite: the light craft, fewer small parts and nothing that moves.
 // o.speed: the speed light's material (undertow/field.ts speedMaterial); o.lip: the lip line's (field.ts lipMaterial). Left out: plain dim lights.
 export function nocturne(m, col, o = {}) {
   const b = new Build(m), lite = !!o.lite, seat = !!o.cockpit, S = SPEC
@@ -136,8 +136,17 @@ export function nocturne(m, col, o = {}) {
   if (!seat) { b.add('glass', can.outer); for (const k of lite ? [0, 3, -3] : [0, 1, -1, 3, -3]) line('chrome', can.rail(k, 0.006), 0.011) }
   else {
     dash = dashOf(b, DASH, dashArt, 'steel')
-    // from the seat the canopy's frame is its sills only: a chrome rail each side running to the point of the screen
-    for (const k of [3, -3]) line('chrome', can.rail(k, 0.006, -2.6, 0.2), 0.011)
+    // from the seat you are inside the cab (apsis/model.ts seatCab): its glass, its coaming with a cold chrome line
+    // inlaid, and NOCTURNE's own frame over the head: a fan of fine chrome strings each side, as on its shoulders,
+    // their feet close on the sill behind the pilot and their heads spread along the crest, where each meets its twin
+    // in a point (the first just ahead of the eye, overhead: seen on looking up, never over the road)
+    b.mat('inlay', m.hot('#dfe6ff', 0.9))
+    seatCab(b, can, CAN[0][0], CAN[CAN.length - 1][0], {
+      eyeZ: EYE[2], edge: '#cfd6ff', tint: '#06080d', inlay: 'inlay',
+      frame: (bb, on) => {
+        for (const s of [1, -1]) for (let i = 0; i < 5; i++) { const zf = EYE[2] + 0.5 + i * 0.2, zt = EYE[2] - 0.15 + i * 0.68; bb.add('chrome', tube(span(0, 1, 7).map((t) => on(zf + (zt - zf) * t, s * 0.97 * (1 - t))), 0.0065, 4, 1)) }
+      },
+    })
   }
   // the Well Core: a broad lozenge flush in the flat of the deck behind the cab, in a chrome bezel; it is the only color on the craft
   const loz = [[4.25, 0], [4.95, 0.78], [5.9, 0], [4.95, -0.78]]

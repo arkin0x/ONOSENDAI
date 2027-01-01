@@ -12,6 +12,7 @@ import { useFollowView } from '../store/followView'
 import { useShip } from '../store/useShip'
 import { seatHudRoll } from '../lib/ships/rideLook'
 import { speedSpan } from '../lib/ships/undertow/hud'
+import { undertowLive } from '../lib/ships/undertow/state'
 
 /** How often it is drawn, ms. */
 const EVERY_MS = 50
@@ -54,7 +55,9 @@ export function ShipScreenHud(): JSX.Element | null {
       const w = window.innerWidth, h = window.innerHeight
       const speed = Math.round(Math.abs(shipFlight.speed) * 2) / 2
       const keepAbove = middleControlTop(w, h)
-      const key = `${w}x${h}:${speed}:${shipFlight.top}:${keepAbove ?? ''}`
+      // A hovercraft's airbrakes too (NOCTURNE's display lights them), to a twentieth.
+      const brakes = `${Math.round(undertowLive.brakeL * 20)}:${Math.round(undertowLive.brakeR * 20)}`
+      const key = `${w}x${h}:${speed}:${shipFlight.top}:${keepAbove ?? ''}:${brakes}`
       if (key === was) return
       was = key
       el.setAttribute('viewBox', `0 0 ${w} ${h}`)

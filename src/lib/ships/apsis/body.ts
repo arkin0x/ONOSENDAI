@@ -7,7 +7,7 @@
  * |---|---|
  * | `group` | the craft in its own space: nose -Z, up +Y, the track surface y = 0, a unit a gibson at scale 1 |
  * | `eye` | where the pilot's eye is in it |
- * | `live(s)` | the airbrake panels and their struts (from the seat, a bar on each horn), the speed as one smooth fill along the neck's edges (and up each fin's trailing edge) with the prow's crescent burning brighter, the bead running round the orbit ring (faster with the speed, leaning to the outside of a turn), the dash, the violet light in the hollow, the ripples pressed into the track (field.ts), the class's violet field and the turn's waves (undertow/field.ts), the hull's float and slide, the tail light (THE PASS), the lip's sparks: moved and relit, never built again |
+ * | `live(s)` | the airbrake panels and their struts (from the seat, a bar on each horn), the speed as one smooth fill along the neck's edges (and up each fin's trailing edge) with the prow's crescent burning brighter, the dash, the violet light in the hollow, the ripples pressed into the track (field.ts), the class's violet field and the turn's waves (undertow/field.ts), the hull's float and slide, the tail light (THE PASS), the lip's sparks: moved and relit, never built again |
  * | `glass` | its see-through parts |
  */
 
@@ -15,7 +15,7 @@ import { Color, Group, type CanvasTexture, type Material, type Mesh, type MeshBa
 import type { HoverBody, HoverShow } from '../hover/craft'
 import { studioCube } from '../undertow/body'
 import { buildField, speedMaterial, type FieldPad, type UndertowField } from '../undertow/field'
-import { ACCENT, CORE_Z, FLAP_DEG, LAMP, LIFT, LIP, LOW, ORBIT, VIOLET, apsis, dashArt, hoverMats } from './model'
+import { ACCENT, CORE_Z, FLAP_DEG, LAMP, LIFT, LIP, LOW, VIOLET, apsis, dashArt, hoverMats } from './model'
 import { buildRipples, type ApsisField } from './field'
 import { APSIS_EYE } from './look'
 import { APSIS_TUNE } from './tune'
@@ -44,7 +44,7 @@ const HORNS = [[1.32, -7.7], [-1.32, -7.7]] as const
 interface Built {
   group: Group; body: Group; flaps: Array<Object3D | null>; struts: Array<Mesh | null>; tells: Array<Mesh | null>
   dash: { canvas: HTMLCanvasElement; tex: CanvasTexture } | null
-  orbit: Group | null; bead: Mesh | null; sparks: Mesh[]
+  sparks: Mesh[]
   speed: Material | null; prow: MeshBasicMaterial; under: MeshStandardMaterial | null; lane: MeshBasicMaterial | null; tail: MeshStandardMaterial
 }
 
@@ -57,7 +57,7 @@ const num = (v: number, or = 0): number => (Number.isFinite(v) ? v : or)
 const unit = (v: number): number => Math.min(1, Math.max(0, num(v)))
 const D = Math.PI / 180
 
-/** Build the craft. `lite`: the light craft (other people's, a reflection): nothing moves. `seat`: from the seat, the canopy's glass off and the dash in. */
+/** Build the craft. `lite`: the light craft (other people's, a reflection): nothing moves. `seat`: from the seat, the cab seen from inside (model.ts seatCab) and the dash in. */
 export function buildBody(opts: { lite?: boolean; seat?: boolean } = {}): HoverBody {
   const lite = !!opts.lite, seat = !!opts.seat
   const studio = studioCube()
@@ -71,7 +71,7 @@ export function buildBody(opts: { lite?: boolean; seat?: boolean } = {}): HoverB
   // the turn's waves, and the ripples. From the seat: the horns' field and the waves, which are what is ahead.
   const track = new Group()
   track.name = 'track'
-  const aura: UndertowField | null = lite ? null : buildField(seat ? HORN_PADS : HAUNCH_PADS, VIOLET)
+  const aura: UndertowField | null = lite ? null : buildField(seat ? HORN_PADS : HAUNCH_PADS, VIOLET, { seat })
   const ripples: ApsisField | null = lite || seat ? null : buildRipples(CORE_Z, HANG, VIOLET, HORNS)
   if (aura) track.add(aura.group)
   if (ripples) track.add(ripples.group)
@@ -79,9 +79,8 @@ export function buildBody(opts: { lite?: boolean; seat?: boolean } = {}): HoverB
   const hullRest = built.body.position.y
   const glass = meshesOf(group).filter((m) => m.name === 'glass')
   // Toned for the game's light, once a material. The lights this file drives are set by `live`, from their own colors.
-  const beadM = built.bead ? (built.bead.material as MeshBasicMaterial) : null
   const driven = new Set<Material>([built.prow, built.tail])
-  for (const x of [built.speed, built.under, built.lane, beadM]) if (x) driven.add(x)
+  for (const x of [built.speed, built.under, built.lane]) if (x) driven.add(x)
   const materials = new Set<Material>()
   for (const m of meshesOf(group)) for (const x of Array.isArray(m.material) ? m.material : [m.material]) {
     if (materials.has(x)) continue
@@ -93,7 +92,7 @@ export function buildBody(opts: { lite?: boolean; seat?: boolean } = {}): HoverB
   // ---- the driven lights' own colors
   const violet = new Color(VIOLET), accent = new Color(ACCENT), hot = new Color('#ffe9ff')
   const ab = FLAP_DEG as number[]
-  let dashKey = '', dashAt = -1, airK = 0, was = NaN, run = 0
+  let dashKey = '', dashAt = -1, airK = 0, was = NaN
   const live = (s: HoverShow): void => {
     const t = num(s.clock), sq = Math.min(1, Math.max(-1, num(s.squeeze))), accel = unit(s.accel)
     const speed = Math.max(0, num(s.speed)), top = num(s.top, 256) > 0 ? num(s.top, 256) : 256
@@ -128,15 +127,6 @@ export function buildBody(opts: { lite?: boolean; seat?: boolean } = {}): HoverB
       speedM.uniforms.uPulse.value = pulse
     }
     built.prow.color.copy(accent).multiplyScalar(lite ? 1.2 : 0.55 + 1.9 * share * share).lerp(hot, share > 0.975 ? 0.6 * pulse : 0)
-    // the bead runs round the orbit ring, faster with the speed; it leans to the outside of a turn, and its ring's plane with it
-    if (built.orbit && built.bead && beadM) {
-      run = (run + dt * (0.5 + 12 * share)) % (2 * Math.PI)
-      const a = run - 0.9 * turn
-      built.bead.position.set(ORBIT.r * Math.sin(a), 0, ORBIT.r * Math.cos(a))
-      built.bead.rotation.y = a
-      built.orbit.rotation.z = 0.07 * turn
-      beadM.color.copy(hot).multiplyScalar(0.8 + 1.1 * share + 0.4 * Math.abs(turn))
-    }
     // the dash's picture (the core and the airbrakes; the speed's number is the HUD's), drawn again when an airbrake on it changes (never more than twelve times a second)
     if (built.dash) {
       const height = hoverExtra.height

@@ -62,6 +62,7 @@ import { engineRunning, ignite } from '../lib/ships/ignition'
 import { EMPTY_CRAWL, EMPTY_DECEL } from '../lib/ships/fuel'
 import { askedSpeed, bandEase, bandLocks, springEase, axisFrame, newAxis } from '../lib/ships/analogThrottle'
 import { hover, hoverKeys } from '../lib/ships/undertow/hover'
+import { heightIn } from '../lib/ships/hover/technique'
 import { hoverDrive, padAsk, padDrives } from '../lib/ships/undertow/pad'
 import { undertowLive } from '../lib/ships/undertow/state'
 import { accelFrame, chaseStep, fanOpen, fansStep, freshAccel, freshChase, leanStep, leanTarget, ridePitch, steerRate, tanHalfFor } from '../lib/ships/ground/ride'
@@ -598,6 +599,8 @@ export function shipKeysReleased(now: number = performance.now()): void {
   holdAccel(false)
   // A hovercraft's Q, E and S (hooks/useKeyboard.ts): no keyup will come for them either.
   hoverKeys.left = false; hoverKeys.right = false; hoverKeys.both = false; hoverKeys.up = false
+  // APSIS's Space and C (FLOAT HEIGHT): no keyup will come for them either.
+  heightIn.up = false; heightIn.down = false
 }
 
 /** The thumb's sideways push as it stands, before anything made of it. */

@@ -3,17 +3,17 @@
  * model.ts - APSIS as it was designed (onosendai/hovercraft-2026-12-31/new-entrants-r2, r2.js perigee(); the owner's
  * pick of 2027-01-01 with THE PASS tail lights, renamed APSIS), kept as it was drawn so the craft in the game is the
  * craft he approved: a slim neck flaring into a crescent prow with both horns hooked down at the track, a tall round
- * cab, two great haunches with a fin on each, the underside carved out like an umbrella, the Well Core flush in the
- * rear deck inside its chrome orbit ring. Gibsonite magenta, only on edges. Not typed, as the study was written;
+ * cab, two great haunches with a fin on each, the underside carved out like an umbrella, the Well Core under it (the
+ * rear deck is plain: a flush panel seam and two pairs of fine vent slits; owner, 2027-01-01: no emblem and nothing
+ * that spins there). Gibsonite magenta, only on edges. Not typed, as the study was written;
  * body.ts is what the game calls.
  *
  * What the game adds, as parts that move or light on their own (body.ts drives them): the two airbrake flaps and their
  * struts, the speed as one smooth fill of light along the neck's edges (undertow/field.ts speedMaterial), the prow's
- * crescent edge, the bead that runs round the orbit ring, the violet light in the hollow, the tail light as a glowing
- * decal, the dash's picture. The ripples pressed into the track are field.ts.
+ * crescent edge, the violet light in the hollow, the tail light as a glowing decal, the dash's picture. The ripples pressed into the track are field.ts.
  *
  * The first half of this file is the round's shared hull tools (a faceted hull with a carved belly, tail decals, the
- * dash, the airbrake flap), which NOCTURNE's model uses too (nocturne/model.ts).
+ * dash, the airbrake flap, the cab seen from the seat), which NOCTURNE's model uses too (nocturne/model.ts).
  *
  * Craft space: nose -Z, up +Y, right +X, the track surface y = 0, a unit a gibson at scale 1.
  */
@@ -282,6 +282,83 @@ export function dashOf(b, S, art, lipKey) {
 /** Where the dash's brow (its highest edge) is in the craft: [y, z]. */
 export const browAt = (S) => { const top = Math.max(...S.brow.map((q) => q[1])); return [S.at[1] + top * Math.cos(S.phi), S.at[2] - top * Math.sin(S.phi)] }
 
+// ---- the cab from the seat (after the Cyber Hornet's visor, hornet/visor.ts, the owner's model for a first person view):
+// you sit inside the canopy's own shape, seen from within as glass (dark behind and over the pilot, clear ahead), a
+// faceted black coaming on the glass's foot with one fine inlaid line and claws gripping the glass, and the craft's own
+// frame over the head. Nothing of it crosses the road ahead.
+/** A bar of section `sec` ([[up, side]...]) swept along a path, flat faced; `upAt(0..1)` its up, `k(0..1)` its size along the way (0: a point). */
+export function sweep(path, sec, upAt, k = () => 1) {
+  const P = path.map((p) => new THREE.Vector3(...p)), n = P.length, rings = []
+  for (let i = 0; i < n; i++) {
+    const T = P[Math.min(n - 1, i + 1)].clone().sub(P[Math.max(0, i - 1)]).normalize(), u = new THREE.Vector3(...upAt(i / (n - 1)))
+    const N = u.sub(T.clone().multiplyScalar(u.dot(T))); if (N.lengthSq() < 1e-10) N.set(0, 1, 0); N.normalize()
+    const B = T.clone().cross(N), s = Math.max(0.0005, k(i / (n - 1)))
+    rings.push(sec.map(([a, c]) => P[i].clone().add(N.clone().multiplyScalar(a * s)).add(B.clone().multiplyScalar(c * s))))
+  }
+  const pos = [], m = sec.length, tri = (a, c, e) => pos.push(a.x, a.y, a.z, c.x, c.y, c.z, e.x, e.y, e.z)
+  for (let i = 0; i < n - 1; i++) for (let j = 0; j < m; j++) { const a = rings[i][j], c = rings[i][(j + 1) % m], e = rings[i + 1][(j + 1) % m], f = rings[i + 1][j]; tri(a, c, e); tri(a, e, f) }
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3))
+  return crease(g, 20)
+}
+const taper = (a, c = a) => (t) => Math.min(1, t / a, (1 - t) / c)
+/**
+ * The canopy's glass from inside: a tint that deepens toward its foot and behind the pilot and is all but gone ahead
+ * (the road is seen through clear glass), a bright edge where it turns away from the eye, one strip of the studio's
+ * light over the shoulder, a fine etched line above the coaming. One draw, premultiplied (as the Hornet's).
+ * uv.y: 0 at the glass's foot to 1 at its crest. Shader safety: no pow, no normalize, every divisor held off zero.
+ */
+export function cabGlass(o) {
+  return new THREE.ShaderMaterial({
+    transparent: true, depthWrite: false, side: THREE.DoubleSide,
+    blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor,
+    uniforms: { edge: { value: new THREE.Color(o.edge) }, tint: { value: new THREE.Color(o.tint) }, uEyeZ: { value: o.eyeZ }, base: { value: o.base ?? 0.09 }, rim: { value: o.rim ?? 0.6 }, dark: { value: o.dark ?? 0.52 }, fade: { value: 1 } },
+    vertexShader: /* glsl */ `
+      varying vec3 vN; varying vec3 vV; varying vec2 vUv; varying vec3 vP;
+      void main() { vUv = uv; vP = position; vec4 mv = modelViewMatrix * vec4(position, 1.0); vN = normalMatrix * normal; vV = -mv.xyz; gl_Position = projectionMatrix * mv; }`,
+    fragmentShader: /* glsl */ `
+      uniform vec3 edge; uniform vec3 tint; uniform float uEyeZ, base, rim, dark, fade;
+      varying vec3 vN; varying vec3 vV; varying vec2 vUv; varying vec3 vP;
+      void main() {
+        float nv = abs(dot(vN, vV)) / (max(length(vN), 1e-4) * max(length(vV), 1e-4));
+        float f = clamp(1.0 - nv, 0.0, 1.0), f2 = f * f, fr = f2 * f2 * f;
+        float deep = 1.0 - smoothstep(0.0, 0.4, vUv.y), d2 = deep * deep;
+        // dark behind and over the pilot, clearing toward the front: the road ahead through clear glass
+        float aft = smoothstep(uEyeZ - 1.2, uEyeZ + 0.5, vP.z);
+        float dl = vUv.y - 0.12, line = exp(-min(dl * dl * 30000.0, 40.0));
+        float ds = vUv.y - 0.6, strip = exp(-min(ds * ds * 700.0, 40.0)) * smoothstep(uEyeZ - 0.3, uEyeZ + 0.5, vP.z) * (1.0 - smoothstep(uEyeZ + 1.2, uEyeZ + 2.2, vP.z));
+        float a = mix(base, rim, d2) + fr * 0.1 + line * 0.05;
+        a = mix(a * 0.1, max(a, dark), aft);
+        vec3 cold = vec3(0.62, 0.8, 1.0);
+        vec3 add = mix(cold, edge, 0.3) * (fr * 0.3) + edge * (d2 * d2 * d2 * 0.16) + cold * (strip * 0.09 * (1.0 + fr)) + mix(cold, edge, 0.5) * (line * 0.22);
+        add *= mix(0.1, 1.0, aft);
+        gl_FragColor = vec4(tint * a + add, clamp(a, 0.0, 0.95)) * fade;
+      }`,
+  })
+}
+/**
+ * The cab from the seat: `can` the canopy's own shell (its lip the chine `can.K - 1`), between z0 and z1.
+ * o: { eyeZ, edge, tint, inlay (a material key), frame(b, on) the craft's own frame over the head, `on(z, u, lift)` a
+ * point on the glass's inside (u: -1 the left foot, 0 the crest, 1 the right foot) }.
+ */
+export function seatCab(b, can, z0, z1, o) {
+  const F = can.K - 1, on = (z, u, lift = 0.012) => can.at(Math.min(z1, Math.max(z0, z)), u * F, -lift)
+  // the glass: the canopy itself, smooth, its foot on the sills
+  const N = 18, M = 12, pos = [], uv = [], idx = []
+  for (let i = 0; i <= N; i++) for (let j = 0; j <= M; j++) { const u = (j / M) * 2 - 1; pos.push(...on(z0 + ((z1 - z0) * i) / N, u, 0)); uv.push(i / N, 1 - Math.abs(u)) }
+  for (let i = 0; i < N; i++) for (let j = 0; j < M; j++) { const a = i * (M + 1) + j, c = a + M + 1; idx.push(a, c, c + 1, a, c + 1, a + 1) }
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); g.setIndex(idx); g.computeVertexNormals()
+  b.mat('seatGlass', cabGlass(o)); b.add('seatGlass', g.toNonIndexed())
+  // the coaming on the glass's foot, pointed at both ends; the color as one fine line on its inner face; claws up the glass
+  const zs = span(z0 + 0.12, z1 - 0.12, 24)
+  for (const s of [1, -1]) {
+    const foot = zs.map((z) => on(z, s, 0.006)), upAt = (q) => { const z = zs[Math.round(q * 24)], a = on(z, s, 0.006), c = on(z, s * 0.86, 0.006); return [c[0] - a[0], c[1] - a[1], 0] }
+    b.add('black', sweep(foot, [[0.062, 0], [0.024, 0.026], [-0.024, 0.018], [-0.024, -0.018], [0.024, -0.026]], upAt, taper(0.07, 0.06)))
+    b.add(o.inlay, sweep(zs.map((z) => on(z, s * 0.955, 0.03)), [[0.008, 0], [-0.004, 0.007], [-0.004, -0.007]], upAt, taper(0.09, 0.07)))
+    for (let i = 4; i < 22; i += 3) b.add('steel', rod(on(zs[i], s * 0.975, 0.02), on(zs[i] - 0.05, s * 0.87, 0.016), 0.013, 4, 0.0008))
+  }
+  o.frame?.(b, on)
+}
+
 // ================================================================ APSIS
 /** The color slot's block: Gibsonite magenta, pinker than the core's violet, only on edges. */
 export const ACCENT = '#e23bff'
@@ -303,8 +380,6 @@ export const FLAP_CANT = 8
 export const FLAP_DEG = [3, 56]
 /** Where the core's other face is, under the hull: the ripples are pressed into the track under it. */
 export const CORE_Z = 2.6
-/** The Well Core's orbit ring on the rear deck: its middle's z, its radius, its tilt (the deck's slope). */
-export const ORBIT = { z: 4.85, r: 0.56, tilt: 0.2 }
 /** The study's seat. */
 export const EYE = [0, 2.94, 1.3]
 const SPEC = { z0: -8.8, z1: 7.4, yh: 3.4, xw: 3.8 }
@@ -327,9 +402,12 @@ const LIVERY = {
   topNum: [[4.0, 2.5], [4.0, -2.5]], topNumSize: 0.34, topPolys: [[[[1.0, 1.75], [3.0, 2.35], [3.0, 2.5], [1.0, 1.9]]]], seamTop: [[[-6.6, 0.5], [-3.6, 0.42], [-1.0, 0.6]]],
 }
 
-// ---- the dash: THE ORBIT. The core in its ring in the middle with the bead at its low point, an airbrake each side as three nested arcs.
+// ---- the dash: THE ORBIT. The core in its ring in the middle with the bead at its low point, an airbrake each side as three nested arcs
+// (kept well inside the dash's own outline, their ends fading out: owner, 2027-01-01, "the outer swoop seems to go off the edge").
 export const DASH = { phi: 40 * D, at: [0, 2.5, 0.68], X0: -0.6, X1: 0.6, Y0: -0.11, Y1: 0.13, brow: span(-0.6, 0.6, 12).map((x) => [x, 0.1 * (1 - (x / 0.6) ** 2)]) }
 const GRAY = 'rgba(190,196,206,', VIO = '#b47aff', HOT = '#ffe9ff'
+/** The airbrake arcs' middle on the dash, under the core's: the outermost arc's end stays 0.02 under the brow's line. */
+const ARC_Y = -0.006
 /** The dash's picture (no speed on it: the screen's display has the number), drawn onto `c` again whenever an airbrake on it changes. */
 export function dashArt(c, brake, height = -1) {
   const S = DASH, p = dashPen(c, S), A = ACCENT
@@ -348,7 +426,10 @@ export function dashArt(c, brake, height = -1) {
     const v = brake[s > 0 ? 1 : 0] ?? 0
     for (let i = 0; i < 3; i++) {
       const on = v > 0.05 && v * 3 > i - 0.001, a0 = s > 0 ? 0.62 * Math.PI : -0.38 * Math.PI, a1 = a0 + 0.76 * Math.PI
-      p.oval(s * 0.41, 0.012, 0.07 + i * 0.05, 0.022 + i * 0.016, a0, a1, on ? HOT : A, on ? 0.007 : 0.0032, on ? 1 : 0.6)
+      // each arc's ends fade to nothing, the outermost clear of the brow above it and of the marks under it
+      const cy = ARC_Y, ry = 0.02 + i * 0.013, tip = ry * Math.sin(0.38 * Math.PI), c = on ? HOT : A, ink = p.x.createLinearGradient(0, cy - tip, 0, cy + tip)
+      ink.addColorStop(0, c + '00'); ink.addColorStop(0.24, c); ink.addColorStop(0.76, c); ink.addColorStop(1, c + '00')
+      p.oval(s * 0.41, cy, 0.07 + i * 0.05, ry, a0, a1, ink, on ? 0.007 : 0.0032, on ? 1 : 0.6)
     }
     p.line([[s * 0.135, 0.012], [s * 0.17, 0.012]], A, 0.0016, 0.5)
     // FLOAT HEIGHT (hover/technique.ts): a fine upright scale each side of the core, lit from its foot to the float set
@@ -363,7 +444,7 @@ export function dashArt(c, brake, height = -1) {
 }
 
 // ================================================================ the craft
-// o.cockpit: from the seat, the canopy glass off, the dash in, nothing of the hollow (body.ts adds the field's part the seat sees); o.lite: the light craft, fewer small parts and nothing that moves.
+// o.cockpit: from the seat, the cab seen from inside (seatCab), the dash in, nothing of the hollow (body.ts adds the field's part the seat sees); o.lite: the light craft, fewer small parts and nothing that moves.
 // o.speed: the speed light's material (undertow/field.ts speedMaterial); left out, a dim magenta.
 export function apsis(m, col, o = {}) {
   const b = new Build(m), lite = !!o.lite, seat = !!o.cockpit, S = SPEC, A = col.main
@@ -409,24 +490,27 @@ export function apsis(m, col, o = {}) {
   if (!seat) { b.add('glass', can.outer); for (const k of lite ? [0, 3, -3] : [0, 1, -1, 3, -3]) line('chrome', can.rail(k, 0.006), 0.011) }
   else {
     dash = dashOf(b, DASH, dashArt, 'glowSoft')
-    // from the seat the canopy's frame is its sills only: a chrome rail each side running to the point of the screen
-    for (const k of [3, -3]) line('chrome', can.rail(k, 0.006, -1.4, 0.9), 0.011)
+    // from the seat you are inside the cab (seatCab): its glass, its coaming with the magenta inlaid, and APSIS's own
+    // frame over the head: three fine chrome hoops raked back like orbits seen edge on, and the crest's rail from the first
+    b.mat('inlay', m.hot(A, 1.5))
+    seatCab(b, can, CAN[0][0], CAN[CAN.length - 1][0], {
+      eyeZ: EYE[2], edge: A, tint: '#130a1c', inlay: 'inlay',
+      frame: (bb, on) => {
+        // the first stands just ahead of the eye, overhead: seen on looking up, never over the road
+        for (let i = 0; i < 3; i++) { const zc = EYE[2] - 0.15 + i * 0.7; bb.add('chrome', tube(span(-1, 1, 20).map((u) => on(zc + 0.55 * Math.abs(u) ** 1.5, u * 0.985)), 0.009 - i * 0.001, 4, 1)) }
+        bb.add('chrome', tube(span(EYE[2] - 0.15, 3.8, 10).map((z) => on(z, 0)), 0.006, 4, 1))
+      },
+    })
   }
-  // the Well Core: flush in the flat of the rear deck, inside its orbit ring, a bead riding the ring (its low point at rest)
-  const cz = ORBIT.z, cy = H.at(cz, 0)[1] + 0.012, tl = ORBIT.tilt, seg = lite ? 28 : 44
-  b.add('dark', put(new THREE.CylinderGeometry(0.56, 0.56, 0.03, lite ? 24 : 40), { x: 0, y: cy - 0.01, z: cz, rx: tl }))
-  b.add('gem', put(new THREE.OctahedronGeometry(0.34, 0), { x: 0, y: cy, z: cz, sy: 0.12, rx: tl, ry: 0.4 }))
-  b.add('chrome', put(new THREE.TorusGeometry(ORBIT.r, 0.022, lite ? 6 : 8, seg), { x: 0, y: cy + 0.012, z: cz, rx: Math.PI / 2 + tl }))
-  b.add('violet', put(new THREE.TorusGeometry(0.44, 0.012, 6, seg), { x: 0, y: cy + 0.012, z: cz, rx: Math.PI / 2 + tl }))
-  let orbit = null, bead = null
-  if (lite) b.add('glow', put(new THREE.OctahedronGeometry(0.06, 0), { x: 0, y: cy + 0.02 - ORBIT.r * Math.sin(tl), z: cz + ORBIT.r }))
-  else {
-    // the bead is a part of its own, in the ring's plane: body.ts runs it round
-    orbit = new THREE.Group(); orbit.position.set(0, cy + 0.03, cz); orbit.rotation.x = tl
-    const bg = new THREE.OctahedronGeometry(0.075, 0); bg.scale(1.5, 0.8, 1)
-    bead = new THREE.Mesh(flat(bg), m.hot(HOT, 1)); bead.name = 'bead'; bead.position.set(0, 0, ORBIT.r); orbit.add(bead)
+  // the rear deck, plain (owner, 2027-01-01: the Well Core's emblem and its running bead are gone, and nothing moves
+  // here): a flush pointed panel seam in the flat of the spine and two pairs of fine vent slits inside it
+  const seam = [[4.2, 0], [4.55, 0.6], [5.2, 0.6], [5.55, 0], [5.2, -0.6], [4.55, -0.6]]
+  for (let i = 0; i < 6; i++) b.add('chrome', rod(H.at(...seam[i], 0.006), H.at(...seam[(i + 1) % 6], 0.006), 0.006, 4))
+  for (const s of [1, -1]) for (const [ka, kb] of [[0.14, 0.2], [0.32, 0.38]]) {
+    b.add('dark', H.plate(ka * s, kb * s, 4.6, 5.15, 0.004))
+    if (!lite) b.add('steel', rod(H.at(4.6, kb * s, 0.007), H.at(5.15, kb * s, 0.007), 0.004, 4))
   }
-  // its other face, under: the same ring on the ceiling, ribs either side
+  // the Well Core's face, under: its rings on the ceiling, ribs either side
   if (!seat) {
     const uy = H.ceil(CORE_Z, 0)[1]
     for (const [r, key] of [[1.0, 'violet'], [0.7, 'violetDim'], [0.4, 'violet']]) b.add(key, put(new THREE.TorusGeometry(r, 0.026, 6, lite ? 28 : 44), { x: 0, y: uy - 0.03, z: CORE_Z, rx: Math.PI / 2, sy: 1.25 }))
@@ -445,10 +529,9 @@ export function apsis(m, col, o = {}) {
   const body = b.done(); body.position.y = LIFT
   for (const h of holders) body.add(h)
   for (const tl2 of tells) if (tl2) body.add(tl2)
-  if (orbit) body.add(orbit)
   const sparks = lite || seat ? [] : sparksAt(3.36, 0.7, 4.4)
   for (const sp of sparks) body.add(sp)
   const find = (name) => body.children.find((c) => c.name === name)
   const group = new THREE.Group(); group.add(body)
-  return { group, body, flaps, struts, tells, dash, orbit, bead, sparks, speed: find('speed')?.material ?? null, prow: find('prow').material, under: find('under')?.material ?? null, lane: find('lane')?.material ?? null, tail: find('tail').material }
+  return { group, body, flaps, struts, tells, dash, sparks, speed: find('speed')?.material ?? null, prow: find('prow').material, under: find('under')?.material ?? null, lane: find('lane')?.material ?? null, tail: find('tail').material }
 }

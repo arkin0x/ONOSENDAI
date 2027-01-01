@@ -20,8 +20,9 @@ import { heightSteer } from '../technique'
 
 /** The airbrake's turn the seated craft settles at: its bite (APSIS's scaled by its float's steering), NOCTURNE's drift pivot held to its slide. */
 function settledBite(t: HoverTune): number {
-  if (t.drift) return Math.min(t.drift.pivotDeg, t.drift.grip * t.drift.maxSlipDeg)
-  return t.airbrakeBiteDeg * heightSteer(t.height?.start ?? 0.5, t)
+  const raw = t.drift ? Math.min(t.drift.pivotDeg, t.drift.grip * t.drift.maxSlipDeg) : t.airbrakeBiteDeg * heightSteer(t.height?.start ?? 0.5, t)
+  // held softly under the craft's TURN most (hover/profile.ts)
+  return t.turn ? t.turn.mostDeg * Math.tanh(raw / t.turn.mostDeg) : raw
 }
 
 

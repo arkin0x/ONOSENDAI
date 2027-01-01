@@ -36,12 +36,18 @@ export const NOCTURNE_TUNE: HoverTune = {
   wallRide: { gravity: 0, lipBand: 0, lipCost: 0.9 },
   floatControl: { min: 0.6, max: 1.8, start: 1.2 },
   /**
-   * DRIFT, NOCTURNE's technique (owner, 2027-01-01: the floaty one): the nose turns at once, the path follows it at 2.2
-   * of the slip a second (4.2 with both airbrakes out), so the hull slides on along its old way; at a full turn at 256
-   * it runs about 25 degrees sideways. One airbrake out pivots the nose 95 degrees a second: a tap swings the tail.
-   * The slide is held to 40 degrees and costs up to 25% of the speed a second fully sideways.
+   * DRIFT, NOCTURNE's technique (owner, 2027-01-01: the floaty one): the nose turns at once, the path follows it at 4.2
+   * of the slip a second (6.2 with both airbrakes out), so the hull slides on along its old way, up to 20 degrees
+   * sideways. One airbrake out pivots the nose 35 degrees a second more. The slide costs up to 25% of the speed a second
+   * fully sideways. Made calmer after the first ride (grip 2.2, pivot 95, slide 40 were: the path caught up with the nose
+   * half a second late and hooked, 88 degrees a second).
    */
-  drift: { grip: 2.2, brakeGrip: 2, pivotDeg: 95, maxSlipDeg: 40, slipCost: 0.25, movingAt: 24 },
+  drift: { grip: 4.2, brakeGrip: 2, pivotDeg: 35, maxSlipDeg: 20, slipCost: 0.25, movingAt: 24 },
+  /**
+   * TURN (hover/profile.ts): held softly under 64 degrees a second and eased in (90% in 0.3 s): a full stick at 256 gives about
+   * 55, the slide showing the rest; WRACKLINE's 256 corner asks 57, its line a little less.
+   */
+  turn: { mostDeg: 64, inS: 0.3, outS: 0.25 },
   /** SOFT FLOAT: a soft, slow spring: it sinks in a dip, lifts over a crest and bobs after. */
   spring: { hz: 0.9, zeta: 0.3, give: 0.006, most: 0.5 },
   jump: false,

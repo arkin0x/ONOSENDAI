@@ -28,7 +28,7 @@ import { sphereRadPerPx } from '../lib/walkLook'
 import { rideLookBy, rideLookLet } from '../lib/ships/rideLook'
 import { Key } from '../terrain/TerrainKey'
 import { OrbitSphere } from './ui/OrbitSphere'
-import { HoverHeightPad } from './HoverHeightPad'
+import { heightIn, hoverExtra } from '../lib/ships/hover/technique'
 // The seated craft's knobs (UNDERTOW's, APSIS's or NOCTURNE's: lib/ships/hover/profile.ts), read live.
 import { HOVER as T } from '../lib/ships/hover/profile'
 import { noCallout } from '../hooks/useRepeatable'
@@ -108,42 +108,77 @@ export interface RacerPadProps { finger?: boolean; rgb?: string }
 const tone = (rgb: string | undefined): CSSProperties | undefined => (rgb ? ({ '--stick-rgb': rgb } as CSSProperties) : undefined)
 
 const SW = 150, SH = 104
+/** APSIS's STEER, a pad of two ways: taller, the float up and down it (FLOAT HEIGHT). */
+const FH = 170
+/** A thumb's slide up or down STEER for the float's whole way, CSS px, past `FLOAT_DEAD` px (a steer's own wobble). */
+const FLOAT_PX = 90, FLOAT_DEAD = 8
+
 /**
  * The left pad: the steering. `finger`: fingers drive the page now (hooks/useFingerInput.ts), so the pads are the
  * controls (hoverPad.on: the drive pad asks the speed); else the keys are, and the pads show what they do.
+ * On a craft with FLOAT HEIGHT (APSIS) it is a pad of two ways (owner, 2027-01-01: "the float controls need to modify
+ * the steering UI: drag it up or down to change the float in real time"): left and right steer, up and down set the float
+ * from where it was when the thumb landed, as the thumb slides; the handle stands at the float on a ladder each side.
  */
 export function HoverSteerPad({ finger = true, rgb }: RacerPadProps): JSX.Element {
   const [thumb, setSteer] = useState(0)
   const cover = useCover('left', true)
+  const floats = !!T.height
+  const from = useRef(0)
   useEffect(() => { hoverPad.on = finger }, [finger])
-  useEffect(() => () => { hoverPad.on = false; hoverPadLet(); pushSide(0) }, [])
+  useEffect(() => () => { hoverPad.on = false; hoverPadLet(); pushSide(0); heightIn.to = null }, [])
   const t = useThumb(
-    (dx) => { const s = padShare(dx, T.pads.steerPx); hoverPad.steer = s; hoverPad.steering = true; shipThumb.on = true; pushSide(s); setSteer(s) },
-    () => { hoverPad.steer = 0; hoverPad.steering = false; shipThumb.on = hoverPad.driving; pushSide(0); setSteer(0) },
+    (dx, dy) => {
+      const s = padShare(dx, T.pads.steerPx); hoverPad.steer = s; hoverPad.steering = true; shipThumb.on = true; pushSide(s); setSteer(s)
+      if (floats) {
+        if (dx === 0 && dy === 0) from.current = hoverExtra.height
+        const up = -dy, past = Math.max(0, Math.abs(up) - FLOAT_DEAD) * Math.sign(up)
+        heightIn.to = Math.max(0, Math.min(1, from.current + past / FLOAT_PX))
+      }
+    },
+    () => { hoverPad.steer = 0; hoverPad.steering = false; shipThumb.on = hoverPad.driving; pushSide(0); setSteer(0); heightIn.to = null },
   )
   // Held, the thumb's slide; else the steer as it is (A and D winding up, or nothing).
   const keyed = useFrameValue(() => shipFlight.strafe, !t.held)
   const steer = t.held ? thumb : Math.max(-1, Math.min(1, keyed))
-  const mid = SW / 2, y = SH / 2 - 6, reach = mid - 34
+  // The float as it is (the thumb's, or Space and C's), 0 lowest to 1 highest.
+  const level = useFrameValue(() => hoverExtra.height, floats)
+  const H = floats ? FH : SH
+  const mid = SW / 2, reach = mid - 34
+  // The float's way down the pad: the handle's line from the low mark to the high one.
+  const hiY = 44, loY = H - 56
+  const y = floats ? loY + (hiY - loY) * Math.max(0, Math.min(1, level)) : SH / 2 - 6
   const hx = mid + steer * reach
   // The airbrake's point on each side (tune.ts airbrakeFrom): a short mark where it starts to open.
   const brakeAt = T.airbrakeFrom * reach
+  const RUNGS = 6
+  const ladder = (x: number): JSX.Element[] => Array.from({ length: RUNGS }, (_, i) => {
+    const k = i / (RUNGS - 1), yy = loY + (hiY - loY) * k
+    return <line key={i} className={`hoversteer__rung${level >= k - 0.02 ? ' is-lit' : ''}`} x1={x - 3 - 2 * k} y1={yy} x2={x + 3 + 2 * k} y2={yy} />
+  })
   return (
-    <div ref={cover} className={`hoverpad hoversteer${t.held ? ' is-held' : ''}`} style={{ width: SW, height: SH, ...tone(rgb) }} role="slider" aria-orientation="horizontal" aria-label="Steer"
-      aria-valuemin={-100} aria-valuemax={100} aria-valuenow={Math.round(steer * 100)} {...noCallout} onPointerDown={t.down} onPointerMove={t.move}>
-      <svg className="hoverpad__face" viewBox={`0 0 ${SW} ${SH}`} aria-hidden>
-        <polygon className="hoverpad__plate" points={plate(SW, SH)} />
+    <div ref={cover} className={`hoverpad hoversteer${floats ? ' hoversteer--float' : ''}${t.held ? ' is-held' : ''}`} style={{ width: SW, height: H, ...tone(rgb) }} role="slider" aria-orientation="horizontal" aria-label={floats ? 'Steer, and the float up and down' : 'Steer'}
+      aria-valuemin={-100} aria-valuemax={100} aria-valuenow={Math.round(steer * 100)} {...(floats ? { 'aria-valuetext': `steer ${Math.round(steer * 100)}, float ${Math.round(level * 100)}%` } : {})} {...noCallout} onPointerDown={t.down} onPointerMove={t.move}>
+      <svg className="hoverpad__face" viewBox={`0 0 ${SW} ${H}`} aria-hidden>
+        <polygon className="hoverpad__plate" points={plate(SW, H)} />
+        {floats && <>
+          <line className="hoverpad__track hoversteer__float" x1={mid} y1={hiY} x2={mid} y2={loY} />
+          <g className="hoversteer__ladder">{ladder(24)}{ladder(SW - 24)}</g>
+        </>}
         <line className="hoverpad__track" x1={mid - reach} y1={y} x2={mid + reach} y2={y} />
         <line className="hoverpad__zero" x1={mid} y1={y - 9} x2={mid} y2={y + 9} />
         <line className="hoverpad__edge" x1={mid - brakeAt} y1={y - 5} x2={mid - brakeAt} y2={y + 5} />
         <line className="hoverpad__edge" x1={mid + brakeAt} y1={y - 5} x2={mid + brakeAt} y2={y + 5} />
         {steer !== 0 && <line className="hoverpad__fill" x1={mid} y1={y} x2={hx} y2={y} />}
-        <g transform={`translate(${hx.toFixed(1)} ${y})`} className="hoverpad__handle">
+        <g transform={`translate(${hx.toFixed(1)} ${y.toFixed(1)})`} className="hoverpad__handle">
           <polygon points="-10,-21 10,-21 10,-15 4,-15 4,15 10,15 10,21 -10,21 -10,15 -4,15 -4,-15 -10,-15" />
         </g>
       </svg>
       <span className="hoverpad__word" aria-hidden>STEER</span>
-      {!finger && <span className="hoverpad__caps hoverpad__caps--steer" aria-hidden><span className="hoverpad__cap hoverpad__cap--l"><Key>Q</Key><Key>A</Key></span><span className="hoverpad__cap hoverpad__cap--r"><Key>D</Key><Key>E</Key></span></span>}
+      {!finger && <span className={`hoverpad__caps hoverpad__caps--steer${floats ? ' hoverpad__caps--float' : ''}`} aria-hidden>
+        <span className="hoverpad__cap hoverpad__cap--l"><Key>Q</Key><Key>A</Key></span><span className="hoverpad__cap hoverpad__cap--r"><Key>D</Key><Key>E</Key></span>
+        {floats && <><span className="hoverpad__cap hoverpad__cap--top"><Key>SPACE</Key></span><span className="hoverpad__cap hoverpad__cap--bottom"><Key>C</Key></span></>}
+      </span>}
     </div>
   )
 }
@@ -192,13 +227,11 @@ export function HoverDrivePad({ finger = true, rgb }: RacerPadProps): JSX.Elemen
  * (hud/WalkLookSphere.tsx rideTurn).
  */
 /**
- * A racer's own control in the cluster's middle, standing over LOOK (APSIS's FLOAT rocker where JUMP was): keyed by the
- * seat's kind (shipDef.ts), one line each; a kind with none has nothing there. It takes the seat's colours as the pads do.
+ * A racer's own control in the cluster's middle, standing over LOOK: keyed by the seat's kind (shipDef.ts), one line
+ * each; a kind with none has nothing there. It takes the seat's colours as the pads do. None now: APSIS's float moved
+ * onto STEER (owner, 2027-01-01: "the current arrangement is impossible because you need to hold the throttle").
  */
-export const RACER_MIDDLE: Partial<Record<string, () => JSX.Element>> = {
-  // APSIS's FLOAT rocker (hud/HoverHeightPad.tsx; lib/ships/hover/technique.ts FLOAT HEIGHT).
-  apsis: HoverHeightPad,
-}
+export const RACER_MIDDLE: Partial<Record<string, () => JSX.Element>> = {}
 
 /** The seat's middle control, if its kind has one (RACER_MIDDLE), in the cluster's slot over LOOK. */
 export function RacerMiddle({ kind, rgb }: { kind: string | null; rgb?: string }): JSX.Element | null {

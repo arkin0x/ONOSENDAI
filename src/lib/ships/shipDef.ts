@@ -492,8 +492,8 @@ export const APSIS: ShipKind = hoverKind(UNDERTOW, {
   colors: { main: '#f08cff', sub: '#e23bff' },
   padKeys: () => padKeysFrom('#e23bff'),
   chaseScale: 0.95,
-  // UNDERTOW's keys, and FLOAT, its height, on R and F (the rocker over LOOK: hud/HoverHeightPad.tsx).
-  keys: [...(UNDERTOW.keys ?? []), { label: 'FLOAT', keys: ['R', 'F'] }],
+  // UNDERTOW's keys, and FLOAT, its height, on Space (up) and C (down); on a phone STEER slid up or down (hud/HoverPads.tsx).
+  keys: [...(UNDERTOW.keys ?? []), { label: 'FLOAT', keys: ['SPACE', 'C'] }],
 })
 
 /**

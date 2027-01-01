@@ -39,6 +39,14 @@ export interface HoverExtras {
     readonly rateS: number; readonly start: number; readonly steerLow: number; readonly steerHigh: number; readonly topHigh: number
     readonly stiff: number; readonly bottomCost: number; readonly holdLow: number; readonly holdHigh: number; readonly launchK: number; readonly launchMost: number
   }
+  /**
+   * TURN: the path's turn eased in, never snapped: whatever the steering, the airbrakes and the technique ask, it is held
+   * softly under `mostDeg` degrees a second (a smooth curve toward it, no corner), and followed smoothly, with no
+   * overshoot: 90% of the way to what is asked in `inS` seconds, back toward straight in `outS`. Set from WRACKLINE's tightest corners at
+   * speed: its 256 corner at 256 g/s asks 57 degrees a second, its 128 hairpin at 128 the same (owner, 2027-01-01, after
+   * riding both: "smooth out these turning curves a lot; we'd never need to turn that sharp"). Left out: as asked (UNDERTOW).
+   */
+  readonly turn?: { readonly mostDeg: number; readonly inS: number; readonly outS: number }
   /** SOFT FLOAT: the hull on a spring of `hz`, damped `zeta`, giving `give` gibsons per gibson a second per second of the curve's squeeze, at most `most`. */
   readonly spring?: { readonly hz: number; readonly zeta: number; readonly give: number; readonly most: number }
 }

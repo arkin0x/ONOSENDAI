@@ -227,6 +227,13 @@ export function walkKeyDown(event: Pick<KeyboardEvent, 'code' | 'ctrlKey' | 'shi
     // afterburner's and DOWN's places; Z is nothing, its GRAVITY being the seat's. A and D steer (WALK's side holds,
     // store/useShip.ts groundFrame), and Space is the walk's own jump.
     if (useShip.getState().seated?.ground) {
+      // APSIS (lib/ships/hover/technique.ts FLOAT HEIGHT): Space raises its float and C lowers it while held (owner,
+      // 2027-01-01), before C's ACCEL and Space's jump.
+      if (useShip.getState().seated?.ground?.hover && HOVER.height && (event.code === 'Space' || event.code === 'KeyC')) {
+        event.preventDefault()
+        if (walkInputOpen(true)) { if (event.code === 'Space') heightIn.up = true; else heightIn.down = true }
+        return true
+      }
       if (isShift(event.code) || event.code === 'KeyC') { event.preventDefault(); if (!event.repeat && walkInputOpen(true)) holdAccel(true); return true }
       if (event.code === 'KeyZ') { event.preventDefault(); return true }
       // A hovercraft has no JUMP (its profile's jump, lib/ships/hover/technique.ts hoverJumps): Space does nothing in its seat, never the walk's own jump.
@@ -245,12 +252,6 @@ export function walkKeyDown(event: Pick<KeyboardEvent, 'code' | 'ctrlKey' | 'shi
           else if (event.code === 'KeyW' || event.code === 'ArrowUp') hoverKeys.up = true
           else hoverKeys.both = true
         }
-        return true
-      }
-      // APSIS and NOCTURNE (lib/ships/hover/technique.ts): no JUMP; APSIS's float height on R (raise) and F (lower) while held.
-      if (useShip.getState().seated?.ground?.hover && HOVER.height && (event.code === 'KeyR' || event.code === 'KeyF')) {
-        event.preventDefault()
-        if (walkInputOpen(true)) { if (event.code === 'KeyR') heightIn.up = true; else heightIn.down = true }
         return true
       }
     }
@@ -323,8 +324,8 @@ export function walkKeyUp(code: string, shiftKey = false): void {
   if (code === 'KeyE') hoverKeys.right = false
   if (code === 'KeyS' || code === 'ArrowDown') hoverKeys.both = false
   if (code === 'KeyW' || code === 'ArrowUp') hoverKeys.up = false
-  if (code === 'KeyR') heightIn.up = false
-  if (code === 'KeyF') heightIn.down = false
+  if (code === 'Space') heightIn.up = false
+  if (code === 'KeyC') heightIn.down = false
   if (useShip.getState().seated) {
     if (isShift(code)) holdBurn(false)
     if (isShift(code) || code === 'KeyC') holdAccel(false)

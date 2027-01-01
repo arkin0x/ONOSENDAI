@@ -21,6 +21,15 @@
  * WHETHER ANYTHING MAY LEAVE is asked last thing before it does (`may`), after
  * the message is sealed: LOCAL, the switch and the account are as they are
  * then, not as they were.
+ *
+ * THE ONE YOU WATCH (`watched`: a spectation, far or near). Their rooms are
+ * heard too, as your own are, by their chain position: their own and its
+ * neighbours within NEAR (the DECK's §4 for where they stand). Only heard:
+ * nothing is ever sent there, no question asked, and what is heard there alone
+ * is never somebody with you (the host is not told of it, so it never makes
+ * you speak). The seal is a place and their chain is public (the DECK's §13):
+ * the spectation already follows that chain on the relay, so hearing the room
+ * tells nobody anything new.
  */
 
 import type { EventTemplate, NostrEvent } from '../events'
@@ -63,6 +72,8 @@ export interface LinkDeps {
   clear?: ClearLine
   /** Nobody whose messages are passed over altogether: someone muted. */
   ignores?: (identity: string) => boolean
+  /** The chain position of the one you watch (a spectation), whose rooms are heard too; null when you watch nobody. */
+  watched?: () => Position | null
   /** A message that may be drawn: whose it is, and how far from you they are, gibsons. */
   heard: (h: Heard & { identity: string }, distance: number, now: number) => void
   random?: () => number
@@ -93,8 +104,12 @@ export class LiveLink {
   /** There was a voucher: when it is there no more, its day ended. */
   private had = false
   private clock = Number.NaN
-  /** The rooms wanted, and those subscribed to. */
+  /** The rooms wanted round you, and those subscribed to. */
   private wanted = new Set<string>()
+  /** The rooms wanted round the one you watch and not round you: only heard. */
+  private watching = new Set<string>()
+  /** Where the one you watch stands, at the last look. */
+  private watchedAt: Position | null = null
   private subscribed = ''
   private unsubscribe: (() => void) | null = null
   private ready = false
@@ -231,8 +246,13 @@ export class LiveLink {
     const here: Position = { x: a.origin.x + BigInt(Math.floor(a.x)), y: a.origin.y + BigInt(Math.floor(a.y)), z: a.origin.z + BigInt(Math.floor(a.z)) }
     const rooms = roomsNear(here, this.wanted)
     this.wanted = new Set(rooms.map(roomId))
+    // The one you watch: their rooms as well, those that are not yours already.
+    const w = this.watchedAt = this.deps.watched?.() ?? null
+    const theirs = w ? roomsNear(w, this.watching).filter((b) => !this.wanted.has(roomId(b))) : []
+    this.watching = new Set(theirs.map(roomId))
     for (const base of rooms) this.key(base)
-    const open = rooms.map((b) => this.keys.get(roomId(b))).filter((k): k is OpenRoom => typeof k === 'object')
+    for (const base of theirs) this.key(base)
+    const open = [...rooms, ...theirs].map((b) => this.keys.get(roomId(b))).filter((k): k is OpenRoom => typeof k === 'object')
     // Your own room first of all: without it there is nobody to hear yet.
     if (typeof this.keys.get(roomId(rooms[0])) !== 'object') return
     const ids = open.map((k) => k.lookupId).sort()
@@ -270,7 +290,7 @@ export class LiveLink {
       if (room) this.byId.set(room.lookupId, room)
       for (const [old, o] of this.keys) {
         if (this.keys.size <= KEYS_KEPT) break
-        if (this.wanted.has(old) || o === 'making') continue
+        if (this.wanted.has(old) || this.watching.has(old) || o === 'making') continue
         this.keys.delete(old)
         if (typeof o === 'object') this.byId.delete(o.lookupId)
       }
@@ -298,6 +318,14 @@ export class LiveLink {
     // You, on another device.
     if (h.identity === this.identity || (h.identity && this.deps.ignores?.(h.identity))) return
     const p = h.msg.m[h.msg.m.length - 1], a = this.at
+    // Heard only in a room of the one you watch: nobody with you. Drawn if it is them, by how far from their chain.
+    const w = this.watchedAt
+    if (!this.wanted.has(roomId(h.base))) {
+      if (!h.identity || !w) return
+      const far = Math.hypot(Number(h.base.x - w.x) + p[1] / PER_GIBSON - 0.5, Number(h.base.y - w.y) + p[2] / PER_GIBSON, Number(h.base.z - w.z) + p[3] / PER_GIBSON - 0.5)
+      this.deps.heard(h as Heard & { identity: string }, far, this.now)
+      return
+    }
     const d = Math.hypot(Number(h.base.x - a.origin.x) + p[1] / PER_GIBSON - a.x, Number(h.base.y - a.origin.y) + p[2] / PER_GIBSON - a.y, Number(h.base.z - a.origin.z) + p[3] / PER_GIBSON - a.z)
     const near = h.identity !== null && d <= NEAR
       ? { x: h.base.x + BigInt(Math.floor(p[1] / PER_GIBSON)), y: h.base.y + BigInt(Math.floor(p[2] / PER_GIBSON)), z: h.base.z + BigInt(Math.floor(p[3] / PER_GIBSON)) }

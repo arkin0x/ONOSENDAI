@@ -20,11 +20,18 @@
  *
  * MUTES. An owner muted (a BLOCK, `p`) or one Aurora muted (["aurora", owner, lookup id], private) is left out
  * before anything is counted or ordered (§8.8.8). The chip's toggle sets one aside for this session only.
+ *
+ * SPECTATING. The room read is the one you watch stands in, and the sky is theirs as they see it: their own Aurora
+ * first, if it stands there and you have not muted or set it aside, else the first (owner, 2027-01-01: a spectator
+ * far away saw no Aurora over him). Back at your own head, your own room again. The gravity wells, read with the
+ * same bags, are the watched room's meanwhile; a spectation takes you out of WALK and out of your ship, so none of
+ * them pulls at you.
  */
 
 import { create } from 'zustand'
 import type { Plane } from 'cyberspace-core'
-import { MAX_COMPUTE_HEIGHT, useCyberspace, ownStand } from './useCyberspace'
+import { MAX_COMPUTE_HEIGHT, useCyberspace, ownStand, type CyberspaceState } from './useCyberspace'
+import { avatarInBuild } from '../lib/buildCursor'
 import { useMutes } from './useMutes'
 import { useShards } from './useShards'
 import { regionKeyOffThread } from '../lib/regionKeyOffThread'
@@ -113,6 +120,8 @@ export interface AuroraDeps {
   now: () => number
   me: () => string
   head: () => Position
+  /** Whom you spectate, whose sky is shown as they see it; null when you watch nobody. */
+  watched: () => string | null
   sign: (t: EventTemplate) => Promise<NostrEvent>
   write: (entry: NostrEvent, key: Uint8Array, lookupId: string, place: { at: Position; plane: Plane }) => Promise<{ published: boolean; reason?: string }>
   regionKey: (at: Position) => Promise<{ key: Uint8Array; lookupId: string }>
@@ -128,7 +137,8 @@ export interface AuroraDeps {
 const APP_DEPS: AuroraDeps = {
   now: () => Date.now(),
   me: () => useCyberspace.getState().identity.pubkey,
-  head: () => { const cs = useCyberspace.getState(); return ownStand(cs) },
+  head: () => roomFocus(useCyberspace.getState()),
+  watched: () => useCyberspace.getState().spectate?.pubkey ?? null,
   sign: (t) => useCyberspace.getState().signEvent(t),
   write: (entry, key, lookupId, place) => useShards.getState().writeAurora(entry, key, lookupId, place),
   regionKey: (at) => regionKeyOffThread(at, AURORA_HEIGHT, MAX_COMPUTE_HEIGHT),
@@ -145,6 +155,14 @@ const APP_DEPS: AuroraDeps = {
   storage: (() => { try { return typeof localStorage === 'undefined' ? null : localStorage } catch { return null } })(),
 }
 let deps: AuroraDeps = APP_DEPS
+
+/**
+ * Where the room read stands: where the one you spectate stands, their chain's head or where they were last seen
+ * (lib/buildCursor.ts avatarInBuild); else your head, the walk's gibson while walking (ownStand).
+ */
+export function roomFocus(cs: CyberspaceState): Position {
+  return (cs.spectate ? avatarInBuild(cs, null)?.position : null) ?? ownStand(cs)
+}
 /** For tests: replace what the store reaches (null for the app's own). */
 export function setAuroraDeps(next: Partial<AuroraDeps> | null): void { deps = next ? { ...APP_DEPS, ...next } : APP_DEPS }
 
@@ -406,7 +424,12 @@ function publish(c: Current, read = false): void {
   const standing = gate.all().flatMap(([, a]) => (a ? [a] : []))
   const me = deps.me()
   const off = useAuroras.getState().off
-  const seen = viewerSees(standing, me, mutesIn(c.lookupId), off)
+  const mutes = mutesIn(c.lookupId)
+  // Spectating: the sky they see, their own first; but never one you muted or set aside.
+  const watched = deps.watched()
+  const seen = watched && watched !== me
+    ? viewerSees(standing.filter((a) => a.owner !== watched || (!off.has(watched) && !mutedHere(watched, mutes))), watched, mutes, off)
+    : viewerSees(standing, me, mutes, off)
   const byHand = read && ownActed
   if (byHand) ownActed = false
   bump({ standing, sky: seen?.color ?? null, seen: seen?.owner ?? null, ...(byHand ? { acted: useAuroras.getState().acted + 1 } : {}) })
@@ -619,7 +642,7 @@ export function startAuroras(): void {
   let last = 0
   unsubs.push(useCyberspace.subscribe((s, p) => {
     if (s.identity.pubkey !== p.identity.pubkey) { seenByRoom.clear(); leaveRoom(); bump({ room: null, standing: [], sky: null, seen: null }); checkRoom(); return }
-    if (s.position === p.position && s.cursor === p.cursor && s.walking === p.walking && s.standing === p.standing) return
+    if (s.position === p.position && s.cursor === p.cursor && s.walking === p.walking && s.standing === p.standing && s.spectate === p.spectate) return
     const t = deps.now()
     if (t - last < 250) return
     last = t

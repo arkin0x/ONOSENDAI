@@ -32,8 +32,8 @@ import { buildShipVoice, type ShipVoice, type ShipVoiceDef, type VoiceInput } fr
 export interface ShipSound {
   /** Someone gets in. Call from the tap that seats them, so the browser lets the sound out. */
   enter(state?: ShipFlightState): void
-  /** Every frame while seated. */
-  update(state: ShipFlightState): void
+  /** Every frame while seated, `dt` seconds since the last (a voice that eases anything over time needs them). */
+  update(state: ShipFlightState, dt?: number): void
   /** They get out: the ship winds down and then nothing is left running. */
   exit(): void
   /** Stop at once and let go of everything (the page is going, or the ship is). */

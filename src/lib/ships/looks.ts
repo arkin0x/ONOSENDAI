@@ -156,7 +156,8 @@ function wire(kind: ShipKind, parts: ShipParts, sound: Voice): void {
     screenHud: parts.screenHud,
     sound: {
       enter: () => sound.enter(toLookState(state, shipFlight, kind.steps)),
-      update: (f) => sound.update(toLookState(state, f, kind.steps)),
+      // The frame's seconds go on to the voice: the Hornet's eases ACCEL's spool and times its air by them (hornetVoice.ts).
+      update: (f, dt) => sound.update(toLookState(state, f, kind.steps), dt),
       exit: () => { state.seated = false; state.speed = 0; state.burn = 0; sound.exit() },
       dispose: () => sound.dispose(),
     },

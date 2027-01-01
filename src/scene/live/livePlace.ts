@@ -73,6 +73,19 @@ export function turnOfDrawn(q: Quaternion, axes: ViewAxes): Quat {
   return facing(part(back.set(0, 0, -1).applyQuaternion(q)), part(top.set(0, 1, 0).applyQuaternion(q)), null, [0, 0, 0, 1])
 }
 
+/**
+ * A body live state draws, put in the scene: `placed` where it stands (LivePlace), `drawn`, the shape inside it,
+ * turned by its front and its up (liveTurn), sized and shown or not. What OtherAvatar does for everybody drawn live,
+ * and scene/Avatar.tsx for the one you spectate: one way for both. How it fades is the caller's.
+ */
+export function drawLive(place: LivePlace, placed: Object3D, drawn: Object3D | null, live: Drawn, at: Parameters<LivePlace['put']>[2], face: FaceMode): void {
+  place.put(placed, live, at)
+  if (!drawn) return
+  liveTurn(live.turn, at.axes, face, drawn.quaternion, live.up)
+  drawn.scale.setScalar(Math.max(1e-4, live.size))
+  drawn.visible = live.size > 0.001 && live.opacity > 0.001
+}
+
 /** One avatar's place, remembering what its bigints came to. */
 export class LivePlace {
   private origin: Position | null = null

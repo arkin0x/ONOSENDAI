@@ -348,10 +348,10 @@ describe('another identity', () => {
 })
 
 describe('who may read it', () => {
-  it('is the scene\'s drawing of people, the switch and the start, and nobody else', () => {
+  it('is the scene\'s drawing of people (the one you spectate among them), the switch and the start, and nobody else', () => {
     const root = `${__dirname}/../../`
     const files = (readdirSync(root, { recursive: true }) as string[]).filter((f) => /\.tsx?$/.test(f) && !f.includes('__tests__'))
     const readers = files.filter((f) => /from '[^']*\/liveState'/.test(readFileSync(root + f, 'utf8'))).map((f) => f.replace(/\\/g, '/')).sort()
-    expect(readers).toEqual(['App.tsx', 'hud/ViewPanel.tsx', 'scene/PresenceAvatars.tsx', 'scene/TargetAvatars.tsx', 'scene/live/LiveScene.tsx'])
+    expect(readers).toEqual(['App.tsx', 'hud/ViewPanel.tsx', 'scene/Avatar.tsx', 'scene/PresenceAvatars.tsx', 'scene/TargetAvatars.tsx', 'scene/live/LiveScene.tsx'])
   })
 })

@@ -69,7 +69,7 @@ import { AvatarShape } from './AvatarShape'
 import { liftOf, useAvatarDrawn } from './avatarLift'
 import { NAME_OVER_MARKER, avatarNamePoints } from '../lib/avatarNameLabel'
 import { fadeMaterial, useAvatarOccluder } from './BuildOccluders'
-import { LivePlace, liveTurn } from './live/livePlace'
+import { LivePlace, drawLive } from './live/livePlace'
 import type { Drawn } from '../lib/live/viewer'
 import { TapTarget } from './TapTarget'
 import { WorldLabel, type LabelClear } from './WorldLabel'
@@ -253,12 +253,9 @@ export function OtherAvatar({ pubkey, color, center, position, movedAt = null, m
     wasLive.current = true
     const axes = useCyberspace.getState().axes()
     livePlace.current ??= new LivePlace()
-    livePlace.current.put(g, l, { center, position, scaleExp: scaleExp ?? zoom, axes, lift, drop: dropTo.current })
     const d = drawn.current
+    drawLive(livePlace.current, g, d, l, { center, position, scaleExp: scaleExp ?? zoom, axes, lift, drop: dropTo.current }, face)
     if (!d) return
-    liveTurn(l.turn, axes, face, d.quaternion, l.up)
-    d.scale.setScalar(Math.max(1e-4, l.size))
-    d.visible = l.size > 0.001 && l.opacity > 0.001
     if (l.opacity < 1 !== fading) setFading(l.opacity < 1)
     if (fading) d.traverse((o: Object3D) => {
       const m = (o as { material?: Material | Material[] }).material

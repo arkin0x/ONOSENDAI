@@ -22,6 +22,13 @@
  *
  * WHERE THE RELAY DOES NOT TAKE IT, all of this comes to one refused message
  * and one subscription an hour, and everybody is drawn as before.
+ *
+ * THE ONE YOU SPECTATE is heard as well, however far (owner, 2027-01-01: a
+ * spectator 19,900 AU away saw him standing the wrong way up on a Mossweave
+ * ceiling). Their rooms are listened to, never spoken in (lib/live/link.ts
+ * `watched`), and they are drawn by the same viewer as anyone near you, held
+ * to their spectated chain as presence holds the others to theirs: the head of
+ * that chain, in its own plane (`watchedNow`). scene/Avatar.tsx draws them.
  */
 
 import { create } from 'zustand'
@@ -38,6 +45,7 @@ import { DRAWN_LIVE, DRAWN_LIVE_KEPT, HEARD_MS, LEASH, LIVE_KIND, NEAR, ROOM_HEI
 import type { Quat } from '../lib/live/turn'
 import { LiveViewer, type ChainStand, type Drawn } from '../lib/live/viewer'
 import type { ClearLine, LiveFrame } from '../lib/live/writer'
+import { avatarInBuild } from '../lib/buildCursor'
 import { holdingBroadcast } from '../lib/noBroadcast'
 import { signerRefused } from '../lib/signWithin'
 import type { Position } from '../lib/space'
@@ -169,6 +177,26 @@ export function setLiveScene(s: typeof scene): void { scene = s }
 
 const standOf = (p: Person): ChainStand => ({ position: p.position, at: p.lastActive, kind: p.type, plane: p.plane as 0 | 1 })
 
+/** The one you spectate, by the chain the spectation holds: its head, where a rejected proof stops it (avatarInBuild). */
+interface Watched { pubkey: string; stand: ChainStand; actionId: string }
+let watchedMemo: { chain: unknown; pubkey: string; out: Watched | null } | null = null
+/**
+ * Whom you spectate and where their chain stands, or null: nobody, their chain not in hand yet (where they were last
+ * seen is no chain position), or presence holding them on a broken chain.
+ */
+export function watchedNow(): Watched | null {
+  const s = useCyberspace.getState()
+  const pubkey = s.spectate?.pubkey
+  if (!pubkey || pubkey === s.identity.pubkey || usePresence.getState().people[pubkey]?.frozen) return null
+  const chain = s.focusChain()
+  if (watchedMemo && watchedMemo.chain === chain && watchedMemo.pubkey === pubkey) return watchedMemo.out
+  const head = chain[chain.length - 1]
+  const at = head ? avatarInBuild(s, null) : null
+  const out = head && at ? { pubkey, actionId: head.id, stand: { position: at.position, at: head.createdAt, kind: head.type, plane: at.plane as 0 | 1 } } : null
+  watchedMemo = { chain, pubkey, out }
+  return out
+}
+
 /** The presence list the viewers were last made from. */
 let madeFrom: Readonly<Record<string, Person>> | null = null
 
@@ -185,7 +213,13 @@ function follow(now: number): void {
     const s = useCyberspace.getState()
     for (const p of Object.values(here)) if (p.plane === s.headPlane && near(p.position, s.position)) personOf(p.pubkey)
   }
+  const w = watchedNow()
   for (const [pk, s] of people) {
+    // The one you spectate: by the chain the spectation holds.
+    if (w && pk === w.pubkey) {
+      if (w.actionId !== s.actionId) { s.actionId = w.actionId; s.viewer.chain(w.stand, now) }
+      continue
+    }
     const p = here[pk]
     // Gone, or standing on a broken chain: today's drawing has them.
     if (!p || p.frozen) { people.delete(pk); show(pk, null); continue }
@@ -197,6 +231,8 @@ const near = (a: Position, b: Position, within = FOLLOWED): boolean => Math.hypo
 
 /** Whether somebody's chain, whole, stands by a place in your plane: as near as it must be for them to be drawn there. */
 function standsBy(pubkey: string, at: Position, within = LEASH): boolean {
+  const w = watchedNow()
+  if (w && w.pubkey === pubkey) return near(w.stand.position, at, within)
   const p = usePresence.getState().people[pubkey]
   return !!p && !p.frozen && p.plane === useCyberspace.getState().headPlane && near(p.position, at, within)
 }
@@ -204,9 +240,13 @@ function standsBy(pubkey: string, at: Position, within = LEASH): boolean {
 function personOf(pubkey: string): Shown | null {
   const held = people.get(pubkey)
   if (held) return held
+  if (pubkey === useCyberspace.getState().identity.pubkey) return null
+  const w = watchedNow()
   const p = usePresence.getState().people[pubkey]
-  if (!p || p.frozen || pubkey === useCyberspace.getState().identity.pubkey) return null
-  const made: Shown = { viewer: new LiveViewer(standOf(p), { clear: clearIn(() => usePresence.getState().people[pubkey]?.plane ?? 0), knows: (item) => scene.draws(item), turn: scene.turnOf(pubkey) ?? undefined }), actionId: p.actionId, heardAt: -Infinity, distance: Infinity, settledAt: 0 }
+  const by = w && w.pubkey === pubkey ? { stand: w.stand, actionId: w.actionId } : p && !p.frozen ? { stand: standOf(p), actionId: p.actionId } : null
+  if (!by) return null
+  const plane = (): number => (watchedNow()?.pubkey === pubkey ? watchedNow()!.stand.plane : usePresence.getState().people[pubkey]?.plane ?? 0)
+  const made: Shown = { viewer: new LiveViewer(by.stand, { clear: clearIn(plane), knows: (item) => scene.draws(item), turn: scene.turnOf(pubkey) ?? undefined }), actionId: by.actionId, heardAt: -Infinity, distance: Infinity, settledAt: 0 }
   people.set(pubkey, made)
   return made
 }
@@ -222,6 +262,8 @@ function show(pubkey: string, d: Drawn | null): void {
 
 /** Whether somebody this far is among those drawn live: near enough, and not one too many. */
 function drawnLive(s: Shown, pubkey: string, distance: number, now: number): boolean {
+  // The one you spectate always: LiveViewer holds them within LEASH of their chain.
+  if (watchedNow()?.pubkey === pubkey) return true
   const already = now - s.heardAt < HEARD_MS
   if (distance > (already ? NEAR_KEPT : NEAR)) return false
   let nearer = 0
@@ -297,7 +339,8 @@ function makeLink(): LiveLink {
     silent: () => useCyberspace.getState().signerKind === 'local',
     may: (identity) => useCyberspace.getState().identity.pubkey === identity && mayTell() && mayHear() && !savedLocal(identity),
     stands: standsBy,
-    here: (identity) => standsBy(identity, useCyberspace.getState().position, FOLLOWED),
+    here: (identity) => identity === watchedNow()?.pubkey || standsBy(identity, useCyberspace.getState().position, FOLLOWED),
+    watched: () => watchedNow()?.stand.position ?? null,
     pause: () => pausing(performance.now()),
     clock: clockVersion,
     verify: verifyFast as (ev: NostrEvent) => boolean,
@@ -360,6 +403,6 @@ export const liveNow = (): { link: LiveLink | null; people: ReadonlyMap<string, 
 export function resetLiveState(): void {
   keepClock(false)
   stood = null; movedAt = mainAt = -Infinity
-  link = null; people.clear(); madeFrom = null; walls = null; worker = null; answers.clear()
+  link = null; people.clear(); madeFrom = null; walls = null; worker = null; answers.clear(); watchedMemo = null
   useLiveDrawn.setState({ drawn: {} })
 }

@@ -95,7 +95,7 @@ describe('the Region Marker\'s blueprint, size by size', () => {
     expect(drawnLayers(m)).toBe(5)
     expect(spareLayers(m)).toBe(3)
     expect(shownBox(m, 'yields')).toContain('SEALED')
-    expect(shownBox(m, 'yields')).toContain('Only people who have been inside the region.')
+    expect(shownBox(m, 'yields')).toContain('Only people who have been there.')
     expect(shownBox(m, 'placed')).toContain('0.55 gibsons tall, on its own gibson.')
     // The tiles keep the Grid's order in every size: the Voidpearl stays second though the Chunk takes one.
     const names = m.all().filter((h) => h.props.className === 'bp-ex__pname').slice(0, 4).map(textOf)

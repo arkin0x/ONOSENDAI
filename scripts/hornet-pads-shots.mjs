@@ -5,7 +5,7 @@
  *              a phone's thumbs on STEER and the lever (smooth under the first stage, then a detent a stage, both thumbs at
  *              once); a desk's keys moving them, their caps printed; a touch laptop's touch then mouse; LOOK in the seat
  *              turning the head only (the bike's cockpit against the camera)
- *   jump       JUMP after a long ride: ACCEL held round the course, JUMP pressed every few seconds, the walker logged
+ *   jump       JUMP after a long ride: the lever at about the second stage round the course, JUMP pressed every few seconds on a straight with room to land, the ride traced
  * In LOCAL with a throwaway key; every socket is answered here, so nothing reaches a relay.
  * Usage: node scripts/hornet-pads-shots.mjs [http://localhost:5311/] [out dir]; SHOT_SCREEN=390x844 (or 1440x900),
  *   SHOT_PART=jump (one part only), RIDE_MS (the long ride's length).
@@ -318,13 +318,13 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name ==
     const cdp = touch ? await ctx.newCDPSession(page) : null
     const tapAt = async (box) => { const x = box.x + box.width / 2, y = box.y + box.height / 2; await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y, id: 9, radiusX: 8, radiusY: 8, force: 1 }] }); await page.waitForTimeout(120); await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] }) }
     if (touch) {
-      // The lever up two or three stages and let go: it stays there (the Hornet's own).
+      // The lever up to about the second stage and let go: it stays there (the Hornet's own).
       const lever = await padBox('.racer-speed .ship-throttle')
       const lx = lever.x + lever.width / 2, ly = lever.y + lever.height - 50
       await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: lx, y: ly, id: 7, radiusX: 8, radiusY: 8, force: 1 }] })
-      for (let k = 1; k <= 12; k++) { await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: lx, y: ly - 9 * k, id: 7, radiusX: 8, radiusY: 8, force: 1 }] }); await page.waitForTimeout(40) }
+      for (let k = 1; k <= 8; k++) { await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: lx, y: ly - 9 * k, id: 7, radiusX: 8, radiusY: 8, force: 1 }] }); await page.waitForTimeout(40) }
       await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
-    } else await page.keyboard.down('ShiftLeft')
+    } else await page.evaluate(async () => (await import('/src/store/useShip.ts')).setThrottle(2))
     let pressed = 0, leapt = 0, firstDead = null
     const t0 = Date.now()
     const RIDE_MS = Number(process.env.RIDE_MS ?? 90000)
@@ -336,7 +336,9 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name ==
       // Pressed only on a straight with room ahead to land on it (a leap keeps its heading: off a bend it flies off the
       // course, and the failsafe ends the ride, as ever).
       const len = /^ST-(\d+)/.exec(before.piece ?? '')?.[1]
-      if (!len || (1 - before.frac) * Number(len) < Math.max(40, before.v * 1.6)) continue
+      // A leap keeps its heading, so only pointed down the road (the bike drifts on its heading off the deck otherwise).
+      const psi = await page.evaluate(async () => (await import('/src/scene/trackRide.ts')).track.rider.psi)
+      if (!len || (1 - before.frac) * Number(len) < Math.max(40, before.v * 2.2) || Math.abs(psi) > 0.06) continue
       const w0 = await walker()
       if (touch) await tapAt(await padBox('.walkside .touchpad__key--jump'))
       else { await page.keyboard.down('Space'); await page.waitForTimeout(120); await page.keyboard.up('Space') }
@@ -369,7 +371,6 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name ==
       await until((s) => s.mode === 'road', 4000)
       if (!(await state()).riding) { console.log(`[${name}]   the ride ended after jump ${pressed}`); break }
     }
-    if (!touch) await page.keyboard.up('ShiftLeft')
     await shot('jump-long-ride')
     check(name, 'JUMP after a long ride: every press on the deck takes the bike off it', pressed >= 6 && leapt === pressed, JSON.stringify({ pressed, leapt, firstDead }))
   }

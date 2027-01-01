@@ -21,7 +21,7 @@ const NEW_MS = 2500
 
 /** What it must never sit over (owner, 2026-12-31: no overlaps): the chips, the map, the throttle, LOOK, the pad, the
  *  speed, the bar. */
-const KEEP_CLEAR = ['.instruments', '.hudplate', '.compassdock', '.ship-throttle', '.orbsquare.walklook', '.walkside', '.touchpad', '.ship-speed', '.terrain-hotbar', '.chatdock__chip', '.hamburger-menu']
+const KEEP_CLEAR = ['.instruments', '.hudplate', '.compassdock', '.ship-throttle', '.hoverpad', '.orbsquare.walklook', '.walkside', '.touchpad', '.ship-speed', '.terrain-hotbar', '.chatdock__chip', '.hamburger-menu']
 const GAP = 8
 
 type Box = { l: number; t: number; r: number; b: number }

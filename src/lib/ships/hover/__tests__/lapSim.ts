@@ -6,7 +6,7 @@
  * fallaway, the crooked leap) as flat channel of their length. Plain numbers: nothing drawn, stored or sent.
  */
 import { layCourse, type Course, type CourseDef } from '../../../track/course'
-import { freshRider, placeRider, stepRider, type RideInput, type Rider } from '../../../track/follow'
+import { freshRider, hoverHit, placeRider, stepRider, type RideInput, type Rider } from '../../../track/follow'
 import { ARC, ST, addPieces, pieceDef, type PieceDef } from '../../../track/pieces'
 import { CourseIndex } from '../../../track/surface'
 import { HV_HALF, TIDEWAY } from '../../../track/hoverKit'
@@ -37,7 +37,7 @@ export const WRACKLINE_TURNS: CourseDef = {
   ].map((x) => (Array.isArray(x) ? { id: x[0] as string, m: x[1] as boolean } : { id: x })),
 }
 
-export interface Lap { seconds: number; finished: boolean; curlShare: number; mostW: number; slowest: number; lost: number; air: number; brakeShare: number; mostYaw: number }
+export interface Lap { seconds: number; finished: boolean; curlShare: number; edgeShare: number; mostW: number; slowest: number; lost: number; air: number; brakeShare: number; mostYaw: number }
 
 const dot = (a: readonly number[], b: readonly number[]) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 
@@ -85,7 +85,7 @@ export function lapSim(id: string, def: CourseDef, opts: { top?: number; most?: 
   hoverExtra.height = t.height ? t.height.start : 0.5
   const ride = seatSteer(t)
   const hover = { wallGravity: t.wallRide.gravity, lipBand: t.wallRide.lipBand, lipCost: t.wallRide.lipCost, air: t.air, land: t.land, scrape: t.scrape } as RideInput['hover']
-  let time = 0, curl = 0, frames = 0, mostW = 0, slowest = Infinity, lost = 0, air = 0, braking = 0, mostYaw = 0, steer = 0
+  let time = 0, curl = 0, edge = 0, frames = 0, mostW = 0, slowest = Infinity, lost = 0, air = 0, braking = 0, mostYaw = 0, steer = 0
   let gone = 0
   const length = c.placed.reduce((a, p) => a + p.L, 0) - def.startS - 8
   let lastPiece = r.piece, lastS = r.s
@@ -123,6 +123,7 @@ export function lapSim(id: string, def: CourseDef, opts: { top?: number; most?: 
     time += SIM_DT; frames++
     if (r.mode === 'road') {
       if (Math.abs(r.w) > HV_HALF) curl++
+      if (hoverHit.scrape > 0) edge++
       mostW = Math.max(mostW, Math.abs(r.w))
       if (gone > 1200) slowest = Math.min(slowest, r.v)
       // distance gone along the road
@@ -134,7 +135,7 @@ export function lapSim(id: string, def: CourseDef, opts: { top?: number; most?: 
     if (gone >= length) { finished = true; break }
   }
   setHoverTuneForTest(null)
-  return { seconds: time, finished, curlShare: curl / Math.max(1, frames), mostW, slowest, lost, air, brakeShare: braking / Math.max(1, frames), mostYaw: (mostYaw * 180) / Math.PI }
+  return { seconds: time, finished, curlShare: curl / Math.max(1, frames), edgeShare: edge / Math.max(1, frames), mostW, slowest, lost, air, brakeShare: braking / Math.max(1, frames), mostYaw: (mostYaw * 180) / Math.PI }
 }
 
 export const TIDEWAY_DEF = TIDEWAY

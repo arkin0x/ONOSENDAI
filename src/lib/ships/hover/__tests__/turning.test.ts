@@ -53,12 +53,15 @@ describe('the turn of APSIS and NOCTURNE', () => {
 
 describe('a steady driver round the courses', () => {
   for (const [name, def] of [['THE TIDEWAY', TIDEWAY_DEF], ['WRACKLINE', WRACKLINE_TURNS]] as const) for (const id of ['apsis', 'nocturne']) {
-    it(`${id} finishes ${name}, never lost, rarely on the walls`, () => {
+    // Walls ride free now (undertow/tune.ts scrape, owner 2027-01-01): a steady line never touches a piece's edge, and
+    // never lives on the curl either (the sim's driver aims for the middle; this catches a turn that runs it wide).
+    it(`${id} finishes ${name}, never lost, never on an edge`, () => {
       const lap = lapSim(id, def)
       expect(lap.finished).toBe(true)
       expect(lap.lost).toBe(0)
       expect(lap.air).toBe(0)
-      expect(lap.curlShare).toBeLessThan(0.12)
+      expect(lap.edgeShare).toBe(0)
+      expect(lap.curlShare).toBeLessThan(0.2)
       expect(lap.mostYaw).toBeLessThanOrEqual(hoverTuneOf(id)!.turn!.mostDeg + 1e-6)
     })
   }

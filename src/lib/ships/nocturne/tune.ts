@@ -55,14 +55,17 @@ export const NOCTURNE_TUNE: HoverTune = {
   air: { drag: 0.05, decel: 10 },
   /** LANDING IMPACT: the shared rule; the heavy hull soaks a little more before a full hit, and jolts less. */
   land: { perS: 0.07, freeDeg: 5, perDeg: 0.011, most: 0.4, hardAt: 0.28, joltG: 0.18 },
-  /** WALL SCRAPE: the shared rule, a little kinder: a drift that brushes a wall is caught, one slammed into it is not. */
-  scrape: { base: 0.26, decel: 18, angle: 1.1, high: 0.45 },
+  /**
+   * EDGE SCRAPE: the shared rule (undertow/tune.ts scrape: walls ride free, only a piece's edge costs), a little kinder;
+   * `touch` UNDERTOW's 2.7 in proportion to the hull's width as drawn (8.4 across at 0.52 to its 6.9 at 0.6).
+   */
+  scrape: { touch: 2.8, base: 0.26, decel: 18, angle: 1.1 },
   /** WELL FLING: slow to take, long to keep (weaker at once). */
   wellFling: 0.9,
   /** WELL CORE: an 8 at its heart (the design's proposal, not ruled). */
   wellCore: 8,
   /** SIZE: the design is 16.9 long: about 8.8 g drawn, the biggest. */
   size: 0.52,
-  pads: { steerPx: 60, drivePx: 70, dead: 3 },
+  pads: { steerPx: 60, drivePx: 70, dead: 3, lockPx: 16, lockS: 0.6 },
   seat: { horizon: 1 / 3, crown: 0.62, back: 0, down: 0 },
 }

@@ -54,13 +54,16 @@ export const APSIS_TUNE: HoverTune = {
   air: { drag: 0.07, decel: 14 },
   /** LANDING IMPACT: the shared rule; the light hull jolts harder and a smaller cost is a full hit. */
   land: { perS: 0.09, freeDeg: 4, perDeg: 0.013, most: 0.45, hardAt: 0.22, joltG: 0.26 },
-  /** WALL SCRAPE: the shared rule, a touch harsher: the quick craft belongs on the line, off the walls. */
-  scrape: { base: 0.34, decel: 22, angle: 1.3, high: 0.55 },
+  /**
+   * EDGE SCRAPE: the shared rule (undertow/tune.ts scrape: walls ride free, only a piece's edge costs), a touch harsher;
+   * `touch` UNDERTOW's 2.7 in proportion to the hull's width as drawn (6.8 across at 0.48 to its 6.9 at 0.6).
+   */
+  scrape: { touch: 2.1, base: 0.34, decel: 22, angle: 1.3 },
   /** WELL FLING: the strongest. */
   wellFling: 1.2,
   wellCore: 4,
   /** SIZE: the design is 15.6 long: about 7.5 g drawn (UNDERTOW about 7.8). */
   size: 0.48,
-  pads: { steerPx: 52, drivePx: 70, dead: 3 },
+  pads: { steerPx: 52, drivePx: 70, dead: 3, lockPx: 16, lockS: 0.6 },
   seat: { horizon: 1 / 3, crown: 0.62, back: 0, down: 0 },
 }

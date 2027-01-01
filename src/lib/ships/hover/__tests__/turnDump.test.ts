@@ -23,10 +23,10 @@ it.runIf(!!process.env.TURN_DUMP)('dumps yaw against time and laps', () => {
     sum.push(`${id} ${inp} ${share} @${v}: end ${Math.abs(r.yaw[r.yaw.length - 1]).toFixed(1)} at90 ${p.at90.toFixed(2)} | y@.2 ${r.yaw[12].toFixed(1)} y@.4 ${r.yaw[24].toFixed(1)} y@.8 ${r.yaw[48].toFixed(1)}`)
   }
   writeFileSync(process.env.TURN_DUMP!, rows.join('\n'))
-  const laps: string[] = ['course,craft,seconds,finished,curlShare,mostW,slowest,lost,air,brakeShare,mostYaw']
+  const laps: string[] = ['course,craft,seconds,finished,curlShare,edgeShare,mostW,slowest,lost,air,brakeShare,mostYaw']
   for (const [name, def] of [['THE TIDEWAY', TIDEWAY_DEF], ['WRACKLINE', WRACKLINE_TURNS]] as const) for (const id of ['undertow', 'apsis-before', 'apsis', 'nocturne-before', 'nocturne']) {
     const l = lapSim(id, def)
-    laps.push(`${name},${id},${l.seconds.toFixed(2)},${l.finished},${l.curlShare.toFixed(3)},${l.mostW.toFixed(1)},${l.slowest.toFixed(0)},${l.lost},${l.air},${l.brakeShare.toFixed(3)},${l.mostYaw.toFixed(1)}`)
+    laps.push(`${name},${id},${l.seconds.toFixed(2)},${l.finished},${l.curlShare.toFixed(3)},${l.edgeShare.toFixed(3)},${l.mostW.toFixed(1)},${l.slowest.toFixed(0)},${l.lost},${l.air},${l.brakeShare.toFixed(3)},${l.mostYaw.toFixed(1)}`)
   }
   writeFileSync(process.env.TURN_DUMP! + '.laps.csv', laps.join('\n'))
   writeFileSync(process.env.TURN_DUMP! + '.txt', sum.join('\n'))

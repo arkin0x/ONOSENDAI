@@ -5,7 +5,8 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { HOVER, hoverTuneOf, pickHoverTune, setHoverTuneForTest, type HoverTune } from '../profile'
 import { hoverFrame, hoverReset } from '../../undertow/hover'
-import { padAsk } from '../../undertow/pad'
+import { hoverDrive, hoverLockFrame, hoverPad, hoverPadLet, padAsk, padDriveMove } from '../../undertow/pad'
+import { hoverKeys } from '../../undertow/hover'
 import { undertowLive } from '../../undertow/state'
 import { UNDERTOW_TUNE } from '../../undertow/tune'
 import { APSIS_TUNE } from '../../apsis/tune'
@@ -120,4 +121,29 @@ describe('the kinds', () => {
     expect(APSIS.keys!.find((x) => x.label === 'FLOAT')?.keys).toEqual(['SPACE', 'C'])
     expect(UNDERTOW.keys!.map((x) => x.label)).not.toContain('JUMP')
   })
+})
+
+describe('UNDERTOW round 4 on APSIS and NOCTURNE', () => {
+  afterEach(() => { hoverKeys.up = false; hoverKeys.both = false; hoverPadLet() })
+  for (const id of ['apsis', 'nocturne'] as const) {
+    it(`${id}: DRIVE's top detent on its own pad and keys, SHIFT on its THROTTLE cap, walls free and only the edge scrapes`, () => {
+      pickHoverTune(id)
+      hoverPadLet()
+      padDriveMove(HOVER.pads.drivePx + HOVER.pads.lockPx)
+      expect(hoverPad.locked).toBe(true)
+      hoverPad.drive = 0; hoverPad.driving = false
+      expect(hoverDrive()).toBe(1)
+      hoverPadLet()
+      hoverKeys.up = true
+      hoverLockFrame(HOVER.pads.lockS + 0.01)
+      expect(hoverPad.locked).toBe(true)
+      hoverKeys.up = false; hoverKeys.both = true
+      hoverLockFrame(0.016)
+      expect(hoverPad.locked).toBe(false)
+      const kind = id === 'apsis' ? APSIS : NOCTURNE
+      expect((kind.keys ?? UNDERTOW.keys)!.find((x) => x.label === 'THROTTLE')?.keys).toContain('SHIFT')
+      expect(HOVER.scrape.touch).toBeGreaterThan(0)
+      expect('high' in HOVER.scrape).toBe(false)
+    })
+  }
 })

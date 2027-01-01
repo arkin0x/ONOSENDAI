@@ -103,7 +103,10 @@ for (const size of SIZES) {
   const placeWith = async (title) => {
     await page.locator('.markerform__title').fill(title).catch(() => {})
     await page.waitForTimeout(200)
-    await page.locator('.markerform__go').click().catch(() => {})
+    // PLACE waits on the room being read at that size (the card's own gate); a click on a greyed button is lost.
+    const ready = await page.waitForFunction(() => { const b = document.querySelector('.markerform__go'); return !!b && !b.disabled }, null, { timeout: 15_000 }).then(() => true, () => false)
+    if (!ready) note(false, `${size.name}: PLACE stayed grey for "${title}": ${await page.evaluate(() => document.querySelector('.markertiers__facts')?.textContent ?? 'no card')}`)
+    await page.locator('.markerform__go').click({ timeout: 5_000 }).catch(() => {})
   }
   const waitHere = (tier, title, ms = 20_000) => page.evaluate(async ([tier, title, ms]) => {
     const m = await import('/src/store/useMarkers.ts')

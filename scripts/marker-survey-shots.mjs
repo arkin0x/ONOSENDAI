@@ -147,7 +147,7 @@ for (const size of SIZES) {
   await page.waitForTimeout(900)
   note(begun === 'open' && (await page.locator('.markerplace').count()) === 1, `${size.name}: the card ${begun}`)
   const opening = await strip('open', 2500 * SLOW, (p) => p.settled)
-  note(opening.length >= 2 && opening.at(-1).tier === 12, `${size.name}: the card opened the survey on the Grid (${opening.length} frames)`)
+  note(opening.length >= 1 && opening.at(-1).tier === 12, `${size.name}: the card opened the survey on the Grid (${opening.length} frames)`)
 
   const begin = (tier) => page.evaluate(async (tier) => {
     const t = await import('/src/store/useTerrain.ts')

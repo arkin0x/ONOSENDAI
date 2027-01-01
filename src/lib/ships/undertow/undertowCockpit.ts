@@ -12,7 +12,7 @@
  * The model must have come (data.ts loadUndertow): until then it is empty.
  */
 
-import { BufferGeometry, Float32BufferAttribute, Group, Matrix4, Mesh, MeshBasicMaterial, Vector3, type Camera, type MeshStandardMaterial, type WebGLRenderer } from 'three'
+import { BufferGeometry, Float32BufferAttribute, Group, Matrix4, Mesh, MeshBasicMaterial, NoBlending, Vector3, type Camera, type Material, type MeshStandardMaterial, type WebGLRenderer } from 'three'
 import { COCKPIT_ORDER, type Cockpit } from '../look/cockpit'
 import type { ShipFlightState } from '../look/shipFlightState'
 import { shipFlight } from '../flight'
@@ -45,12 +45,29 @@ export function buildUndertowCockpit(): Cockpit {
   const camFwd = new Vector3()
   let drawnFrame = -1, pitchStep = 0, pitchFresh = true
   let order = 0
+  // A solid material moved into the see-through list: no blending, so it paints exactly as a solid one, in one pass.
+  const moved = new Set<Material>()
+  const seeList = (mat: Material): void => {
+    if (moved.has(mat)) return
+    moved.add(mat)
+    mat.transparent = true
+    mat.blending = NoBlending
+    mat.forceSinglePass = true
+    mat.needsUpdate = true
+  }
   let lean = 0, pitch = 0, drop = 0, tanWas = -1, seenAt = Number.NEGATIVE_INFINITY
   const wire = (m: Mesh): void => {
     if (eyeOf.has(m)) return
     eyeOf.set(m, new Matrix4())
     m.frustumCulled = false
-    m.renderOrder = COCKPIT_ORDER + (m.material && (m.material as { transparent?: boolean }).transparent ? 50 : 0) + order++
+    // Every part is drawn in the see-through list, after the world's see-through things (the black sun, labels, the
+    // course's glass), and the depth is cleared just before the first of them (below). Cleared in the solid list, as it
+    // was, the world's see-through things came after the clear and showed through the track (owner, 2027-01-01: "black
+    // sun shines thru track in first person"). A solid part moved there draws as it did: no blending, one pass.
+    const mat = m.material as Material | Material[] | undefined
+    const solid = !!mat && !Array.isArray(mat) && !mat.transparent
+    if (solid) seeList(mat as Material)
+    m.renderOrder = COCKPIT_ORDER + (solid ? 0 : 10000) + order++
     m.onBeforeRender = (r: WebGLRenderer, _s, camera: Camera) => {
       if (r.info.render.frame !== drawnFrame) { drawnFrame = r.info.render.frame; ownPitch(camera) }
       m.matrixWorld.multiplyMatrices(camera.matrixWorld, eyeOf.get(m)!)
@@ -82,7 +99,8 @@ export function buildUndertowCockpit(): Cockpit {
   // Drawn over the world whatever is near the eye: the depth so far is forgotten before the first part.
   const clearG = new BufferGeometry()
   clearG.setAttribute('position', new Float32BufferAttribute([0, 0, 0, 0, 0, 0, 0, 0, 0], 3))
-  const clearM = new MeshBasicMaterial({ colorWrite: false, depthWrite: false, depthTest: false })
+  // In the see-through list (transparent, drawing nothing), so the world's see-through things are drawn before it.
+  const clearM = new MeshBasicMaterial({ colorWrite: false, depthWrite: false, depthTest: false, transparent: true })
   const clear = new Mesh(clearG, clearM)
   clear.frustumCulled = false
   clear.renderOrder = COCKPIT_ORDER - 1
@@ -125,7 +143,7 @@ export function buildUndertowCockpit(): Cockpit {
       seenAt = now
       const u = undertowLive
       const top = num(u.top) > 0 ? u.top : num(state.topSpeed) > 0 ? state.topSpeed : 256
-      body.live({ brakeL: u.brakeL, brakeR: u.brakeR, squeeze: u.squeeze, accel: u.accel, speed: Math.max(Math.abs(num(u.speed)), Math.abs(num(state.speed))), top, lip: u.lip, lipSide: u.lipSide, clock: now / 1000, float: u.float, turn: u.turn, air: u.air })
+      body.live({ brakeL: u.brakeL, brakeR: u.brakeR, squeeze: u.squeeze, accel: u.accel, speed: Math.max(Math.abs(num(u.speed)), Math.abs(num(state.speed))), top, lip: u.lip, lipSide: u.lipSide, clock: now / 1000, float: u.float, turn: u.turn, air: u.air, impact: u.impact, landedAt: u.landedAt, rideClock: u.clock, scrape: u.scrape, scrapeSide: u.scrapeSide })
       pitchStep = step; pitchFresh = fresh
       if (!(rideLookAbout.valid && rideLookAbout.own)) pitch = fresh ? num(shipFlight.pitch) : ease(pitch, num(shipFlight.pitch), step, 0.04)
       lean = still ? 0 : fresh ? num(shipFlight.lean) : ease(lean, num(shipFlight.lean), step, 0.06)

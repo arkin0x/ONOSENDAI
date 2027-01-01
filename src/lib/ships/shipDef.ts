@@ -442,7 +442,7 @@ export const UNDERTOW: ShipKind = {
   ground: {
     accel: { from: UT.climb.from, to: UT.climb.to, rampS: UT.climb.rampS },
     ease: UT.coast.ease,
-    steer: { degS: UT.steer.degS, halfAt: UT.steer.halfAt, floor: UT.steer.floor, power: 1, thumb: { take: 6, dead: 1.5, full: 45, power: 1, expo: 0.3 }, keys: { rise: 0.28, fall: 0.17, reverse: 0.12, gamma: 1.4 } },
+    steer: { degS: UT.steer.degS, halfAt: UT.steer.halfAt, floor: UT.steer.floor, power: 1, thumb: { take: 6, dead: 1.5, full: 45, power: 1, expo: 0.3 }, keys: { ...UT.keys } },
     lean: { maxDeg: UT.bank.maxDeg, g: 66.7, tau: UT.bank.tau },
     camRoll: UT.bank.camShare,
     seat: { back: UT.seat.back, down: UT.seat.down, roll: UT.bank.camShare, rollTau: 0.1, buzz: { deg: 0.05, hz: 31 }, land: { degPerS: 2, most: 1.4, tau: 0.1 }, accelDeg: 0.8, brakeDeg: 1.2, pitchTau: 0.3 },
@@ -462,13 +462,13 @@ export const UNDERTOW: ShipKind = {
     eye: UNDERTOW_EYE_G,
     hover: true,
   },
-  deskThrottle: true,
+  // Its pads stand on a desktop too, moved by the keys and printing them (hud/HoverPads.tsx): no desk lever, no strip.
+  deskThrottle: false,
   keys: [
-    { label: 'THROTTLE', keys: ['W', 'S'] },
+    { label: 'THROTTLE', keys: ['W'] },
     { label: 'STEER', keys: ['A', 'D'] },
     { label: 'AIRBRAKE', keys: ['Q', 'E'] },
-    { label: 'ACCEL', keys: ['SHIFT'] },
-    { label: 'JUMP', keys: ['SPACE'] },
+    { label: 'BRAKE', keys: ['S'] },
   ],
 }
 

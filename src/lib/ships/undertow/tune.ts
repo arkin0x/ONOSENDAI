@@ -28,6 +28,12 @@ export const UNDERTOW_TUNE = {
    */
   steer: { degS: 90, halfAt: 96, floor: 0.7 },
   /**
+   * A and D held on a keyboard (lib/ships/ground/keySteer.ts): full lock in `rise` seconds, eased in, so a held key is a
+   * full stick and opens that side's airbrake past `airbrakeFrom` as a thumb does (owner, 2027-01-01: "if I hold A or D
+   * the air brakes do not come out"). 0.28 was the rise.
+   */
+  keys: { rise: 0.25, fall: 0.17, reverse: 0.12, gamma: 1.4 },
+  /**
    * AIRBRAKE BITE: one airbrake fully out adds this turn that side, degrees a second. Halved after the first ride (owner,
    * 2026-12-31: "when they kick in they're too powerful and I can't ever make a turn properly"): 60 was.
    */
@@ -37,13 +43,37 @@ export const UNDERTOW_TUNE = {
   /** How quickly an airbrake panel opens and closes, seconds. */
   airbrakeTau: 0.09,
   /**
-   * On touch: past this share of the steering's travel the airbrake on that side opens, easing in (a smooth step, never
-   * a snap) to fully out at the end of the travel. Raised after the first ride (owner: "increase the tolerance so that
+   * Past this share of the steering's travel (a thumb's slide, or A or D held, the same on a phone and a keyboard) the
+   * airbrake on that side opens, easing in (a smooth step, never a snap) to fully out at the end of the travel. Raised after the first ride (owner: "increase the tolerance so that
    * the air breaks kick in later when you make a hard turn"): 0.6 was.
    */
   airbrakeFrom: 0.9,
   /** FULL BRAKE: both airbrakes out, gibsons a second per second. */
   fullBrake: 150,
+  /**
+   * JUMP: off for a hovercraft (2027-01-01, owner: "I'm not sure we should have a jump button at all"): its air comes
+   * only from kickers, ramps and crests. True brings the button, Space and the ride's jump back together.
+   */
+  jump: false,
+  /**
+   * AIR: airborne the craft has no thrust and no grip, and the air's drag takes `drag` of the level speed a second and
+   * `decel` g/s more (owner, 2027-01-01: "punish air time"). lib/track/follow.ts airStep.
+   */
+  air: { drag: 0.06, decel: 12 },
+  /**
+   * LANDING IMPACT: `perS` of the speed for each second in the air, `perDeg` more for each degree the flight came down
+   * into the surface past `freeDeg`, `most` at the most (owner: "landing from airtime should punish you too, because you
+   * hit the course"). A cost of `hardAt` is a full hit: the sparks, the flash, the squash, the thud and the camera's
+   * jolt (`joltG` gibsons down) all scale by the cost over it. lib/track/follow.ts landingCost.
+   */
+  land: { perS: 0.08, freeDeg: 4, perDeg: 0.012, most: 0.45, hardAt: 0.25, joltG: 0.22 },
+  /**
+   * WALL SCRAPE: any contact with a curled wall costs `base` of the speed a second and `decel` g/s, `angle` more heading
+   * straight into it, and up to `high` more at its top (owner: "it only slows you down if you really angle into it, but
+   * you can ride against it with no issues"). Held on it, the thrust holds you near half the top at the most, so the
+   * wall is never the fast line. lib/track/follow.ts scrapeCost.
+   */
+  scrape: { base: 0.3, decel: 20, angle: 1.2, high: 0.5 },
   /**
    * BANK: the most the craft tilts into a turn, degrees, eased in and out; the camera's share of it (0: the camera never
    * rolls, in the seat or behind). Cut after the first ride (owner, 2026-12-31: "it shouldn't roll so much because it's

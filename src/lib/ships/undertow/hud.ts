@@ -8,11 +8,16 @@
 
 import { speedDigits } from '../speedDigits'
 
-export interface SpeedInput { w: number; h: number; speed: number; top: number; clearBottom?: number }
+export interface SpeedInput { w: number; h: number; speed: number; top: number; clearBottom?: number; keepAbove?: number }
 
 const f1 = (v: number): string => (Number.isFinite(v) ? v : 0).toFixed(1)
 
-/** The number and G/S, an SVG document's inside (no <svg> element), for a picture `w` by `h`: low in the middle, over the controls. */
+/**
+ * The number and G/S, an SVG document's inside (no <svg> element), for a picture `w` by `h`: low in the middle, with the
+ * dash (owner, 2027-01-01: "the 0g/s speed readout is way too high in first person"), just over the hotbar
+ * (`clearBottom`, its share of the screen), and over any control standing in the middle (`keepAbove`, the highest top of
+ * one there, px), never on it.
+ */
 export function speedSvg(o: SpeedInput): string {
   const { w, h } = o
   const phone = w < h
@@ -21,8 +26,10 @@ export function speedSvg(o: SpeedInput): string {
   const bottom = h * (1 - Math.min(0.6, Math.max(0, o.clearBottom ?? 0)))
   const size = (phone ? 40 : 48) * s
   const cx = w / 2
-  // On a phone over the thumbs' controls (LOOK stands from about 62% down), on a wide screen low in the middle.
-  const y = phone ? Math.min(h * 0.58, bottom - size * 1.2) : Math.min(h * 0.84, bottom - size * 0.9)
+  // With the dash: its baseline a number and a half over the hotbar on a phone, nearer it on a wide screen; lifted
+  // over a control in the middle (a narrow phone's LOOK), never under the middle of the screen.
+  const keep = o.keepAbove !== undefined && Number.isFinite(o.keepAbove) ? o.keepAbove - size * 0.3 : Infinity
+  const y = Math.max(h * 0.55, Math.min(phone ? bottom - size * 1.45 : Math.min(h * 0.84, bottom - size * 0.9), keep))
   const d = speedDigits(speed)
   const font = `font-family="'Monaspace Krypton', 'Monaspace Argon', ui-monospace, monospace" font-weight="500" fill="#fff"`
   let out = `<defs><filter id="uw-sh" x="-20%" y="-20%" width="140%" height="140%"><feDropShadow dx="0" dy="1" stdDeviation="2.5" flood-color="#000" flood-opacity="0.85"/></filter></defs>`

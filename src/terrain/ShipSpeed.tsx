@@ -41,8 +41,8 @@ const PAD_GAP_PX = 6
 function liftPad(box: HTMLDivElement): void {
   const root = document.documentElement
   const was = parseFloat(root.style.getPropertyValue('--speed-lift')) || 0
-  // UNDERTOW's DRIVE pad (hud/HoverPads.tsx) stands there in ACCEL's place, and steps up the same.
-  const keys = [...document.querySelectorAll('.walkside > .touchpad__key, .hoverdrive')].map((k) => k.getBoundingClientRect()).filter((r) => r.width > 0)
+  // UNDERTOW's DRIVE and LOOK (hud/HoverPads.tsx) stand there in JUMP's and ACCEL's place, and step up the same.
+  const keys = [...document.querySelectorAll('.walkside > .touchpad__key, .hoverdrive, .hoverlook')].map((k) => k.getBoundingClientRect()).filter((r) => r.width > 0)
   let lift = 0
   if (keys.length) {
     const p = { left: Math.min(...keys.map((r) => r.left)), right: Math.max(...keys.map((r) => r.right)), bottom: Math.max(...keys.map((r) => r.bottom)) }

@@ -137,7 +137,8 @@ import { stepCursor } from '../store/cursorStep'
 import { pressNearestKey } from './padGap'
 import { WalkStickHome, WalkStickZone } from './WalkStick'
 import { ShipThrottle } from './ShipThrottle'
-import { HoverDrivePad, HoverSteerPad } from './HoverPads'
+import { HoverDrivePad, HoverLook, HoverSteerPad } from './HoverPads'
+import { UNDERTOW_TUNE } from '../lib/ships/undertow/tune'
 import { ShipRefuel } from './ShipRefuel'
 import { holdAccel, useShip, useShipAccel } from '../store/useShip'
 import { padKeyStyle } from '../lib/ships/padKeys'
@@ -985,7 +986,7 @@ export function TouchControls(): JSX.Element {
           </>
         )}
         {/* WALK's left: the stick's resting place, or W A S D with a mouse or keys (hud/WalkStick.tsx). */}
-        {walking && atHead && <span className={`walkstick-slot${veil('pad.arrows')}`}>{seated ? (hoverSeat && finger ? <HoverSteerPad /> : <><ShipThrottle finger={finger} terrain={terrainOn} />{finger && <ShipRefuel />}</>) : <WalkStickHome finger={finger} held={stickHeld} terrain={terrainOn} />}</span>}
+        {walking && atHead && <span className={`walkstick-slot${veil('pad.arrows')}`}>{seated ? (hoverSeat ? <HoverSteerPad finger={finger} /> : <><ShipThrottle finger={finger} terrain={terrainOn} />{finger && <ShipRefuel />}</>) : <WalkStickHome finger={finger} held={stickHeld} terrain={terrainOn} />}</span>}
         {!walking && pad.map(padKey)}
         {/* The hub doubles as the scale readout and its reset: a tap returns
             to 2^0, the finest scale. Hiding the pad lives on the canvas tap,
@@ -1009,8 +1010,11 @@ export function TouchControls(): JSX.Element {
       {/* WALK's right: JUMP and DOWN, round, on a thumb's arc (owner, 2026-11-28), where they always stood. GRAVITY is
           DOWN's other face now (owner, 2026-12-03: store/downGravity.ts), so the chip that stood under them is gone and
           they keep their places. */}
-      {walking && atHead && hoverSeat && finger && <HoverDrivePad />}
-      {walking && (
+      {/* UNDERTOW's cluster on every device (hud/HoverPads.tsx): DRIVE, and LOOK inboard of it. */}
+      {walking && atHead && hoverSeat && <HoverDrivePad finger={finger} />}
+      {walking && atHead && hoverSeat && <HoverLook />}
+      {/* No JUMP in a hovercraft's seat (lib/ships/undertow/tune.ts jump), nor ACCEL: DRIVE is both. */}
+      {walking && !(hoverSeat && !UNDERTOW_TUNE.jump) && (
         <div ref={sideGuard} className="walkside" data-ship-keys={keyStyle ? '' : undefined} style={keyStyle as CSSProperties | undefined} role="group" aria-label="Jump and down">
           {sideKeys.map(padKey)}
         </div>

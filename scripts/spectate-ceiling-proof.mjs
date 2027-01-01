@@ -7,7 +7,8 @@
  * The walker wears a real avatar shard, published as their kind 11333 as any avatar is (store/useAvatars.ts adopt), so
  * the spectator draws the shard, not the icosahedron: orange boots at its origin (its feet), a blue body, a cyan head
  * with a white visor on its front (-Z). The walker builds a rock floor, a Mossweave wall and a Mossweave ceiling ten
- * over the floor, with an Aurora out at a corner of the room, well away from where they stand.
+ * over the floor, with an Aurora out at a corner of the room, well away from where they stand, and all of it six to the
+ * side of their spawn, whose mark (hexagon rings, a hollow cube, red bars) is not their avatar.
  *
  * 1. Control: the walker stands on the floor. The spectator, 2^30 gibsons off, spectates them.
  * 2. The walker walks into the wall, up it and onto the ceiling, and a few steps along it, upside down.
@@ -158,9 +159,10 @@ const built = await W.evaluate(async (CEIL) => {
   const [hx, hy, hz] = t.offsetOf(t.terrainSession, t.headNow())
   const blocks = []
   // A rock floor; ahead (+z) a Mossweave wall up to a Mossweave ceiling CEIL over the floor's top: CEIL - 1 blocks of air between.
-  for (let z = -8; z <= 8; z++) for (let x = -8; x <= 8; x++) blocks.push([x, -1, z, 1])
-  for (let y = 0; y < CEIL; y++) for (let x = -3; x <= 3; x++) blocks.push([x, y, 5, 71])
-  for (let z = -7; z <= 5; z++) for (let x = -3; x <= 3; x++) blocks.push([x, CEIL, z, 71])
+  // All of it six to the side (+x) of where they came into being, so their spawn's mark (scene/SpawnMarker.tsx) stands apart.
+  for (let z = -8; z <= 8; z++) for (let x = -3; x <= 15; x++) blocks.push([x, -1, z, 1])
+  for (let y = 0; y < CEIL; y++) for (let x = 3; x <= 9; x++) blocks.push([x, y, 5, 71])
+  for (let z = -7; z <= 5; z++) for (let x = 3; x <= 9; x++) blocks.push([x, CEIL, z, 71])
   let n = 0
   for (const [x, y, z, id] of blocks) {
     if (!st().inventory.hotbar.includes(id)) st().assignSlot(id, 8)
@@ -176,11 +178,11 @@ const built = await W.evaluate(async (CEIL) => {
 ok('the floor, the wall and the ceiling were built', built.n === built.of, built)
 const START = built.start
 await sleep(3_000)
-// The Aurora out at a corner of the room, six over and six back: nowhere near where the walker stands.
+// The Aurora out at a corner of the room, past the ceiling's side and six back: nowhere near where the walker stands.
 const aurora = await W.evaluate(async () => {
   const t = await import('/src/store/useTerrain.ts'), a = await import('/src/store/useAuroras.ts')
   const s = t.terrainSession, [hx, hy, hz] = t.offsetOf(s, t.headNow()), o = s.world.origin
-  const why = a.placeAurora({ x: o.x + BigInt(hx - 6), y: o.y + BigInt(hy - 1), z: o.z + BigInt(hz - 6) }, s.plane, t.headNow(), 1)
+  const why = a.placeAurora({ x: o.x + BigInt(hx + 14), y: o.y + BigInt(hy - 1), z: o.z + BigInt(hz - 6) }, s.plane, t.headNow(), 1)
   if (why) return why
   for (let i = 0; i < 600 && a.useAuroras.getState().standing.length === 0; i++) await new Promise((r) => setTimeout(r, 100))
   return a.useAuroras.getState().standing.length ? 'standing' : 'never stood'
@@ -250,10 +252,19 @@ const shotBoth = async (name) => {
 
 // 2. Control: two steps back from the wall, on the floor, upright (a chain of theirs to spectate, and to name their
 // builder key, without which their blocks never go out). Landed, then spectated from 2^30 gibsons away.
+let st = await own()
+// Six to +x, under the middle of the ceiling: D or A, whichever the view makes +x (found by the first press).
+let right = 'KeyD', wrong = 'KeyA'
+for (let i = 0; i < 50 && rel(st)[0] !== 6; i++) {
+  const was = rel(st)[0]
+  await press(was < 6 ? right : wrong)
+  st = await own()
+  if (i === 0 && rel(st)[0] < was) { [right, wrong] = [wrong, right] }
+}
 await press('KeyS'); await press('KeyS')
 await sleep(1_500)
-let st = await own()
-ok('control: the walker stands on the floor, upright, back from the wall', !st.caught && st.up === '+y' && rel(st)[1] === 0 && rel(st)[2] < 0, { ...st, rel: rel(st) })
+st = await own()
+ok('control: the walker stands on the floor, upright, under the ceiling and clear of their spawn', !st.caught && st.up === '+y' && rel(st)[1] === 0 && rel(st)[2] < 0 && rel(st)[0] >= 4 && rel(st)[0] <= 8, { ...st, rel: rel(st) })
 await land('control')
 const layer = await until(() => r.log.some((e) => e.kind === 33339 && e.who === 'walker'), 120_000)
 ok('the walker\'s blocks are on the relay', !!layer)
@@ -268,7 +279,7 @@ await sleep(2_000)
 await spectator.page.evaluate(async (pk) => { await (await import('/src/lib/spectator.ts')).spectate(pk) }, walker.pk)
 let m = await until(async () => { const v = await measure(); return v?.shard && v.worn ? v : null }, 60_000)
 ok('control: the spectator draws the walker\'s avatar shard, not the icosahedron', !!m, m ?? (await measure()))
-m = await until(async () => { const v = await measure(); return v?.shard && v.headAboveFeet > 0.5 ? v : null }, 30_000)
+m = await until(async () => { const v = await measure(); return v?.shard && v.headAboveFeet > 0.5 && v.feetFromCellCentre < -0.3 ? v : null }, 30_000)
 ok('control: head above feet, feet on the floor', !!m && m.feetFromCellCentre < -0.3, m ?? (await measure()))
 await shotBoth('1-floor')
 
@@ -282,7 +293,7 @@ await sleep(1_500)
 st = await own()
 ok('a few steps along the ceiling, away from the wall, still upside down', st.caught && st.up === '-y' && rel(st)[2] <= 3, { ...st, rel: rel(st) })
 await land('ceiling')
-m = await until(async () => { const v = await measure(); return v?.shard && v.headAboveFeet < -0.5 ? v : null }, 90_000)
+m = await until(async () => { const v = await measure(); return v?.shard && v.headAboveFeet < -0.5 && v.feetFromCellCentre > 0.3 ? v : null }, 90_000)
 ok('ceiling: the spectator draws head below feet, feet up on the ceiling', !!m && m.feetFromCellCentre > 0.3, m ?? (await measure()))
 ok('ceiling: on screen too, the head is drawn under the feet', !!m && m.headPx[1] > m.feetPx[1], m)
 await shotBoth('2-ceiling')

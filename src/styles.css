@@ -22215,6 +22215,8 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
    as the room between STEER and DRIVE allows (104 at the most, 64 on the narrowest phones). No JUMP in a hovercraft;
    were it back (tune.ts jump), it stands inboard of LOOK. */
 .hoverlook-slot { display: contents; }
+/* The seat's colour on LOOK (HoverLook's slot carries it, hud/HoverPads.tsx tone): .hoverpad's own violet would win. */
+.hoverlook-slot[style] > .hoverpad { --stick-rgb: inherit; }
 .hoverpad.hoverlook {
   --hoverlook-size: clamp(64px, calc(100vw - 305px), 104px);
   position: fixed;

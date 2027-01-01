@@ -89,6 +89,7 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name ==
     const over = { x: at.x, y: at.y + BigInt(cores + 10), z: at.z }
     C.setState({ position: { ...over }, cursor: { ...over } })
     await new Promise((r) => setTimeout(r, 500))
+    ;(await import('/src/store/useWalk.ts')).useWalk.getState().setGravity(true)
     return { why, fail, cores }
   })
   console.log(`[${name}] well: ${JSON.stringify(placed)}`)

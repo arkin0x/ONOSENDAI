@@ -344,6 +344,9 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name ==
         const r = t.rider
         us.pushSide(Math.max(-1, Math.min(1, -0.06 * r.w - 2 * Math.sin(r.psi))))
         if (r.piece === corkAt) { w.__cork.entered = true; w.__cork.arm = Math.min(w.__cork.arm, tr.trackCamArm()); w.__cork.low = Math.min(w.__cork.low, r.up[1]) }
+        // Past the corkscrew (on the road onto a later piece) the watch ends: this is the corkscrew's check, and its
+        // pilot only holds the middle, no racing line for the turns after it.
+        if (w.__cork.entered && r.mode === 'road' && r.piece > corkAt) { w.__cork.on = false; us.pushSide(0); return }
         // Off the road anywhere from the corkscrew's start on (in the air the ride may count another piece).
         if (w.__cork.entered && r.mode !== 'road' && !w.__cork.off) w.__cork.off = { piece: r.piece, s: Math.round(r.s), w: Math.round(r.w), v: Math.round(r.v), mode: r.mode }
         if (w.__cork.entered && w.__cork.n++ % 6 === 0 && w.__cork.trace.length < 80) w.__cork.trace.push([r.piece, Math.round(r.s), Math.round(r.w), Math.round(r.v), r.mode[0], Math.round(r.up[1] * 100) / 100])

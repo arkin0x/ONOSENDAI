@@ -8,10 +8,11 @@
  * The page's clock is Playwright's (page.clock), paused while pictures are taken and run on in steps, so every picture
  * is of the game's own time whatever this machine's speed.
  *
- * Scenes (SCENES=well,strip,shard,track, all when left out):
+ * Scenes (SCENES=well,strip,turn,shard,track, all when left out):
  *   well   a 32-core well under you, the Hornet driven from its top at 32 g/s and stopped at 0, 90 and 180 degrees
  *          round: third person (3p) and the saddle (1p) at each
  *   strip  from the top over the side at 32 g/s, a picture every 250 ms of game time (3p), and one sheet of them
+ *   turn   D held at 32 g/s on the well: the path must curve off the great circle it was on (logged, checked)
  *   shard  a round shard 20 across under you, ridden off its top round onto its side and under (3p)
  *   track  THE GAUNTLET's corkscrew, halfway round it (?track=1&course=gauntlet), 3p and 1p
  * Every frame the walk's numbers are logged: the point over the core's surface (walkH), its up against the surface's
@@ -26,7 +27,7 @@ import { generateSecretKey, getPublicKey, nip19 } from 'nostr-tools'
 
 const URL = (process.argv[2] ?? 'http://localhost:5311/').replace(/\/?$/, '/')
 const OUT = process.argv[3] ?? '/tmp/hornet-well-shots'
-const SCENES = (process.env.SCENES ?? 'well,strip,shard,track').split(',')
+const SCENES = (process.env.SCENES ?? 'well,strip,turn,shard,track').split(',')
 const TAG = process.env.TAG ? `${process.env.TAG}-` : ''
 mkdirSync(OUT, { recursive: true })
 const browser = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist', '--disable-dev-shm-usage'] })
@@ -131,7 +132,7 @@ async function installLog(page) {
       const axes = cs.getState().axes()
       const nr = [0, 0, 0]
       ;['x', 'y', 'z'].forEach((a, k) => { const d = renderDirection(axes, a); for (let j = 0; j < 3; j++) nr[j] += d[j] * n[k] })
-      const out = { onCore: b.onCore, lat: deg(n[1]), walkH: +(r - f.rc[i]).toFixed(3), walkUpOff: deg(dot(b.up, n)), speed: +(shipFlight.speed ?? 0).toFixed(1), pitch: +((shipFlight.pitch ?? 0) * 57.3).toFixed(1) }
+      const out = { n: n.map((x) => Math.round(x * 1e4) / 1e4), onCore: b.onCore, lat: deg(n[1]), walkH: +(r - f.rc[i]).toFixed(3), walkUpOff: deg(dot(b.up, n)), speed: +(shipFlight.speed ?? 0).toFixed(1), pitch: +((shipFlight.pitch ?? 0) * 57.3).toFixed(1) }
       const ship = window.__scene?.getObjectByName('ship-outside')
       if (ship) {
         ship.updateWorldMatrix(true, false)
@@ -177,7 +178,7 @@ async function setWell(page) {
 const throttle = (page, step) => page.evaluate(async (step) => { (await import('/src/store/useShip.ts')).setThrottle(step) }, step)
 
 for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name === process.env.SHOT_SCREEN)) {
-  if (SCENES.includes('well') || SCENES.includes('strip')) {
+  if (SCENES.includes('well') || SCENES.includes('strip') || SCENES.includes('turn')) {
     const { ctx, page, name } = await open(screen, '?ship=1')
     await setWell(page)
     await page.waitForTimeout(5000)
@@ -225,6 +226,31 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name ==
         await page.clock.runFor(2500)
         await page.clock.resume()
       }
+    }
+    if (SCENES.includes('turn')) {
+      // A held turn (D) on the well: the path must curve off the great circle it was on (the racers' probe, 2027-01-01).
+      await page.clock.pauseAt((await now(page)) + 500)
+      await throttle(page, 1)
+      await page.clock.runFor(1500)
+      const a = (await sample(page)).n
+      await page.clock.runFor(100)
+      const b = (await sample(page)).n
+      const plane = [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
+      const pl = Math.hypot(...plane)
+      await page.keyboard.down('KeyD')
+      let most = 0
+      for (let k = 0; k < 8; k++) {
+        await page.clock.runFor(250)
+        const s = await sample(page)
+        const off = Math.abs(plane[0] * s.n[0] + plane[1] * s.n[1] + plane[2] * s.n[2]) / pl
+        most = Math.max(most, off)
+        console.log(`[${name}] turning ${(k + 1) * 250} ms off the great circle ${(Math.asin(Math.min(1, off)) * 180 / Math.PI).toFixed(1)} deg ${JSON.stringify(s)}`)
+        if (k === 3) await shot(page, name, 'well-turn-3p')
+      }
+      await page.keyboard.up('KeyD')
+      await throttle(page, 0)
+      check(name, 'a held turn curves the path off its great circle', Math.asin(Math.min(1, most)) * 180 / Math.PI > 5, `${(Math.asin(Math.min(1, most)) * 180 / Math.PI).toFixed(1)} deg`)
+      await page.clock.resume()
     }
     await ctx.close()
   }

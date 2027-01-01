@@ -54,7 +54,7 @@ import { clearWalls, wallsBuilt } from '../walkWalls'
 import { fluidState, resetFluid, tickFluid } from '../walkFluid'
 import { useFluidWalk } from '../fluidSwitch'
 import { walkFacing } from '../../lib/walkEye'
-import { clearWalkLook } from '../../lib/walkLook'
+import { clearWalkLook, takeWalkLookRad } from '../../lib/walkLook'
 import { ignite } from '../../lib/ships/ignition'
 import { useCalibration } from '../../lib/calibration'
 import { resetWalkClock } from '../../lib/stallDt'
@@ -99,6 +99,9 @@ function carryLook(): void {
   arc.setFromUnitVectors(lastUp, upNow)
   fwd.set(walkFacing.forward.x, walkFacing.forward.y, walkFacing.forward.z).applyQuaternion(arc)
   right.set(walkFacing.right.x, walkFacing.right.y, walkFacing.right.z).applyQuaternion(arc)
+  // The steering's turn (A and D: lib/walkLook.ts walkSteerBy), taken as the rig takes it: about the up, right positive.
+  const [yaw] = takeWalkLookRad(16)
+  if (yaw !== 0) { arc.setFromAxisAngle(upNow, -yaw); fwd.applyQuaternion(arc); right.applyQuaternion(arc) }
   walkFacing.forward = { x: fwd.x, y: fwd.y, z: fwd.z }
   walkFacing.right = { x: right.x, y: right.y, z: right.z }
   lastUp.copy(upNow)
@@ -248,6 +251,34 @@ describe('a lap round a well', () => {
       expect(worstPitch, 'the level look read as a pitch, degrees').toBeLessThan(1)
     }, 60_000)
   }
+})
+
+describe('steering on a well', () => {
+  for (const [round, label] of [[0, 'on its top'], [90, 'on its side'], [150, 'near its underside']] as const) it(`${label}, D held curves the path off its great circle, leaned right, glued to the surface`, async () => {
+    const mid = await onWell(32)
+    const rc = coreRadiusOf(32)
+    setThrottle(1)
+    for (let ms = 0; ms < 20_000 && (angle(unit(from(mid)), [0, 1, 0]) < round || shipFlight.speed < 30); ms += 16) { frame(16); await land() }
+    const a = unit(from(mid))
+    frame(16); await land()
+    const b = unit(from(mid))
+    const plane = unit([a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]])
+    walkKeyDown(key('KeyD'))
+    let most = 0, lean = 0, worstH = 0, worstUp = 0
+    for (let n = 0; n < 94; n++) {
+      frame(16); await land()
+      const p = from(mid), u = unit(p)
+      most = Math.max(most, Math.asin(Math.min(1, Math.abs(dot(plane, u)))) / DEG)
+      lean = Math.max(lean, shipFlight.lean ?? 0)
+      worstH = Math.max(worstH, Math.abs(Math.hypot(...p) - rc))
+      worstUp = Math.max(worstUp, angle(wellWalker.up, u))
+    }
+    walkKeyUp('KeyD', false)
+    expect(most, 'off the great circle it was on, degrees').toBeGreaterThan(5)
+    expect(lean, 'leaned into the turn, radians').toBeGreaterThan(0.05)
+    expect(worstH).toBeLessThan(0.02)
+    expect(worstUp).toBeLessThan(0.5)
+  }, 60_000)
 })
 
 describe('JUMP on a well', () => {

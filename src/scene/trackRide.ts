@@ -24,6 +24,7 @@ import { courseOf, stackChecks, trackStack, type Stack } from '../lib/track/stac
 import { CourseIndex, freshNear } from '../lib/track/surface'
 import { freshRider, hoverHit, placeRider, stepRider } from '../lib/track/follow'
 import { floatFrame, hoverFrame, hoverReset } from '../lib/ships/undertow/hover'
+import { padBrake } from '../lib/ships/undertow/pad'
 import { undertowLive } from '../lib/ships/undertow/state'
 import { UNDERTOW_TUNE } from '../lib/ships/undertow/tune'
 import { UNDERTOW_SCALE, UNDERTOW_SPAN } from '../lib/ships/undertow/look'
@@ -294,7 +295,7 @@ function stepRide(dt: number): void {
   const roadBefore = track.rider.mode === 'road'
   // A hovercraft (UNDERTOW, lib/ships/undertow/hover.ts): its airbrakes and the path lagging the nose; the full brake.
   const steerYaw = steerRate(shipFlight.strafe, speed, g)
-  const hv = g.hover ? hoverFrame(dt, shipFlight.strafe, steerYaw, open) : null
+  const hv = g.hover ? hoverFrame(dt, shipFlight.strafe, steerYaw, open, padBrake()) : null
   const fullBrake = hv ? hv.full * UNDERTOW_TUNE.fullBrake : 0
   const asked = open ? Math.max(0, Math.min(shipDrive.cruise, shipDrive.cap)) : 0
   const events = stepRider(c, track.index, track.rider, dt, {

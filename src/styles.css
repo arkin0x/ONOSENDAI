@@ -25100,3 +25100,63 @@ body:has(.terrainview.is-behind) :is(.terrain-held, .terrain-compiler, .terrain-
   color: var(--ship-key-label);
   box-shadow: 0 0 18px var(--ship-key-glow), inset 0 0 0 3px rgba(6, 14, 22, 0.3), inset 0 0 0 4px rgba(var(--ship-key-rgb), 0.7);
 }
+
+/* UNDERTOW's thumb pads (hud/HoverPads.tsx; owner, 2026-12-31: "a steering joy pad on the left and throttle on the
+   right"): the throttle lever's chamfered plates, in UNDERTOW's violet. STEER stands where the lever does; DRIVE on the
+   right, the walk pad's foot, where ACCEL stood; JUMP and a smaller LOOK ball stand inboard of it. */
+.hoverpad {
+  --stick-rgb: 158, 77, 255;
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  pointer-events: auto;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+.hoverdrive {
+  position: fixed;
+  left: auto;
+  right: var(--controls-right);
+  bottom: calc(var(--walkside-bottom) + var(--walkside-lift));
+  z-index: 103;
+}
+.hoverpad__face { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+.hoverpad__plate { fill: rgba(6, 14, 22, 0.5); stroke: rgba(var(--stick-rgb), 0.7); stroke-width: 1.5; transition: fill 120ms linear; }
+.hoverpad.is-held .hoverpad__plate { fill: rgba(6, 14, 22, 0.62); stroke: rgb(var(--stick-rgb)); }
+.hoverpad__track { stroke: rgba(var(--stick-rgb), 0.32); stroke-width: 2; }
+.hoverpad__zero { stroke: rgba(255, 255, 255, 0.7); stroke-width: 2; stroke-linecap: square; }
+.hoverpad__edge { stroke: rgba(255, 176, 0, 0.55); stroke-width: 2; stroke-linecap: square; }
+.hoverpad__fill { stroke: rgb(var(--stick-rgb)); stroke-width: 4; stroke-linecap: square; filter: drop-shadow(0 0 4px rgba(var(--stick-rgb), 0.9)); }
+.hoverpad__wedge { fill: rgba(var(--stick-rgb), 0.08); stroke: rgba(var(--stick-rgb), 0.45); stroke-width: 1; stroke-linejoin: miter; }
+.hoverpad__wedge.is-lit { fill: rgba(var(--stick-rgb), 0.62); stroke: rgb(var(--stick-rgb)); filter: drop-shadow(0 0 4px rgba(var(--stick-rgb), 0.8)); }
+.hoverpad__brake { stroke: rgba(255, 255, 255, 0.4); stroke-width: 2; stroke-linecap: square; }
+.hoverpad__brake.is-lit { stroke: #ffb000; filter: drop-shadow(0 0 4px rgba(255, 176, 0, 0.9)); }
+.hoverpad__handle { filter: drop-shadow(0 0 6px rgba(var(--stick-rgb), 0.65)) drop-shadow(0 2px 4px rgba(0, 0, 0, 0.6)); }
+.hoverpad__handle polygon { fill: rgba(var(--stick-rgb), 0.34); stroke: rgb(var(--stick-rgb)); stroke-width: 2; }
+.hoverpad__handle line { stroke: #fff; stroke-width: 2; stroke-linecap: square; }
+.hoverdrive.is-brake .hoverpad__handle polygon { fill: rgba(255, 176, 0, 0.34); stroke: #ffb000; }
+.hoverpad__word {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 8px;
+  text-align: center;
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.22em;
+  padding-left: 0.22em;
+  color: #fff;
+  text-shadow: 0 0 3px #000, 0 1px 3px #000;
+}
+/* With DRIVE up: JUMP alone, inboard of it (ACCEL is DRIVE now), and the LOOK ball smaller over JUMP. */
+.app:has(.hoverdrive) .walkside { right: calc(var(--controls-right) + 122px + var(--routeov-gap)); width: var(--jump-size); }
+.app:has(.hoverdrive) .walkside .touchpad__key--down { display: none; }
+.app:has(.hoverdrive) .orbsquare.walklook {
+  right: calc(var(--controls-right) + 122px + var(--routeov-gap));
+  bottom: calc(var(--walkside-bottom) + var(--walkside-lift) + var(--air-raise, 0px) + var(--walkside-h) + var(--routeov-gap));
+  width: 76px;
+  height: 76px;
+}
+.app:has(.hoverdrive) .orbsquare.walklook .benchorb--inside { padding-bottom: 5px; }

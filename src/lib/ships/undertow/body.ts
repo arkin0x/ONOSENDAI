@@ -7,18 +7,20 @@
  * |---|---|
  * | `group` | the craft in its own space: nose -Z, up +Y, the track surface y = 0, a unit a gibson at scale 1 |
  * | `eye` | where the pilot's eye is in it |
- * | `live(s)` | the airbrake flaps and their struts (from the seat, an amber bar on each pod's knife edge), the speed lamps, the dash, the engines' light, the violet light under the hull and its falling rings, the tail light, the lip's sparks: moved and relit, never built again |
+ * | `live(s)` | the airbrake flaps and their struts (from the seat, an amber bar on each pod's knife edge), the speed as one smooth fill along the hood (and up each fin's trailing edge), the dash, the engines' light, the violet light under the hull, the antigrav field from the pads down to the track with its pools and the turn's waves (field.ts), the hull's float and slide, the tail light, the lip's sparks: moved and relit, never built again |
  * | `glass` | its see-through parts |
  */
 
 import { CanvasTexture, Color, CubeTexture, Mesh, SRGBColorSpace, type Group, type Material, type MeshBasicMaterial, type MeshStandardMaterial, type Object3D, type Texture } from 'three'
-import { ACCENT, FLAP_DEG, LAMP, VIOLET, dashArt, undertow, undertowMats } from './model'
+import { ACCENT, FLAP_DEG, LAMP, LIFT, PADS, VIOLET, dashArt, undertow, undertowMats } from './model'
+import { buildField, speedMaterial, type FieldPad, type UndertowField } from './field'
 import { UNDERTOW_EYE } from './look'
+import { UNDERTOW_TUNE } from './tune'
 
 /** The game's light against the study's (as the Cyber Hornet's: hornet/body.ts): reflections and glows taken down. */
 export const GAME_ENV = 0.4
 export const GAME_GLOW = 0.5
-/** The speed lamps' own share: they are read from the seat, so they stay bright. */
+/** The speed light's own share: it is read from the seat, so it stays bright. */
 const LAMP_GLOW = 0.75
 
 /** What the craft shows this frame. Every number is checked: a NaN never reaches a color or a matrix. */
@@ -35,7 +37,24 @@ export interface UndertowShow {
   lipSide: number
   /** Seconds, any clock that runs. */
   clock: number
+  /** The hull's float over the track, gibsons at scale 1 (state.ts undertowLive.float). Left out: at rest (tune.ts float.height). */
+  float?: number
+  /** The turn, -1 hard left to 1 hard right: the waves stream out on the outside of it. Left out: none. */
+  turn?: number
+  /** The hull's sideways slide, gibsons at scale 1, positive right. Left out: none. */
+  slide?: number
+  /** In the air: the field lets go of the track. */
+  air?: boolean
 }
+
+/** The float at rest, and the pads' soles under the hull's own origin: the soles' gap over the track is the float less this. */
+const FLOAT_REST = UNDERTOW_TUNE.float.height
+const SOLE_GAP = 0.5 + LIFT
+/** How far the hull may be moved off its rest by the float or the slide, at scale 1: a wild number never throws it off the eye. */
+const FLOAT_MOST = 3
+const SLIDE_MOST = 1.5
+/** The pads as the field sees them (model.ts PADS: x, z, width, length): the nose pair first. From the seat only that pair is ahead of you. */
+const FIELD_PADS: FieldPad[] = (PADS as number[][]).map(([x, z, w, l]) => [x, z, w * 0.3, l * 0.42] as const)
 
 export interface UndertowBody {
   group: Group
@@ -49,9 +68,9 @@ export interface UndertowBody {
 }
 
 interface Built {
-  group: Group; body: Group; flaps: Object3D[]; struts: Mesh[]; tells: Array<Mesh | null>; lamps: MeshBasicMaterial[]
+  group: Group; body: Group; flaps: Object3D[]; struts: Mesh[]; tells: Array<Mesh | null>; speed: Material
   dash: { canvas: HTMLCanvasElement; tex: CanvasTexture } | null
-  plumes: Group | null; under: Mesh | null; rings: Mesh[]; sparks: Mesh[]
+  plumes: Group | null; under: Mesh | null; sparks: Mesh[]
   sole: MeshBasicMaterial; core: MeshBasicMaterial; tail: MeshBasicMaterial; engine: MeshBasicMaterial[]
 }
 
@@ -103,11 +122,18 @@ const D = Math.PI / 180
 export function buildUndertowBody(opts: { lite?: boolean; seat?: boolean } = {}): UndertowBody {
   const col = { main: ACCENT }
   const mats = undertowMats(studioCube(), col, !!opts.lite)
-  const built = (undertow as unknown as (m: unknown, c: unknown, o: unknown) => Built)(mats, col, { lite: !!opts.lite, cockpit: !!opts.seat })
+  const lampOf = (k: readonly (string | number)[]): Color => new Color(k[0] as string).multiplyScalar((k[1] as number) * LAMP_GLOW)
+  // The light craft keeps the plain dim amber (model.ts): no shader of its own.
+  const speedM = opts.lite ? null : speedMaterial(lampOf(LAMP.off), lampOf(LAMP.on), lampOf(LAMP.max))
+  const built = (undertow as unknown as (m: unknown, c: unknown, o: unknown) => Built)(mats, col, { lite: !!opts.lite, cockpit: !!opts.seat, speed: speedM ?? undefined })
   const group = built.group
+  // The antigrav field, in the track's space beside the hull (never on the light craft). From the seat: the nose pads' and the waves.
+  const aura: UndertowField | null = opts.lite ? null : buildField(opts.seat ? FIELD_PADS.filter((p) => p[1] < 0) : FIELD_PADS, VIOLET)
+  if (aura) group.add(aura.group)
+  const hullRest = built.body.position.y
   const glass = meshesOf(group).filter((m) => m.name === 'glass' || m.name === 'slot')
   // Toned for the game's light, once a material. The lights this file drives are set by `live`, from their own colors.
-  const driven = new Set<Material>([...built.lamps, built.sole, built.core, built.tail, ...built.engine])
+  const driven = new Set<Material>([built.speed, built.sole, built.core, built.tail, ...built.engine])
   const materials = new Set<Material>()
   for (const m of meshesOf(group)) for (const x of Array.isArray(m.material) ? m.material : [m.material]) {
     if (materials.has(x)) continue
@@ -118,13 +144,12 @@ export function buildUndertowBody(opts: { lite?: boolean; seat?: boolean } = {})
   }
   // ---- the driven lights' own colors
   const violet = new Color(VIOLET)
-  const lampC = { on: new Color(LAMP.on[0] as string).multiplyScalar((LAMP.on[1] as number) * LAMP_GLOW), off: new Color(LAMP.off[0] as string).multiplyScalar((LAMP.off[1] as number) * LAMP_GLOW), max: new Color(LAMP.max[0] as string).multiplyScalar((LAMP.max[1] as number) * LAMP_GLOW) }
+  const lampC = { on: lampOf(LAMP.on) }
   const engineC = built.engine.map((m) => m.color.clone().multiplyScalar(GAME_GLOW))
   const plumeM = built.plumes ? (built.plumes.children as Mesh[]).map((c) => c.material as MeshBasicMaterial) : []
   const plumeO = plumeM.map((m) => m.opacity)
   const underM = built.under ? (built.under.material as MeshBasicMaterial) : null
-  const ringM = built.rings.map((r) => r.material as MeshBasicMaterial)
-  let dashKey = '', dashAt = -1
+  let dashKey = '', dashAt = -1, airK = 0, was = NaN
   const live = (s: UndertowShow): void => {
     const t = num(s.clock), sq = Math.min(1, Math.max(-1, num(s.squeeze))), accel = unit(s.accel)
     const speed = Math.max(0, num(s.speed)), top = num(s.top, 256) > 0 ? num(s.top, 256) : 256
@@ -143,20 +168,17 @@ export function buildUndertowBody(opts: { lite?: boolean; seat?: boolean } = {})
       tl.visible = brake[k] > 0.02
       ;(tl.material as MeshBasicMaterial).color.copy(lampC.on).multiplyScalar(0.25 + 1.1 * brake[k])
     })
-    // speed as light on the craft: eight marks, one for every eighth of the top speed, white-hot and pulsing at the top
-    const max = speed >= top - 0.5
-    for (let i = 0; i < 8; i++) {
-      const c = built.lamps[i].color
-      if (max) c.copy(lampC.max).multiplyScalar(0.82 + 0.18 * Math.sin(t * 9))
-      else c.copy(speed >= ((i + 1) * top) / 8 ? lampC.on : lampC.off)
+    // speed as light on the craft: one smooth fill along the hood, white-hot and gently pulsing at the top
+    if (speedM) {
+      speedM.uniforms.uFill.value = Math.min(1, speed / top)
+      speedM.uniforms.uPulse.value = 0.82 + 0.18 * Math.sin(t * 9)
     }
-    // the dash's picture, drawn again when a number on it changes (never more than twelve times a second)
+    // the dash's picture (the core and the airbrakes; the speed's number is the HUD's), drawn again when an airbrake on it changes (never more than twelve times a second)
     if (built.dash) {
-      const shown = Math.round((speed / top) * 256)
-      const key = `${shown} ${Math.round(brake[0] * 10)} ${Math.round(brake[1] * 10)}`
+      const key = `${Math.round(brake[0] * 10)} ${Math.round(brake[1] * 10)}`
       if (key !== dashKey && Math.abs(t - dashAt) > 0.08) {
         dashKey = key; dashAt = t
-        dashArt(built.dash.canvas, ACCENT, shown, brake)
+        dashArt(built.dash.canvas, ACCENT, brake)
         built.dash.tex.needsUpdate = true
       }
     }
@@ -173,12 +195,19 @@ export function buildUndertowBody(opts: { lite?: boolean; seat?: boolean } = {})
     if (underM) underM.color.copy(violet).multiplyScalar(0.8 * field)
     built.sole.color.copy(violet).multiplyScalar(1.1 * field)
     built.core.color.copy(violet).multiplyScalar(0.55 + 0.25 * field + 0.08 * Math.sin(t * 3.1))
-    // the field's rings fall from the pads' soles to the track, fading as they go; faster squeezed
-    built.rings.forEach((r, k) => {
-      const p = (((t * (0.8 + 0.5 * Math.max(0, sq)) + k / 3) % 1) + 1) % 1
-      r.position.y = 0.46 - 0.44 * p
-      ringM[k].color.copy(violet).multiplyScalar(0.7 * field * (1 - p) * Math.min(1, p * 6))
-    })
+    // the hull over the track: up and down by the float, sideways by the slide. From the seat the eye rides the hull, so the track's space moves the other way.
+    const lift = Math.min(FLOAT_MOST, Math.max(-FLOAT_MOST, num(s.float ?? FLOAT_REST, FLOAT_REST) - FLOAT_REST))
+    const slide = Math.min(SLIDE_MOST, Math.max(-SLIDE_MOST, num(s.slide ?? 0)))
+    if (!opts.lite && !opts.seat) built.body.position.set(slide, hullRest + lift, 0)
+    if (aura) {
+      if (opts.seat) aura.group.position.y = -lift
+      else aura.group.position.x = slide
+      // the field lets go of the track in the air, and takes hold again, over a fifth of a second
+      const dt = Number.isFinite(was) ? Math.min(0.1, Math.max(0, t - was)) : 0
+      was = t
+      airK += ((s.air ? 1 : 0) - airK) * (1 - Math.exp(-dt / 0.2))
+      aura.set({ gap: FLOAT_REST + lift - SOLE_GAP, rest: FLOAT_REST - SOLE_GAP, squeeze: sq, turn: num(s.turn ?? 0), air: airK, clock: t })
+    }
     // the tail light: brighter with an airbrake out
     built.tail.color.setScalar(0.62 + 0.5 * Math.max(brake[0], brake[1]))
     // the lip's sparks, at that side's rear pad
@@ -201,6 +230,7 @@ export function buildUndertowBody(opts: { lite?: boolean; seat?: boolean } = {})
     glass,
     get materials() { return [...materials] },
     dispose() {
+      aura?.dispose()
       const textures = new Set<Texture>()
       group.traverse((c) => {
         const m = c as Mesh

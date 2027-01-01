@@ -14,24 +14,43 @@ export const UNDERTOW_TUNE = {
   stageAccel: 40,
   /** COAST: letting off (or the throttle lower), how slowly it sheds speed. ACCEL let go eases the stage down at `ease`. */
   coast: { decel: 22, ease: 20 },
-  /** ARC LAG: steering turns the nose at once, the path follows this many seconds behind (the tail swings wide). */
-  arcLag: 0.2,
+  /**
+   * ARC LAG: steering turns the nose at once, the path follows this many seconds behind (the tail swings wide). Halved
+   * after the first ride (0.2 was): on top of a thumb's own reaction it made the turns late at 256.
+   */
+  arcLag: 0.1,
   /** How far ahead of the path the nose is drawn at the most while the path catches up, degrees. */
   noseLeadDeg: 9,
-  /** STEERING CAP: a full push, degrees a second at rest; at speed it keeps `floor` of that (about 40 deg/s at 256). */
-  steer: { degS: 90, halfAt: 96, floor: 0.42 },
-  /** AIRBRAKE BITE: one airbrake fully out adds this turn that side, degrees a second. */
-  airbrakeBiteDeg: 60,
+  /**
+   * STEERING CAP: a full push, degrees a second at rest; at speed it keeps `floor` of that (about 66 deg/s at 256). Raised
+   * after the first ride with the airbrakes' bite halved, so the sweepers at 256 are the steering's alone and the
+   * canyon's corner is steering and the airbrake (0.42 was: about 44 deg/s at 256, short of a sweeper's 45).
+   */
+  steer: { degS: 90, halfAt: 96, floor: 0.7 },
+  /**
+   * AIRBRAKE BITE: one airbrake fully out adds this turn that side, degrees a second. Halved after the first ride (owner,
+   * 2026-12-31: "when they kick in they're too powerful and I can't ever make a turn properly"): 60 was.
+   */
+  airbrakeBiteDeg: 30,
   /** AIRBRAKE COST: one airbrake fully out takes this share of the speed a second. */
   airbrakeCost: 0.08,
   /** How quickly an airbrake panel opens and closes, seconds. */
   airbrakeTau: 0.09,
-  /** On touch (and with A/D held hard on keys): past this share of the steering's travel the airbrake on that side opens, more the further. */
-  airbrakeFrom: 0.6,
+  /**
+   * On touch: past this share of the steering's travel the airbrake on that side opens, easing in (a smooth step, never
+   * a snap) to fully out at the end of the travel. Raised after the first ride (owner: "increase the tolerance so that
+   * the air breaks kick in later when you make a hard turn"): 0.6 was.
+   */
+  airbrakeFrom: 0.9,
   /** FULL BRAKE: both airbrakes out, gibsons a second per second. */
   fullBrake: 150,
-  /** BANK: the most it rolls into a turn, and the chase camera's share of the roll. */
-  bank: { maxDeg: 35, camShare: 0.25, tau: 0.22 },
+  /**
+   * BANK: the most the craft tilts into a turn, degrees, eased in and out; the camera's share of it (0: the camera never
+   * rolls, in the seat or behind). Cut after the first ride (owner, 2026-12-31: "it shouldn't roll so much because it's
+   * supposed to be floating off the ground"; "a very slight roll would be a nice touch ... it's got to be really
+   * slight"): 35 was. The turn's cue is the antigrav waves pushing out on the outside of the turn (model.ts).
+   */
+  bank: { maxDeg: 3.5, camShare: 0, tau: 0.3 },
   /** FLOAT: the hull's float over the surface at rest (gibsons at scale 1), the squat at the top speed, the landing dip, the bob. */
   float: { height: 0.9, squat: 0.3, landDip: 0.35, landS: 0.33, bob: 0.05, bobHz: 0.35 },
   /**
@@ -53,6 +72,13 @@ export const UNDERTOW_TUNE = {
   wellCore: 4,
   /** SIZE: drawn at this share of the design's units (the design is 13 long, 9 across the pads). */
   size: 0.6,
+  /**
+   * THE PADS (a touch screen): the left thumb steers, the right thumb's pad is the throttle and the brake (owner,
+   * 2026-12-31). `steerPx`: the thumb's slide, CSS px, for a full turn. `drivePx`: the slide up for full drive (the
+   * speed asked is that share of the top, climbing at CLIMB's rates) and down for the full brake. `dead`: a thumb's
+   * first px that ask nothing.
+   */
+  pads: { steerPx: 56, drivePx: 70, dead: 3 },
   /** SEAT VIEW: the horizon this far down the screen; the eye moved back and down from the model's (craft units). */
   seat: { horizon: 1 / 3, crown: 0.62, back: 0, down: 0 },
 } as const

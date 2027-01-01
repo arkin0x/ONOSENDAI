@@ -62,6 +62,7 @@ import { engineRunning, ignite } from '../lib/ships/ignition'
 import { EMPTY_CRAWL, EMPTY_DECEL } from '../lib/ships/fuel'
 import { askedSpeed, bandEase, bandLocks, springEase, axisFrame, newAxis } from '../lib/ships/analogThrottle'
 import { hover } from '../lib/ships/undertow/hover'
+import { hoverPad, padAsk } from '../lib/ships/undertow/pad'
 import { accelFrame, chaseStep, fanOpen, fansStep, freshAccel, freshChase, leanStep, leanTarget, ridePitch, steerRate, tanHalfFor } from '../lib/ships/ground/ride'
 import { faceWalkToward, walkSteerBy } from '../lib/walkLook'
 import { FOV } from '../scene/camera'
@@ -537,7 +538,10 @@ function groundFrame(dt: number): void {
   const open = walkInputOpen() && !frozen()
   const before = accel.asked
   // ACCEL waits for the engine to run (lib/ships/ignition.ts); the throttle never does.
-  const stage = accelFrame(accel, open && useShipAccel.getState().on && engineRunning(), dt, speed, askedSpeed(k.steps, s.step, s.ease, !!k.analog), k.steps, g)
+  // UNDERTOW's drive pad on a touch screen (lib/ships/undertow/pad.ts): the thumb's slide is the speed asked, its own way.
+  const padded = !!g.hover && hoverPad.on
+  if (padded) { accel.heldS = null; accel.asked = padAsk(accel.asked, open && engineRunning() ? hoverPad.drive : Math.min(0, hoverPad.drive), dt, speed, k.burn) }
+  const stage = padded ? null : accelFrame(accel, open && useShipAccel.getState().on && engineRunning(), dt, speed, askedSpeed(k.steps, s.step, s.ease, !!k.analog), k.steps, g)
   if (stage !== null) {
     clearBand()
     if (stage !== s.step || s.ease !== 0 || s.burn || s.reverse) useShip.setState({ step: stage, burn: false, reverse: false, ease: 0 })
@@ -773,7 +777,7 @@ function writeFlight(dt: number): void {
   // A ground vehicle: ACCEL, the lean into the turn, its fans and the chase camera's roll (lib/ships/ground/ride.ts).
   const g = k.ground
   if (!g) return
-  const held = useShipAccel.getState().on ? 1 : 0
+  const held = Math.max(useShipAccel.getState().on ? 1 : 0, g.hover && hoverPad.on ? Math.max(0, hoverPad.drive) : 0)
   const ak = dt > 0 ? Math.min(1, dt / 0.15) : 1
   f.accel = (f.accel ?? 0) + (held - (f.accel ?? 0)) * ak
   // Leaned by the turn the steering asks (the look takes it a frame later, wherever the camera is).

@@ -43,7 +43,7 @@ const HORNET_PAINT_ICONS: Readonly<Record<string, string>> = Object.fromEntries(
 import { hornetSound } from './hornet/hornetVoice'
 import { buildUndertowCockpit } from './undertow/undertowCockpit'
 import { loadUndertow, undertowModule } from './undertow/data'
-import { keelSvg } from './undertow/hud'
+import { speedSvg } from './undertow/hud'
 import { undertowToyGeometry } from './undertow/item'
 import undertowIcon from './undertow/undertow.png'
 import { undertowSound } from './undertow/undertowVoice'
@@ -104,11 +104,12 @@ export const SHIP_PARTS: Record<string, ShipParts> = {
   // Each colorway (shipDef.ts HORNET_KINDS) the same bike in its own color, its own picture from the bay (hornet/paint/).
   ...Object.fromEntries(HORNET_KINDS.map((k) => [k.id, hornetParts(k.paint)])),
   // UNDERTOW, the 256 class hovercraft (a preview: a kind only where shipDef.ts SHIP_KINDS has it): its body comes in a
-  // chunk of its own (undertow/data.ts), its display is THE KEEL, on the screen (undertow/hud.ts).
+  // chunk of its own (undertow/data.ts). On the screen from the seat only the speed's number (undertow/hud.ts; owner,
+  // 2026-12-31: no speed lights on the HUD, "the nose be the speed indicator", "the numbers should still show").
   [UNDERTOW.id]: {
     sound: undertowSound, cockpit: buildUndertowCockpit, icon: undertowIcon, geometry: undertowToyGeometry,
     model: { load: loadUndertow, loaded: () => undertowModule() !== null },
-    screenHud: (o) => keelSvg(o),
+    screenHud: (o) => speedSvg(o),
   },
 }
 

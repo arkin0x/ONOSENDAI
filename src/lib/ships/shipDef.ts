@@ -445,7 +445,7 @@ export const UNDERTOW: ShipKind = {
     steer: { degS: UT.steer.degS, halfAt: UT.steer.halfAt, floor: UT.steer.floor, power: 1, thumb: { take: 6, dead: 1.5, full: 45, power: 1, expo: 0.3 }, keys: { rise: 0.28, fall: 0.17, reverse: 0.12, gamma: 1.4 } },
     lean: { maxDeg: UT.bank.maxDeg, g: 66.7, tau: UT.bank.tau },
     camRoll: UT.bank.camShare,
-    seat: { back: UT.seat.back, down: UT.seat.down, roll: 0.6, rollTau: 0.1, buzz: { deg: 0.05, hz: 31 }, land: { degPerS: 2, most: 1.4, tau: 0.1 }, accelDeg: 0.8, brakeDeg: 1.2, pitchTau: 0.3 },
+    seat: { back: UT.seat.back, down: UT.seat.down, roll: UT.bank.camShare, rollTau: 0.1, buzz: { deg: 0.05, hz: 31 }, land: { degPerS: 2, most: 1.4, tau: 0.1 }, accelDeg: 0.8, brakeDeg: 1.2, pitchTau: 0.3 },
     fansFrom: 64,
     fansFull: UT.top,
     grip: 'solid',

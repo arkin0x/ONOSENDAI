@@ -6,8 +6,9 @@
  * inside the hood under a flush glass slot. Not typed, as the study was written; body.ts is what the game calls.
  *
  * What the game adds, as parts that move or light on their own (body.ts drives them): the two airbrake flaps and their
- * struts, the eight speed lamps, the engines' light, the violet antigrav light in the hollow under the hull with its
- * falling rings under the pads, the tail light as a glowing decal, the dash's picture.
+ * struts, the speed as one smooth fill of light along the hood's edges (field.ts speedMaterial), the engines' light, the
+ * violet antigrav light in the hollow under the hull, the tail light as a glowing decal, the dash's picture. The violet
+ * field between the pads and the track (its skirts, its pools, the turn's waves) is field.ts, built by body.ts.
  *
  * Craft space: nose -Z, up +Y, right +X, the track surface y = 0, a unit a gibson at scale 1.
  */
@@ -23,7 +24,7 @@ export const HULL_NAME = 'UNDERTOW'
 const PALE = '#121216'
 const INK = '#08080a', AMBER = '#ffb000'
 
-/** The lamps' three states. */
+/** The speed light's three states: unlit, lit, and at the top speed. */
 export const LAMP = { on: ['#ffa800', 1.0], off: [AMBER, 0.13], max: ['#fff0c8', 2.2] }
 
 export function undertowMats(env, col, lite = false) {
@@ -129,25 +130,24 @@ const onDeck = (pts, lift = 0.004) => { const P = pts.map(([x, z]) => [x, sec(Ma
 /** A flat four-cornered sheet with a picture across it: a, b, c, d go round it, the picture's left bottom, right bottom, right top, left top. */
 const sheet = (a, b, c, d) => { const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute([...a, ...b, ...c, ...a, ...c, ...d], 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute([0, 0, 1, 0, 1, 1, 0, 0, 1, 1, 0, 1], 2)); g.computeVertexNormals(); return g }
 
-// ---------------------------------------------------------------- speed as light on the craft: eight marks, one for every 32 g/s
-/** The eight marks' ends along the hood, near to far. They get longer toward the nose so they read evenly from the seat. */
-const SEG = (() => { const zA = -1.5, zB = -6.6, r = 1.2, n = 8, out = []; for (let i = 0; i <= n; i++) out.push(zA + ((zB - zA) * (Math.pow(r, i) - 1)) / (Math.pow(r, n) - 1)); return out })()
+// ---------------------------------------------------------------- speed as light on the craft: one smooth fill, no marks
+/** The fill's run along the hood, from the cab's end to the nose's. */
+const RUN = [-1.5, -6.6]
 const SLOT = [-5.0, -3.2]
-/** A1, EDGE LIGHTS: a bar along each edge of the deck, each mark a part of its own (`lamp0` nearest the cab to `lamp7`). */
-function hoodLamps(b) {
-  for (let i = 0; i < 8; i++) {
-    const len = SEG[i] - SEG[i + 1], zb = SEG[i] - len * 0.1, zf = SEG[i + 1] + len * 0.1
-    for (const s of [1, -1]) b.add('lamp' + i, onDeck([[s * 0.44 * sec(zb).dw, zb], [s * 0.86 * sec(zb).dw, zb], [s * 0.86 * sec(zf).dw, zf], [s * 0.44 * sec(zf).dw, zf]]))
-    b.mat('lamp' + i, b.m.hot(LAMP.off[0], LAMP.off[1]))
-  }
+/** A strip of the speed's light: a0, a1 its near end (the two sides), b0, b1 its far end; uv.x from u0 to u1 along it (field.ts speedMaterial). */
+const strip = (a0, a1, b1, b0, u0 = 0, u1 = 1) => { const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute([...a0, ...a1, ...b1, ...a0, ...b1, ...b0], 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute([u0, 0, u0, 1, u1, 1, u0, 0, u1, 1, u1, 0], 2)); g.computeVertexNormals(); return g }
+/** A1, EDGE LIGHTS, smooth (owner, 2026-12-31: "the nose be the speed indicator"): one unbroken bar along each edge of the deck; its lit length is the speed. */
+function hoodSpeed(b) {
+  const [zb, zf] = RUN, at = (x, z) => [x, sec(z).top + 0.004, z]
+  for (const s of [1, -1]) b.add('speed', strip(at(s * 0.44 * sec(zb).dw, zb), at(s * 0.86 * sec(zb).dw, zb), at(s * 0.86 * sec(zf).dw, zf), at(s * 0.44 * sec(zf).dw, zf)))
 }
 
 // ---------------------------------------------------------------- the dash: a low binnacle in front of the pilot
 const DASH = { phi: 40 * D, at: [0, 1.48, -0.926], X0: -0.78, X1: 0.78, Y0: -0.12, Y1: 0.14 }
 const BROW = [[-0.78, 0.0], [-0.44, 0.03], [-0.33, 0.088], [-0.27, 0.105], [0.27, 0.105], [0.33, 0.088], [0.44, 0.03], [0.78, 0.0]]
 const GRAY = 'rgba(190,196,206,', VIO = '#b47aff'
-/** The dash's picture (A1: one wide screen in a raised center binnacle, switches down its flanks), drawn onto `c` again whenever a number on it changes. */
-export function dashArt(c, accent, speed, brake) {
+/** The dash's picture (A1: one wide screen in a raised center binnacle, switches down its flanks: the core and the airbrakes, no speed), drawn onto `c` again whenever an airbrake on it changes. */
+export function dashArt(c, accent, brake) {
   const { X0, X1, Y0, Y1 } = DASH, S = c.width / (X1 - X0), A = accent
   const x = c.getContext('2d'), U = () => x.setTransform(S, 0, 0, -S, -X0 * S, Y1 * S)
   U(); x.lineJoin = 'miter'
@@ -161,18 +161,12 @@ export function dashArt(c, accent, speed, brake) {
   x.fillStyle = '#050608'; x.fillRect(X0, Y0, X1 - X0, Y1 - Y0)
   line(BROW, GRAY + '0.5)', 0.009); line(BROW.map(([a, b]) => [a, b - 0.01]), A, 0.002, 0.5)
   const screen = (pts) => { poly(pts, '#020407', A, 0.0026); x.save(); path(pts); x.clip(); line([...pts, pts[0]], A, 0.014, 0.16); x.restore() }
-  const digits = (cx, cy, h) => {
-    const hot = speed >= 256 ? '#ffe2a0' : AMBER
-    text(String(speed), cx, cy, h, hot); text('G/S', cx + h * 1.72, cy - h * 0.22, h * 0.26, hot, { al: 0.75 })
-    const w = h * 0.5, g = h * 0.12, x0 = cx - (4 * w + 3 * g) / 2
-    for (let i = 0; i < 4; i++) rect(x0 + i * (w + g), cy - h * 0.86, w, h * 0.1, hot, speed >= (i + 1) * 64 ? 1 : 0.22) // four stages of 64
-  }
   const core = (cx, cy, r) => {
     arc(cx, cy, r, 0, 7, VIO, r * 0.1, 0.3); arc(cx, cy, r, 0.25 * Math.PI, 1.9 * Math.PI, VIO, r * 0.2)
     poly([[cx, cy + r * 0.52], [cx + r * 0.3, cy], [cx, cy - r * 0.52], [cx - r * 0.3, cy]], VIO)
     for (let k = 0; k < 12; k++) { const a = (k * Math.PI) / 6; line([[cx + Math.cos(a) * r * 1.2, cy + Math.sin(a) * r * 1.2], [cx + Math.cos(a) * r * 1.36, cy + Math.sin(a) * r * 1.36]], GRAY + '1)', r * 0.06, 0.7) }
   }
-  const brakes = (cx, cy, w, h) => { [brake[0], brake[1]].forEach((v, k) => { const bx = cx + (k ? 1 : -1) * w * 1.2 - w / 2; poly([[bx, cy - h / 2], [bx + w, cy - h / 2], [bx + w, cy + h / 2], [bx, cy + h / 2]], null, v > 0.05 ? AMBER : A, 0.0024, v > 0.05 ? 1 : 0.7); if (v > 0.05) rect(bx + w * 0.2, cy - h / 2 + h * 0.08, w * 0.6, h * 0.84 * v, AMBER); else rect(bx + w * 0.2, cy - h / 2 + h * 0.08, w * 0.6, h * 0.1, A, 0.8) }) }
+  const brakes = (cx, cy, w, h, out) => { [brake[0], brake[1]].forEach((v, k) => { const bx = cx + (k ? 1 : -1) * out - w / 2; poly([[bx, cy - h / 2], [bx + w, cy - h / 2], [bx + w, cy + h / 2], [bx, cy + h / 2]], null, v > 0.05 ? AMBER : A, 0.0024, v > 0.05 ? 1 : 0.7); if (v > 0.05) rect(bx + w * 0.2, cy - h / 2 + h * 0.08, w * 0.6, h * 0.84 * v, AMBER); else rect(bx + w * 0.2, cy - h / 2 + h * 0.08, w * 0.6, h * 0.1, A, 0.8) }) }
   const sw = (cx, cy, on) => { poly([[cx - 0.011, cy - 0.007], [cx + 0.011, cy - 0.007], [cx + 0.011, cy + 0.007], [cx - 0.008, cy + 0.007], [cx - 0.011, cy + 0.004]], '#7f858f', '#000', 0.0015); rect(cx - 0.007, cy - 0.003, 0.014, 0.0035, on === 2 ? AMBER : on ? A : '#1a1c20') }
   const ruler = (x0, x1, y, n) => { line([[x0, y], [x1, y]], GRAY + '1)', 0.0016, 0.5); for (let k = 0; k <= n; k++) line([[x0 + ((x1 - x0) * k) / n, y], [x0 + ((x1 - x0) * k) / n, y + (k % 4 ? 0.004 : 0.008)]], GRAY + '1)', 0.0016, 0.6) }
   for (const s of [1, -1]) { // the wings carry a lit line and a small mark each
@@ -181,7 +175,8 @@ export function dashArt(c, accent, speed, brake) {
     for (let k = 0; k < 6; k++) rect(w0[0] + s * (0.05 + k * 0.03) - 0.008, w0[1] - 0.04 - k * 0.0027, 0.016, 0.006, GRAY + '1)', k < 4 ? 0.8 : 0.25)
   }
   screen([[-0.215, 0.02], [-0.19, 0.088], [0.19, 0.088], [0.215, 0.02], [0.19, -0.065], [-0.19, -0.065]])
-  digits(-0.02, 0.048, 0.05); core(-0.156, 0.042, 0.025); brakes(0.158, 0.042, 0.013, 0.054); ruler(-0.17, 0.17, -0.024, 32)
+  // no speed here (owner, 2026-12-31: one number on the screen, the HUD's): the core in the middle, an airbrake mark each side of it
+  core(0, 0.04, 0.03); brakes(0, 0.042, 0.016, 0.054, 0.156); ruler(-0.17, 0.17, -0.024, 32)
   line([[-0.104, 0.076], [-0.104, -0.01]], A, 0.0016, 0.4); line([[0.108, 0.076], [0.108, -0.01]], A, 0.0016, 0.4)
   for (const s of [1, -1]) [0.068, 0.044, 0.02].forEach((y, k) => sw(s * (0.258 + k * 0.01), y, s > 0 ? (k === 0 ? 2 : 1) : k < 2 ? 1 : 0))
 }
@@ -192,7 +187,7 @@ function dash(b, col) {
   const face = flat(new THREE.ShapeGeometry(shape)), p = face.getAttribute('position'), uv = face.getAttribute('uv')
   for (let i = 0; i < p.count; i++) uv.setXY(i, (p.getX(i) - X0) / (X1 - X0), (p.getY(i) - Y0) / (Y1 - Y0))
   const c = document.createElement('canvas'); c.width = 1560; c.height = 260
-  dashArt(c, col.main, 0, [0, 0])
+  dashArt(c, col.main, [0, 0])
   const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 8
   // Its own light: the picture as it is drawn, whatever lights the scene.
   b.mat('dash', new THREE.MeshBasicMaterial({ map: tex, toneMapped: false, side: THREE.DoubleSide }))
@@ -279,14 +274,6 @@ function underTex() {
     for (const s of [1, -1]) { blob(-4.4, 2.05 * s, 2.2, 0.9, 0.8); blob(3.6, 3.0 * s, 3.2, 1.2, 0.9) }
   })
 }
-/** One falling ring of the pads' field: a soft outline, long as a pad. */
-function ringTex() {
-  return pic(64, 256, (x, w, h) => {
-    x.fillStyle = '#000'; x.fillRect(0, 0, w, h)
-    x.strokeStyle = '#fff'; x.shadowColor = '#fff'; x.shadowBlur = 6; x.lineWidth = 3
-    x.beginPath(); x.moveTo(w / 2, 10); x.lineTo(w - 10, h * 0.27); x.lineTo(w - 14, h * 0.84); x.lineTo(w / 2, h - 10); x.lineTo(14, h * 0.84); x.lineTo(10, h * 0.27); x.closePath(); x.stroke()
-  })
-}
 /** The tail light, a decal: slanted bars drawing in toward a violet diamond (its own shape; in the spirit of the Skiff's rear glow). */
 function tailTex(accent) {
   return pic(512, 128, (x, w, h) => {
@@ -313,8 +300,9 @@ export const LIFT = 0.05
 export const PADS = [[2.05, -4.4, 0.9, 3], [-2.05, -4.4, 0.9, 3], [3.0, 3.6, 1.4, 4.6], [-3.0, 3.6, 1.4, 4.6]]
 
 // ================================================================ the craft
-// o.cockpit: from the seat, the canopy glass off, the dash in, and none of the lights under and behind the hull; o.lite: the light craft, fewer small parts and no moving lights.
-// Built: { group, flaps [left, right] (turn about x), struts, tells [left, right] (from the seat only), lamps (materials, near to far), dash, plumes, under, rings, tail, sparks }.
+// o.cockpit: from the seat, the canopy glass off, the dash in, and none of the lights in the hollow and behind the hull (body.ts adds the field's part the seat sees); o.lite: the light craft, fewer small parts and no moving lights.
+// o.speed: the speed light's material (field.ts speedMaterial); left out, a dim amber.
+// Built: { group, flaps [left, right] (turn about x), struts, tells [left, right] (from the seat only), speed (the speed light's material), dash, plumes, under, tail, sparks }.
 export function undertow(m, col, o = {}) {
   const b = new Build(m), lite = !!o.lite
   const S = SPEC
@@ -338,7 +326,8 @@ export function undertow(m, col, o = {}) {
     b.add('slot', onDeck(slotPts, 0.005))
     polyline([...slotPts, slotPts[0]].map(([x, z]) => [x, sec(z).top + 0.004, z]), 0.003, 'dark', b)
   }
-  hoodLamps(b)
+  hoodSpeed(b)
+  b.mat('speed', o.speed ?? m.hot(LAMP.off[0], LAMP.off[1]))
   // ---- the canopy: dark glass cut in flat facets like the hood: a raked windscreen, a flat roof, two side panes each side, a long tail pane
   const CAN = [[-0.35, 0.5, 2.0, 1.5, 0.2, 1.78, 1.5, 0.5], [0.9, 0.62, 2.14, 1.6, 0.26, 1.9, 1.6, 0.62], [2.3, 0.5, 2.0, 1.7, 0.18, 1.86, 1.7, 0.5]]
   const cr = [point(0, 1.33, -1.5), ...CAN.map((k) => oct(0, k)), point(0, 1.8, 3.7)]
@@ -416,6 +405,8 @@ export function undertow(m, col, o = {}) {
     // ---- a tail fin on each rear pad, leaning out
     b.add('paint', f(put(prism([[3.3, 1.08], [5.5, 2.5], [6.4, 2.5], [5.9, 1.0]], -0.04, 0.04, 0.015), { rz: -12 * D, x: 2.775, y: -0.08 })))
     b.add('glow', f(put(rod([0, 2.5, 6.4], [0, 1.02, 5.9], 0.015, 6), { rz: -12 * D, x: 2.775, y: -0.08 })))
+    // the speed again for whoever follows: the same fill climbing each fin's trailing edge, foot to tip (uv.x 2 to 3: even along its length)
+    if (!o.cockpit) b.add('speed', f(put(strip([-0.05, 1.06, 5.935], [0.05, 1.06, 5.935], [0.05, 2.47, 6.405], [-0.05, 2.47, 6.405], 2, 3), { rz: -12 * D, x: 2.775, y: -0.08 })))
     // ---- nose planes
     b.add('black', f(put(slab([[0, -0.4], [0.85, 0.75], [0.8, 1.0], [0, 0.4]], 0, 0.035, 0.012), { x: 0.2, y: 0.8, z: -5.9 })))
     b.add('glow', f(put(rod([0.02, 0.02, -0.4], [0.85, 0.02, 0.75], 0.012, 6), { x: 0.2, y: 0.8, z: -5.9 })))
@@ -430,9 +421,8 @@ export function undertow(m, col, o = {}) {
   for (const st of struts) body.add(st)
   for (const tl of tells) if (tl) body.add(tl)
   const find = (name) => body.children.find((c) => c.name === name)
-  const lamps = Array.from({ length: 8 }, (_, i) => find('lamp' + i).material)
   // ---- the lights that move (never on the light craft)
-  let plumes = null, under = null, rings = [], sparks = []
+  let plumes = null, under = null, sparks = []
   if (!lite && !o.cockpit) {
     // the engines' light: both cones a unit long from the mouths, stretched by the spool
     const pb = new Build(m); for (const s of [1, -1]) plume(pb, ENGINE_AT[0] * s, ENGINE_AT[1], 0.36)
@@ -444,14 +434,6 @@ export function undertow(m, col, o = {}) {
     // uv: u along z, v along x (underTex's plan)
     under.geometry.setAttribute('uv', new THREE.Float32BufferAttribute([0, 1, 1, 1, 1, 0, 0, 1, 1, 0, 0, 0], 2))
     under.name = 'under'; under.renderOrder = 2; body.add(under)
-    // the field's rings, falling from each pad's sole to the track: three, a third of the way apart
-    const rt = ringTex()
-    for (let k = 0; k < 3; k++) {
-      const gs = []
-      for (const [x, z, w, l] of PADS) gs.push(sheet([x - w * 0.42, 0, z + l * 0.5], [x + w * 0.42, 0, z + l * 0.5], [x + w * 0.42, 0, z - l * 0.5], [x - w * 0.42, 0, z - l * 0.5]))
-      const rb = new Build(m); rb.add('ring', gs); rb.mat('ring', new THREE.MeshBasicMaterial({ map: rt, color: new THREE.Color(VIOLET), ...add }))
-      const ring = rb.done().children[0]; ring.renderOrder = 2; rings.push(ring); body.add(ring)
-    }
     // sparks at a rear pad's outer edge, for the lip: a few thin shards thrown back and up, shown only while it scrapes
     for (const s of [-1, 1]) {
       const pos = []
@@ -462,5 +444,5 @@ export function undertow(m, col, o = {}) {
     }
   }
   const group = new THREE.Group(); group.add(body)
-  return { group, body, flaps, struts, tells, lamps, dash: dashOf, plumes, under, rings, sparks, sole: find('sole').material, core: find('core').material, tail: find('tail').material, engine: [find('engine').material, find('engineRing').material] }
+  return { group, body, flaps, struts, tells, speed: find('speed').material, dash: dashOf, plumes, under, sparks, sole: find('sole').material, core: find('core').material, tail: find('tail').material, engine: [find('engine').material, find('engineRing').material] }
 }

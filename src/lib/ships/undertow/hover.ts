@@ -32,7 +32,9 @@ const clamp = (x: number, a: number, b: number): number => Math.min(b, Math.max(
 /** How far `push` (-1 to 1, the steering) opens each airbrake on a touch screen. */
 export function steerAirbrake(push: number, from: number = T.airbrakeFrom): { l: number; r: number } {
   const p = clamp(push, -1, 1), a = Math.abs(p)
-  const k = a > from ? (a - from) / Math.max(1e-6, 1 - from) : 0
+  const x = a > from ? Math.min(1, (a - from) / Math.max(1e-6, 1 - from)) : 0
+  // Eased in, never snapped open: a smooth step over the last of the travel.
+  const k = x * x * (3 - 2 * x)
   return { l: p < 0 ? k : 0, r: p > 0 ? k : 0 }
 }
 
@@ -53,10 +55,12 @@ export interface HoverOut {
  * from the steering, positive right) with the airbrakes' bite, lagged onto the path; the nose's lead written to
  * undertowLive. `open`: the controls are the player's (no menu over them).
  */
-export function hoverFrame(dt: number, push: number, steerYaw: number, open: boolean): HoverOut {
+export function hoverFrame(dt: number, push: number, steerYaw: number, open: boolean, brake = 0): HoverOut {
   const fromSteer = open && isTouch() ? steerAirbrake(push) : { l: 0, r: 0 }
-  const wantL = open ? Math.max(hoverKeys.left ? 1 : 0, fromSteer.l) : 0
-  const wantR = open ? Math.max(hoverKeys.right ? 1 : 0, fromSteer.r) : 0
+  // The drive pad pulled down (pad.ts): both airbrakes out together, the full brake by how far.
+  const both = open ? clamp(brake, 0, 1) : 0
+  const wantL = open ? Math.max(hoverKeys.left ? 1 : 0, fromSteer.l, both) : 0
+  const wantR = open ? Math.max(hoverKeys.right ? 1 : 0, fromSteer.r, both) : 0
   const L = (undertowLive.brakeL = clamp(ease(undertowLive.brakeL, wantL, dt, T.airbrakeTau), 0, 1))
   const R = (undertowLive.brakeR = clamp(ease(undertowLive.brakeR, wantR, dt, T.airbrakeTau), 0, 1))
   const full = Math.min(L, R)
@@ -65,6 +69,12 @@ export function hoverFrame(dt: number, push: number, steerYaw: number, open: boo
   hover.yawAdd = bite
   const asked = steerYaw + bite
   hover.lagYaw = ease(hover.lagYaw, asked, dt, T.arcLag)
+  // The turn as the craft shows it (the antigrav waves out on the outside, the fins): the turn asked against the
+  // steering's full turn at this speed (the turn asked a share of push, its power 1; else the floor's), eased as the
+  // path is. The hull slides a little to the outside while the path catches up.
+  const reach = Math.abs(push) > 0.05 && Math.abs(steerYaw) > 1e-6 ? Math.abs(steerYaw / push) : (T.steer.degS * T.steer.floor * Math.PI) / 180
+  undertowLive.turn = clamp(ease(undertowLive.turn, clamp(asked / Math.max(1e-3, reach), -1, 1), dt, T.arcLag), -1, 1)
+  undertowLive.slide = clamp(-(asked - hover.lagYaw) * T.arcLag * 1.5, -0.6, 0.6)
   const most = (T.noseLeadDeg * Math.PI) / 180
   undertowLive.noseYaw = clamp((asked - hover.lagYaw) * T.arcLag * 2, -most, most)
   const scrub = clamp(T.airbrakeCost * Math.max(L, R) * (1 - full) * Math.max(0, dt), 0, 1)
@@ -93,6 +103,6 @@ export function floatFrame(clock: number, speed: number, top: number, wall: numb
 export function hoverReset(): void {
   hover.lagYaw = 0; hover.yawAdd = 0
   hoverKeys.left = false; hoverKeys.right = false
-  undertowLive.brakeL = 0; undertowLive.brakeR = 0; undertowLive.noseYaw = 0; undertowLive.lip = 0; undertowLive.wall = 0
+  undertowLive.brakeL = 0; undertowLive.brakeR = 0; undertowLive.noseYaw = 0; undertowLive.turn = 0; undertowLive.slide = 0; undertowLive.lip = 0; undertowLive.wall = 0
   undertowLive.squeeze = 0; undertowLive.float = T.float.height; undertowLive.air = false
 }

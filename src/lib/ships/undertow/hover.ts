@@ -5,7 +5,7 @@
  *
  * | Part | What |
  * |---|---|
- * | airbrakes | Q and E held (hoverKeys); on a touch screen also steering past `airbrakeFrom` of the travel opens that side's, more the further. One out turns you that way by up to `airbrakeBiteDeg` a second and costs `airbrakeCost` of the speed a second; both out are the FULL BRAKE |
+ * | airbrakes | Q and E held (hoverKeys); steering past `airbrakeFrom` of the travel (a thumb, or A or D held) opens that side's, more the further. One out turns you that way by up to `airbrakeBiteDeg` a second and costs `airbrakeCost` of the speed a second; both out are the FULL BRAKE: S held (hoverKeys.both), or DRIVE pulled down on a phone |
  * | arc lag | the turn asked (steering and airbrake) reaches the path `arcLag` seconds behind; the nose is drawn ahead by the difference, so the tail swings wide |
  * | the float | the hull over its glide path: squats with speed, dips on a landing, a slow bob at rest; the cushion squeezed high on a wall or scraping a lip, light in the air |
  */
@@ -13,23 +13,16 @@
 import { UNDERTOW_TUNE as T } from './tune'
 import { undertowLive } from './state'
 
-/** Q and E held (hooks/useKeyboard.ts, only while seated in a hovercraft). */
-export const hoverKeys = { left: false, right: false }
-
-/** A touch screen, where steering past the airbrake point opens the airbrake (read once). */
-let touch: boolean | null = null
-const isTouch = (): boolean => {
-  if (touch === null) { try { touch = typeof matchMedia !== 'undefined' && matchMedia('(pointer: coarse)').matches } catch { touch = false } }
-  return touch
-}
-
-/** For tests: touch as given. */
-export function setHoverTouchForTest(v: boolean | null): void { touch = v }
+/**
+ * The keys held in a hovercraft's seat (hooks/useKeyboard.ts): Q and E its airbrakes, S both (the full brake), W the
+ * drive (as DRIVE pushed all the way up: no stages; let go, it coasts; owner, 2027-01-01).
+ */
+export const hoverKeys = { left: false, right: false, both: false, up: false }
 
 const ease = (now: number, to: number, dt: number, tau: number): number => (tau > 0 && dt > 0 ? now + (to - now) * (1 - Math.exp(-dt / tau)) : to)
 const clamp = (x: number, a: number, b: number): number => Math.min(b, Math.max(a, Number.isFinite(x) ? x : 0))
 
-/** How far `push` (-1 to 1, the steering) opens each airbrake on a touch screen. */
+/** How far `push` (-1 to 1, the steering: a thumb's slide or A and D's wind-up) opens each airbrake. */
 export function steerAirbrake(push: number, from: number = T.airbrakeFrom): { l: number; r: number } {
   const p = clamp(push, -1, 1), a = Math.abs(p)
   const x = a > from ? Math.min(1, (a - from) / Math.max(1e-6, 1 - from)) : 0
@@ -56,9 +49,11 @@ export interface HoverOut {
  * undertowLive. `open`: the controls are the player's (no menu over them).
  */
 export function hoverFrame(dt: number, push: number, steerYaw: number, open: boolean, brake = 0): HoverOut {
-  const fromSteer = open && isTouch() ? steerAirbrake(push) : { l: 0, r: 0 }
-  // The drive pad pulled down (pad.ts): both airbrakes out together, the full brake by how far.
-  const both = open ? clamp(brake, 0, 1) : 0
+  // The steering past the airbrake point opens that side's, on a phone and a keyboard alike (owner, 2027-01-01: A or D
+  // held must open it as the thumb does).
+  const fromSteer = open ? steerAirbrake(push) : { l: 0, r: 0 }
+  // The drive pad pulled down (pad.ts), or S held: both airbrakes out together, the full brake (the pad's by how far).
+  const both = open ? Math.max(clamp(brake, 0, 1), hoverKeys.both ? 1 : 0) : 0
   const wantL = open ? Math.max(hoverKeys.left ? 1 : 0, fromSteer.l, both) : 0
   const wantR = open ? Math.max(hoverKeys.right ? 1 : 0, fromSteer.r, both) : 0
   const L = (undertowLive.brakeL = clamp(ease(undertowLive.brakeL, wantL, dt, T.airbrakeTau), 0, 1))
@@ -87,7 +82,9 @@ export function hoverFrame(dt: number, push: number, steerYaw: number, open: boo
  */
 export function floatFrame(clock: number, speed: number, top: number, wall: number, lip: number, air: boolean, sinceLand: number): void {
   const x = top > 0 ? clamp(speed / top, 0, 1) : 0
-  const dip = sinceLand >= 0 && sinceLand < T.float.landS * 3 ? Math.exp(-sinceLand / (T.float.landS / 2)) * Math.sin(Math.min(Math.PI / 2, (sinceLand / T.float.landS) * 6)) : 0
+  // The landing's dip, by how hard it hit (state.ts impact): a gentle touchdown barely dips, a hard hit squashes the cushion flat.
+  const hit = 0.3 + 0.7 * clamp(undertowLive.impact, 0, 1)
+  const dip = sinceLand >= 0 && sinceLand < T.float.landS * 3 ? hit * Math.exp(-sinceLand / (T.float.landS / 2)) * Math.sin(Math.min(Math.PI / 2, (sinceLand / T.float.landS) * 6)) : 0
   const bob = T.float.bob * (1 - x) * Math.sin(2 * Math.PI * T.float.bobHz * clock)
   undertowLive.float = air ? T.float.height + 0.15 : T.float.height - T.float.squat * x - T.float.landDip * dip + bob
   undertowLive.squeeze = air ? -0.6 : clamp(0.25 * x + 0.8 * dip + 0.5 * wall + 0.6 * lip, -1, 1)
@@ -102,7 +99,8 @@ export function floatFrame(clock: number, speed: number, top: number, wall: numb
 /** Everything back at rest (getting out). */
 export function hoverReset(): void {
   hover.lagYaw = 0; hover.yawAdd = 0
-  hoverKeys.left = false; hoverKeys.right = false
+  hoverKeys.left = false; hoverKeys.right = false; hoverKeys.both = false; hoverKeys.up = false
   undertowLive.brakeL = 0; undertowLive.brakeR = 0; undertowLive.noseYaw = 0; undertowLive.turn = 0; undertowLive.slide = 0; undertowLive.lip = 0; undertowLive.wall = 0
   undertowLive.squeeze = 0; undertowLive.float = T.float.height; undertowLive.air = false
+  undertowLive.impact = 0; undertowLive.scrape = 0; undertowLive.scrapeSide = 0
 }

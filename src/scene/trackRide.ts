@@ -404,13 +404,14 @@ function stepRide(dt: number): void {
     accel: Math.max(1, shipDrive.accel),
     decel: Math.max(1, shipDrive.decel, fullBrake),
     yawRate: hv ? hv.yaw : steerYaw,
-    hover: g.hover ? { wallGravity: UNDERTOW_TUNE.wallRide.gravity, lipBand: UNDERTOW_TUNE.wallRide.lipBand, lipCost: UNDERTOW_TUNE.wallRide.lipCost } : undefined,
+    hover: g.hover ? { wallGravity: UNDERTOW_TUNE.wallRide.gravity, lipBand: UNDERTOW_TUNE.wallRide.lipBand, lipCost: UNDERTOW_TUNE.wallRide.lipCost, air: UNDERTOW_TUNE.air, land: UNDERTOW_TUNE.land, scrape: UNDERTOW_TUNE.scrape } : undefined,
     push: shipFlight.strafe,
     laneOn: !!g.lane,
     laneStrength: g.lane?.strength ?? 1,
     top: k?.burn,
     rail: g.lane?.rail,
-    jump: jumped && open ? JUMP_SPEED : 0,
+    // A hovercraft has no JUMP (UNDERTOW_TUNE.jump; 2027-01-01): its air comes only from kickers, ramps and crests.
+    jump: jumped && open && (!g.hover || UNDERTOW_TUNE.jump) ? JUMP_SPEED : 0,
     airRight: g.airRight,
   }, track.clock)
   track.clock += Math.max(0, Math.min(0.25, dt))
@@ -434,7 +435,7 @@ function stepRide(dt: number): void {
       } else crossCheck(track.laps, stackChecks(c, own).indexOf(e.piece), e.forward)
       if (e.forward) lastLine.piece = e.piece
     }
-    if (e.kind === 'land') { lapsFor(e.piece); undertowLive.landedAt = track.clock }
+    if (e.kind === 'land') { lapsFor(e.piece); undertowLive.landedAt = track.clock; undertowLive.impact = landImpact(e.impact) }
     if (e.kind === 'lost' && g.hover) {
       // A hovercraft that flew off and fell too far (owner, 2026-12-31): back on the last line it crossed, still.
       respawn()
@@ -448,8 +449,24 @@ function stepRide(dt: number): void {
     }
   }
   trackHold.speed = track.rider.v
+  if (g.hover) { undertowLive.scrape = track.rider.mode === 'road' ? hoverHit.scrape : 0; undertowLive.scrapeSide = hoverHit.scrapeSide }
   if (g.hover) hoverLook()
   followWalker()
+}
+
+/** How hard a landing hit, 0 to 1, from the share of the speed it cost (UNDERTOW_TUNE.land.hardAt is a full hit). */
+export function landImpact(cost: number | undefined): number {
+  return cost === undefined || !Number.isFinite(cost) ? 0 : Math.max(0, Math.min(1, cost / UNDERTOW_TUNE.land.hardAt))
+}
+
+/**
+ * The camera's jolt as a hovercraft hits the course, gibsons down its up (never a roll): a quick drop and a damped
+ * rebound over about a fifth of a second, by how hard it hit (UNDERTOW_TUNE.land.joltG at a full hit).
+ */
+export function landJolt(since: number, impact: number): number {
+  if (!(since >= 0) || since > 0.4 || !(impact > 0)) return 0
+  // Down to its deepest in 40 ms, a smaller rebound over its eighth of a second after, settled by 0.4 s.
+  return UNDERTOW_TUNE.land.joltG * Math.min(1, impact) * Math.exp(-since / 0.1) * Math.sin((2 * Math.PI * since) / 0.16)
 }
 
 /** The last lap line a hovercraft crossed going forward (its respawn point), or -1: the course's start gate. */
@@ -613,6 +630,8 @@ export function trackFrame(camera: Camera, dt: number): void {
     cPos.copy(cEye)
     cLook.copy(cam.fwd)
   }
+  // A hard landing jolts the view down and back (landJolt), in the seat and behind, never rolled.
+  if (chase?.hover) cPos.addScaledVector(cUp, -landJolt(track.clock - undertowLive.landedAt, undertowLive.impact))
   if (track.shot) {
     cPos.set(...track.shot.at)
     cLook.set(...track.shot.look).sub(cPos).normalize()

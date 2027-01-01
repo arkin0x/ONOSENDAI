@@ -354,7 +354,8 @@ export function ShipKeysChip(): JSX.Element | null {
   const padOut = useWorkPad((s) => !!kind && s.placed?.kind === kind.id)
   // W or S pressed meanwhile: a short pulse, as on the plate in the throttle's place (hud/ShipThrottle.tsx).
   const pulse = useStowPulse(padOut)
-  if (!kind) return null
+  // A hovercraft prints its keys on its own pads (hud/HoverPads.tsx; owner, 2027-01-01): no strip.
+  if (!kind || kind.ground?.hover) return null
   const keys = kind.keys ?? SHIP_KEYS
   // Four controls or more (the Cyber Hornet's THROTTLE, STEER, ACCEL and JUMP) do not fit a row beside the hotbar in the
   // room a ship's three take: each name then stands over its keys, so the chip is no wider than a ship's (styles.css).

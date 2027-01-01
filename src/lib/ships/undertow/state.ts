@@ -34,6 +34,17 @@ export const undertowLive = {
   slide: 0,
   /** The ride's clock when it last landed, seconds (the dip, the thump). */
   landedAt: -Infinity,
+  /**
+   * How hard that landing hit the course, 0 (a gentle touchdown off a small crest) to 1 (a long, crooked fall): the
+   * speed it cost as a share (tune.ts land), read by the impact's sparks, flash, squash, jolt and thud.
+   */
+  impact: 0,
+  /**
+   * Scraping a wall now, 0 to 1 (any contact with a curled wall, more the harder it is angled in and the higher up it;
+   * tune.ts scrape): the sparks along the contact and the scrape sound. `scrapeSide` -1 left, 1 right.
+   */
+  scrape: 0,
+  scrapeSide: 0,
   clock: 0,
 }
 

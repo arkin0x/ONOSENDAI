@@ -6,7 +6,7 @@
  * inside the hood under a flush glass slot. Not typed, as the study was written; body.ts is what the game calls.
  *
  * What the game adds, as parts that move or light on their own (body.ts drives them): the two airbrake flaps and their
- * struts, the speed as one smooth fill of light along the hood's edges (field.ts speedMaterial), the engines' light, the
+ * struts, the speed as one smooth fill of light in a thin lamp along each of the hood's edges (field.ts speedMaterial), the engines' light, the
  * violet antigrav light in the hollow under the hull, the tail light as a glowing decal, the dash's picture. The violet
  * field between the pads and the track (its skirts, its pools, the turn's waves) is field.ts, built by body.ts.
  *
@@ -136,10 +136,46 @@ const RUN = [-1.5, -6.6]
 const SLOT = [-5.0, -3.2]
 /** A strip of the speed's light: a0, a1 its near end (the two sides), b0, b1 its far end; uv.x from u0 to u1 along it (field.ts speedMaterial). */
 const strip = (a0, a1, b1, b0, u0 = 0, u1 = 1) => { const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute([...a0, ...a1, ...b1, ...a0, ...b1, ...b0], 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute([u0, 0, u0, 1, u1, 1, u0, 0, u1, 1, u1, 0], 2)); g.computeVertexNormals(); return g }
-/** A1, EDGE LIGHTS, smooth (owner, 2026-12-31: "the nose be the speed indicator"): one unbroken bar along each edge of the deck; its lit length is the speed. */
+/**
+ * A1, EDGE LIGHTS, smooth (owner, 2026-12-31: "the nose be the speed indicator"): one unbroken lamp along each edge of
+ * the deck; its lit length is the speed. A thin lamp in a channel of its own (owner, 2027-01-01, parked: the broad bars
+ * unlit read as two painted bands on a plain wedge): unlit it is dark glass with a faint thread down it, never a color.
+ */
+const LAMP_X = [0.6, 0.86]
 function hoodSpeed(b) {
-  const [zb, zf] = RUN, at = (x, z) => [x, sec(z).top + 0.004, z]
-  for (const s of [1, -1]) b.add('speed', strip(at(s * 0.44 * sec(zb).dw, zb), at(s * 0.86 * sec(zb).dw, zb), at(s * 0.86 * sec(zf).dw, zf), at(s * 0.44 * sec(zf).dw, zf)))
+  const [zb, zf] = RUN, at = (x, z) => [x, sec(z).top + 0.0045, z]
+  for (const s of [1, -1]) b.add('speed', strip(at(s * LAMP_X[0] * sec(zb).dw, zb), at(s * LAMP_X[1] * sec(zb).dw, zb), at(s * LAMP_X[1] * sec(zf).dw, zf), at(s * LAMP_X[0] * sec(zf).dw, zf)))
+}
+/** Points [x, z] turned to go round the way that faces up off the deck. */
+const faceUp = (pts) => { const [a, b, c] = pts, y = (b[1] - a[1]) * (c[0] - a[0]) - (b[0] - a[0]) * (c[1] - a[1]); return y >= 0 ? pts : [...pts].reverse() }
+/**
+ * The hood as it is seen from the seat (never on the light craft): real parts, so they are sharp however near the eye is.
+ * Each lamp's channel (a bed of dark glass, a fine bright rail each side), two satin panels let into the gloss deck fore
+ * and aft of the core's slot with a bright line round each, chevron seams across the deck, and the chisel's edges at the point.
+ */
+function hoodDetail(b) {
+  const [zb, zf] = RUN, dw = (z) => sec(z).dw, top = (x, z, l = 0.004) => [x, sec(z).top + l, z]
+  for (const s of [1, -1]) {
+    const x0 = LAMP_X[0] - 0.05, x1 = LAMP_X[1] + 0.04
+    b.add('intake', onDeck([[s * x0 * dw(zb + 0.05), zb + 0.05], [s * x1 * dw(zb + 0.05), zb + 0.05], [s * x1 * dw(zf - 0.05), zf - 0.05], [s * x0 * dw(zf - 0.05), zf - 0.05]], 0.002))
+    for (const x of [x0, x1]) b.add('chrome', rod(top(s * x * dw(zb + 0.05), zb + 0.05), top(s * x * dw(zf - 0.05), zf - 0.05), 0.0035, 4, 0.002))
+    // the chisel: a bright edge from each corner of the deck to the point
+    b.add('chrome', rod(top(s * dw(-6.9), -6.9, 0.003), [0, TIP[1] + 0.003, TIP[0]], 0.005, 4, 0.0015))
+  }
+  // the satin panels: long pointed shapes on the deck's middle, clear of the slot
+  const IN = 0.42
+  for (const [z0, z1] of [[-6.45, -5.28], [-2.96, -1.62]]) {
+    const a = z0 + 0.22, c = z1 - 0.22
+    const pts = [[0, z0], [IN * dw(a), a], [IN * dw(c), c], [0, z1], [-IN * dw(c), c], [-IN * dw(a), a]]
+    b.add('dark', onDeck(faceUp(pts), 0.002))
+    polyline([...pts, pts[0]].map(([x, z]) => top(x, z, 0.003)), 0.0022, 'steel', b)
+  }
+  // the seams: a chevron cut across the deck between the lamps, a fine bright line behind each
+  for (const z of [-6.62, -5.1, -3.1, -1.5]) {
+    const w = (LAMP_X[0] - 0.07) * dw(z), v = 0.06
+    polyline([top(-w, z), top(0, z - v), top(w, z)], 0.0036, 'intake', b)
+    polyline([top(-w, z + 0.016, 0.0035), top(0, z - v + 0.016, 0.0035), top(w, z + 0.016, 0.0035)], 0.0014, 'steel', b)
+  }
 }
 
 // ---------------------------------------------------------------- the dash: a low binnacle in front of the pilot
@@ -290,7 +326,7 @@ function tailTex(accent) {
   })
 }
 
-/** Where each engine's mouth is, and each rear pad's outer edge (the sparks). */
+/** Where each engine's mouth is. */
 export const ENGINE_AT = [1.62, 1.1, 5.25 + 1.05 * 0.34]
 export const HINGE = [1.62, 1.585, 2.3]
 /** A flap's angle, degrees, folded to out. */
@@ -301,8 +337,8 @@ export const PADS = [[2.05, -4.4, 0.9, 3], [-2.05, -4.4, 0.9, 3], [3.0, 3.6, 1.4
 
 // ================================================================ the craft
 // o.cockpit: from the seat, the canopy glass off, the dash in, and none of the lights in the hollow and behind the hull (body.ts adds the field's part the seat sees); o.lite: the light craft, fewer small parts and no moving lights.
-// o.speed: the speed light's material (field.ts speedMaterial); left out, a dim amber.
-// Built: { group, flaps [left, right] (turn about x), struts, tells [left, right] (from the seat only), speed (the speed light's material), dash, plumes, under, tail, sparks }.
+// o.speed: the speed light's material (field.ts speedMaterial); left out, an unlit lamp's dark.
+// Built: { group, flaps [left, right] (turn about x), struts, tells [left, right] (from the seat only), speed (the speed light's material), dash, plumes, under, tail }. The sparks are sparks.ts, built by body.ts.
 export function undertow(m, col, o = {}) {
   const b = new Build(m), lite = !!o.lite
   const S = SPEC
@@ -327,7 +363,9 @@ export function undertow(m, col, o = {}) {
     polyline([...slotPts, slotPts[0]].map(([x, z]) => [x, sec(z).top + 0.004, z]), 0.003, 'dark', b)
   }
   hoodSpeed(b)
-  b.mat('speed', o.speed ?? m.hot(LAMP.off[0], LAMP.off[1]))
+  if (!lite) hoodDetail(b)
+  // the light craft's lamp: dark, as an unlit one is
+  b.mat('speed', o.speed ?? m.hot(LAMP.off[0], 0.03))
   // ---- the canopy: dark glass cut in flat facets like the hood: a raked windscreen, a flat roof, two side panes each side, a long tail pane
   const CAN = [[-0.35, 0.5, 2.0, 1.5, 0.2, 1.78, 1.5, 0.5], [0.9, 0.62, 2.14, 1.6, 0.26, 1.9, 1.6, 0.62], [2.3, 0.5, 2.0, 1.7, 0.18, 1.86, 1.7, 0.5]]
   const cr = [point(0, 1.33, -1.5), ...CAN.map((k) => oct(0, k)), point(0, 1.8, 3.7)]
@@ -405,8 +443,6 @@ export function undertow(m, col, o = {}) {
     // ---- a tail fin on each rear pad, leaning out
     b.add('paint', f(put(prism([[3.3, 1.08], [5.5, 2.5], [6.4, 2.5], [5.9, 1.0]], -0.04, 0.04, 0.015), { rz: -12 * D, x: 2.775, y: -0.08 })))
     b.add('glow', f(put(rod([0, 2.5, 6.4], [0, 1.02, 5.9], 0.015, 6), { rz: -12 * D, x: 2.775, y: -0.08 })))
-    // the speed again for whoever follows: the same fill climbing each fin's trailing edge, foot to tip (uv.x 2 to 3: even along its length)
-    if (!o.cockpit) b.add('speed', f(put(strip([-0.05, 1.06, 5.935], [0.05, 1.06, 5.935], [0.05, 2.47, 6.405], [-0.05, 2.47, 6.405], 2, 3), { rz: -12 * D, x: 2.775, y: -0.08 })))
     // ---- nose planes
     b.add('black', f(put(slab([[0, -0.4], [0.85, 0.75], [0.8, 1.0], [0, 0.4]], 0, 0.035, 0.012), { x: 0.2, y: 0.8, z: -5.9 })))
     b.add('glow', f(put(rod([0.02, 0.02, -0.4], [0.85, 0.02, 0.75], 0.012, 6), { x: 0.2, y: 0.8, z: -5.9 })))
@@ -422,7 +458,7 @@ export function undertow(m, col, o = {}) {
   for (const tl of tells) if (tl) body.add(tl)
   const find = (name) => body.children.find((c) => c.name === name)
   // ---- the lights that move (never on the light craft)
-  let plumes = null, under = null, sparks = []
+  let plumes = null, under = null
   if (!lite && !o.cockpit) {
     // the engines' light: both cones a unit long from the mouths, stretched by the spool
     const pb = new Build(m); for (const s of [1, -1]) plume(pb, ENGINE_AT[0] * s, ENGINE_AT[1], 0.36)
@@ -434,15 +470,7 @@ export function undertow(m, col, o = {}) {
     // uv: u along z, v along x (underTex's plan)
     under.geometry.setAttribute('uv', new THREE.Float32BufferAttribute([0, 1, 1, 1, 1, 0, 0, 1, 1, 0, 0, 0], 2))
     under.name = 'under'; under.renderOrder = 2; body.add(under)
-    // sparks at a rear pad's outer edge, for the lip: a few thin shards thrown back and up, shown only while it scrapes
-    for (const s of [-1, 1]) {
-      const pos = []
-      for (let i = 0; i < 9; i++) { const a = 0.25 + i * 0.14, l = 0.5 + ((i * 7) % 5) * 0.22, w = 0.012; pos.push(0, 0, 0, s * 0.1 * i * 0.3, Math.sin(a) * l, Math.cos(a) * l, w, Math.sin(a) * l * 0.5, Math.cos(a) * l * 0.5 + w) }
-      const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3))
-      const sp = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ color: new THREE.Color('#ffd9a0').multiplyScalar(1.6), ...add }))
-      sp.position.set(3.44 * s, 0.62, 4.2); sp.visible = false; sp.name = 'sparks'; sp.renderOrder = 3; sparks.push(sp); body.add(sp)
-    }
   }
   const group = new THREE.Group(); group.add(body)
-  return { group, body, flaps, struts, tells, speed: find('speed').material, dash: dashOf, plumes, under, sparks, sole: find('sole').material, core: find('core').material, tail: find('tail').material, engine: [find('engine').material, find('engineRing').material] }
+  return { group, body, flaps, struts, tells, speed: find('speed').material, dash: dashOf, plumes, under, sole: find('sole').material, core: find('core').material, tail: find('tail').material, engine: [find('engine').material, find('engineRing').material] }
 }

@@ -8,9 +8,9 @@ import { describe, expect, it } from 'vitest'
 import { Matrix4, Vector3 } from 'three'
 import { exactEnds, pieceDef, pieceFrames, sectionOf, type Section } from '../../pieces'
 import { layCourse, type Placed } from '../../course'
-import { builderKit, builderKits, mirrorSymmetric, itemSteps, type KitId } from '../kits'
-import { FIT, closeTrack, fitsSocket, gapOf, layBuild, putStep, socketsOf, stepMove, type BuildStep, type TrackBuild } from '../build'
-import { exportTrack, importTrack } from '../share'
+import { builderKit, builderKits, itemConn, mirrorSymmetric, itemSteps, paletteItem, type KitId, type PaletteItem } from '../kits'
+import { FIT, closeTrack, fitsSocket, gapOf, layBuild, putStep, socketConns, socketsOf, stepMove, type BuildStep, type TrackBuild } from '../build'
+import { READY_MADE, exportTrack, importTrack } from '../share'
 
 const v3 = (a: Float64Array, i: number): Vector3 => new Vector3(a[i * 3], a[i * 3 + 1], a[i * 3 + 2])
 const sec = (pl: Placed, i: number): Section => sectionOf(pl.sec, i, { aL: 0, aR: 0, lL: 0, lR: 0, rL: 0, rR: 0, tL: 0, tR: 0, th: 0 })
@@ -50,12 +50,29 @@ describe('sockets: every piece ends exactly where its closed form says', () => {
   })
 })
 
+/** Whether `b` may follow `a` (the connector `a` leaves is the one `b` meets; nothing after an end), each as laid in `kit`'s palette. */
+const follows = (kit: KitId, a: BuildStep, b: BuildStep): boolean => {
+  const ia = paletteItem(kit, a.id)!, ib = paletteItem(kit, b.id)!
+  return !ia.end && itemConn(ia, kitOf(kit, a.id), !!a.flip).out === itemConn(ib, kitOf(kit, b.id), !!b.flip).in
+}
+const kitOf = (kit: KitId, id: string): KitId => (builderKit(kit).items.some((q) => q.id === id) ? kit : kit === 'hornet' ? 'hover' : 'hornet')
+
 describe('joints: every pair of pieces, each way round and each hand', () => {
+  // Each kit's pieces with each other, and across the adapters: an adapter then every piece of the other kit, and back.
+  const pairs = (kit: KitId): Array<[BuildStep, BuildStep]> => {
+    const own = variants(kit), other = variants(kit === 'hornet' ? 'hover' : 'hornet')
+    const out: Array<[BuildStep, BuildStep]> = []
+    for (const a of own) for (const b of own) if (follows(kit, a, b)) out.push([a, b])
+    const adapters = own.filter((q) => paletteItem(kit, q.id)!.conn)
+    for (const ad of adapters) for (const q of other) { if (follows(kit, ad, q)) out.push([ad, q]); if (follows(kit, q, ad)) out.push([q, ad]) }
+    return out
+  }
   for (const kit of KITS) it(`${kit}: no gap, the same way, up and section, the lane running on`, () => {
+    const ps = pairs(kit)
     const vs = variants(kit)
     let joints = 0
-    for (const a of vs) for (const b of vs) {
-      const steps = [...itemSteps(builderKit(kit).items.find((q) => q.id === a.id)!, !!a.flip, !!a.mirror), ...itemSteps(builderKit(kit).items.find((q) => q.id === b.id)!, !!b.flip, !!b.mirror)]
+    for (const [a, b] of ps) {
+      const steps = [...itemSteps(paletteItem(kit, a.id)!, !!a.flip, !!a.mirror), ...itemSteps(paletteItem(kit, b.id)!, !!b.flip, !!b.mirror)]
       const c = layCourse({ id: 't', name: 't', startS: 0, steps })
       for (const pl of c.placed) {
         if (pl.next === null) continue
@@ -77,8 +94,9 @@ describe('joints: every pair of pieces, each way round and each hand', () => {
         joints++
       }
     }
-    expect(joints).toBeGreaterThan(vs.length * vs.length * 0.9)
-  }, 120_000)
+    expect(joints).toBeGreaterThan(ps.length * 0.9)
+    expect(ps.length).toBeGreaterThan(vs.length * vs.length * 0.8)
+  }, 240_000)
 })
 
 describe('flip and mirror', () => {
@@ -211,9 +229,11 @@ describe('the text of a track', () => {
   })
   it('keeps every kit palette readable from its own text', () => {
     for (const kit of KITS) {
-      const all: TrackBuild = { kit, name: 'ALL', steps: variants(kit) }
+      // Every way of every piece of the kit's own connector (the adapters and the on-ramp change or end it).
+      const all: TrackBuild = { kit, name: 'ALL', steps: variants(kit).filter((q) => { const it = paletteItem(kit, q.id)!; return !it.conn && !it.end }) }
       const r = importTrack(exportTrack(all))
-      expect(r.ok).toBe(true)
+      expect(r.ok, r.ok ? '' : r.error).toBe(true)
+      expect(r.ok && r.build.steps).toEqual(all.steps)
     }
   })
 })
@@ -233,6 +253,88 @@ describe('the palettes', () => {
     expect(c.placed).toHaveLength(1)
     expect(c.placed[0].def.id).toBe('HV-GATE')
     expect(gapOf(c.end, new Matrix4().makeTranslation(0, 0, -256)).g).toBeLessThan(1e-9)
+  })
+  it('has the whole hovercraft kit of TRACK-KIT section 2', () => {
+    const hv = new Set(builderKit('hover').items.map((q) => q.id))
+    const kit = [
+      'HV-ROAD-256', 'HV-ROAD-512', 'HV-ROAD-1024', 'HV-BANK-512-45', 'HV-BANK-512-90', 'HV-ST-256', 'HV-ST-512', 'HV-CANYON-512', 'HV-SLOT-512',
+      'HV-SW-512-45', 'HV-SW-512-90', 'HV-CN-256-90', 'HV-HP-128', 'HV-S-512', 'HV-HALFPIPE-512', 'HV-PIPE-512', 'HV-PIPE-512-45',
+      'LEAP', 'SKIP', 'HV-FALL-512', 'HV-RAMP-64', 'HV-WAVE-768', 'HV-BOOST', 'HV-PACE', 'HV-CHECK', 'ADAPT-48-24', 'HV-ONRAMP',
+    ]
+    for (const id of kit) expect(hv.has(id), id).toBe(true)
+    expect(builderKit('hornet').items.some((q) => q.id === 'ADAPT-24-48')).toBe(true)
+    // Twins where the kit has them: the turns, the S, the bends; none for the straights, the pipe or the jumps.
+    const twin = (id: string): boolean => builderKit('hover').items.find((q) => q.id === id)!.mirror
+    for (const id of ['HV-SW-512-90', 'HV-S-512', 'HV-PIPE-512-45', 'HV-BANK-512-45', 'HV-HP-128']) expect(twin(id), id).toBe(true)
+    for (const id of ['HV-ROAD-512', 'HV-PIPE-512', 'HV-HALFPIPE-512', 'LEAP', 'HV-WAVE-768']) expect(twin(id), id).toBe(false)
+  })
+  it('makes the pipe a closed tube (its lane has no edges) and the half-pipe open at its lips', () => {
+    const lane = (id: string) => layCourse({ id: 't', name: 't', startS: 0, steps: [{ id }] }).placed[0].lane
+    const pipe = lane('HV-PIPE-512'), mid = Math.floor(pipe.halfWidths.length / 2)
+    expect(pipe.halfWidths[mid]).toEqual([null, null])
+    expect(pipe.halfWidths[0][0]).not.toBeNull()
+    const hp = lane('HV-HALFPIPE-512')
+    expect(hp.halfWidths[Math.floor(hp.halfWidths.length / 2)][0]).toBeGreaterThan(60)
+  })
+  it('lays the leap level: the landing at the height the kicker began, 752 along', () => {
+    const c = layBuild({ kit: 'hover', name: 'T', steps: [{ id: 'LEAP' }] }).course
+    const m = c.end.elements
+    expect(Math.abs(m[13])).toBeLessThan(1e-9)
+    expect(Math.abs(-m[14] - (256 + 192 + 48 + 512))).toBeLessThan(1e-6)
+    expect(levelEnd(c.end)).toBe(true)
+  })
+  it('drops the fallaway no faster at first than a craft flies off it at 256, and ends it level', () => {
+    const f = pieceFrames(pieceDef('HV-FALL-512'))
+    // 66.7 g/s² of fall at 256 g/s: y = -x² 66.7 / (2 256²); the floor a little steeper, so at 256 you float just over it.
+    const at = (x: number): number => { let best = 0; for (let i = 0; i < f.n; i++) if (Math.abs(-f.p[i * 3 + 2] - x) < Math.abs(-f.p[best * 3 + 2] - x)) best = i; return f.p[best * 3 + 1] }
+    const fly = (x: number): number => (-66.7 * x * x) / (2 * 256 * 256)
+    expect(at(128)).toBeLessThan(fly(128))
+    expect(at(128)).toBeGreaterThan(fly(128) * 1.1)
+    expect(Math.abs(f.T[(f.n - 1) * 3 + 1])).toBeLessThan(1e-9)
+  })
+})
+
+const levelEnd = (m: Matrix4): boolean => { const e = m.elements; return Math.abs(e[5] - 1) < 1e-9 && Math.abs(e[9]) < 1e-9 }
+
+describe('the ready-made tracks', () => {
+  it('read, lay and close exactly: WRACKLINE, the hard one, with every hard piece in it', () => {
+    for (const t of READY_MADE) {
+      const r = importTrack(t.text)
+      expect(r.ok, t.name).toBe(true)
+      if (!r.ok) continue
+      const c = layBuild(r.build).course
+      expect(closeTrack(r.build.kit, c.end, r.build.steps.length + 1).closed, t.name).toBe(true)
+      expect(c.closed, t.name).toBe(true)
+    }
+    const w = importTrack(READY_MADE.find((t) => t.name === 'WRACKLINE')!.text)
+    const ids = new Set(w.ok ? w.build.steps.map((q) => q.id) : [])
+    for (const id of ['HV-BOOST', 'HV-PACE', 'HV-S-512', 'HV-HP-128', 'HV-SLOT-512', 'CROOKED', 'HV-HALFPIPE-512', 'HV-PIPE-512', 'HV-FALL-512']) expect(ids.has(id), id).toBe(true)
+  })
+})
+
+describe('the adapter between the kits', () => {
+  it('goes from a Hornet road to channels and back: each socket says whose connector it is', () => {
+    const b: TrackBuild = { kit: 'hornet', name: 'T', steps: [{ id: 'ST-256' }, { id: 'ADAPT-24-48' }, { id: 'HV-ST-512' }, { id: 'HV-SW-512-90' }, { id: 'ADAPT-48-24' }, { id: 'ST-128' }] }
+    expect(socketConns(b)).toEqual(['hornet', 'hornet', 'hover', 'hover', 'hover', 'hornet', 'hornet'])
+    const c = layBuild(b).course
+    expect(c.placed.map((q) => q.def.id)).toEqual(['GATE', 'ST-256', 'HV-ADAPT', 'HV-ST-512', 'HV-SW-512-90', 'HV-ADAPT', 'ST-128'])
+    const s = socketsOf(b)
+    const channel = builderKit('hover').items.find((q) => q.id === 'HV-ST-256')!, road = builderKit('hornet').items.find((q) => q.id === 'ST-64')!
+    expect(fitsSocket(channel, s[3], 'hover')).toBe(true)
+    expect(fitsSocket(road, s[3], 'hornet')).toBe(true)
+    expect(fitsSocket(channel as PaletteItem, s[6], 'hornet', undefined, 'hover')).toBe(false)
+    // The text of a track across both kits reads back the same.
+    const r = importTrack(exportTrack(b))
+    expect(r.ok && r.build.steps).toEqual(b.steps)
+    // A channel straight on a Hornet road, or anything past the on-ramp, is not a track.
+    expect(importTrack('{"track":1,"kit":"hornet","pieces":[["HV-ST-512"]]}').ok).toBe(false)
+    expect(importTrack('{"track":1,"kit":"hover","pieces":[["HV-ONRAMP"],["HV-ST-512"]]}').ok).toBe(false)
+  })
+  it('ends a track at the on-ramp: nothing after it, and no close searched', () => {
+    const b: TrackBuild = { kit: 'hover', name: 'T', steps: [{ id: 'HV-ST-512' }, { id: 'HV-ONRAMP' }] }
+    const c = layBuild(b).course
+    expect(c.placed[c.placed.length - 1].def.id).toBe('HV-ONRAMP')
+    expect(paletteItem('hover', 'HV-ONRAMP')!.end).toBe(true)
   })
 })
 

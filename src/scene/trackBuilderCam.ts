@@ -17,11 +17,12 @@
 import { Matrix4, Quaternion, Vector3, type Camera, type PerspectiveCamera } from 'three'
 import { trackBuilderOn } from '../lib/track/builder/flag'
 import { builderKit } from '../lib/track/builder/kits'
-import { openSocket, trackBuilder, useTrackBuilder } from '../store/trackBuilder'
+import { stepMove } from '../lib/track/builder/build'
+import { ghostSteps, openSocket, trackBuilder, useTrackBuilder } from '../store/trackBuilder'
 import { isSceneCanvas } from './sceneCanvas'
 
 /** The camera's own turn and reach, set by a drag, a pinch or the wheel. */
-export const builderOrbit = { yaw: 0, pitch: 0.5, zoom: 1 }
+export const builderOrbit = { yaw: 0, pitch: 0.8, zoom: 1 }
 /** Where the builder's camera stood last frame, course space (for the course's detail levels), and whether it is up. */
 export const builderCamAt = { p: new Vector3(), valid: false }
 
@@ -36,6 +37,7 @@ const eye = new Vector3(), look = new Vector3(), up = new Vector3()
 const curEye = new Vector3(), curLook = new Vector3(), curUp = new Vector3(0, 1, 0)
 let fresh = true
 const p = new Vector3(), T = new Vector3(), U = new Vector3(), R = new Vector3(), tmp = new Vector3()
+const gEnd = new Matrix4(), gP = new Vector3()
 const basis = new Matrix4(), q = new Quaternion(), courseQ = new Quaternion(), mPos = new Vector3(), mScale = new Vector3()
 /** Course space to the camera's clip space, as last drawn (picking a piece by a tap). */
 const pickVP = new Matrix4()
@@ -61,7 +63,7 @@ function trackBox(): void {
 /** The builder's camera this frame: eased toward where it should be, then into render space by `M` (course to render). */
 export function builderCamFrame(camera: Camera, dt: number, M: Matrix4): void {
   const s = useTrackBuilder.getState()
-  const at = openSocket(s)
+  const at = openSocket(s) ?? s.sockets[s.sockets.length - 1]
   if (!s.build || !at) return
   const k = builderKit(s.build.kit)
   const scale = k.half / 12
@@ -78,12 +80,17 @@ export function builderCamFrame(camera: Camera, dt: number, M: Matrix4): void {
   } else {
     const e = at.elements
     p.set(e[12], e[13], e[14]); U.set(e[4], e[5], e[6]).normalize(); T.set(-e[8], -e[9], -e[10]).normalize(); R.crossVectors(T, U).normalize()
-    const d = 120 * scale * builderOrbit.zoom
+    // The ghost's far end: the camera frames the socket and the piece about to be laid, a long one from further back.
+    gEnd.copy(at)
+    for (const st of ghostSteps(s)) gEnd.multiply(stepMove(s.build.kit, st))
+    gP.setFromMatrixPosition(gEnd)
+    const reach = gP.distanceTo(p)
+    const d = Math.max(220 * scale, reach * 0.85) * builderOrbit.zoom
     const cp = Math.cos(builderOrbit.pitch), sp = Math.sin(builderOrbit.pitch)
     // Behind the socket and over it, turned round its up by the drag.
     tmp.copy(T).multiplyScalar(-cp * Math.cos(builderOrbit.yaw)).addScaledVector(R, cp * Math.sin(builderOrbit.yaw)).addScaledVector(U, sp)
-    eye.copy(p).addScaledVector(tmp, d)
-    look.copy(p).addScaledVector(T, 40 * scale * Math.max(0.6, builderOrbit.zoom))
+    look.copy(p).lerp(gP, 0.5).addScaledVector(T, reach < 1 ? 60 * scale : 0)
+    eye.copy(look).addScaledVector(tmp, d)
     up.copy(U)
   }
   const kk = fresh ? 1 : 1 - Math.exp(-Math.max(0, dt) / TAU)
@@ -184,7 +191,7 @@ function move(ev: PointerEvent): void {
   }
 }
 
-function up(ev: PointerEvent): void {
+function lift(ev: PointerEvent): void {
   const pt = pointers.get(ev.pointerId)
   if (!pt) return
   ev.stopPropagation()
@@ -214,12 +221,12 @@ function swallow(ev: Event): void {
 if (typeof window !== 'undefined' && trackBuilderOn()) {
   window.addEventListener('pointerdown', down, true)
   window.addEventListener('pointermove', move, true)
-  window.addEventListener('pointerup', up, true)
-  window.addEventListener('pointercancel', up, true)
+  window.addEventListener('pointerup', lift, true)
+  window.addEventListener('pointercancel', lift, true)
   window.addEventListener('wheel', wheel, { capture: true, passive: false })
   for (const t of ['click', 'dblclick', 'contextmenu', 'mousedown', 'mouseup', 'touchstart', 'touchend']) window.addEventListener(t, swallow, true)
   useTrackBuilder.subscribe((s, prev) => {
-    if (s.relay !== prev.relay || (s.open && !prev.open)) { fresh = true; builderOrbit.yaw = 0; builderOrbit.pitch = 0.5; builderOrbit.zoom = 1 }
+    if (s.relay !== prev.relay || (s.open && !prev.open)) { fresh = true; builderOrbit.yaw = 0; builderOrbit.pitch = 0.8; builderOrbit.zoom = 1 }
     if (s.view !== prev.view) { builderOrbit.yaw = 0; builderOrbit.zoom = 1 }
     if (!s.open) builderCamAt.valid = false
   })

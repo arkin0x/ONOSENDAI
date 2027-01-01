@@ -35,8 +35,8 @@ export function TrackBuilderScene(): JSX.Element | null {
   useFrame((state) => {
     const s = useTrackBuilder.getState()
     // The palette's pictures: the kit being built first; before a track, both kits' start pieces (the kit sheet's).
-    if (s.open && s.build) renderThumbs(gl, s.build.kit)
-    else if (s.open) { renderThumbs(gl, 'hornet'); renderThumbs(gl, 'hover') }
+    // The kit being built first, then the other (its palette shows past an adapter, and on the kit sheet).
+    if (s.open) { const own = s.build?.kit ?? 'hornet'; renderThumbs(gl, own); renderThumbs(gl, own === 'hornet' ? 'hover' : 'hornet') }
     if (!s.open || !s.build || !placeCourse()) { group.visible = false; return }
     // What to draw, as a key: rebuilt only when it changes.
     const at = openSocket(s)

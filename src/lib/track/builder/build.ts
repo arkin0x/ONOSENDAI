@@ -15,7 +15,7 @@
 import { Matrix4, Quaternion, Vector3 } from 'three'
 import { addPieces, hasPiece, type PieceDef } from '../pieces'
 import { layCourse, type Course, type CourseDef, type CourseStep } from '../course'
-import { builderKit, itemSteps, paletteItem, type KitId, type PaletteItem } from './kits'
+import { builderKit, itemConn, itemKit, itemSteps, paletteItem, type KitId, type PaletteItem } from './kits'
 
 /** One step of a built track: a palette item's id (or FIT), laid turned round and or mirrored. */
 export interface BuildStep {
@@ -316,5 +316,24 @@ export function levelSocket(m: Matrix4): boolean {
   return su3.y > 1 - 1e-9 && Math.abs(sv3.y) < 1e-9
 }
 
-/** Whether a palette item may be laid on a socket (a jump only where it is level). */
-export const fitsSocket = (item: PaletteItem, m: Matrix4): boolean => !item.parts.some((q) => 'gap' in q) || levelSocket(m)
+/** Each socket's connector, as socketsOf: the kit's own, or the other kit's past an adapter. */
+export function socketConns(b: TrackBuild): KitId[] {
+  const out: KitId[] = [b.kit]
+  for (const st of b.steps) {
+    const was = out[out.length - 1]
+    const item = st.id === FIT ? undefined : paletteItem(b.kit, st.id)
+    out.push(item ? itemConn(item, itemKit(b.kit, st.id), !!st.flip).out : was)
+  }
+  return out
+}
+
+/**
+ * Whether a palette item may be laid on a socket: its entry the socket's connector (`conn`) and, laid in place of a
+ * piece, its exit the next one's (`next`); a jump only where the socket is level.
+ */
+export function fitsSocket(item: PaletteItem, m: Matrix4, conn?: KitId, next?: KitId, kit?: KitId, flip = false): boolean {
+  if (item.parts.some((q) => 'gap' in q) && !levelSocket(m)) return false
+  if (conn === undefined) return true
+  const c = itemConn(item, kit ?? conn, flip)
+  return c.in === conn && (next === undefined || (c.out === next && !item.end))
+}

@@ -4,6 +4,8 @@
    and the status keep their room when hidden. */
 
 .tb-entry, .tb-top, .tb-dock, .tb-sheet {
+  /* TERRAIN's layer takes no touch itself (styles.css .terrainview); each control takes its own. */
+  pointer-events: auto;
   font-family: 'Monaspace Argon', 'Monaspace Krypton', ui-monospace, monospace;
   color: #fff;
   text-shadow: 0 1px 3px rgba(0, 0, 0, 0.85);
@@ -37,7 +39,19 @@ body.track-building .walkside,
 body.track-building .orbsquare.walklook,
 body.track-building .ship-throttle,
 body.track-building .deploybar,
-body.track-building .chatdock { visibility: hidden !important; pointer-events: none !important; }
+body.track-building .walkstick,
+body.track-building .chatdock,
+body.track-building .chatdock__chip,
+body.track-building .terrain-tools,
+body.track-building .terrain-crosshair,
+body.track-building .terrain-crosshair-ring,
+body.track-building .hold-ring,
+body.track-building .explorer,
+body.track-building .chipfold,
+body.track-building .nextchip-wrap,
+body.track-building .hudnotice,
+body.track-building .compass-3d { visibility: hidden !important; opacity: 0 !important; pointer-events: none !important; }
+body.track-building .walkstick *, body.track-building .chipfold *, body.track-building .compass-3d * { pointer-events: none !important; }
 
 /* The top plate: the track, whether it closes, RIDE, close. */
 .tb-top {
@@ -94,8 +108,8 @@ body.track-building .chatdock { visibility: hidden !important; pointer-events: n
   display: flex;
   flex-direction: column;
   gap: 8px;
-  pointer-events: none;
 }
+.tb-dock { pointer-events: none; }
 .tb-dock > * { pointer-events: auto; }
 
 .tb-groups { display: flex; align-items: center; gap: 6px; overflow-x: auto; scrollbar-width: none; padding: 1px 0; }

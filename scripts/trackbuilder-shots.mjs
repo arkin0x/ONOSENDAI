@@ -12,9 +12,12 @@
  *   06-closed     placed: CLOSED, the whole loop from above (WHOLE)
  *   07-picked     a placed piece tapped in the scene: lit yellow, REPLACE
  *   08-hornet     RIDE, GRAVITY, the Hornet's slot: riding the built loop; a whole lap timed at the gate
- *   09-hover      a new UNDERTOW track built and closed (WHOLE)
- *   10-undertow   RIDE in UNDERTOW on it, from behind
- *   11-long       a 120 piece track (loaded from its text): frame times, CPU slowed 4x
+ *   09-leap-ghost a new UNDERTOW track: THE LEAP picked from HILLS, its ghost on the gate; 09-pipes the WALLS group
+ *   10-newkit     a loop of the new pieces (leap, half-pipe, hairpins, pipe, boost, wave), from its text, as LOAD does
+ *   11-leap       RIDE in UNDERTOW: off KICKER 6 at 230, in the air; then landed on LANDING 512
+ *   12-halfpipe   up the half-pipe's wall; 13-hairpin round the hairpin; 14-pipe in the pipe; the boost pad's push
+ *   16-wrackline  WRACKLINE, the ready-made hard course, from the menu; 17a..g its hardest stretch in UNDERTOW, posed
+ *   15-long       a 120 piece track (loaded from its text): frame times, CPU slowed 4x
  * In LOCAL with a throwaway key; every socket is answered here, so nothing reaches a relay.
  * Usage: node scripts/trackbuilder-shots.mjs [http://localhost:5311/] [out dir]; SHOT_SCREEN=412x915 (or 1440x900).
  */
@@ -45,9 +48,10 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name ==
   const page = await ctx.newPage()
   page.setDefaultTimeout(120_000); page.setDefaultNavigationTimeout(120_000)
   page.on('pageerror', (e) => { bad++; console.log(`[${name}] page error: ${e.message}`) })
-  page.on('console', (m) => { if (m.type() === 'error' && /shader|WebGL|GLSL|program|track/i.test(m.text())) { bad++; console.log(`[${name}] console: ${m.text().slice(0, 900)}`) } })
+  page.on('console', (m) => { if (m.type() === 'error' && /shader|WebGL|GLSL|program|track|undefined|null|TypeError/i.test(m.text())) { bad++; console.log(`[${name}] console: ${m.text().slice(0, 900)}`) } })
   const sk = generateSecretKey(); const pk = getPublicKey(sk); const ns = nip19.nsecEncode(sk)
   await page.addInitScript(([pk, ns]) => { try { localStorage.setItem('onosendai:live', '0'); localStorage.setItem('onosendai:nsec', ns); localStorage.setItem('onosendai:signer', JSON.stringify({ kind: 'local', pubkey: pk, nsec: ns })) } catch {} }, [pk, ns])
+  if (process.env.SHOT_LT) await page.addInitScript(() => { window.__lt = []; try { new PerformanceObserver((l) => { for (const e of l.getEntries()) window.__lt.push([Math.round(e.startTime), Math.round(e.duration)]) }).observe({ type: 'longtask', buffered: true }) } catch {} })
   await page.goto(`${URL}?ship=1&undertow=1&trackbuilder=1`)
   await page.waitForTimeout(3000)
   // Past the newcomer's first screens and into GO, as a returning player is (setup, not play).
@@ -83,7 +87,10 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name ==
     const w = (await import('/src/store/useWalk.ts')).useWalk.getState()
     const sh = (await import('/src/store/useShip.ts')).useShip.getState()
     const r = track.rider, c = track.course
+    const cs = (await import('/src/store/useCyberspace.ts')).useCyberspace.getState()
+    const { trackOn } = await import('/src/lib/track/switch.ts')
     return {
+      walking: !!cs.walking, anchor: !!cs.anchor, trackOn: trackOn(), valid: track.valid, hasCourse: !!c,
       open: b.open, sheet: b.sheet, kit: b.build?.kit ?? null, steps: b.build?.steps.length ?? 0, item: b.item, group: b.group, flip: b.flip, cursor: b.cursor,
       closes: b.close?.options.length ?? 0, near: !!b.close?.near, closed: !!b.close?.closed, courseClosed: !!b.laid?.course.closed, thumbs: Object.keys((await import('/src/scene/trackBuilderThumbs.ts')).useBuilderThumbs.getState()).length,
       laid: !!track.laid, walls: track.walls.length, gravity: w.gravity, falling: !!w.falling, onDeck: !!walkerOnDeck(),
@@ -91,10 +98,35 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name ==
     }
   })
   const until = async (test, ms) => { const t0 = Date.now(); let s = await state(); while (Date.now() - t0 < ms) { if (test(s)) return s; await page.waitForTimeout(80); s = await state() } return s }
-  const tap = async (loc) => { if (touch) await loc.tap(); else await loc.click() }
-  const btn = (label) => page.locator(`button[aria-label="${label}"]`).first()
-  const group = (text) => page.locator('.tb-group').filter({ hasText: new RegExp(`^${text}$`) }).first()
-  const thumb = (label) => page.locator(`.tb-thumb[aria-label="${label}"]`).first()
+  /**
+   * A control tapped (a phone) or clicked (a desk) where the page draws it: found by its class and what it says or its label,
+   * then pressed at its middle, as a finger would. (Found in the page itself: locators' text matching stalls on this page.)
+   */
+  const find = (f) => page.evaluate(([cls, text, label]) => {
+    for (const e of document.querySelectorAll(cls === 'button' ? 'button' : `.${cls}`)) {
+      if (label && e.getAttribute('aria-label') !== label) continue
+      if (text && !(e.textContent ?? '').replace(/\s+/g, ' ').includes(text)) continue
+      const r = e.getBoundingClientRect()
+      if (r.width === 0 || r.height === 0 || e.disabled) continue
+      return [r.x + r.width / 2, r.y + r.height / 2]
+    }
+    return null
+  }, f)
+  const tap = async (f) => {
+    const t0 = Date.now()
+    let at = await find(f)
+    while (!at && Date.now() - t0 < 20000) { await page.waitForTimeout(150); at = await find(f) }
+    if (!at) {
+      await shot('zz-stuck').catch(() => undefined)
+      console.log(`[${name}] stuck: no ${JSON.stringify(f)} ${JSON.stringify(await state().catch(() => null))}`)
+      throw new Error(`no ${JSON.stringify(f)}`)
+    }
+    if (touch) await page.touchscreen.tap(at[0], at[1]); else await page.mouse.click(at[0], at[1])
+  }
+  const btn = (label) => (label === 'Ride' ? ['tb-ride', null, 'Ride'] : ['tb-act', null, label])
+  const says = (cls, text) => [cls, text, null]
+  const group = (text) => says('tb-group', text)
+  const thumb = (label) => ['tb-thumb', null, label]
   /** A piece picked and placed: on a phone two taps on its thumbnail, on a desk its number key and Enter. */
   const lay = async (groupText, label, flip = false) => {
     if (touch) {
@@ -104,7 +136,7 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name ==
       await tap(flip ? btn('PLACE') : thumb(label))
     } else {
       await tap(group(groupText))
-      const n = await page.locator('.tb-strip .tb-thumb').evaluateAll((els, l) => els.findIndex((e) => e.getAttribute('aria-label') === l), label)
+      const n = await page.evaluate((l) => [...document.querySelectorAll('.tb-strip .tb-thumb')].findIndex((e) => e.getAttribute('aria-label') === l), label)
       await page.keyboard.press(String((n + 1) % 10))
       if (flip) await page.keyboard.press('KeyF')
       await page.keyboard.press('Enter')
@@ -116,25 +148,123 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name ==
     const d = await import('/src/lib/ships/shipDef.ts')
     return t.getState().inventory.hotbar.indexOf((id === 'hornet' ? d.HORNET : d.UNDERTOW).itemId)
   }, id)
-  const pressSlot = async (k) => { if (touch) await page.locator('.terrain-slot').nth(k).tap(); else await page.keyboard.press(`Digit${k + 1}`) }
-  const gravityOn = async () => { const w = await state(); if (w.gravity) return; if (touch) await page.locator('button').filter({ hasText: /GRAVITY/ }).first().tap(); else await page.keyboard.press('KeyZ') }
+  /** Out of the craft: the ride let go, then its slot pressed until you stand. */
+  const getOut = async (id) => {
+    await page.evaluate(async () => { (await import('/src/scene/trackRide.ts')).track.paused = false })
+    for (let i = 0; i < 3; i++) {
+      await pressSlot(await slotOf(id))
+      const s = await until((x) => !x.seated, 3000)
+      if (!s.seated) return
+    }
+    console.log(`[${name}] still in ${id}`)
+  }
+  const pressSlot = async (k) => {
+    if (!touch) { await page.keyboard.press(`Digit${k + 1}`); return }
+    const at = await page.evaluate((k) => { const e = document.querySelectorAll('.terrain-slot')[k]; if (!e) return null; const r = e.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2] }, k)
+    if (at) await page.touchscreen.tap(at[0], at[1])
+  }
+  const gravityOn = async () => {
+    const w = await state(); if (w.gravity) return
+    if (touch && await find(['button', 'GRAVITY', null])) await tap(['button', 'GRAVITY', null]); else await page.keyboard.press('KeyZ')
+  }
   const accel = async (on) => {
     if (touch) {
-      const b = page.locator('button').filter({ hasText: /ACCEL/ }).first()
-      const box = await b.boundingBox()
-      await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+      const at = await find(['button', 'ACCEL', null])
+      if (!at) { console.log(`[${name}] no ACCEL`); return }
+      await page.mouse.move(at[0], at[1])
       if (on) await page.mouse.down(); else await page.mouse.up()
     } else if (on) await page.keyboard.down('ShiftLeft'); else await page.keyboard.up('ShiftLeft')
   }
+  /** The craft put on a piece, at speed, and let go (or held there, `hold`): a pose to see it on the new pieces. */
+  const put = (spec) => page.evaluate(async (spec) => {
+    const tr = await import('/src/scene/trackRide.ts')
+    const t = tr.track, c = t.course, r = t.rider
+    const pl = c.placed.find((q) => q.def.id === spec.id)
+    r.mode = 'road'; r.face = 'top'; r.piece = pl.index; r.s = spec.s; r.w = spec.w ?? 0; r.psi = 0; r.v = spec.v
+    t.paused = !!spec.hold
+    if (t.index) (await import('/src/lib/track/follow.ts')).stepRider(c, t.index, r, 0, { target: r.v, accel: 1, decel: 1, yawRate: 0, push: 0, laneOn: false, laneStrength: 1, jump: 0 })
+    return pl.index
+  }, spec)
   const view = async (outside) => { const out = await page.evaluate(async () => (await import('/src/store/followView.ts')).useFollowView.getState().outside); if (out !== outside) await page.keyboard.press('KeyV'); await page.waitForTimeout(1500) }
 
   // ---- a new Hornet track
-  await tap(page.locator('.tb-entry'))
+  let hasEntry = false
+  for (let i = 0; i < 150 && !hasEntry; i++) { hasEntry = !!(await find(['tb-entry.is-placed', null, null])); if (!hasEntry) await page.waitForTimeout(200) }
+  if (!hasEntry) {
+    const why = await page.evaluate(async () => ({
+      flag: (await import('/src/lib/track/builder/flag.ts')).trackBuilderOn(),
+      preview: (await import('/src/lib/blueprint/devGrant.ts')).previewHost(),
+      terrain: (await import('/src/store/useTerrain.ts')).useTerrain.getState().active,
+      entry: document.querySelectorAll('.tb-entry').length, lap: document.querySelectorAll('.terrainview').length, href: location.href,
+    }))
+    await shot('00-no-entry')
+    check(name, 'the TRACK plate is there', false, JSON.stringify(why))
+    await ctx.close()
+    continue
+  }
+  if (process.env.SHOT_STOP === 'entry') { await shot('00-entry'); await ctx.close(); continue }
+  /** The TRACK plate pressed until the builder is open (it may still be finding its place on the first try). */
+  const openIt = async () => {
+    for (let i = 0; i < 4; i++) {
+      if ((await state()).open) return true
+      await page.waitForTimeout(800)
+      await tap(['tb-entry', null, null])
+      const o = await until((s) => s.open, 3000)
+      if (o.open) return true
+      console.log(`[${name}] TRACK pressed, not open yet (${i + 1})`)
+    }
+    return false
+  }
+  check(name, 'TRACK opens the builder', await openIt())
+  if (!process.env.SHOT_FROM) {
   await page.waitForTimeout(600)
-  await tap(page.locator('.tb-kit').filter({ hasText: 'CYBER HORNET' }))
+  await tap(says('tb-kit', 'CYBER HORNET'))
   const s1 = await until((s) => s.laid && s.thumbs > 20, 30000)
   await page.waitForTimeout(1500)
   await shot('01-new')
+  if (process.env.SHOT_GROUPS) {
+    const at = await find(group('TURNS'))
+    const under = await page.evaluate(([x, y]) => document.elementsFromPoint(x, y).slice(0, 5).map((e) => `${e.tagName}.${String(e.className?.baseVal ?? e.className).split(' ').join('.')}`), at)
+    await tap(group('TURNS'))
+    await page.waitForTimeout(1500)
+    const g1 = (await state()).group
+    await page.evaluate(() => { for (const b of document.querySelectorAll('.tb-group')) if (b.textContent.includes('HILLS')) b.click() })
+    await page.waitForTimeout(800)
+    const g2 = (await state()).group
+    console.log(`[${name}] groups: at ${JSON.stringify(at)} under ${JSON.stringify(under)}; after a tap on TURNS: ${g1}; after a JS click on HILLS: ${g2}`)
+    await ctx.close(); continue
+  }
+  if (process.env.SHOT_LAY) {
+    console.log(`[${name}] lay check: ${await page.evaluate(async () => {
+      const tr = await import('/src/scene/trackRide.ts')
+      const before = { laid: !!tr.track.laid, valid: tr.track.valid, dbg: globalThis.__tbDbg, urls: performance.getEntriesByType('resource').map((e) => e.name).filter((n) => /trackRide|trackBuilder|switch\.ts|flag\.ts|useCyberspace/.test(n)).map((n) => n.replace(/^https?:\/\/[^/]+/, '')) }
+      let pc, err = null
+      try { pc = tr.placeCourse() } catch (e) { err = String(e?.stack ?? e).slice(0, 600) }
+      return JSON.stringify({ before, pc, err, laid: !!tr.track.laid, valid: tr.track.valid })
+    })}`)
+    await page.waitForTimeout(2500)
+    await shot('00-after-lay')
+    console.log(`[${name}] later: ${await page.evaluate(async () => { const tr = await import('/src/scene/trackRide.ts'); let n = 0; const t0 = performance.now(); await new Promise((d) => { const f = () => { n++; if (performance.now() - t0 < 2000) requestAnimationFrame(f); else d() }; requestAnimationFrame(f) }); return JSON.stringify({ laid: !!tr.track.laid, valid: tr.track.valid, rafs: n }) })}`)
+    await ctx.close(); continue
+  }
+  if (process.env.SHOT_PROF) {
+    const cdp = await ctx.newCDPSession(page)
+    await cdp.send('Profiler.enable'); await cdp.send('Profiler.setSamplingInterval', { interval: 500 }); await cdp.send('Profiler.start')
+    await page.waitForTimeout(6000)
+    const { profile } = await cdp.send('Profiler.stop')
+    const self = new Map(), dt = profile.timeDeltas, byId = new Map(profile.nodes.map((n) => [n.id, n]))
+    for (let i = 0; i < profile.samples.length; i++) { const n = byId.get(profile.samples[i]); const f = n.callFrame; const k = `${f.functionName || '(anon)'} ${f.url.replace(/^.*\/src\//, 'src/').replace(/\?.*$/, '')}:${f.lineNumber + 1}`; self.set(k, (self.get(k) ?? 0) + (dt[i] ?? 0) / 1000) }
+    const total = [...self.values()].reduce((a, b) => a + b, 0)
+    console.log(`[${name}] profile ${Math.round(total)} ms:\n` + [...self.entries()].sort((a, b) => b[1] - a[1]).slice(0, 25).map(([k, v]) => `  ${Math.round(v)} ms ${k}`).join('\n'))
+    await ctx.close(); continue
+  }
+  if (process.env.SHOT_DOM) { console.log(await page.evaluate(async () => {
+    const cam = await import('/src/scene/trackBuilderCam.ts')
+    const pts = [[237, 735], [237, 790], [74, 885], [206, 458], [120, 33], [335, 100], [60, 128], [90, 85], [300, 33]]
+    const name = (e) => `${e.tagName.toLowerCase()}.${String(e.className?.baseVal ?? e.className).split(' ').join('.')}`
+    const earth = [...document.querySelectorAll('body *')].filter((e) => e.children.length === 0 && /EARTH|^D$/.test(e.textContent ?? '')).map((e) => { const out = []; for (let x = e; x && out.length < 5; x = x.parentElement) out.push(name(x)); return out.join(' < ') })
+    return JSON.stringify({ earth, camOn: cam.builderCamOn(), at: pts.map(([x, y]) => [x, y, document.elementsFromPoint(x, y).slice(0, 4).map(name)]) })
+  })); await ctx.close(); continue }
   check(name, 'a new track: the gate laid at your feet, the first road piece ghosted, thumbnails made', s1.open && s1.kit === 'hornet' && s1.steps === 0 && s1.laid && s1.item === 'ST-64' && s1.thumbs > 20, JSON.stringify(s1))
 
   await tap(thumb('STRAIGHT 512'))
@@ -187,6 +317,7 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name ==
   check(name, 'a placed piece tapped in the scene is picked: REPLACE', s7.cursor === 2, JSON.stringify({ at, ...s7 }))
   if (!touch) await page.keyboard.press('Escape'); else await page.evaluate(async () => (await import('/src/store/trackBuilder.ts')).trackBuilder.pickStep(null))
 
+  if (process.env.SHOT_STOP === 'ride') { await ctx.close(); continue }
   // ---- ride it in the Hornet
   await tap(btn('Ride'))
   await page.waitForTimeout(1200)
@@ -205,53 +336,111 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name ==
   const s8c = await until((s) => s.last !== null || !s.riding, 150000)
   await accel(false)
   check(name, 'a whole lap of the built loop, timed at the gate', s8c.last !== null && s8c.last > 5, JSON.stringify(s8c))
-  await pressSlot(await slotOf('hornet'))
-  await page.waitForTimeout(1500)
+  await getOut('hornet')
+  await page.waitForTimeout(800)
 
-  // ---- a new UNDERTOW track, built and closed
-  await tap(page.locator('.tb-entry'))
-  await page.waitForTimeout(600)
-  await tap(btn('MENU'))
-  await tap(page.locator('.tb-btn').filter({ hasText: 'NEW TRACK' }))
-  await tap(page.locator('.tb-kit').filter({ hasText: 'UNDERTOW' }))
-  await until((s) => s.kit === 'hover' && s.thumbs > 35, 30000)
-  await lay('ROAD', 'CHANNEL 512')
-  await lay('ROAD', 'CHANNEL 256')
-  await lay('TURNS', 'SWEEPER 512')
-  await lay('ROAD', 'CHANNEL 512')
-  await lay('TURNS', 'SWEEPER 512')
-  await lay('HILLS', 'DIP AND CREST')
-  await lay('ROAD', 'CHANNEL 256')
-  await lay('TURNS', 'SWEEPER 512')
+  }
+  if (process.env.SHOT_FROM !== 'wrack') {
+  // ---- a new UNDERTOW track: the new pieces in the palette, then a loop of them (loaded from its text, as LOAD does)
+  await openIt()
+  if ((await state()).kit) { await tap(btn('MENU')); await tap(says('tb-btn', 'NEW TRACK')) }
+  await tap(says('tb-kit', 'UNDERTOW'))
+  await until((s) => s.kit === 'hover' && s.thumbs > 100, 40000)
+  await tap(group('HILLS'))
+  await tap(thumb('THE LEAP'))
+  await page.waitForTimeout(1800)
+  await shot('09-leap-ghost')
   const s9a = await state()
-  check(name, 'UNDERTOW: eight channels laid, near the start, and it closes', s9a.kit === 'hover' && s9a.steps === 8 && s9a.closes > 0, JSON.stringify(s9a))
-  await tap(group('CLOSE'))
-  if (touch) await tap(btn('PLACE')); else await page.keyboard.press('Enter')
-  await page.waitForTimeout(400)
-  const v9 = await page.evaluate(async () => (await import('/src/store/trackBuilder.ts')).useTrackBuilder.getState().view)
-  if (v9 !== 'overview') { if (touch) await tap(btn('WHOLE')); else await page.keyboard.press('KeyV') }
-  await page.waitForTimeout(2500)
-  const s9 = await state()
-  await shot('09-hover')
-  check(name, 'UNDERTOW track closed exactly', s9.closed && s9.courseClosed, JSON.stringify(s9))
+  check(name, 'UNDERTOW: THE LEAP picked, its ghost on the gate', s9a.kit === 'hover' && s9a.item === 'LEAP', JSON.stringify(s9a))
+  await tap(group('WALLS'))
+  await page.waitForTimeout(1500)
+  await shot('09-pipes')
+  const kitText = '{"track":1,"kit":"hover","name":"NEW KIT TEST","pieces":[["HV-ST-512"],["LEAP"],["HV-HALFPIPE-512"],["HV-HP-128"],["HV-PIPE-512"],["HV-ST-512"],["HV-BOOST"],["HV-WAVE-768"],["HV-ST-256"],["HV-HP-128"],["FIT","",0,0,144]]}'
+  const loaded = await page.evaluate(async (t) => (await import('/src/store/trackBuilder.ts')).trackBuilder.load(t), kitText)
+  await page.waitForTimeout(500)
+  if (touch) await tap(btn('WHOLE')); else await page.keyboard.press('KeyV')
+  await page.waitForTimeout(3000)
+  const s10 = await state()
+  await shot('10-newkit')
+  check(name, 'the new-piece loop (leap, half-pipe, hairpins, pipe, boost, wave) laid and closed', loaded === null && s10.closed && s10.courseClosed, JSON.stringify({ loaded, ...s10 }))
   await tap(btn('Ride'))
   await page.waitForTimeout(1500)
   await gravityOn()
   await page.waitForTimeout(2500)
   await pressSlot(await slotOf('undertow'))
-  const s10a = await until((s) => s.riding, 10000)
-  check(name, 'UNDERTOW sat in on the built track', s10a.seated === 'undertow' && s10a.riding && s10a.piece === 'HV-GATE', JSON.stringify(s10a))
+  const s11a = await until((s) => s.riding, 10000)
+  check(name, 'UNDERTOW sat in on the new-piece loop', s11a.seated === 'undertow' && s11a.riding && s11a.piece === 'HV-GATE', JSON.stringify(s11a))
   await dismiss()
   await view(true)
   await accel(true)
-  await page.waitForTimeout(7000)
-  await shot('10-undertow')
-  const s10 = await state()
+  await page.waitForTimeout(2500)
+  // The leap: onto KICKER 6 at 230, then the air off its lip.
+  await put({ id: 'HV-KICK-6', s: 120, v: 230 })
+  const mode = () => page.evaluate(async () => (await import('/src/scene/trackRide.ts')).track.rider.mode)
+  let flew = false
+  for (let i = 0; i < 80 && !flew; i++) { flew = (await mode()) !== 'road'; if (!flew) await page.waitForTimeout(50) }
+  await page.waitForTimeout(150)
+  const s11 = await state()
+  await shot('11-leap')
+  check(name, 'UNDERTOW leaves the kicker\'s lip into the air', flew, JSON.stringify(s11))
+  const landed = await until((s) => s.piece === 'HV-LAND-512' || s.piece === 'HV-HALFPIPE-512', 8000)
+  check(name, 'UNDERTOW flew the leap and landed on its landing', landed.riding && (landed.piece === 'HV-LAND-512' || landed.piece === 'HV-HALFPIPE-512'), JSON.stringify({ s11, landed }))
   await accel(false)
-  check(name, 'UNDERTOW riding the built track at speed', s10.riding && s10.v > 60, JSON.stringify(s10))
-  await pressSlot(await slotOf('undertow'))
+  await put({ id: 'HV-HALFPIPE-512', s: 256, w: -46, v: 200, hold: true })
   await page.waitForTimeout(1500)
+  await shot('12-halfpipe')
+  await put({ id: 'HV-HP-128', s: 200, w: 0, v: 110, hold: true })
+  await page.waitForTimeout(1500)
+  await shot('13-hairpin')
+  await put({ id: 'HV-PIPE-512', s: 256, w: 0, v: 220, hold: true })
+  await page.waitForTimeout(1500)
+  await shot('14-pipe')
+  await put({ id: 'HV-BOOST', s: 20, v: 180 })
+  await page.waitForTimeout(1800)
+  const sb = await state()
+  console.log(`[${name}] after the boost pad, no ACCEL: ${sb.v} g/s on ${sb.piece}`)
+  check(name, 'the boost pad pushes UNDERTOW on without ACCEL', sb.v >= 180, JSON.stringify(sb))
+  await getOut('undertow')
+  await page.waitForTimeout(800)
 
+  }
+  // ---- WRACKLINE, the ready-made hard course: from the menu, the whole of it, then its hardest stretch in UNDERTOW
+  await openIt()
+  if ((await state()).kit) await tap(btn('MENU'))
+  await page.waitForTimeout(1200)
+  await shot('16-menu')
+  await tap(says('tb-saved__row', 'WRACKLINE'))
+  await page.waitForTimeout(600)
+  const v16 = await page.evaluate(async () => (await import('/src/store/trackBuilder.ts')).useTrackBuilder.getState().view)
+  if (v16 !== 'overview') { if (touch) await tap(btn('WHOLE')); else await page.keyboard.press('KeyV') }
+  await page.waitForTimeout(3000)
+  const s16 = await state()
+  await shot('16-wrackline')
+  check(name, 'WRACKLINE loads from the menu, closed', s16.kit === 'hover' && s16.closed && s16.courseClosed && s16.steps === 22, JSON.stringify(s16))
+  await tap(btn('Ride'))
+  await page.waitForTimeout(1500)
+  await gravityOn()
+  await page.waitForTimeout(2000)
+  await pressSlot(await slotOf('undertow'))
+  const s17 = await until((s) => s.riding, 10000)
+  check(name, 'UNDERTOW on WRACKLINE', s17.seated === 'undertow' && s17.riding, JSON.stringify(s17))
+  await dismiss()
+  await view(true)
+  // The hardest stretch, posed along it: the boost pad, the radius 256 corner it throws you at, the S, the hairpin.
+  const strip = [
+    ['a-boost', { id: 'HV-BOOST', s: 64, v: 256 }],
+    ['b-pace', { id: 'HV-PACE', s: 128, v: 256 }],
+    ['c-corner', { id: 'HV-CN-256-90', s: 200, w: 30, v: 240 }],
+    ['d-s', { id: 'HV-S-512', s: 200, w: -20, v: 230 }],
+    ['e-s', { id: 'HV-S-512', s: 600, w: 20, v: 220 }],
+    ['f-hairpin', { id: 'HV-HP-128', s: 120, w: 24, v: 128 }],
+    ['g-hairpin', { id: 'HV-HP-128', s: 300, w: 24, v: 128 }],
+  ]
+  for (const [tag, spec] of strip) { await put({ ...spec, hold: true }); await page.waitForTimeout(1300); await shot(`17${tag}`) }
+  await getOut('undertow')
+  await page.waitForTimeout(800)
+
+  if (process.env.SHOT_STOP === 'long') { await ctx.close(); continue }
   // ---- a long track: 120 pieces, loaded from its text (as LOAD does), the CPU slowed 4x
   const perf = await page.evaluate(async () => {
     const st = await import('/src/store/trackBuilder.ts')
@@ -279,7 +468,7 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name ==
     requestAnimationFrame(f)
   }))
   const fOverview = await frames()
-  await shot('11-long')
+  await shot('15-long')
   await page.evaluate(async () => (await import('/src/store/trackBuilder.ts')).trackBuilder.setView('follow'))
   await page.waitForTimeout(3000)
   const fFollow = await frames()

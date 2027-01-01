@@ -16,9 +16,9 @@
 
 import { create } from 'zustand'
 import type { Matrix4 } from 'three'
-import { builderKit, paletteItem, type GroupId, type KitId } from '../lib/track/builder/kits'
+import { builderKit, paletteItem, type GroupId, type KitId, type PaletteItem } from '../lib/track/builder/kits'
 import {
-  closeTrack, dropStep, fitsSocket, itemStep, layBuild, putStep, socketsOf, type BuildStep, type CloseReport, type Laid, type TrackBuild,
+  closeTrack, dropStep, fitsSocket, itemStep, layBuild, putStep, socketConns, socketsOf, type BuildStep, type CloseReport, type Laid, type TrackBuild,
 } from '../lib/track/builder/build'
 import { cleanName, exportTrack, importTrack, keepCurrent, readKept, saveTrack } from '../lib/track/builder/share'
 import { trackBuilderOn } from '../lib/track/builder/flag'
@@ -35,6 +35,8 @@ export interface TrackBuilderState {
   laid: Laid | null
   /** Each step's socket, course space (build.ts socketsOf); the last is the open end. */
   sockets: Matrix4[]
+  /** Each socket's connector: the track's own kit, or the other kit's past an adapter (build.ts socketConns). */
+  conns: KitId[]
   close: CloseReport | null
   /** The step picked to replace, or null: the open end. */
   cursor: number | null
@@ -53,7 +55,7 @@ export interface TrackBuilderState {
 }
 
 const blank: TrackBuilderState = {
-  open: false, sheet: null, build: null, laid: null, sockets: [], close: null, cursor: null, group: 'road', item: null, closeAt: 0,
+  open: false, sheet: null, build: null, laid: null, sockets: [], conns: [], close: null, cursor: null, group: 'road', item: null, closeAt: 0,
   flip: false, mirror: false, view: 'follow', history: [], version: 0, relay: 0,
 }
 
@@ -62,24 +64,57 @@ export const useTrackBuilder = create<TrackBuilderState>(() => ({ ...blank }))
 const MAX_HISTORY = 200
 
 /** The track laid again from its steps, its sockets and its close worked out, kept on the device. */
-function relaid(b: TrackBuild | null): Pick<TrackBuilderState, 'build' | 'laid' | 'sockets' | 'close'> {
-  if (!b) return { build: null, laid: null, sockets: [], close: null }
+function relaid(b: TrackBuild | null): Pick<TrackBuilderState, 'build' | 'laid' | 'sockets' | 'conns' | 'close'> {
+  if (!b) return { build: null, laid: null, sockets: [], conns: [], close: null }
   const laid = layBuild(b)
   const sockets = socketsOf(b)
-  const close = closeTrack(b.kit, sockets[sockets.length - 1], b.steps.length + 1)
-  return { build: b, laid, sockets, close }
+  const conns = socketConns(b)
+  // A loop closes on the start's own connector only: past an adapter, or after the on-ramp, nothing is searched.
+  const last = b.steps.length ? paletteItem(b.kit, b.steps[b.steps.length - 1].id) : undefined
+  const mine = conns[conns.length - 1] === b.kit && !last?.end
+  const close = closeTrack(b.kit, sockets[sockets.length - 1], mine ? b.steps.length + 1 : 0)
+  return { build: b, laid, sockets, conns, close }
 }
 
 function commit(b: TrackBuild | null, o: Partial<TrackBuilderState> = {}, remember = true): void {
   const s = useTrackBuilder.getState()
   const history = remember && s.build ? [...s.history, s.build].slice(-MAX_HISTORY) : s.history
-  useTrackBuilder.setState({ ...relaid(b), history, version: s.version + 1, ...o })
+  const next = { ...s, ...relaid(b), history, version: s.version + 1, ...o }
+  // Past an adapter the other kit's palette shows: a picked piece it has not is swapped for its first road piece.
+  const items = paletteAt(next)
+  if (next.group !== 'close' && next.item && !items.some((q) => q.id === next.item)) {
+    const first = items.find((q) => q.group === 'road') ?? items[0]
+    next.group = 'road'; next.item = first?.id ?? null; next.flip = false; next.mirror = false
+  }
+  useTrackBuilder.setState(next)
   keepCurrent(b)
+}
+
+/** The kit whose pieces meet the socket being built on: the track's own, or the other past an adapter. */
+export function paletteKit(s: TrackBuilderState = useTrackBuilder.getState()): KitId | null {
+  if (!s.build) return null
+  const i = s.cursor === null ? s.conns.length - 1 : Math.min(s.cursor, s.conns.length - 1)
+  return s.conns[i] ?? s.build.kit
+}
+/** The palette showing: the pieces of the kit whose connector the socket is. */
+export function paletteAt(s: TrackBuilderState = useTrackBuilder.getState()): readonly PaletteItem[] {
+  const k = paletteKit(s)
+  return k ? builderKit(k).items : []
+}
+/** Whether an item may be laid where the builder is: on the open end, or in place of the picked piece. */
+export function fitsHere(item: PaletteItem, s: TrackBuilderState = useTrackBuilder.getState(), flip = false): boolean {
+  const at = openSocket(s)
+  const k = paletteKit(s)
+  if (!at || !k) return false
+  const next = s.cursor === null ? undefined : s.conns[s.cursor + 1]
+  return fitsSocket(item, at, k, next, k, flip)
 }
 
 /** The socket the next piece goes on: the picked step's, or the open end. */
 export function openSocket(s: TrackBuilderState = useTrackBuilder.getState()): Matrix4 | null {
   if (!s.sockets.length) return null
+  // After the on-ramp the track has ended: nothing more goes on its end.
+  if (s.cursor === null && s.build?.steps.length && paletteItem(s.build.kit, s.build.steps[s.build.steps.length - 1].id)?.end) return null
   return s.sockets[s.cursor === null ? s.sockets.length - 1 : Math.min(s.cursor, s.sockets.length - 1)]
 }
 
@@ -88,8 +123,7 @@ export function ghostSteps(s: TrackBuilderState = useTrackBuilder.getState()): B
   if (!s.build) return []
   if (s.group === 'close') return s.cursor === null ? s.close?.options[s.closeAt]?.steps ?? [] : []
   const item = s.item ? paletteItem(s.build.kit, s.item) : undefined
-  const at = openSocket(s)
-  if (!item || !at || !fitsSocket(item, at)) return []
+  if (!item || !fitsHere(item, s, s.flip)) return []
   return [itemStep(item, s.flip, s.mirror)]
 }
 
@@ -116,7 +150,7 @@ export const trackBuilder = {
     const s = useTrackBuilder.getState()
     if (!s.build) return
     if (group === 'close') { useTrackBuilder.setState({ group, closeAt: 0, cursor: null }); return }
-    const first = builderKit(s.build.kit).items.find((q) => q.group === group)
+    const first = paletteAt(s).find((q) => q.group === group)
     useTrackBuilder.setState({ group, item: s.group === group ? s.item : first?.id ?? null, flip: false, mirror: false })
   },
   /** A palette item picked (the ghost shows it); picked again, it is placed. */
@@ -130,7 +164,7 @@ export const trackBuilder = {
     const s = useTrackBuilder.getState()
     if (!s.build) return
     if (s.group === 'close') { if (n < (s.close?.options.length ?? 0)) useTrackBuilder.setState({ closeAt: n }); return }
-    const items = builderKit(s.build.kit).items.filter((q) => q.group === s.group)
+    const items = paletteAt(s).filter((q) => q.group === s.group)
     if (items[n]) trackBuilder.pickItem(items[n].id)
   },
   pickClose(n: number): void {
@@ -176,7 +210,10 @@ export const trackBuilder = {
     const s = useTrackBuilder.getState()
     if (!s.build) return
     const cursor = k === null || k < 0 || k >= s.build.steps.length ? null : k
-    useTrackBuilder.setState({ cursor, ...(cursor !== null && s.group === 'close' ? { group: 'road' as const } : {}) })
+    const next: TrackBuilderState = { ...s, cursor, ...(cursor !== null && s.group === 'close' ? { group: 'road' as const } : {}) }
+    const items = paletteAt(next)
+    if (next.group !== 'close' && !items.some((q) => q.id === next.item)) { next.group = 'road'; next.item = items.find((q) => q.group === 'road')?.id ?? null; next.flip = false; next.mirror = false }
+    useTrackBuilder.setState(next)
   },
   /** The picked piece taken out (the pieces after it close up behind). */
   removePicked(): void {

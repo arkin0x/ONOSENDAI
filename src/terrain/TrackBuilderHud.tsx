@@ -20,9 +20,9 @@ import { createPortal } from 'react-dom'
 import { ArrowDownUp, Check, CircleCheck, ClipboardCopy, Eye, FlipHorizontal2, Link2, Map as MapIcon, Menu, Plus, Repeat, Save, Spline, Trash2, Undo2, Upload, Flag } from 'lucide-react'
 import { trackBuilderOn } from '../lib/track/builder/flag'
 import { builderKit, builderKits, GROUPS, paletteItem, type GroupId, type KitId } from '../lib/track/builder/kits'
-import { FIT, fitsSocket, fmtG, stepName, type BuildStep } from '../lib/track/builder/build'
-import { readKept } from '../lib/track/builder/share'
-import { openSocket, trackBuilder, useTrackBuilder } from '../store/trackBuilder'
+import { FIT, fmtG, stepName, type BuildStep } from '../lib/track/builder/build'
+import { READY_MADE, readKept } from '../lib/track/builder/share'
+import { fitsHere, paletteKit, trackBuilder, useTrackBuilder } from '../store/trackBuilder'
 import { thumbKey, useBuilderThumbs } from '../scene/trackBuilderThumbs'
 import { useShip } from '../store/useShip'
 import { ModalClose } from '../hud/ui/ModalClose'
@@ -104,16 +104,16 @@ function BuilderPanel(): JSX.Element | null {
     el?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
   }, [s.item, s.group, s.closeAt])
   if (!b || !s.laid) return null
-  const kit = builderKit(b.kit)
-  const groups = groupsOf(b.kit)
-  const at = openSocket(s)
+  const pk = paletteKit(s) ?? b.kit
+  const kit = builderKit(pk)
+  const groups = groupsOf(pk)
   const close = s.close
   const canClose = !!close && !close.closed && close.near && (close.options.length > 0 || !!close.nearest)
   const items = kit.items.filter((q) => q.group === s.group)
   const item = s.item ? paletteItem(b.kit, s.item) : undefined
   const canFlip = s.group !== 'close' && !!item?.flip
   const canMirror = s.group !== 'close' && !!item?.mirror
-  const canPlace = s.group === 'close' ? s.cursor === null && !!close?.options[s.closeAt] : !!item && !!at && fitsSocket(item, at)
+  const canPlace = s.group === 'close' ? s.cursor === null && !!close?.options[s.closeAt] : !!item && fitsHere(item, s, s.flip)
   const length = s.laid.course.length
   const status = close?.closed ? 'closed' : close?.near ? (close.options.length ? 'closes' : 'gap') : 'none'
   const closeTiles: Array<{ steps: BuildStep[]; exact: boolean }> = close?.options.length ? close.options.map((o) => ({ steps: o.steps, exact: true })) : close?.nearest ? [{ steps: close.nearest.steps, exact: false }] : []
@@ -154,8 +154,8 @@ function BuilderPanel(): JSX.Element | null {
 
         <div className="tb-strip" ref={strip}>
           {s.group !== 'close' && items.map((q, i) => {
-            const fits = !at || fitsSocket(q, at)
-            const src = thumbs[thumbKey(b.kit, q.id)]
+            const fits = fitsHere(q, s, false) || (q.flip && fitsHere(q, s, true))
+            const src = thumbs[thumbKey(pk, q.id)]
             return (
               <button key={q.id} type="button" className={`tb-thumb chamfered${s.item === q.id ? ' is-on' : ''}`} disabled={!fits}
                 onClick={() => trackBuilder.pickItem(q.id)} aria-pressed={s.item === q.id} aria-label={q.name} title={q.name}>
@@ -229,10 +229,23 @@ function KitSheet(): JSX.Element {
             )
           })}
         </div>
+        <div className="tb-saved" role="list" aria-label="Ready-made tracks">
+          {READY_MADE.map((t) => (
+            <button key={t.name} type="button" role="listitem" className="tb-saved__row chamfered" onClick={() => trackBuilder.load(t.text)}>
+              <span className="tb-saved__name">{t.name}</span>
+              <span className="tb-saved__sub">{readySub(t.text)}</span>
+            </button>
+          ))}
+        </div>
       </div>
     </div>,
     document.body,
   )
+}
+
+/** A kept track's kit and size, for its row. */
+function readySub(text: string): string {
+  try { const v = JSON.parse(text) as { pieces?: unknown[]; kit?: string }; return `${v.kit === 'hover' ? 'UNDERTOW' : 'CYBER HORNET'} · ${(v.pieces?.length ?? 0) + 1} PIECES` } catch { return '' }
 }
 
 function MenuSheet(): JSX.Element {
@@ -261,21 +274,18 @@ function MenuSheet(): JSX.Element {
         <div className="tb-row">
           <button type="button" className="tb-btn chamfered" onClick={() => { trackBuilder.rename(name); trackBuilder.sheet('text') }}><ClipboardCopy size={13} strokeWidth={2.5} aria-hidden /> TEXT</button>
         </div>
-        {saved.length > 0 && (
+        {
           <div className="tb-saved" role="list" aria-label="Tracks on this device">
-            {saved.map((t) => {
-              let count = 0
-              let kit = ''
-              try { const v = JSON.parse(t.text) as { pieces?: unknown[]; kit?: string }; count = (v.pieces?.length ?? 0) + 1; kit = v.kit === 'hover' ? 'UNDERTOW' : 'CYBER HORNET' } catch { /* shown by name */ }
+            {[...READY_MADE, ...saved.filter((t) => !READY_MADE.some((r) => r.name === t.name))].map((t) => {
               return (
                 <button key={t.name} type="button" role="listitem" className="tb-saved__row chamfered" onClick={() => trackBuilder.load(t.text)}>
                   <span className="tb-saved__name">{t.name}</span>
-                  <span className="tb-saved__sub">{kit} · {count} PIECES</span>
+                  <span className="tb-saved__sub">{readySub(t.text)}</span>
                 </button>
               )
             })}
           </div>
-        )}
+        }
       </div>
     </div>,
     document.body,
@@ -327,8 +337,8 @@ function onKey(ev: KeyboardEvent): void {
   else if (k === 'Backspace') trackBuilder.undo()
   else if (k === 'Enter') trackBuilder.place()
   else if (k === 'Delete') trackBuilder.removePicked()
-  else if (k === 'q' || k === 'Q') trackBuilder.stepGroup(-1, groupsOf(s.build.kit).filter((g) => g !== 'close' || (s.close?.near && !s.close.closed)))
-  else if (k === 'e' || k === 'E') trackBuilder.stepGroup(1, groupsOf(s.build.kit).filter((g) => g !== 'close' || (s.close?.near && !s.close.closed)))
+  else if (k === 'q' || k === 'Q') trackBuilder.stepGroup(-1, groupsOf(paletteKit(s) ?? s.build.kit).filter((g) => g !== 'close' || (s.close?.near && !s.close.closed)))
+  else if (k === 'e' || k === 'E') trackBuilder.stepGroup(1, groupsOf(paletteKit(s) ?? s.build.kit).filter((g) => g !== 'close' || (s.close?.near && !s.close.closed)))
   else if (k === 'v' || k === 'V') trackBuilder.setView(s.view === 'follow' ? 'overview' : 'follow')
   else if (k === 'Escape') { if (s.cursor !== null) trackBuilder.pickStep(null); else trackBuilder.closeBuilder() }
   // The walk's and the ship's keys do nothing while building (the camera is the builder's).

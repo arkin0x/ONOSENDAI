@@ -23,6 +23,7 @@ import { MERIDIAN } from '../lib/track/course'
 import { courseOf, stackChecks, trackStack, type Stack } from '../lib/track/stack'
 import { CourseIndex, freshNear } from '../lib/track/surface'
 import { freshRider, hoverHit, placeRider, stepRider } from '../lib/track/follow'
+import { BOOST, boostStep } from '../lib/track/boost'
 import { floatFrame, hoverFrame, hoverReset } from '../lib/ships/undertow/hover'
 import { padBrake } from '../lib/ships/undertow/pad'
 import { undertowLive } from '../lib/ships/undertow/state'
@@ -395,7 +396,9 @@ function stepRide(dt: number): void {
   const steerYaw = steerRate(shipFlight.strafe, speed, g)
   const hv = g.hover ? hoverFrame(dt, shipFlight.strafe, steerYaw, open, padBrake()) : null
   const fullBrake = hv ? hv.full * UNDERTOW_TUNE.fullBrake : 0
-  const asked = open ? Math.max(0, Math.min(shipDrive.cruise, shipDrive.cap)) : 0
+  // A BOOST strip (lib/track/boost.ts): ACCEL held for you a moment, a little past your top, whatever you ride.
+  const boosting = boostStep(c, track.rider.piece, roadBefore, dt) > 0
+  const asked = boosting ? shipDrive.cap + BOOST.over : open ? Math.max(0, Math.min(shipDrive.cruise, shipDrive.cap)) : 0
   const events = stepRider(c, track.index!, track.rider, dt, {
     target: hv && hv.full > 0.5 ? 0 : asked,
     accel: Math.max(1, shipDrive.accel),

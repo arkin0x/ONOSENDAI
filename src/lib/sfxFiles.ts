@@ -116,6 +116,21 @@ export const WELL_FILES = {
 export type WellFileSound = keyof typeof WELL_FILES
 
 /**
+ * A parking orbit's sounds (public/audio/orbit; owner, 2026-12-31: "a soft slow beeping, and as you get closer the
+ * beeping gets faster, and when you are successfully in the orbit docked the beeping should stop and give you a success
+ * noise"): the guidance beep and the lock. Layered from real recordings by scripts/orbit-sfx-render.mjs
+ * (public/audio/orbit/CREDITS.md). Fetched on their own (the 'orbit' bank) the first time a tube shows, while sound
+ * may be heard (store/orbitSounds.ts); silent until they come.
+ */
+export const ORBIT_FILES = {
+  /** One soft guidance beep: played on a gap that quickens as the ship closes on the tube. */
+  orbitBeep: ['orbit-beep'],
+  /** Docked: a soft latch and a rising chime. */
+  orbitLock: ['orbit-lock'],
+} as const
+export type OrbitFileSound = keyof typeof ORBIT_FILES
+
+/**
  * The Brawler's gatling (public/audio/brawler; owner, 2026-12-28: "sound demo A is good"): the spin-up, the fire loop,
  * the spin-down, the thunder tail and three hits on a block, about 145 KB together. Built from real rotary cannon
  * recordings (public domain and CC0), Mixkit recordings and our own synthesis (public/audio/brawler/CREDITS.md); not
@@ -164,12 +179,12 @@ export const BRAWLER_MORE_FILES = {
 } as const
 export type BrawlerMoreFile = typeof BRAWLER_MORE_FILES[keyof typeof BRAWLER_MORE_FILES][number]
 
-export type SfxFileSound = keyof typeof SFX_FILES | RareSound | ToolSound | WellFileSound
-export type SfxFile = typeof SFX_FILES[keyof typeof SFX_FILES][number] | typeof RARE_FILES[RareSound][number] | typeof TOOL_FILES[ToolSound][number] | typeof WELL_FILES[WellFileSound][number] | GunFile | BrawlerMoreFile
+export type SfxFileSound = keyof typeof SFX_FILES | RareSound | ToolSound | WellFileSound | OrbitFileSound
+export type SfxFile = typeof SFX_FILES[keyof typeof SFX_FILES][number] | typeof RARE_FILES[RareSound][number] | typeof TOOL_FILES[ToolSound][number] | typeof WELL_FILES[WellFileSound][number] | typeof ORBIT_FILES[OrbitFileSound][number] | GunFile | BrawlerMoreFile
 export type SfxFileBuffers = Partial<Record<SfxFile, AudioBuffer>>
 
 /** Every sound's variants. */
-const FILES_OF: Readonly<Record<SfxFileSound, readonly SfxFile[]>> = { ...SFX_FILES, ...RARE_FILES, ...TOOL_FILES, ...WELL_FILES }
+const FILES_OF: Readonly<Record<SfxFileSound, readonly SfxFile[]>> = { ...SFX_FILES, ...RARE_FILES, ...TOOL_FILES, ...WELL_FILES, ...ORBIT_FILES }
 
 const RARE_BY_ID: ReadonlyMap<number, RareSound> = new Map(RARE_TIERS.map((t) => [t.id, t.sound]))
 
@@ -201,6 +216,8 @@ export const SFX_FILE_LEVEL: Record<SfxFileSound, number> = {
   // The wells': long, low and full, so they sit by their loudness over 400 ms (about -28 dBFS, as the swarm pod's
   // warm-up), not their peak; a landing's strength (how hard you came down) scales it.
   wellEnter: 0.2, wellEnterWild: 0.18, wellLand: 0.22, wellLandWild: 0.19,
+  // An orbit's: the beep soft and low in the mix (it repeats, under the engine), the lock about a well's landing.
+  orbitBeep: 0.09, orbitLock: 0.2,
 }
 
 /**
@@ -213,6 +230,7 @@ export const SFX_FILE_PITCH: Record<SfxFileSound, number> = {
   glowcore: 0.04, voidpearl: 0.04, auroric: 0.03, chronite: 0.03, gibsonite: 0.02, singularity: 0.02, relic: 0.02, genesis: 0.02,
   hammerClang: 0.03, compilerClang: 0.02,
   wellEnter: 0.02, wellEnterWild: 0.02, wellLand: 0.03, wellLandWild: 0.03,
+  orbitBeep: 0, orbitLock: 0.01,
 }
 
 /** How far each play's level may wander from SFX_FILE_LEVEL, either way, as a share of it. */
@@ -229,7 +247,7 @@ const RETRY_MAX_MS = 10 * 60_000
  * TERRAIN opens or WALK runs under GRAVITY, and `rare` (the rare tiers),
  * asked for only when TERRAIN opens, since only mining plays them.
  */
-export type SfxBank = 'blocks' | 'rare' | 'tools' | 'wells' | 'brawler'
+export type SfxBank = 'blocks' | 'rare' | 'tools' | 'wells' | 'brawler' | 'orbit'
 
 interface BankState {
   files: readonly SfxFile[]
@@ -244,19 +262,21 @@ const banks: Record<SfxBank, BankState> = {
   rare: { files: Object.values(RARE_FILES).flat(), loading: null, retryAt: -Infinity, wait: 0 },
   tools: { files: Object.values(TOOL_FILES).flat(), loading: null, retryAt: -Infinity, wait: 0 },
   wells: { files: Object.values(WELL_FILES).flat(), loading: null, retryAt: -Infinity, wait: 0 },
+  orbit: { files: Object.values(ORBIT_FILES).flat(), loading: null, retryAt: -Infinity, wait: 0 },
   brawler: { files: [...Object.values(GUN_FILES).flat(), ...Object.values(BRAWLER_MORE_FILES).flat()], loading: null, retryAt: -Infinity, wait: 0 },
 }
 
 /** The bank a sound's files are in. */
-export const bankOf = (sound: SfxFileSound): SfxBank => (isRareSound(sound) ? 'rare' : sound in TOOL_FILES ? 'tools' : sound in WELL_FILES ? 'wells' : 'blocks')
+export const bankOf = (sound: SfxFileSound): SfxBank => (isRareSound(sound) ? 'rare' : sound in TOOL_FILES ? 'tools' : sound in WELL_FILES ? 'wells' : sound in ORBIT_FILES ? 'orbit' : 'blocks')
 
 const TOOL_FILE_NAMES: ReadonlySet<string> = new Set(Object.values(TOOL_FILES).flat())
 const WELL_FILE_NAMES: ReadonlySet<string> = new Set(Object.values(WELL_FILES).flat())
+const ORBIT_FILE_NAMES: ReadonlySet<string> = new Set(Object.values(ORBIT_FILES).flat())
 const GUN_FILE_NAMES: ReadonlySet<string> = new Set([...Object.values(GUN_FILES).flat(), ...Object.values(BRAWLER_MORE_FILES).flat()])
 
 /** Where a file is served from. */
 export function sfxFileUrl(name: SfxFile): string {
-  return `${import.meta.env.BASE_URL}audio/${TOOL_FILE_NAMES.has(name) ? 'tools' : WELL_FILE_NAMES.has(name) ? 'wells' : GUN_FILE_NAMES.has(name) ? 'brawler' : 'blocks'}/${name}.mp3`
+  return `${import.meta.env.BASE_URL}audio/${TOOL_FILE_NAMES.has(name) ? 'tools' : WELL_FILE_NAMES.has(name) ? 'wells' : ORBIT_FILE_NAMES.has(name) ? 'orbit' : GUN_FILE_NAMES.has(name) ? 'brawler' : 'blocks'}/${name}.mp3`
 }
 
 /**

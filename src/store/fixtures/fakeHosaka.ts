@@ -6,6 +6,7 @@
  */
 
 import type { HosakaLimits } from '../../lib/hosaka'
+import { fakeBolt11 } from './fakeBolt11'
 
 export const LIMITS = { max_hop_height: 25, max_sidestep_height: 29, hop_min_msats: 1000, deposit_min_msats: 1000, deposit_max_msats: 5e9, invoice_ttl_seconds: 3600, hop_proof_version: 2 } as HosakaLimits
 /** What every job costs. */
@@ -44,8 +45,11 @@ export class Hosaka {
   charges = 0
   owners = new Map<string, string>()
 
+  /** What each invoice itself asks for, given what HOSAKA says it is for: a test makes it lie. */
+  invoiceMsats: (amountMsats: number) => number | null = (a) => a
+
   bal = (pk: string): number => this.balances.get(pk) ?? 0
-  view = (r: Row) => ({ deposit_id: r.deposit_id, status: r.status === 'pending' && Date.now() / 1000 > r.expires_at ? 'expired' : r.status, amount_msats: r.amount_msats, bolt11: `lnbc-${r.deposit_id}`, payment_hash: 'h', created_at: 1, expires_at: r.expires_at, settled_at: null, settled_msats: r.status === 'settled' ? r.amount_msats : null, preimage: null })
+  view = (r: Row) => ({ deposit_id: r.deposit_id, status: r.status === 'pending' && Date.now() / 1000 > r.expires_at ? 'expired' : r.status, amount_msats: r.amount_msats, bolt11: fakeBolt11(this.invoiceMsats(r.amount_msats), r.expires_at), payment_hash: 'h', created_at: 1, expires_at: r.expires_at, settled_at: null, settled_msats: r.status === 'settled' ? r.amount_msats : null, preimage: null })
   make = (pubkey: string, amount_msats: number, o: Partial<Row> = {}): Row => {
     const r: Row = { deposit_id: `d${++made}`, pubkey, amount_msats, status: 'pending', expires_at: Math.floor(Date.now() / 1000) + 3600, paid: false, ...o }
     this.rows.unshift(r)

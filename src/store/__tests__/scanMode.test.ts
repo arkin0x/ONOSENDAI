@@ -115,7 +115,7 @@ beforeEach(async () => {
   S().cancel()
   useCyberspace.setState({ scaleExp: 0 })
   useCalibration.setState({ hopHeight: 16, cantorMsByHeight: undefined })
-  useSecrets.setState({ keys: {}, buy, buying: null, buyError: null })
+  useSecrets.setState({ keys: {}, buy, buying: null, buyError: null, buyRepriced: null }); useScan.setState({ repriced: null })
   useShards.setState({ rescan, pending: null, placedLast: null })
   useScan.setState({ height: SCAN_MIN_HEIGHT, result: null, job: null, confirm: null })
   cloudOn(false)
@@ -583,9 +583,33 @@ describe('above the device\'s max', () => {
     const at = { ...S().cursor }
     await SC().start({ route: 'cloud', sats: 21 })
     expect(buy).toHaveBeenCalledTimes(1)
-    expect(buy).toHaveBeenCalledWith(at, S().anchorPlane, 22)
+    expect(buy).toHaveBeenCalledWith(at, S().anchorPlane, 22, undefined, 21)
     expect(rescan).toHaveBeenCalledWith('b'.repeat(64), 'c'.repeat(64))
     expect(SC().result).toEqual({ kind: 'found', height: 22, count: 2 })
+  })
+
+  it('HOSAKA asking more than the price on the button: nothing is paid at it, the button takes its price, and asks first whatever the budget (M-12)', async () => {
+    cloudOn()
+    SC().enter()
+    SC().setHeight(22)
+    const at = { ...S().cursor }
+    buy.mockImplementationOnce(async () => { useSecrets.setState({ buyError: 'HOSAKA now asks 40 sats, more than the 21 sats you approved.', buyRepriced: { height: 22, sats: 40 } }); return null })
+    await SC().start({ route: 'cloud', sats: 21 })
+    expect(buy).toHaveBeenCalledWith(at, S().anchorPlane, 22, undefined, 21)
+    expect(SC().confirm).toMatchObject({ height: 22, sats: 40 })
+    expect(SC().result).toBeNull()
+    expect(scanPrice(22)).toBe(40)
+    // The old price on the button no longer buys; the new one, pressed, does.
+    await SC().start({ route: 'cloud', sats: 21 })
+    expect(buy).toHaveBeenCalledTimes(1)
+    expect(SC().result).toMatchObject({ kind: 'failed', message: 'The price changed. Check it and scan again.' })
+    await SC().start({ route: 'cloud', sats: 40 })
+    expect(SC().confirm).toMatchObject({ sats: 40 })
+    await SC().start({ route: 'cloud', sats: 40 })
+    expect(buy).toHaveBeenCalledTimes(2)
+    expect(buy).toHaveBeenLastCalledWith(at, S().anchorPlane, 22, undefined, 40)
+    expect(SC().repriced).toBeNull()
+    expect(scanPrice(22)).toBe(21)
   })
 
   it('asks first as the Cloud compute mode says: ASK, and AUTO over its cap (0 is always), two presses', async () => {
@@ -788,6 +812,6 @@ describe('the keyring', () => {
     expect(modal).not.toContain('.buy(')
     expect(modal).toContain('To scan a bigger cube, use SCAN mode.')
     expect(modal).toContain("k.source === 'scanmode' ? 'scanned'")
-    expect(src('store', 'useScan.ts')).toContain('useSecrets.getState().buy(at, plane, height)')
+    expect(src('store', 'useScan.ts')).toContain('useSecrets.getState().buy(at, plane, height, undefined, price)')
   })
 })

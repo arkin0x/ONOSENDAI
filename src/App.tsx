@@ -140,6 +140,7 @@ import { CursorReadout } from './hud/CursorReadout'
 import { ViewMenu } from './hud/ViewMenu'
 import { MenuButton } from './hud/MenuButton'
 import { Compass3D } from './scene/Compass3D'
+import { RightShipButton } from './hud/RightShipButton'
 import { RecentreButton } from './hud/RecentreButton'
 import { PlaneChip } from './hud/PlaneChip'
 import { PresenceChip } from './hud/PresenceChip'
@@ -147,6 +148,7 @@ import { FlareChip, useFlaresLoop } from './hud/FlareChip'
 import { AuroraChip, useAurorasLoop } from './hud/AuroraChip'
 import { useGravityWells } from './store/useGravityWells'
 import { startPresence } from './store/usePresence'
+import { startLiveState } from './store/liveState'
 import { hydrateRoster } from './store/useRoster'
 import { ChatDock } from './hud/ChatDock'
 import { useChatFeed } from './hooks/useChatFeed'
@@ -222,7 +224,7 @@ export default function App(): JSX.Element {
   useProofListener()
   // The chain drains to the relay from here on, whenever Live is on, and the
   // targets' positions are kept current.
-  useEffect(() => { startVersionGate(); startPublisher(); startTracker(); startPresence(); startSelfSync(); startMutes(); startHidesSync(); startMiningStats(); startStarredChunks(); startSavedMelodies(); startInventorySync(); startFeats(); watchBlockedSpectation(); startCalibration(); void useCyberspace.getState().initSigner(); useHyperspace.getState().startSync(); watchMyAvatar(); void useSecrets.getState().load(); void useInventory.getState().load(); void useBlueprints.getState().load(); void import('./lib/blueprint/smashRun').then((m) => m.startSmashes(), () => { /* asked again when the app next opens */ }); startCompilerGrant(); startLadder(); startSpriteWatch(); startCodexFinds(); startPlayerSync(); void useShardFolders.getState().load(); void useFound.getState().load(); watchComeBack(); startPersonalLists(); watchFocus(); watchNearbyReturn(); watchDoorReturn(); watchNearbyOpen() }, [])
+  useEffect(() => { startVersionGate(); startPublisher(); startTracker(); startPresence(); startLiveState(); startSelfSync(); startMutes(); startHidesSync(); startMiningStats(); startStarredChunks(); startSavedMelodies(); startInventorySync(); startFeats(); watchBlockedSpectation(); startCalibration(); void useCyberspace.getState().initSigner(); useHyperspace.getState().startSync(); watchMyAvatar(); void useSecrets.getState().load(); void useInventory.getState().load(); void useBlueprints.getState().load(); void import('./lib/blueprint/smashRun').then((m) => m.startSmashes(), () => { /* asked again when the app next opens */ }); startCompilerGrant(); startLadder(); startSpriteWatch(); startCodexFinds(); startPlayerSync(); void useShardFolders.getState().load(); void useFound.getState().load(); watchComeBack(); startPersonalLists(); watchFocus(); watchNearbyReturn(); watchDoorReturn(); watchNearbyOpen() }, [])
   // onosendai.tech/C/<hex>: a place or a region to open on, and Back and
   // Forward over the ones the View box opens (store/useCoordRoute.ts).
   useEffect(() => {
@@ -796,6 +798,8 @@ export default function App(): JSX.Element {
       </div>
       {/* Back to the default view while a pan holds it off the cursor: under the compass, in the view menu's place (hud/RecentreButton). */}
       {!crowded && !offerUp && !modalUp && !viewMenuOpen && <RecentreButton high={compassHidden} />}
+      {/* RIGHT SHIP: in a ship tipped off upright, under the compass, faded in and out in place (hud/RightShipButton). */}
+      <RightShipButton hidden={crowded || offerUp || modalUp || viewMenuOpen || compassHidden || noHudHides} />
       {/* Not while spectating: the spectate bar owns the bottom of the screen,
           and on a foldable's wide screen the folded CHAT chip sat on top of
           it. You cannot speak from someone else's head anyway. */}

@@ -32,6 +32,9 @@ import { markerEdges, markerMaterialProps } from './avatarMarker'
  */
 const MARKER_EDGES = markerEdges()
 
+/** While live state fades somebody out or in, their shape is drawn see-through at about this, and the share of the moment is written on it. */
+const FADING_DIM = 0.999
+
 interface Props {
   pubkey: string
   color: string
@@ -58,9 +61,15 @@ interface Props {
   dim?: number
   /** How much is drawn while a proven break's move fades them out or in (scene/verdictFade.ts), shape and marker alike. */
   fade?: number
+  /**
+   * Live state is fading them out or in: their shape, shard or marker, is drawn so that its opacity can be written on
+   * it each frame (OtherAvatar, BuildOccluders fadeMaterial), on top of `fade`.
+   */
+  fades?: boolean
 }
 
-export function AvatarShape({ pubkey, color, renderOrder = 0, depthTest = true, firstPerson = false, outline = false, keepShape = false, dim = 1, fade = 1 }: Props): JSX.Element | null {
+export function AvatarShape({ pubkey, color, renderOrder = 0, depthTest = true, firstPerson = false, outline = false, keepShape = false, dim: asked = 1, fade = 1, fades = false }: Props): JSX.Element | null {
+  const dim = fades ? asked * FADING_DIM : asked
   const worn = useAvatarShard(pubkey)
   // SET EYE's TRY WALK: your own avatar drawn as the workshop shard you look from, on this device only (store/tryEye.ts).
   const tried = useTryEye((t) => (t.pubkey === pubkey ? t.shard : null))
@@ -82,7 +91,10 @@ export function AvatarShape({ pubkey, color, renderOrder = 0, depthTest = true, 
   return (
     <group scale={[spectator, spectator, spectator]}>
       <lineSegments geometry={MARKER_EDGES} frustumCulled={false} renderOrder={renderOrder}>
-        <lineBasicMaterial color={color} toneMapped={false} {...markerMaterialProps({ depthTest, outline, fade })} />
+        {/* The Builder's dims never reach a cage of lines; a live fade does, written on `share` (the proven-break fade's opacity) each frame. */}
+        {fades
+          ? <lineBasicMaterial key="fades" color={color} toneMapped={false} depthTest={depthTest} transparent userData={{ share: outline ? 0.3 * fade : fade }} />
+          : <lineBasicMaterial key="marker" color={color} toneMapped={false} {...markerMaterialProps({ depthTest, outline, fade })} />}
       </lineSegments>
     </group>
   )

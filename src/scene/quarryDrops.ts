@@ -28,9 +28,11 @@
  * shading off) the light is full and they look as they always did. Every kind of drop alike.
  */
 
-import { BoxGeometry, DataTexture, DynamicDrawUsage, Group, InstancedBufferAttribute, InstancedMesh, Matrix4, NearestFilter, RGBAFormat, ShaderMaterial, Vector2, Vector3 } from 'three'
+import { BoxGeometry, BufferGeometry, DataTexture, DynamicDrawUsage, Float32BufferAttribute, Group, InstancedBufferAttribute, InstancedMesh, Matrix4, NearestFilter, RGBAFormat, ShaderMaterial, Vector2, Vector3 } from 'three'
 import { DECK_TO_KIND, UNKNOWN_KIND, type BlockKind } from '../lib/terrain/blocks'
 import { makeTile } from '../lib/terrain/tiles'
+import { crafted } from '../lib/materials/craft/cells'
+import { materialShape } from '../lib/materials/materialShape'
 import { DROP_FADE_MS, DROP_SIZE, HOME_ACCEL, dropPlace, HOME_MAX_SPEED, HOME_REDUCED_MS, type Drop } from '../lib/terrain/quarry'
 import type { Flight } from '../store/quarryHoming'
 import { NO_BLOOM_BLEND } from './shardFaces'
@@ -71,6 +73,10 @@ const DROP_VERTEX = /* glsl */ `
   varying vec2 vUv;
   varying float vShade;
   varying float vLevel;
+  #ifdef USE_COLOR
+  // A crafted material's drop: its own block's colours, facet by facet (dropShape).
+  varying vec3 vColor;
+  #endif
   float flownAt(float t) {
     float tv = uVmax / uAccel;
     return t < tv ? 0.5 * uAccel * t * t : 0.5 * uAccel * tv * tv + uVmax * (t - tv);
@@ -111,6 +117,9 @@ const DROP_VERTEX = /* glsl */ `
     }
     vShade = n.y > 0.5 ? 1.0 : n.y < -0.5 ? 0.5 : abs(n.x) > 0.5 ? 0.78 : 0.66;
     vUv = uv;
+    #ifdef USE_COLOR
+    vColor = color;
+    #endif
     vec4 wp = modelMatrix * w;
     vec4 mv = viewMatrix * wp;
     gl_Position = projectionMatrix * mv;
@@ -143,8 +152,16 @@ const DROP_FRAGMENT = /* glsl */ `
   varying float vShade;
   varying float vLevel;
   varying vec3 vLight;
+  #ifdef USE_COLOR
+  varying vec3 vColor;
+  #endif
   void main() {
     if (vLevel <= 0.01) discard;
+    #ifdef USE_COLOR
+    // A crafted material: its block's own faces and colours, lit as the drops are; its facets are its edges, so no rim.
+    gl_FragColor = vec4(clamp(vColor * vShade * 1.2 * vLight, 0.0, 64.0), vLevel);
+    return;
+    #endif
     vec4 t = texture2D(uMap, vUv);
     // A bright edge, so a small block reads against the ground it floats over: as dim as the drop in the dark.
     vec2 e = min(vUv, 1.0 - vUv);
@@ -168,6 +185,34 @@ export function tileTexture(kind: BlockKind, face = 1): DataTexture {
   t.flipY = true
   t.needsUpdate = true
   return t
+}
+
+const dropShapes = new Map<number, BufferGeometry | null>()
+/**
+ * A crafted material's drop (owner, 2027-01-01: "the block that pops out is the small version of the material block
+ * model"): the block it places (craft/one.ts onePiece, the same piece the world and its pictures draw since 2.73.0), in
+ * the field's axes on a unit cell, each facet in its own colour and glow (materials/materialShape.ts), flat shaded. Null
+ * for every other block, which floats as its own tiled cube. Made once per kind.
+ */
+export function dropShape(id: number): BufferGeometry | null {
+  if (dropShapes.has(id)) return dropShapes.get(id)!
+  const shape = crafted(id) ? materialShape(id) : null
+  let made: BufferGeometry | null = null
+  if (shape && shape.index.length) {
+    // materialShape is in render axes (z the other way): back to the field's, each triangle turned to face out again.
+    const n = shape.index.length, pos = new Float32Array(n * 3), col = new Float32Array(n * 3)
+    for (let t = 0; t < n; t += 3) for (let k = 0; k < 3; k++) {
+      const v = shape.index[t + (k === 0 ? 0 : 3 - k)], o = (t + k) * 3
+      pos[o] = shape.positions[v * 3]; pos[o + 1] = shape.positions[v * 3 + 1]; pos[o + 2] = -shape.positions[v * 3 + 2]
+      col[o] = shape.colors[v * 3]; col[o + 1] = shape.colors[v * 3 + 1]; col[o + 2] = shape.colors[v * 3 + 2]
+    }
+    made = new BufferGeometry()
+    made.setAttribute('position', new Float32BufferAttribute(pos, 3))
+    made.setAttribute('color', new Float32BufferAttribute(col, 3))
+    made.computeVertexNormals()
+  }
+  dropShapes.set(id, made)
+  return made
 }
 
 /** A colour's raw channels, 0 to 1. */
@@ -289,6 +334,8 @@ export class DropField {
     const capacity = Math.max(16, 2 ** Math.ceil(Math.log2(Math.max(1, n))))
     const kind = DECK_TO_KIND[id] ?? UNKNOWN_KIND
     const texture = tileTexture(kind)
+    // A crafted material floats as the small block it places, in its own colours; any other block as its tiled cube.
+    const shape = dropShape(id)
     const material = new ShaderMaterial({
       vertexShader: DROP_VERTEX, fragmentShader: DROP_FRAGMENT,
       uniforms: {
@@ -296,9 +343,9 @@ export class DropField {
         uBody: this.body, uAccel: { value: HOME_ACCEL }, uVmax: { value: HOME_MAX_SPEED }, uReduced: { value: HOME_REDUCED_MS / 1000 },
         uLamp: this.lamp, ...shipGlowUniforms,
       },
-      transparent: true, depthWrite: true, toneMapped: false, ...NO_BLOOM_BLEND,
+      transparent: true, depthWrite: true, toneMapped: false, vertexColors: !!shape, ...NO_BLOOM_BLEND,
     })
-    const geometry = UNIT_BOX.clone()
+    const geometry = (shape ?? UNIT_BOX).clone()
     const drop = new InstancedBufferAttribute(new Float32Array(capacity * 2), 2)
     drop.setUsage(DynamicDrawUsage)
     geometry.setAttribute('aDrop', drop)

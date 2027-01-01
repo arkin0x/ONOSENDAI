@@ -7,10 +7,13 @@
  *   --out <folder>  also saves each picture there as a PNG (<id>-<name>-iso.png, <id>-<name>-picture.png) to look at.
  *   --write         writes src/lib/materials/pieceIso.gen.ts (the blueprint drawing's pieces) and
  *                   src/lib/materials/piecePictures.gen.ts (the hotbar's, the bag's and the cards') and
- *                   src/lib/materials/piecePrize.gen.ts (the prize's views on a material's blueprint; fetched only when one is drawn).
+ *                   src/lib/materials/piecePrize.gen.ts (the prize's views on a material's blueprint; fetched only when one is drawn),
+ *                   always all three together, each stamped with the same look; then MATERIAL_LOOK (materialGifts.ts)
+ *                   takes that look and a later date, so the cards players already hold are drawn again.
  * Without --write nothing in src/ changes. The list of materials and every framing come from the code, so a new or
  * reshaped piece needs only this run again. It prints what each file adds to the download.
  */
+import { createHash } from 'node:crypto'
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
@@ -54,9 +57,17 @@ try {
 } finally { await browser.close() }
 
 if (!pictures.length) throw new Error('no crafted material was found: is lib/materials/released.ts off?')
-const table = (name, key) => `// Made by scripts/material-pictures.mjs from the pieces themselves: do not edit by hand.\nexport const ${name}: Readonly<Record<number, string>> = {\n${pictures.map((p) => `  // ${p.name}\n  ${p.id}: '${p[key]}',\n`).join('')}}\n`
-const prize = `// Made by scripts/material-pictures.mjs from the pieces themselves: do not edit by hand.\nexport const PIECE_PRIZE: Readonly<Record<number, Readonly<Record<'iso' | 'x' | 'y' | 'z', string>>>> = {\n${pictures.map((p) => `  // ${p.name}\n  ${p.id}: {\n${['iso', 'z', 'y', 'x'].filter((v) => p.views[v]).map((v) => `    ${v}: '${p.views[v]}',\n`).join('')}  },\n`).join('')}}\n`
-const files = { 'src/lib/materials/pieceIso.gen.ts': table('PIECE_ISO', 'iso'), 'src/lib/materials/piecePictures.gen.ts': table('PIECE_PICTURES', 'picture'), 'src/lib/materials/piecePrize.gen.ts': prize }
+// One look for all three files (lib/materials/__tests__/pictureSources.test.ts): the same hash of all three tables in
+// each, so a file left behind from an earlier run, or edited by hand, is told at once.
+const views = (p) => Object.fromEntries(['iso', 'z', 'y', 'x'].filter((v) => p.views[v]).map((v) => [v, p.views[v]]))
+const look = createHash('sha256').update(JSON.stringify([
+  Object.fromEntries(pictures.map((p) => [p.id, p.iso])), Object.fromEntries(pictures.map((p) => [p.id, p.picture])), Object.fromEntries(pictures.map((p) => [p.id, views(p)])),
+])).digest('hex').slice(0, 16)
+const stamp = (name) => `/** The look of all three made-by-script tables (scripts/material-pictures.mjs): the same in each. */\nexport const ${name} = '${look}'\n`
+const table = (name, key, lookName) => `// Made by scripts/material-pictures.mjs from the pieces themselves: do not edit by hand.\nexport const ${name}: Readonly<Record<number, string>> = {\n${pictures.map((p) => `  // ${p.name}\n  ${p.id}: '${p[key]}',\n`).join('')}}\n${stamp(lookName)}`
+const prize = `// Made by scripts/material-pictures.mjs from the pieces themselves: do not edit by hand.\nexport const PIECE_PRIZE: Readonly<Record<number, Readonly<Record<'iso' | 'x' | 'y' | 'z', string>>>> = {\n${pictures.map((p) => `  // ${p.name}\n  ${p.id}: {\n${['iso', 'z', 'y', 'x'].filter((v) => p.views[v]).map((v) => `    ${v}: '${p.views[v]}',\n`).join('')}  },\n`).join('')}}\n${stamp('PRIZE_LOOK')}`
+const files = { 'src/lib/materials/pieceIso.gen.ts': table('PIECE_ISO', 'iso', 'ISO_LOOK'), 'src/lib/materials/piecePictures.gen.ts': table('PIECE_PICTURES', 'picture', 'PICTURES_LOOK'), 'src/lib/materials/piecePrize.gen.ts': prize }
+console.log(`look ${look}: set MATERIAL_LOOK in src/lib/materials/materialGifts.ts to it, with a later date, so cards already granted are drawn again`)
 console.log(JSON.stringify(meta))
 for (const p of pictures) console.log(`${p.id} ${p.name}: ${p.triangles} triangles, iso ${p.iso.length} chars, picture ${p.picture.length} chars, views ${['iso', 'z', 'y', 'x'].map((v) => p.views[v].length).join(' ')} chars`)
 console.log(`all three files: ${(Object.values(files).reduce((s, t) => s + t.length, 0) / 1024).toFixed(1)} KB`)

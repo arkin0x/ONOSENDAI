@@ -43,7 +43,7 @@
  */
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { ArrowDownToLine, Ban, Binoculars, Check, Crosshair, EyeOff, Info, Palette, Sparkles, TriangleAlert, Undo2 } from 'lucide-react'
+import { ArrowDownToLine, Ban, Binoculars, Check, Crosshair, EyeOff, Info, Orbit, Palette, Sparkles, TriangleAlert, Undo2 } from 'lucide-react'
 import { CircleLetterG } from './ui/CircleLetterG'
 import { flareChipFits } from './InstrumentStack'
 import { setStatusPanel, useStatusPanelOpen } from './statusPanels'
@@ -54,6 +54,7 @@ import { ProfilePic, ProfileTap } from './ProfileBadge'
 import { useProfile } from '../hooks/useProfile'
 import { shortNpub } from '../lib/nameLabel'
 import { useCyberspace } from '../store/useCyberspace'
+import { useOrbitDocked } from '../store/shipOrbit'
 import { useMutes } from '../store/useMutes'
 import { useTutorial } from '../store/useTutorial'
 import {
@@ -629,6 +630,8 @@ export function AuroraChip(): JSX.Element | null {
   const pulls = useWellPull((s) => (s.on ? s.wells : NO_KEYS))
   const pulled = useWellPull((s) => s.warned.size > 0)
   const pullOn = useWellPull((s) => s.on)
+  // Docked in a parking orbit (store/shipOrbit.ts; owner, 2026-12-31): the triangle's place holds the orbit mark instead.
+  const docked = useOrbitDocked((s) => s.docked)
   const wild = useWildHere((s) => s.wells)
   // The sandbox's wells (`?wellbuild=1`) while one reaches you: they pull as any well does, so the chip says so too.
   const sandboxWells = useWellBuilds((s) => s.wells)
@@ -712,7 +715,7 @@ export function AuroraChip(): JSX.Element | null {
         style={{ ['--aurora' as string]: tint }}
         onClick={() => setStatusPanel('auroras', !open)}
         aria-expanded={open}
-        aria-label={`${said[0].toUpperCase()}${said.slice(1)} in this room.${pulled ? (pullOn ? ' You are being pulled.' : ' A well would pull you.') : ''} Show ${things === 1 ? 'it' : 'them'}.`}
+        aria-label={`${said[0].toUpperCase()}${said.slice(1)} in this room.${docked ? ' Docked in orbit.' : pulled ? (pullOn ? ' You are being pulled.' : ' A well would pull you.') : ''} Show ${things === 1 ? 'it' : 'them'}.`}
         title={label}
       >
         {/* The Aurora's Sparkles, the well's circle-letter-g (owner, 2026-12-18), each while its kind is here. */}
@@ -720,7 +723,12 @@ export function AuroraChip(): JSX.Element | null {
         {wellCount > 0 && <span className={`aurora-mark well-mark${wellsOn > 0 ? '' : ' is-still'}`}><CircleLetterG size={14} strokeWidth={2.25} aria-hidden /></span>}
         {/* Its room is kept while there could be a number: one coming as you walk never moves the row. */}
         {things > 1 && <span className="statchip__plus" style={more > 0 ? undefined : { visibility: 'hidden' }}>+{Math.max(1, more)}</span>}
-        {(wellCount > 0 || pulled) && <span className={`statchip__pullslot${pulled ? ' is-on' : ''}`}>{pulled && <PullTriangle on={pullOn} size={18} chip />}</span>}
+        {/* The triangle's own place, the same size: docked in an orbit the cyan orbit mark breathes there instead. */}
+        {(wellCount > 0 || pulled || docked) && (
+          <span className={`statchip__pullslot${pulled || docked ? ' is-on' : ''}`}>
+            {docked ? <Orbit className="orbitmark statchip__pull" size={18} strokeWidth={2} aria-hidden /> : pulled && <PullTriangle on={pullOn} size={18} chip />}
+          </span>
+        )}
       </button>
       {open && (
         <div className="hyperbar presence is-open hudplate hudpanel chamfered auroralist">

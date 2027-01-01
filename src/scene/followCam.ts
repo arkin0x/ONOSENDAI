@@ -20,6 +20,7 @@
 import { Quaternion, Vector3, type Camera } from 'three'
 import { CAMERA_NEAR } from './camera'
 import { followLook } from '../lib/followLook'
+import { surveyCam } from './surveyCamState'
 import {
   FOLLOW_DISTANCE, FOLLOW_DISTANCE_PER_CELL, FOLLOW_DUCK_S, FOLLOW_MOVE_LAG_MAX, FOLLOW_MOVE_LAG_S, FOLLOW_NEAREST, FOLLOW_OPEN_MS, FOLLOW_OUT_S,
   FOLLOW_RISE, FOLLOW_ROOM, FOLLOW_TILT_DEG, FOLLOW_TURN_LAG_MAX_DEG, FOLLOW_TURN_LAG_S,
@@ -28,6 +29,7 @@ import {
 const RAD = Math.PI / 180
 const X = new Vector3(1, 0, 0)
 const Y = new Vector3(0, 1, 0)
+const Z_AXIS = new Vector3(0, 0, 1)
 
 /** What one frame needs to know. */
 export interface FollowFrame {
@@ -52,6 +54,31 @@ export interface FollowFrame {
    * cast (`free`) keeps it out of walls all the way round, and the look and the keys never see it (`head`).
    */
   swing?: number
+  /**
+   * How far the camera rolls about its own forward, radians, positive to the right: a ground vehicle's share of its lean
+   * into a turn (lib/ships/ground/ride.ts camRoll; owner, 2026-12-29: "roll the camera like a third"). Left out, 0.
+   */
+  roll?: number
+  /**
+   * How far over your eye the point the camera looks at is, in cells, in place of FOLLOW_RISE: a ground vehicle's chase
+   * camera (lib/ships/ground/ride.ts chase) stands higher so the road shows over it. Left out, FOLLOW_RISE.
+   */
+  rise?: number
+  /**
+   * How far over level the camera looks, radians, from your up, in place of the look's pitch tipped FOLLOW_TILT_DEG
+   * further down: a ground vehicle's chase camera looks level, the horizon and the road's vanishing point at the middle
+   * of the screen whatever the seat's look is pitched to (owner, 2026-12-30). Left out, VIEW's own.
+   */
+  level?: number
+  /** The nearest the camera may come, cells from your eye, in place of the body's reach plus FOLLOW_NEAREST: a ground vehicle's chase camera comes in closer (lib/ships/ground/ride.ts chase nearest). */
+  nearest?: number
+  /**
+   * Between the seat and behind over `ms`, eased in and out, the camera lifted `arc` cells over the straight way at its
+   * middle, along your up: up and over the tail, never through the canopy or the seat (a ground vehicle's chase.glide;
+   * owner, 2026-12-31: "the transition between first and third person is not smooth"). Left out, FOLLOW_OPEN_MS and
+   * the straight way.
+   */
+  glide?: { ms: number; arc: number }
 }
 
 /** The share of a lag left after `dt`, and how much a steady move of `d` in that time adds to it: exact for any dt. */
@@ -75,14 +102,23 @@ export class FollowCam {
   get pilot(): Quaternion { return this.keptQuat }
   /** Your eye now, render space, while applied. */
   readonly eye = new Vector3()
+  /** Up for you, render space, as of the last frame applied: what a ground vehicle seen from outside stands on. */
+  readonly up = new Vector3(0, 1, 0)
   /** How far behind you the camera is drawn, in cells: 0 at your eye. */
   distance = 0
   /** The near plane this frame asks for. */
   near = CAMERA_NEAR
+  /** How far along the way from your eye to behind you the camera is, eased, 0 to 1: what fades with it reads this. */
+  share = 0
+  /** How far the glide lifts the camera over the straight way this frame, cells (and `arm`, the arm's whole length). */
+  lift = 0
+  /** How far the camera is drawn from your eye, cells, the lift and all. */
+  offset = 0
 
   private readonly keptQuat = new Quaternion()
   private open = 0
-  private arm = 0
+  /** The arm's whole length behind you this frame, cells. */
+  arm = 0
   private started = false
   private squeezed = false
   /** How much of its height the camera has given up, 0 to 1. */
@@ -146,6 +182,7 @@ export class FollowCam {
     this.lookYaw = this.lookPitch = 0
     this.from = false
     this.distance = 0
+    this.share = this.lift = this.offset = 0
     this.near = CAMERA_NEAR
   }
 
@@ -156,7 +193,7 @@ export class FollowCam {
     // so its tilt down never takes it past straight down.
     const swing = Math.PI * clamp(f.swing ?? 0, 0, 1)
     const seen = swing > 0 ? Math.asin(clamp(Math.sin(clamp(lookPitch, -Math.PI / 2, Math.PI / 2)) * Math.cos(swing), -1, 1)) : lookPitch
-    const tilt = Math.min(FOLLOW_TILT_DEG * RAD * (1 - duck) * Math.cos(clamp(seen, -Math.PI / 2, Math.PI / 2)), Math.max(0, seen + Math.PI / 2 - 0.05))
+    const tilt = f.level !== undefined && swing === 0 ? seen - f.level : Math.min(FOLLOW_TILT_DEG * RAD * (1 - duck) * Math.cos(clamp(seen, -Math.PI / 2, Math.PI / 2)), Math.max(0, seen + Math.PI / 2 - 0.05))
     // The turn's lag about your own up (the look's), so it swings the camera out to the side at any pitch and never
     // rolls the picture about your nose; a drag looking round you turns it about up, as a free camera turns. The rear
     // view's turn comes after the lags, so they still lag behind the ship as it turns, and before the tilt, so the
@@ -168,7 +205,7 @@ export class FollowCam {
     this.right.set(1, 0, 0).applyQuaternion(this.q)
     this.v.set(0, 1, 0).applyQuaternion(this.q)
     // The point it looks at, a little over your eye and never through a ceiling, then the arm back from it.
-    const up = FOLLOW_RISE * (1 - duck)
+    const up = (f.rise ?? FOLLOW_RISE) * (1 - duck)
     this.rise = room === room ? rise : up > 0 ? clamp(f.free(this.eye, f.up, up + FOLLOW_ROOM, this.right, this.back) - FOLLOW_ROOM, 0, up) : 0
     this.pivot.copy(this.eye).addScaledVector(f.up, this.rise).sub(this.lag)
     return room === room ? room : f.free(this.pivot, this.back, want + FOLLOW_ROOM, this.right, this.v) - FOLLOW_ROOM
@@ -192,9 +229,12 @@ export class FollowCam {
   /** Last thing in the rig's frame. The camera is your eye's; it leaves behind you. */
   apply(camera: Camera, f: FollowFrame): void {
     this.near = CAMERA_NEAR
-    if (!f.on && this.open === 0 && !this.from) { if (this.started) this.reset(); return }
+    // Your eye and its way, every frame, from the seat too: where a ground vehicle seen from outside points, and its
+    // trail is laid from, whichever view (scene/ships/ShipOutside.tsx).
     this.eye.copy(camera.position)
     this.keptQuat.copy(camera.quaternion)
+    this.up.copy(f.up)
+    if (!f.on && this.open === 0 && !this.from) { if (this.started) this.reset(); return }
     this.right.set(1, 0, 0).applyQuaternion(camera.quaternion)
     this.fwd.set(0, 0, -1).applyQuaternion(camera.quaternion)
     const pitch = Math.asin(clamp(this.fwd.dot(f.up), -1, 1))
@@ -220,7 +260,7 @@ export class FollowCam {
 
     // Where it looks: where you look, less the lag, and a little further down (never past straight down) from a point a
     // little over your eye, both less while a roof is close (`duck`).
-    const nearest = f.body + FOLLOW_NEAREST
+    const nearest = f.nearest ?? f.body + FOLLOW_NEAREST
     const want = Math.max(nearest, (FOLLOW_DISTANCE + FOLLOW_DISTANCE_PER_CELL * Math.max(0, f.body - 0.5)) * f.zoom)
     const lookPitch = pitch - this.lagPitch
     this.lookRound(f, lookPitch)
@@ -246,7 +286,7 @@ export class FollowCam {
     this.arm = first || goal < this.arm ? goal : this.arm + (goal - this.arm) * (1 - Math.exp(-f.dt / FOLLOW_OUT_S))
 
     const to = f.on && !this.squeezed ? 1 : 0
-    const step = (f.dt * 1000) / FOLLOW_OPEN_MS
+    const step = (f.dt * 1000) / (f.glide?.ms ?? FOLLOW_OPEN_MS)
     if (this.from) {
       // Turned round on the way (VIEW pressed during RECALL's glide): on from the camera as drawn, never from where the
       // glide had begun.
@@ -256,7 +296,11 @@ export class FollowCam {
     } else this.open = to === 1 ? Math.min(1, this.open + step) : Math.max(0, this.open - step)
     const s = smooth01(this.from ? this.glide : this.open)
     this.distance = this.arm * s
-    if (s === 0 && !this.from) { this.distance = 0; if (!f.on) this.reset(); return }
+    this.share = s
+    // Lifted over the straight way, most a little before its middle: it leaves the eye rising steeply (s to the 0.75,
+    // still eased from rest), so up over the canopy's crown and the tail at once, and comes down onto the end as it slows.
+    this.lift = this.from ? 0 : (f.glide?.arc ?? 0) * Math.sin(Math.PI * s ** 0.75)
+    if (s === 0 && !this.from) { this.distance = 0; this.share = this.lift = this.offset = 0; if (!f.on) this.reset(); return }
 
     this.applied = true
     // From your eye, or on RECALL from where the free camera was, to behind you.
@@ -269,8 +313,14 @@ export class FollowCam {
       this.distance = this.shownPos.length()
     } else {
       camera.position.copy(this.eye).lerp(this.pivot, s)
+      if (this.lift) camera.position.addScaledVector(f.up, this.lift)
+      // The shortest turn between the eye's and the camera's behind, both worked out from the eye this frame: on a loop
+      // or upside down in a tube the way between stays the bike's, never swung round the world.
       camera.quaternion.copy(this.keptQuat).slerp(this.q, s)
     }
+    this.offset = camera.position.distanceTo(this.eye)
+    // A ground vehicle's lean, a share of it, about the camera's own forward (FollowFrame roll).
+    if (f.roll) camera.quaternion.multiply(this.turn.setFromAxisAngle(Z_AXIS, -f.roll * s))
     // No room even for the nearest: what stands between it and your back is not drawn.
     if (tight && !f.slidesIn) this.near = Math.max(CAMERA_NEAR, this.distance - f.body - 0.1)
     camera.updateMatrixWorld()
@@ -328,7 +378,8 @@ export class FreeGlide {
 /** The one there is. */
 export const followCam = new FollowCam()
 
-/** Your eye, render space: the camera's own place unless VIEW is behind you. */
+/** Your eye, render space: the camera's own place unless VIEW is behind you, or the Region Marker's size survey has it (surveyCam.ts). */
 export function eyePoint(camera: Camera): Vector3 {
+  if (surveyCam.applied) return surveyCam.eye
   return followCam.applied ? followCam.eye : camera.position
 }

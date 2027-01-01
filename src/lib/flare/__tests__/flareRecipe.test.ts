@@ -18,6 +18,8 @@ import { arrangementMiss, recipeOf } from '../../blueprint/nearMiss'
 import { FLARE_GIFT, FLARE_TYPES, giftRecord, holdsTypeOf } from '../../blueprint/gameBlueprint'
 import { isPrize } from '../../blueprint/format'
 import { KINDS } from '../../terrain/blocks'
+import { isWellCore } from '../../gravityWell/wellCore'
+import { isWellItem } from '../../gravityWell/wellItem'
 import { arrangementFrom } from '../../blueprint/arrangement'
 import type { Arrangement } from '../../blueprint/format'
 
@@ -54,7 +56,10 @@ describe('the beacon flare recipes', () => {
   it('has one recipe per block of the colour table, every known block, never the unknown one', () => {
     expect(FLARE_BLOCKS).toEqual(Object.keys(FLARE_LOOKS).map(Number).sort((a, b) => a - b))
     expect(FLARE_BLOCKS).not.toContain(ANY_BLOCK)
-    for (const k of KINDS) if (k.id !== ANY_BLOCK) expect(FLARE_BLOCKS).toContain(k.id)
+    // A Well Core (lib/gravityWell/wellCore.ts) is a well's heart, never a flare's colour: a flare built round one is no recipe.
+    // A Well (lib/gravityWell/wellItem.ts) likewise.
+    for (const k of KINDS) if (k.id !== ANY_BLOCK && !isWellCore(k.id) && !isWellItem(k.id)) expect(FLARE_BLOCKS).toContain(k.id)
+    for (const k of KINDS) if (isWellCore(k.id) || isWellItem(k.id)) expect(FLARE_BLOCKS).not.toContain(k.id)
     expect(FLARE_RECIPES.size).toBe(FLARE_BLOCKS.length)
   })
 

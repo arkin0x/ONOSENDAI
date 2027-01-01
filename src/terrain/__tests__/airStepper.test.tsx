@@ -18,6 +18,8 @@ import { AirStepper } from '../AirStepper'
 import { useAirPlace } from '../../store/useAirPlace'
 import { AIR_DEFAULT, AIR_MAX, AIR_MIN } from '../../lib/terrain/airPlace'
 import { airPlacing, forgetAirSwitch, setAirPlacing } from '../../store/airSwitch'
+import { useTerrain } from '../../store/useTerrain'
+import { setWellItemsReleasedForTest } from '../../lib/gravityWell/wellItem'
 
 const slotOf = (all: Host[]): Host => all.find((h) => String(h.props.className ?? '').includes('terrain-tools__slot--air'))!
 const btn = (all: Host[], label: string): Host => all.find((h) => h.type === 'button' && h.props['aria-label'] === label)!
@@ -30,6 +32,26 @@ afterEach(() => { useAirPlace.setState({ ghost: 'off', distance: AIR_DEFAULT });
 const middle = (all: Host[]): Host => all.find((h) => h.type === 'button' && String(h.props.className) === 'terrain-air__value')!
 
 describe('the ghost block\'s distance', () => {
+  it('with a Well in hand it does not show, its slot kept: a Well places one well where the cross aims', async () => {
+    setWellItemsReleasedForTest(true)
+    const inv = useTerrain.getState().inventory
+    useTerrain.setState({ inventory: { ...inv, hotbar: [81, ...inv.hotbar.slice(1)], slot: 0, counts: { ...inv.counts, 81: 1 } } })
+    try {
+      useAirPlace.setState({ ghost: 'ok', distance: AIR_DEFAULT })
+      const m = await mount(createElement(AirStepper))
+      expect(String(slotOf(m.all()).props.className)).toContain('is-off')
+      expect(btn(m.all(), 'Nearer').props.disabled).toBe(true)
+      // Any other block in hand: it shows as ever.
+      useTerrain.setState({ inventory: { ...inv, hotbar: [1, ...inv.hotbar.slice(1)], slot: 0, counts: { ...inv.counts, 1: 5 } } })
+      await settled()
+      expect(String(slotOf(m.all()).props.className)).not.toContain('is-off')
+      await m.unmount()
+    } finally {
+      setWellItemsReleasedForTest()
+      useTerrain.setState({ inventory: inv })
+    }
+  })
+
   it('keeps its slot while the ghost is off, hidden, its buttons out of reach', async () => {
     useAirPlace.setState({ ghost: 'off', distance: AIR_DEFAULT })
     const m = await mount(createElement(AirStepper))

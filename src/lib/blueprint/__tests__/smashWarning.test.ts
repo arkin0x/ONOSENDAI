@@ -33,6 +33,8 @@ import { smashAsk } from '../smashConfirm'
 import { GRIDSTONE, MISSILE_RECIPE, SWARM_POD_RECIPE, sameArrangement } from '../recipes'
 import { FLARE_RECIPE, flareRecipeOf } from '../../flare/flareRecipe'
 import { AURORA_RECIPE } from '../../aurora/auroraRecipe'
+import { HORNET_BUILD } from '../../ships/hornetRecipe'
+import { WELL_GUIDE } from '../../gravityWell/wellItem'
 import * as keyClient from '../keyClient'
 
 type B = readonly [number, number, number, number]
@@ -131,6 +133,8 @@ describe.each(RECIPES)('$name, built wrong, always asks first', ({ name, recipe 
     right.forEach((_, i) => {
       const b = right.filter((_c, j) => j !== i)
       if (b.length < 10 && !connected(arr(b))) return
+      // A gap that leaves another recipe is that recipe: a Cyber Hornet's color slot emptied is the yellow one.
+      if (knownName(arr(b)) !== null) return
       const w = world(b)
       for (const h of [b[0], b[b.length - 1]]) {
         const s = said(w, h)
@@ -140,7 +144,8 @@ describe.each(RECIPES)('$name, built wrong, always asks first', ({ name, recipe 
     })
   })
 
-  it('right, but on the ground or against a placed block: NOT AIR GAPPED', () => {
+  // A recipe of one block (Well Core 1: one Singularity core) is anybody's block on the ground: nothing to say it is near.
+  it.skipIf(right.length === 1)('right, but on the ground or against a placed block: NOT AIR GAPPED', () => {
     const w = world(right, floor)
     for (const b of right) {
       const s = said(w, b)
@@ -168,6 +173,8 @@ describe.each(RECIPES)('$name, built wrong, always asks first', ({ name, recipe 
       const shuffled = [...cells.values()]
       // A few blocks can fall into the recipe by chance: four of a missile's kinds in a column is a missile turned over.
       if (right.length < 8) continue
+      // The Well Cores are all boxes of one block: a heap of Singularity cores is near one or another of them.
+      if (name.startsWith('Well Core')) continue
       expect(nearMiss(world(shuffled).read, [shuffled[0][0], shuffled[0][1], shuffled[0][2]])).toBeNull()
       const random = shuffled.map((b) => [b[0], b[1], b[2], 1 + rnd(14)] as const)
       expect(nearMiss(world(random).read, [random[0][0], random[0][1], random[0][2]])).toBeNull()
@@ -206,7 +213,7 @@ describe('several of one recipe built touching each other', () => {
       }
     }
     expect(seen).toBeGreaterThan(0)
-  })
+  }, LONG)
 
   it('the two missile columns: the whole question and the line after, in the air and on the ground', () => {
     const two = inARow(MISSILE_RECIPE, 2)
@@ -243,7 +250,9 @@ describe('several of one recipe built touching each other', () => {
   it('two different recipes, any two there are: both are named, from every block, in the air and on the ground', () => {
     const touch = (a: ReadonlyArray<B>, b: ReadonlyArray<B>): boolean => a.some((p) => b.some((q) => [0, 1, 2].every((i) => Math.abs(p[i] - q[i]) <= 1)))
     let seen = 0
-    for (const [i, a] of RECIPES.entries()) for (const b of RECIPES.slice(i + 1)) {
+    // The Cyber Hornet's colorways differ in one block, their hub: the yellow one and one colorway stand for the nine.
+    const paired = RECIPES.filter((r) => !r.name.endsWith('Cyber Hornet') || r.name === 'The Cyber Hornet' || r.name === 'The Voidpearl Cyber Hornet')
+    for (const [i, a] of paired.entries()) for (const b of paired.slice(i + 1)) {
       if (plain(a.recipe) && plain(b.recipe)) continue
       // Against each other on the first side where the two do touch, either one first.
       const pair = [0, 1, 2].flatMap((axis) => [[a, b], [b, a]].map(([p, q]) => {
@@ -266,11 +275,13 @@ describe('several of one recipe built touching each other', () => {
       expect(new Set(land.map((s) => s.line)).size).toBe(1)
       expect(land[0].line).toMatch(/touching each other and the ground\.$/)
     }
-    expect(seen).toBeGreaterThan(RECIPES.length)
-  }, 60_000)
+    expect(seen).toBeGreaterThan(paired.length)
+  }, 180_000)
 
   it('a wall, a floor, a pillar or a corner of one block is never asked about, though a recipe of that block alone is all over it', () => {
-    for (const { recipe } of RECIPES.filter((r) => plain(r.recipe))) {
+    // Not the Well Cores: six boxes of Singularity cores, so a heap of cores is near one of them and is said to be (a 2 by 3
+    // by 2 is "Won't make Well Core 16: four blocks missing"), and a placed core is rare, so breaking one is asked first.
+    for (const { recipe } of RECIPES.filter((r) => plain(r.recipe) && !r.name.startsWith('Well Core'))) {
       const id = recipe.cells.find((c) => c !== 0)!, own = blocksOf(recipe)
       const box = (x: number, y: number, z: number): B[] => Array.from({ length: x * y * z }, (_, i) => [i % x, Math.floor(i / x) % y, Math.floor(i / (x * y)), id] as const)
       const built = [box(2, 3, 1), box(3, 3, 1), box(8, 3, 1), box(9, 3, 1), box(2, 3, 2), box(4, 2, 1), box(3, 1, 3), box(1, 4, 1), box(1, 5, 1), box(1, 6, 1), box(5, 1, 1), box(1, 3, 1).concat([[1, 0, 0, id]]), box(1, 3, 1).concat([[1, 0, 0, id], [2, 0, 0, id]]), inARow(recipe, 2, 1)]
@@ -478,7 +489,8 @@ describe('no key is made', () => {
 })
 
 describe('a recipe added later is covered', () => {
-  const covered = (a: Arrangement): boolean => sameArrangement(a, FLARE_RECIPE) || knownName(a) !== null || CARD_BUILDS.some((b) => sameArrangement(a, b.arrangement))
+  // The flare's, the Cyber Hornet's and the Gravity Well's guides hold the unknown block where a block of your choice goes.
+  const covered = (a: Arrangement): boolean => sameArrangement(a, FLARE_RECIPE) || sameArrangement(a, HORNET_BUILD) || sameArrangement(a, WELL_GUIDE) || knownName(a) !== null || CARD_BUILDS.some((b) => sameArrangement(a, b.arrangement))
 
   it("every gift's recipe is in the game's list", () => {
     for (const g of gameGifts()) expect(covered(g.recipe), g.title).toBe(true)

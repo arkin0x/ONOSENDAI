@@ -99,6 +99,9 @@ export function clockOffset(): number {
   return offsetMs
 }
 
+/** Changes each time the clock is put right: a correction set, or a step in the device's own clock followed. */
+export const clockVersion = (): number => version
+
 /** Set the correction; bumps the version when it changes. Exported for tests and the measurement below. */
 export function setClockOffset(ms: number): void {
   const next = Math.round(ms)

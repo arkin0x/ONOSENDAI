@@ -15,6 +15,8 @@ import * as proofCapability from '../../lib/proofCapability'
 
 import { provedFor } from '../fixtures/provedHop'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+// Records from an earlier build name no HOSAKA: they belong to the default one (lib/cloud.ts providerOf), which here is this test's.
+vi.stubEnv('VITE_HOSAKA_URL', 'http://fake')
 import { movedOn } from '../../test/movedOn'
 
 const { fake, storage } = vi.hoisted(() => {
@@ -31,7 +33,7 @@ const { fake, storage } = vi.hoisted(() => {
   const fake = {
     apiUrl: 'http://fake',
     limits: vi.fn(), quote: vi.fn(), submitHop: vi.fn(), submitSidestep: vi.fn(), getJob: vi.fn(), startJob: vi.fn(),
-    claimDeposit: vi.fn(), balance: vi.fn(), deposit: vi.fn(), waitForDeposit: vi.fn(), waitForJob: vi.fn(),
+    claimDeposit: vi.fn(), balance: vi.fn(), deposit: vi.fn(), waitForDeposit: vi.fn(), waitForJob: vi.fn(), provider: vi.fn(),
   }
   return { fake, storage }
 })
@@ -55,11 +57,12 @@ import { hopTemplate, parseAction } from '../../lib/events'
 import { HosakaError, idempotencyKeyFor, moveIdentity, type HosakaDeposit, type HosakaJob, type HosakaLimits } from '../../lib/hosaka'
 import type { Position } from '../../lib/space'
 import { postProof } from '../../lib/workers'
-import { useCyberspace } from '../useCyberspace'
+import { PROVIDER_FRESH_MS, useCyberspace } from '../useCyberspace'
 import { placeSpawn } from '../fixtures/placeSpawn'
 import { switchMode } from '../padMode'
 import { useToast } from '../useToast'
 import { useSecrets } from '../useSecrets'
+import { fakeBolt11 } from '../fixtures/fakeBolt11'
 
 const LIMITS: HosakaLimits = { max_hop_height: 25, max_sidestep_height: 29, hop_min_msats: 1000, deposit_min_msats: 1000, deposit_max_msats: 5e9, invoice_ttl_seconds: 3600, hop_proof_version: 2, hop_paused: false, hop_paused_reason: null }
 
@@ -95,7 +98,7 @@ function sidestepResult(from: Position, to: Position, plane: 0 | 1, prev: string
 const quote = (action: 'hop' | 'sidestep', cost = 1000) => ({ action, cost_msats: cost, within_cap: true, cap: 25, max_height: 13, per_axis_heights: { x: 13, y: 0, z: 0 }, K: 7, tier: 'trivial', est_time: 'about 30 sec', est_seconds: 30, hint: null })
 const funded = (id = 'job-1'): HosakaJob => ({ id, status: 'computing', cost_msats: 1000, poll_token: `tok-${id}`, result: null, error: null, payment_required: false, balance_debited: true })
 const deposit = (id: string, status: HosakaDeposit['status'] = 'pending'): HosakaDeposit => ({
-  deposit_id: id, status, amount_msats: 1000, bolt11: `lnbc-${id}`, payment_hash: 'h', created_at: 1, expires_at: Math.floor(Date.now() / 1000) + 3600, settled_at: null, settled_msats: null, preimage: null,
+  deposit_id: id, status, amount_msats: 1000, bolt11: fakeBolt11(1000), payment_hash: 'h', created_at: 1, expires_at: Math.floor(Date.now() / 1000) + 3600, settled_at: null, settled_msats: null, preimage: null,
 })
 const completed = (result: unknown, id = 'job-1'): HosakaJob => ({ id, status: 'completed', cost_msats: 1000, result, error: null })
 
@@ -266,7 +269,7 @@ describe('cloud routes', () => {
 
     const s = S()
     expect(fake.quote).toHaveBeenCalledWith('hop', { ...from, plane: s.headPlane }, { ...to, plane: s.headPlane }, undefined, { destinationKeys: true })
-    expect(fake.submitHop).toHaveBeenCalledWith({ ...from, plane: s.headPlane }, { ...to, plane: s.headPlane }, head, expect.any(AbortSignal), { destinationKeys: true })
+    expect(fake.submitHop).toHaveBeenCalledWith({ ...from, plane: s.headPlane }, { ...to, plane: s.headPlane }, head, expect.any(AbortSignal), { destinationKeys: true }, 1000)
     expect(s.position).toEqual(to)
   })
 
@@ -286,7 +289,7 @@ describe('cloud routes', () => {
     expect(fake.quote).toHaveBeenCalledWith('hop', { ...from, plane: s.headPlane }, { ...to, plane: s.headPlane }, undefined, undefined)
     expect(fake.balance).toHaveBeenCalled()
     expect(fake.deposit).not.toHaveBeenCalled()          // the balance covered it
-    expect(fake.submitHop).toHaveBeenCalledWith({ ...from, plane: s.headPlane }, { ...to, plane: s.headPlane }, head, expect.any(AbortSignal), undefined)
+    expect(fake.submitHop).toHaveBeenCalledWith({ ...from, plane: s.headPlane }, { ...to, plane: s.headPlane }, head, expect.any(AbortSignal), undefined, 1000)
     expect(fake.waitForJob).toHaveBeenCalledWith('job-1', 'tok-job-1', expect.anything())
     expect(s.plan).toBeNull()
     expect(s.events).toHaveLength(before + 1)
@@ -435,6 +438,137 @@ describe('cloud routes', () => {
     expect(S().position).toEqual(to)
   })
 
+  describe('a step is bought at the price approved, never more (M-12)', () => {
+    const pending = (cost: number, invoice: number, id = 'job-1'): HosakaJob => ({
+      id, status: 'pending', cost_msats: cost, poll_token: `tok-${id}`, result: null, error: null, payment_required: true, amount_due_msats: invoice,
+      deposit: { deposit_id: `dep-${id}`, status: 'pending', amount_msats: invoice, bolt11: fakeBolt11(invoice), payment_hash: 'h', created_at: 1, expires_at: Math.floor(Date.now() / 1000) + 3600, settled_at: null, settled_msats: null, preimage: null },
+    })
+
+    it('an answer asking more is never shown: the route asks PAY on the new price, though the budget would let it through', async () => {
+      const to = await lineUpH13()
+      const head = S().prevEventId
+      const from = S().position
+      fake.quote.mockResolvedValueOnce(quote('hop', 1000)).mockResolvedValueOnce(quote('hop', 3000))
+      fake.submitHop.mockResolvedValueOnce(pending(3000, 3000)).mockResolvedValueOnce(funded('job-2'))
+      fake.waitForJob.mockResolvedValue(completed(hopResult(from, to, S().plane, head), 'job-2'))
+
+      await S().commit()
+      await vi.waitFor(() => expect(S().cloud.status).toBe('confirm'))
+      expect(S().cloud.invoice).toBeNull()
+      expect(S().cloud.invoiceOpen).toBe(false)
+      expect(fake.waitForDeposit).not.toHaveBeenCalled()
+      expect(S().cloud.quote).toMatchObject({ costMsats: 3000, repriced: true })
+      expect(fake.submitHop).toHaveBeenCalledTimes(1)
+      expect(loadCloudJob(S().identity.pubkey)).toBeNull()
+
+      S().approveCloud()
+      await idle()
+      expect(fake.submitHop).toHaveBeenCalledTimes(2)
+      expect(fake.submitHop.mock.calls[1][5]).toBe(3000)
+      expect(S().position).toEqual(to)
+    })
+
+    it('HOSAKA\'s own refusal (409 price_above_approved) asks the same way, and nothing was charged', async () => {
+      const to = await lineUpH13()
+      fake.quote.mockResolvedValueOnce(quote('hop', 1000)).mockResolvedValueOnce(quote('hop', 4000))
+      fake.submitHop.mockRejectedValueOnce(new HosakaError(409, 'price_above_approved', 'price_above_approved', { error: 'price_above_approved', cost_msats: 4000, max_cost_msats: 1000 }))
+      await S().commit()
+      await vi.waitFor(() => expect(S().cloud.status).toBe('confirm'))
+      expect(S().cloud.quote).toMatchObject({ costMsats: 4000, repriced: true })
+      expect(S().plan?.status).toBe('funding')
+      expect(S().cursor).toEqual(to)
+      S().declineCloud()
+      expect(S().plan).toBeNull()
+      expect(fake.submitHop).toHaveBeenCalledTimes(1)
+    })
+
+    it('a fresh quote a moment behind HOSAKA\'s 409 is approved at HOSAKA\'s price: one PAY, not two', async () => {
+      const to = await lineUpH13()
+      const head = S().prevEventId
+      const from = S().position
+      fake.quote.mockResolvedValueOnce(quote('hop', 1000)).mockResolvedValueOnce(quote('hop', 3000))
+      fake.submitHop
+        .mockRejectedValueOnce(new HosakaError(409, 'price_above_approved', 'price_above_approved', { error: 'price_above_approved', cost_msats: 4000, max_cost_msats: 1000 }))
+        .mockResolvedValueOnce({ ...funded('job-2'), cost_msats: 4000 })
+      fake.waitForJob.mockResolvedValue(completed(hopResult(from, to, S().plane, head), 'job-2'))
+      let asked = 0
+      const off = useCyberspace.subscribe((st, was) => { if (st.cloud.status === 'confirm' && was.cloud.status !== 'confirm') asked++ })
+      await S().commit()
+      await vi.waitFor(() => expect(S().cloud.status).toBe('confirm'))
+      expect(S().cloud.quote).toMatchObject({ costMsats: 4000, repriced: true })
+      S().approveCloud()
+      await idle()
+      off()
+      expect(asked).toBe(1)
+      expect(fake.submitHop).toHaveBeenCalledTimes(2)
+      expect(fake.submitHop.mock.calls[1][5]).toBe(4000)
+      expect(S().position).toEqual(to)
+    })
+
+    it('taken from the balance above the approval (a HOSAKA that ignores the cap): the paid step lands, it is said, and nothing further is bought without a yes', async () => {
+      const to = await lineUpH13()
+      const head = S().prevEventId
+      const from = S().position
+      fake.quote.mockResolvedValue(quote('hop', 1000))
+      fake.submitHop.mockResolvedValue({ ...funded(), cost_msats: 5000 })
+      fake.waitForJob.mockResolvedValue(completed(hopResult(from, to, S().plane, head)))
+      const shown: string[] = []
+      const off = useToast.subscribe((t) => { if (t.toast) shown.push(`${t.toast.label}: ${t.toast.meta}`) })
+      await S().commit()
+      await idle()
+      off()
+      expect(S().position).toEqual(to)
+      expect(shown).toContain('HOSAKA CHARGED MORE: HOSAKA now asks 5 sats, more than the 1 sat you approved. The rest of the route waits for your yes.')
+    })
+  })
+
+  describe('HOSAKA\'s price list (GET /provider) stays fresh', () => {
+    const LIST = (sats: number) => ({ version: 1, name: 'HOSAKA', pricing: { hop: [], region_key: [{ max_height: 24, sats, est_time: 'about 1 min', est_seconds: 60 }] } })
+    afterEach(() => { vi.restoreAllMocks() })
+
+    it('is asked for again once five minutes have passed, and not more often', async () => {
+      let now = Date.now() + 365 * 24 * 3600_000
+      vi.spyOn(Date, 'now').mockImplementation(() => now)
+      fake.provider.mockResolvedValue(LIST(21))
+      await S().refreshCloudPrices(true)
+      expect(fake.provider).toHaveBeenCalledTimes(1)
+      expect(S().cloud.provider).toEqual(LIST(21))
+      fake.provider.mockResolvedValue(LIST(30))
+      await S().refreshCloudPrices()
+      now += PROVIDER_FRESH_MS - 1000
+      await S().refreshCloudPrices()
+      await S().fetchCloudLimits()
+      expect(fake.provider).toHaveBeenCalledTimes(1)
+      expect(S().cloud.provider).toEqual(LIST(21))
+      now += 2000
+      await S().refreshCloudPrices()
+      expect(fake.provider).toHaveBeenCalledTimes(2)
+      expect(S().cloud.provider).toEqual(LIST(30))
+      // A failed ask keeps the list there was.
+      now += PROVIDER_FRESH_MS + 1000
+      fake.provider.mockRejectedValueOnce(new Error('offline'))
+      await S().refreshCloudPrices()
+      expect(fake.provider).toHaveBeenCalledTimes(3)
+      expect(S().cloud.provider).toEqual(LIST(30))
+    })
+
+    it('is asked for again at once after a 409 price_above_approved, though it is fresh', async () => {
+      vi.spyOn(Date, 'now').mockImplementation(() => 2 * 365 * 24 * 3600_000 + 1_000_000_000_000)
+      fake.provider.mockResolvedValue(LIST(21))
+      await S().refreshCloudPrices(true)
+      expect(fake.provider).toHaveBeenCalledTimes(1)
+      fake.provider.mockResolvedValue(LIST(40))
+      await lineUpH13()
+      fake.quote.mockResolvedValueOnce(quote('hop', 1000)).mockResolvedValueOnce(quote('hop', 4000))
+      fake.submitHop.mockRejectedValueOnce(new HosakaError(409, 'price_above_approved', 'price_above_approved', { error: 'price_above_approved', cost_msats: 4000, max_cost_msats: 1000 }))
+      await S().commit()
+      await vi.waitFor(() => expect(S().cloud.status).toBe('confirm'))
+      await vi.waitFor(() => expect(S().cloud.provider).toEqual(LIST(40)))
+      expect(fake.provider).toHaveBeenCalledTimes(2)
+      S().declineCloud()
+    })
+  })
+
   it('one invoice funds the route: the deposit is on disk before the invoice shows, then the step runs funded', async () => {
     const to = await lineUpH13()
     const before = S().events.length
@@ -456,7 +590,8 @@ describe('cloud routes', () => {
     const committed = S().commit()
     await vi.waitFor(() => { expect(S().cloud.status).toBe('awaiting_payment') })
     expect(fake.deposit).toHaveBeenCalledWith(1000, expect.anything())
-    expect(S().cloud.invoice?.bolt11).toBe('lnbc-d1')
+    expect(S().cloud.invoice?.bolt11).toMatch(/^lnbc10n1/)
+    expect(S().cloud.invoice?.amountMsats).toBe(1000)
     expect(S().cloud.invoiceOpen).toBe(true)
     expect(S().plan?.status).toBe('funding')
     expect(onDiskAtInvoice).not.toBeNull()
@@ -469,13 +604,35 @@ describe('cloud routes', () => {
     settle.resolve(deposit('d1', 'settled'))
     await committed
     await idle()
-    expect(fake.submitHop).toHaveBeenCalledWith(expect.anything(), expect.anything(), head, expect.any(AbortSignal), undefined)
+    expect(fake.submitHop).toHaveBeenCalledWith(expect.anything(), expect.anything(), head, expect.any(AbortSignal), undefined, 1000)
     expect(fake.startJob).not.toHaveBeenCalled()         // funded from the balance: it started at once
     expect(S().events).toHaveLength(before + 1)
     expect(S().position).toEqual(to)
     expect(storage.getItem('onosendai:cloudDeposit')).toBeNull()
     expect(storage.getItem('onosendai:cloudJob')).toBeNull()
     expect(S().spentMsats).toBe(1000)
+  })
+
+  it('an invoice for more than the shortfall is never shown: the route ends and nothing waits on it', async () => {
+    await lineUpH13()
+    const before = S().events.length
+    fake.quote.mockResolvedValue(quote('hop'))
+    fake.balance.mockResolvedValue({ pubkey: S().identity.pubkey, balance_msats: 0, ledger: [] })
+    // HOSAKA says 1 sat; the invoice asks for 2,100.
+    fake.deposit.mockResolvedValue({ ...deposit('d1'), bolt11: fakeBolt11(2_100_000) })
+    const shown: unknown[] = []
+    const off = useCyberspace.subscribe((st) => { if (st.cloud.invoice) shown.push(st.cloud.invoice) })
+    await S().commit()
+    await vi.waitFor(() => { expect(S().cloud.status).toBe('error') })
+    off()
+    expect(shown).toEqual([])
+    expect(S().cloud.invoice).toBeNull()
+    expect(S().cloud.message).toBe('HOSAKA sent an invoice for more than you approved.')
+    expect(fake.waitForDeposit).not.toHaveBeenCalled()
+    expect(fake.submitHop).not.toHaveBeenCalled()
+    expect(storage.getItem('onosendai:cloudDeposit')).toBeNull()
+    expect(S().events).toHaveLength(before)
+    expect(useToast.getState().failure?.meta).toBe('HOSAKA sent an invoice for more than you approved. Nothing was charged.')
   })
 
   it('refuses to append when the chain head moved while HOSAKA computed', async () => {
@@ -630,7 +787,7 @@ describe('cloud routes', () => {
     expect(fake.quote).toHaveBeenCalledTimes(1)
     expect(fake.quote).toHaveBeenCalledWith('sidestep', { ...from, x: edge, plane: s0.headPlane }, { ...from, x: landing, plane: s0.headPlane }, undefined, undefined)
     await vi.waitFor(() => { expect(S().position.x).toBe(landing) }, { timeout: 5000 })
-    expect(fake.submitSidestep).toHaveBeenCalledWith({ ...from, x: edge, plane: s0.headPlane }, { ...from, x: landing, plane: s0.headPlane }, expect.any(String), expect.any(AbortSignal))
+    expect(fake.submitSidestep).toHaveBeenCalledWith({ ...from, x: edge, plane: s0.headPlane }, { ...from, x: landing, plane: s0.headPlane }, expect.any(String), expect.any(AbortSignal), 1000)
     const ev = S().events[S().events.length - 1]
     const p = computeSidestepProof(edge, from.y, from.z, landing, from.y, from.z, s0.headPlane, ev.tags.find((t) => t[0] === 'e' && t[3] === 'previous')![1])
     expect(ev.tags.find((t) => t[0] === 'A')?.[1]).toBe('sidestep')
@@ -944,7 +1101,7 @@ describe('cloud routes', () => {
       fake.waitForJob.mockResolvedValue(completed(hopResult(from, to, other, prev)))
       await S().commit()
       await idle()
-      expect(fake.submitHop).toHaveBeenCalledWith({ ...from, plane: other }, { ...to, plane: other }, prev, expect.any(AbortSignal), undefined)
+      expect(fake.submitHop).toHaveBeenCalledWith({ ...from, plane: other }, { ...to, plane: other }, prev, expect.any(AbortSignal), undefined, 1000)
       expect(S().position).toEqual(to)
       expect(S().headPlane).toBe(other)
       expect(S().plane).toBe(other)

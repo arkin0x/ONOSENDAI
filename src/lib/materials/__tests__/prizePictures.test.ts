@@ -7,7 +7,8 @@ import { describe, expect, it } from 'vitest'
 import { PRIZE_VIEWS, VIEW_MAX_CHARS, readRecord } from '../../blueprint/format'
 import { giftRecord } from '../../blueprint/gameBlueprint'
 import { KINDS, isMade } from '../../terrain/blocks'
-import { MATERIAL_GIFTS } from '../materialGifts'
+import { MATERIAL_GIFTS, WELL_CORE_GIFTS, WELL_GIFT } from '../materialGifts'
+import { WELL_8, isWellItem } from '../../gravityWell/wellItem'
 import { PIECE_PRIZE } from '../piecePrize.gen'
 import { materialPrizeViews, wholeViews } from '../prizePictures'
 
@@ -28,8 +29,12 @@ describe('the prize pictures of a material', () => {
   })
   it('makes of every material\'s gift a record that gives all four pictures back when read', async () => {
     // Every made kind is some gift's prize (a kind may have two recipes).
-    expect([...new Set(MATERIAL_GIFTS.map((g) => (g.prize as { block: number }).block))].sort()).toEqual(KINDS.filter((k) => isMade(k.id)).map((k) => k.id).sort())
-    for (const gift of MATERIAL_GIFTS) {
+    // The Well Cores' are theirs (lib/gravityWell/wellCore.ts), listed with the materials where they are open.
+    // The Wells have one blueprint for the six (lib/gravityWell/wellItem.ts), drawn as a Well 8; each Well's own pictures are checked below.
+    const gifts = [...MATERIAL_GIFTS, ...WELL_CORE_GIFTS, WELL_GIFT]
+    expect([...new Set(gifts.map((g) => (g.prize as { block: number }).block))].sort()).toEqual(KINDS.filter((k) => isMade(k.id) && (!isWellItem(k.id) || k.id === WELL_8)).map((k) => k.id).sort())
+    for (const k of KINDS.filter((x) => isWellItem(x.id))) expect(Object.keys(await materialPrizeViews(k.id)).sort(), k.name).toEqual(['iso', 'x', 'y', 'z'])
+    for (const gift of gifts) {
       const views = await gift.draw()
       const read = readRecord(await giftRecord(gift, views))
       expect(read, gift.title).not.toBeNull()

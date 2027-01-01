@@ -18,8 +18,8 @@ import { neverSent } from '../../blueprint/neverSent'
 import { compile, type SmashDeps } from '../../blueprint/smash'
 import { COIL, HULLPLATE, STRUT } from '../../materials/materialRecipes'
 import { materialsOn } from '../../materials/released'
-import { BRAWLER_RELEASED, SAILFIN_RELEASED, SKIFF_RELEASED, setShipReleasedForTest, shipOpen, shipReleased } from '../released'
-import { BLUEPRINT_SHIPS, BRAWLER, SAILFIN, SHIP_KINDS, SKIFF, shipByCard } from '../shipDef'
+import { BRAWLER_RELEASED, HORNET_RELEASED, SAILFIN_RELEASED, SKIFF_RELEASED, setShipReleasedForTest, shipOpen, shipReleased } from '../released'
+import { BLUEPRINT_SHIPS, BRAWLER, HORNET, SAILFIN, SHIP_KINDS, SKIFF, shipBuildsOf, shipByCard } from '../shipDef'
 import { setShipGrantForTest } from '../shipGrant'
 import { AMMO_CAN_CARD_ID } from '../ammoCan'
 
@@ -37,14 +37,17 @@ beforeEach(shutAll)
 afterEach(() => { setShipReleasedForTest(); setShipGrantForTest(false) })
 
 describe('each ship\'s word', () => {
-  it('as written: the Sailfin and the Brawler are out and the Skiff is not', () => {
+  it('as written: the Sailfin, the Brawler and the Cyber Hornet are out and the Skiff is not', () => {
     // The words as the file has them, not as the tests around this one set them.
     setShipReleasedForTest(undefined)
     expect([SAILFIN_RELEASED, SKIFF_RELEASED, BRAWLER_RELEASED]).toEqual([true, false, true])
     expect([shipReleased(SAILFIN.id), shipOpen(SAILFIN.id), shipReleased(SKIFF.id), shipOpen(SKIFF.id), shipReleased(BRAWLER.id), shipOpen(BRAWLER.id)]).toEqual([true, true, false, false, true, true])
     // Out, the game gives its blueprint and knows its build; the Skiff's lookup still answers nothing.
-    expect(gameGifts().filter((g) => shipByCard(g.cardId)).map((g) => g.cardId)).toEqual([SAILFIN.cardId, BRAWLER.cardId])
-    expect(gameBuilds().filter((b) => BLUEPRINT_SHIPS.some((k) => k.recipe === b.arrangement)).map((b) => b.name)).toEqual([SAILFIN.name, BRAWLER.name])
+    expect(HORNET_RELEASED).toBe(true)
+    expect(gameGifts().filter((g) => shipByCard(g.cardId)).map((g) => g.cardId)).toEqual([SAILFIN.cardId, BRAWLER.cardId, HORNET.cardId])
+    expect(gameBuilds().filter((b) => BLUEPRINT_SHIPS.some((k) => shipBuildsOf(k).some((x) => x.arrangement === b.arrangement))).map((b) => b.name).slice(0, 3)).toEqual([SAILFIN.name, BRAWLER.name, HORNET.name])
+    // The Hornet's nine: the yellow one and the eight colorways.
+    expect(gameBuilds().filter((b) => b.name.endsWith('Cyber Hornet'))).toHaveLength(9)
     expect(hiddenRecipeOf(SKIFF_LOOKUP)).toBeNull()
   })
 
@@ -107,7 +110,7 @@ describe('the Skiff, listed by its lookup alone', () => {
 describe('a ship whose recipe the code holds', () => {
   it('closed: the game gives, lists and counts no blueprint of it, and knows no build of it; out, it does', () => {
     const shipGifts = (): string[] => gameGifts().filter((g) => shipByCard(g.cardId)).map((g) => g.cardId)
-    const shipBuilds = (): number => gameBuilds().filter((b) => BLUEPRINT_SHIPS.some((k) => k.recipe === b.arrangement)).length
+    const shipBuilds = (): number => gameBuilds().filter((b) => BLUEPRINT_SHIPS.some((k) => shipBuildsOf(k).some((x) => x.arrangement === b.arrangement))).length
     expect(shipGifts()).toEqual([])
     expect(shipBuilds()).toBe(0)
     const closed = gameGifts().length
@@ -115,7 +118,7 @@ describe('a ship whose recipe the code holds', () => {
     expect(gameGifts().map((g) => g.cardId)).not.toContain(AMMO_CAN_CARD_ID)
     for (const k of BLUEPRINT_SHIPS) setShipReleasedForTest(k.id)
     expect(shipGifts()).toEqual(SHIP_GIFTS.map((g) => g.cardId))
-    expect(shipBuilds()).toBe(BLUEPRINT_SHIPS.length)
+    expect(shipBuilds()).toBe(BLUEPRINT_SHIPS.reduce((n, k) => n + shipBuildsOf(k).length, 0))
     expect(gameGifts().map((g) => g.cardId)).toContain(AMMO_CAN_CARD_ID)
     expect(gameGifts().length).toBe(closed + BLUEPRINT_SHIPS.length + 1)
     shutAll()
@@ -124,12 +127,15 @@ describe('a ship whose recipe the code holds', () => {
   })
 
   it('closed, its recipe built is smashed as an unknown build; out, it yields the ship', async () => {
-    for (const k of BLUEPRINT_SHIPS) {
-      expect((await compile(k.recipe, deps())).found, k.id).toEqual([])
-      expect(knownName(k.recipe, []), k.id).toBeNull()
+    // Each build of it (a blueprint with a slot of your choice has several: shipBuildsOf), each making its own kind.
+    for (const k of BLUEPRINT_SHIPS) for (const b of shipBuildsOf(k)) {
+      const made = SHIP_KINDS.find((s) => s.id === b.ship)!
+      expect((await compile(b.arrangement, deps())).found, b.ship).toEqual([])
+      expect(knownName(b.arrangement, []), b.ship).toBeNull()
       setShipReleasedForTest(k.id)
-      expect((await compile(k.recipe, deps())).found, k.id).toEqual([{ prize: { type: 'tool', tool: 'ship', ship: k.id }, name: k.name, maker: 'game', lookup: k.lookup, record: null }])
-      expect(knownName(k.recipe, []), k.id).toBe(k.name)
+      setShipReleasedForTest(b.ship)
+      expect((await compile(b.arrangement, deps())).found, b.ship).toEqual([{ prize: { type: 'tool', tool: 'ship', ship: b.ship }, name: made.name, maker: 'game', lookup: k.lookup, record: null }])
+      expect(knownName(b.arrangement, []), b.ship).toBe(made.name)
       shutAll()
     }
   }, 120_000)

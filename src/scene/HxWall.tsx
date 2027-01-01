@@ -53,7 +53,7 @@ import { ADD_NO_BLOOM, FACE_AXES, wallGeometry } from './ChunkWall'
 import { drawnAnchor, drawnScale, originMatrix } from './TerrainLayer'
 import { ownDrivenView } from './avatarInView'
 import { HX_PATCH_RADIUS, HX_PATCH_SOFT_FROM, hxColour, makeHxFaces, nearHxFaces } from '../lib/hxWall'
-import { WALL_TEXT_GLSL, glyphAtlas, glyphAtlasDrawn, readsFlipped, wallTextAnchor, wallTextBox } from './wallText'
+import { WALL_TEXT_GLSL, glyphAtlas, glyphAtlasDrawn, wallFlips, wallTextAnchor, wallTextBox } from './wallText'
 import type { Position, ViewAxes } from '../lib/space'
 
 export { FONT_WAIT_MS } from './wallText'
@@ -253,7 +253,7 @@ export function HxWall({ axes }: { axes: ViewAxes }): JSX.Element {
     anchoredFor: null as Position | null, anchors: [[0, 0], [0, 0], [0, 0]] as [number, number][],
   }), [])
   // Scratch for the walls' facing, made once.
-  const facing = useMemo(() => ({ axisW: new Vector3(), right: new Vector3(), up: new Vector3() }), [])
+  const facing = useMemo(() => ({ axisW: new Vector3(), axisV: new Vector3(), toPatch: new Vector3(), eye: new Vector3(), right: new Vector3(), up: new Vector3() }), [])
   useFrame((state, delta) => {
     const m = mesh.current
     if (!m) return
@@ -297,6 +297,7 @@ export function HxWall({ axes }: { axes: ViewAxes }): JSX.Element {
     cam.updateWorldMatrix(true, false)
     fc.right.setFromMatrixColumn(cam.matrixWorld, 0).normalize()
     fc.up.setFromMatrixColumn(cam.matrixWorld, 1).normalize()
+    fc.eye.setFromMatrixPosition(cam.matrixWorld)
     for (let f = 0; f < 3; f++) {
       const face = k.faces[f]
       strength[f] = face.strength
@@ -309,10 +310,12 @@ export function HxWall({ axes }: { axes: ViewAxes }): JSX.Element {
       ;(u.uV.value as Vector3[])[f].set(0, 0, 0).setComponent(va, 1)
       ;(u.uAt.value as Vector2[])[f].set(k.at[ua], k.at[va])
       ;(u.uAnchor.value as Vector2[])[f].set(k.anchors[ua][0], k.anchors[va][1])
-      // Which way the words read on this wall: along its u as the screen's right shows it, up its v as the screen's up; turned over only past the hysteresis.
-      const flip = (u.uFlip.value as Vector2[])[f]
-      flip.x = readsFlipped(flip.x, fc.axisW.setFromMatrixColumn(m.matrixWorld, ua).normalize().dot(fc.right))
-      flip.y = readsFlipped(flip.y, fc.axisW.setFromMatrixColumn(m.matrixWorld, va).normalize().dot(fc.up))
+      // Which way the words read, from where the patch is as you see it (wallText.ts wallFlips: never mirrored, a wall
+      // you walk along included).
+      fc.axisW.setFromMatrixColumn(m.matrixWorld, ua).normalize()
+      fc.axisV.setFromMatrixColumn(m.matrixWorld, va).normalize()
+      fc.toPatch.copy((u.uCentre.value as Vector3[])[f]).applyMatrix4(m.matrixWorld).sub(fc.eye)
+      wallFlips((u.uFlip.value as Vector2[])[f], fc.axisW, fc.axisV, fc.toPatch, fc.right, fc.up)
       if (heights[f] !== face.height) { heights[f] = face.height; (u.uColours.value as Color[])[f].set(colourFor(face.height)) }
     }
     k.time += dt

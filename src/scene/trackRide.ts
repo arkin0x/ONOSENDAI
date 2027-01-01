@@ -1,0 +1,524 @@
+/**
+ * trackRide.ts - riding the test course (lib/track/; owner, 2026-12-30: "I can't really test the hornet without a
+ * road"), behind a preview's `?track=1` (lib/track/switch.ts). LOCAL ONLY: the course is drawn on this device and
+ * nothing of it, or of riding it, is published or stored, but the best lap (lib/track/lap.ts).
+ *
+ * | Part | What |
+ * |---|---|
+ * | where the course is | laid once, the first time you walk with the switch on: you stand on its start line, between the gate's bays, the straight running the way you face (owner, 2026-12-30, on the preview: "I can't stand or ride on them") |
+ * | solid | WALK's walls, as blocks and shards are (lib/track/walls.ts, given as extra solids): walk, stand and land on it, ships bump it, the Hornet's own grip rides it |
+ * | getting on | in a vehicle that rides surfaces (the Cyber Hornet), standing on a piece's deck: sitting down on it, riding onto it, or coming down on it from a jump or a fall. The course takes you from there, where you are, the way you face, at the speed you have |
+ * | riding | the course's own surface follow (lib/track/follow.ts), at the throttle's speed, steered by the bike's own steering and held by LANE at speed; JUMP is the walk's own jump |
+ * | your published place | where the bike is: the walk asks for nothing of its own while you ride (lib/track/hold.ts), and the walker is set down on the deck under the bike every tenth of a second (followWalker), so your hops follow you round the course as a walk's do, and VIEW, a reload or getting off finds you where you were |
+ * | what you see | the bike drawn on the course (scene/ships/ShipOutside.tsx asks placeTrackBike), and the camera behind it or in its seat, its up easing round loops and walls in time, never in frames |
+ * | getting off | out of the seat, or a fall with nothing to catch you (the standard failsafe: out of the bike); you are where the walker was last set down |
+ * | laps | crossing the start gate's line starts and ends a lap; the checkpoints must be passed in order (terrain/TrackLapHud.tsx shows them) |
+ *
+ * The camera is put back as the rig left it at the start of the rig's next frame (trackRestore), as followCam's view
+ * behind you is: this is a picture of the frame, never a change to where the rig thinks you are.
+ */
+
+import { Matrix4, Quaternion, Vector3, type Camera, type Object3D } from 'three'
+import { MERIDIAN } from '../lib/track/course'
+import { courseOf, stackChecks, trackStack, type Stack } from '../lib/track/stack'
+import { CourseIndex, freshNear } from '../lib/track/surface'
+import { freshRider, placeRider, stepRider } from '../lib/track/follow'
+import { courseTris, courseWallItems, toCourse, toWorld, type LaidAxes } from '../lib/track/walls'
+import { frameAt, freshFrame, type Over } from '../lib/track/surface'
+import { crossCheck, crossStart, dropLap, freshLaps, loadBest, saveBest, type LapState } from '../lib/track/lap'
+import { trackHold } from '../lib/track/hold'
+import { trackBraidInside, trackOn, trackStartCourse } from '../lib/track/switch'
+import { itemCentre, renderDirection, type AxisName, type Position } from '../lib/space'
+import { upOf } from '../lib/walkDown'
+import { walkFacing, walkFall } from '../lib/walkEye'
+import { shipDrive } from '../lib/ships/drive'
+import { airCarrier, shipFlight } from '../lib/ships/flight'
+import { rideLookAbout } from '../lib/ships/rideLook'
+import { steerRate, chaseRise } from '../lib/ships/ground/ride'
+import { MARKER_EYE } from '../lib/avatarEye'
+import { alignedOrigin, useCyberspace } from '../store/useCyberspace'
+import { exitShip, useShip } from '../store/useShip'
+import { fallState, placeWalker, walkDown } from '../store/useWalk'
+import { walkInputOpen } from '../store/walkInput'
+import { extraWallsChanged, setExtraWalls, type WallItem } from '../store/walkWalls'
+import { fluidMotion } from '../store/walkFluid'
+import { JUMP_SPEED } from '../store/walkGravity'
+import { followCam } from './followCam'
+
+/**
+ * Where the deck's top sits against the gibson you stand in when it is laid, along up: half a gibson under its middle,
+ * where the top of a block you stand on is (lib/terrain/walls.ts), so you stand on the start line at once.
+ */
+export const COURSE_RISE = -0.5
+
+/** The course as laid in the world: its start's gibson, course +X, +Y and +Z as cyberspace axes, the way it runs at the start, and the deck's rise. */
+interface Laid extends LaidAxes { fwd: { axis: AxisName; dir: 1 | -1 }; plane: number }
+
+const AXES: readonly AxisName[] = ['x', 'y', 'z']
+
+export const track = {
+  /** Every course at once, stacked (lib/track/stack.ts): The Glassworks above, The Meridian, The Gauntlet below. */
+  course: null as Stack | null,
+  index: null as CourseIndex | null,
+  laid: null as Laid | null,
+  /** Course space to render space, this frame, and back. */
+  M: new Matrix4(),
+  inv: new Matrix4(),
+  valid: false,
+  /** On the course now. */
+  riding: false,
+  /** The course as WALK's walls (lib/track/walls.ts), once laid. */
+  walls: [] as WallItem[],
+  rider: freshRider(),
+  /** The laps of the course you are on (each course its own gate, its own timer, its own best: lapsBy). */
+  laps: freshLaps(),
+  lapsBy: {} as Record<string, LapState>,
+  /** The course you are on (its id). */
+  on: MERIDIAN.id,
+  /** The ride's own clock, seconds: what laps are timed by. */
+  clock: 0,
+  /**
+   * For the pictures only (scripts/track-course-shots.mjs): a camera of its own in course space, where it stands and
+   * what it looks at, instead of the one behind you; and every piece held at one level. Null in play.
+   */
+  shot: null as { at: [number, number, number]; look: [number, number, number]; up?: [number, number, number]; level?: 'near' | 'mid' | 'far' } | null,
+  /** For the pictures only: the ride paused where it is (the camera still follows it). */
+  paused: false,
+}
+
+function course(): Stack {
+  if (!track.course) {
+    track.course = trackStack(trackBraidInside())
+    track.index = new CourseIndex(track.course.placed)
+    for (const c of track.course.courses) track.lapsBy[c.def.id] = freshLaps(loadBest(c.def.id))
+    track.on = MERIDIAN.id
+    track.laps = track.lapsBy[track.on]
+  }
+  return track.course
+}
+
+/** The laps of the course a piece is on, made the ones running (each course keeps its own); a lap on the one you left is thrown away. */
+function lapsFor(piece: number): void {
+  const c = courseOf(course(), piece)
+  if (c.def.id === track.on) return
+  dropLap(track.laps)
+  track.on = c.def.id
+  track.laps = track.lapsBy[track.on] ?? (track.lapsBy[track.on] = freshLaps(loadBest(track.on)))
+}
+
+/** Lay the course where you stand, once: you on its start line, the way you face (snapped to an axis across your up). */
+function lay(): boolean {
+  if (track.laid) return true
+  const cs = useCyberspace.getState()
+  if (!cs.walking || !cs.anchor) return false
+  const up = upOf(walkDown())
+  const f = walkFacing.valid ? walkFacing.forward : { x: 0, y: 0, z: -1 }
+  let best: AxisName = up.axis === 'z' ? 'x' : 'z', bestV = -1
+  for (const a of AXES) { if (a === up.axis) continue; const v = Math.abs(f[a]); if (v > bestV) { bestV = v; best = a } }
+  const fwd = { axis: best, dir: (f[best] < 0 ? -1 : 1) as 1 | -1 }
+  // Course +X is the way you face crossed with your up, as the scene draws it (render space), read back as a cyberspace axis.
+  const axes = cs.axes()
+  const ru = renderDirection(axes, up.axis).map((v) => v * up.dir), rf = renderDirection(axes, fwd.axis).map((v) => v * fwd.dir)
+  const rr = [rf[1] * ru[2] - rf[2] * ru[1], rf[2] * ru[0] - rf[0] * ru[2], rf[0] * ru[1] - rf[1] * ru[0]]
+  let right: Laid['right'] = { axis: 'x', dir: 1 }
+  for (const a of AXES) { const d = renderDirection(axes, a); const v = d[0] * rr[0] + d[1] * rr[1] + d[2] * rr[2]; if (Math.abs(v) > 0.5) right = { axis: a, dir: v > 0 ? 1 : -1 } }
+  const c = course()
+  // The start's bays under you: the course's start is the start's distance behind you, and the level asked for
+  // (`&course=`, lib/track/switch.ts) at your feet, the others above and below it.
+  // (The Glassworks with the inside Braid swapped in is its own course, glassworks-in: its own laps and best.)
+  const want = trackStartCourse()
+  const on = c.courses.find((k) => k.def.id === want || k.def.id.startsWith(`${want}-`)) ?? c.courses.find((k) => k.def.id === MERIDIAN.id)!
+  const origin: Position = { ...cs.anchor }
+  origin[fwd.axis] -= BigInt(Math.round(on.def.startS) * fwd.dir)
+  origin[up.axis] -= BigInt(Math.round(on.placed[on.gate].p[1]) * up.dir)
+  track.laid = { origin, up, fwd, right, back: { axis: fwd.axis, dir: (-fwd.dir) as 1 | -1 }, rise: COURSE_RISE, plane: cs.plane }
+  // Solid from now on, as blocks and shards are (lib/track/walls.ts).
+  track.walls = courseWallItems(courseTris(c), track.laid, cs.plane)
+  extraWallsChanged()
+  return true
+}
+
+if (typeof window !== 'undefined') {
+  setExtraWalls('track', (plane) => (trackOn() && track.laid && track.laid.plane === plane ? track.walls : NO_WALLS))
+}
+const NO_WALLS: readonly WallItem[] = []
+
+const vUp = new Vector3(), vRight = new Vector3(), vBack = new Vector3(), vAt = new Vector3()
+
+/** The course's place in render space this frame (track.M), or false while it is not laid. */
+export function placeCourse(): boolean {
+  track.valid = false
+  if (!trackOn() || !lay() || !track.laid) return false
+  const cs = useCyberspace.getState()
+  const axes = cs.axes()
+  const l = track.laid
+  const u = renderDirection(axes, l.up.axis), r = renderDirection(axes, l.right.axis), b = renderDirection(axes, l.back.axis)
+  vUp.set(u[0], u[1], u[2]).multiplyScalar(l.up.dir)
+  vRight.set(r[0], r[1], r[2]).multiplyScalar(l.right.dir)
+  vBack.set(b[0], b[1], b[2]).multiplyScalar(l.back.dir)
+  const at = itemCentre(l.origin, alignedOrigin(cs.anchor, cs.scaleExp), cs.scaleExp, axes)
+  const k = 1 / 2 ** cs.scaleExp
+  track.M.makeBasis(vRight, vUp, vBack).scale(vAt.set(k, k, k)).setPosition(at[0] + vUp.x * l.rise * k, at[1] + vUp.y * l.rise * k, at[2] + vUp.z * l.rise * k)
+  track.inv.copy(track.M).invert()
+  track.valid = true
+  return true
+}
+
+// ---------------------------------------------------------------- getting on and off
+
+/** The course takes you where `o` says you stand on it, the way you face, at the speed you have. */
+function startRide(o: Over): void {
+  const c = course()
+  const r = track.rider
+  placeRider(c, r, o.piece, Math.max(0, Math.min(c.placed[o.piece].L, o.s)))
+  const f = frameAt(c.placed[o.piece], r.s, fr)
+  r.w = Math.max(-f.sec.aL, Math.min(f.sec.aR, o.u))
+  // Your heading off the road's way, from the way you face laid on the deck.
+  const l = track.laid!
+  const look = walkFacing.valid ? walkFacing.forward : null
+  if (look) {
+    const lc = toCourse({ ...l, rise: 0 }, [look.x, look.y, look.z], [0, 0, 0])
+    const along = lc[0] * f.T[0] + lc[1] * f.T[1] + lc[2] * f.T[2], across = lc[0] * f.R[0] + lc[1] * f.R[1] + lc[2] * f.R[2]
+    if (Math.hypot(along, across) > 1e-3) r.psi = Math.atan2(across, along)
+  }
+  r.v = Math.max(0, shipFlight.speed)
+  track.rider.lane = 0
+  lapsFor(o.piece)
+  dropLap(track.laps)
+  track.riding = true
+  trackHold.on = true
+  trackHold.speed = r.v
+  cam.fresh = true
+}
+
+function endRide(): void {
+  if (!track.riding) return
+  walkerAt.at = null
+  walkerAt.t = -Infinity
+  track.riding = false
+  airCarrier.on = false
+  trackHold.on = false
+  trackHold.speed = 0
+  dropLap(track.laps)
+}
+
+const fr = freshFrame()
+const overAt: Over = { piece: 0, s: 0, u: 0, h: 0 }
+const nearAt = freshNear()
+const cWalk = [0, 0, 0], cAt = [0, 0, 0]
+/** How high over a deck's top a walker's middle may be and still be standing on it, gibsons (its middle is half a gibson over what it stands on). */
+const ON_DECK_LO = -0.25
+const ON_DECK_HI = 1.5
+
+/**
+ * Where the walker stands on the course, or null when it is not on a deck: on the flat of a piece's top, its middle
+ * between ON_DECK_LO and ON_DECK_HI over it, the deck's up within about 45 degrees of the walker's own.
+ */
+export function walkerOnDeck(): Over | null {
+  const l = track.laid
+  if (!l || !track.index) return null
+  const cs = useCyberspace.getState()
+  const m = fluidMotion()
+  const anchor = m.anchor ?? cs.anchor
+  if (!anchor) return null
+  cWalk[0] = Number(anchor.x - l.origin.x) + m.offset.x * m.stepGibsons
+  cWalk[1] = Number(anchor.y - l.origin.y) + m.offset.y * m.stepGibsons
+  cWalk[2] = Number(anchor.z - l.origin.z) + m.offset.z * m.stepGibsons
+  toCourse(l, cWalk, cAt)
+  // The nearest deck top to the walker (lib/track/surface.ts near: any course, a flat or a curl).
+  const n = track.index.near([cAt[0], cAt[1], cAt[2]], nearAt)
+  if (!n) return null
+  const pl = course().placed[n.piece]
+  if (n.s < -0.5 || n.s > pl.L + 0.5) return null
+  const f = frameAt(pl, Math.max(0, Math.min(pl.L, n.s)), fr)
+  if (n.u < -f.sec.aL - 0.5 || n.u > f.sec.aR + 0.5 || n.h < ON_DECK_LO || n.h > ON_DECK_HI || n.d - Math.abs(n.h) > 0.5) return null
+  // The deck's up against the walker's, in course space (+Y is the walker's up as laid).
+  if (n.n[1] < 0.7) return null
+  overAt.piece = n.piece; overAt.s = n.s; overAt.u = n.u; overAt.h = n.h
+  return overAt
+}
+
+/** In a ground vehicle's seat, standing on a deck, not yet on the course: the course takes you. */
+function tryGetOn(): void {
+  if (track.riding || !useShip.getState().seated?.ground || !useCyberspace.getState().walking || walkFall.active) return
+  if (!lay()) return
+  const o = walkerOnDeck()
+  if (o) startRide(o)
+}
+
+if (typeof window !== 'undefined') {
+  useShip.subscribe((s, prev) => {
+    if (!trackOn() || s.seated === prev.seated) return
+    if (s.seated?.ground) tryGetOn()
+    else endRide()
+  })
+}
+
+/** What a lap shows now: the running lap, the last and the best (seconds or null), whether the lane holds you. */
+export function trackLapNow(): { riding: boolean; now: number | null; last: number | null; best: number | null; lane: number } {
+  const l = track.laps
+  return { riding: track.riding, now: l.startedAt === null ? null : Math.max(0, track.clock - l.startedAt), last: l.last, best: l.best, lane: track.rider.lane }
+}
+
+// ---------------------------------------------------------------- each frame
+
+let fellBefore = false
+/** Whether the bike's time in the air began with JUMP (not off a lip). */
+let leaptOff = false
+
+function stepRide(dt: number): void {
+  const c = course()
+  const k = useShip.getState().seated
+  const g = k?.ground
+  if (!g || !track.index) return
+  const open = walkInputOpen()
+  const speed = track.rider.v
+  // JUMP is the walk's own: the walker, held where it sat, leaps in place, and the bike leaps off the course.
+  // Only a jump (the walk's fall that began rising): a walker that merely fell is never taken for JUMP.
+  const jumped = walkFall.active && !fellBefore && !!fallState()?.rose
+  fellBefore = walkFall.active
+  const roadBefore = track.rider.mode === 'road'
+  const events = stepRider(c, track.index, track.rider, dt, {
+    target: open ? Math.max(0, Math.min(shipDrive.cruise, shipDrive.cap)) : 0,
+    accel: Math.max(1, shipDrive.accel),
+    decel: Math.max(1, shipDrive.decel),
+    yawRate: steerRate(shipFlight.strafe, speed, g),
+    push: shipFlight.strafe,
+    laneOn: !!g.lane,
+    laneStrength: g.lane?.strength ?? 1,
+    top: k?.burn,
+    rail: g.lane?.rail,
+    jump: jumped && open ? JUMP_SPEED : 0,
+    airRight: g.airRight,
+  }, track.clock)
+  track.clock += Math.max(0, Math.min(0.25, dt))
+  // The bike's own air carries its sounds (lib/ships/flight.ts airCarrier; owner, 2026-12-31): one takeoff, one jump
+  // sound and one landing, whatever the walker under it does while it flies (a held JUMP hops it again).
+  const inAir = track.rider.mode !== 'road'
+  if (inAir && roadBefore) leaptOff = jumped && open
+  if (!inAir) leaptOff = false
+  airCarrier.on = true
+  airCarrier.air = inAir
+  airCarrier.leapt = inAir && leaptOff
+  for (const e of events) {
+    if (e.kind === 'line') {
+      // The course whose line it is: its own timer and its own best.
+      lapsFor(e.piece)
+      const own = courseOf(c, e.piece)
+      if (e.line === 'start') {
+        const done = crossStart(track.laps, e.at, own.checks.length, e.forward)
+        if (done !== null && track.laps.best === done) saveBest(own.def.id, done)
+      } else crossCheck(track.laps, stackChecks(c, own).indexOf(e.piece), e.forward)
+    }
+    if (e.kind === 'land') lapsFor(e.piece)
+    if (e.kind === 'lost') {
+      // Nothing caught you: the standard failsafe takes you out of the bike, where you sat down.
+      endRide()
+      queueMicrotask(() => { if (useShip.getState().seated) exitShip() })
+      return
+    }
+  }
+  trackHold.speed = track.rider.v
+  followWalker()
+}
+
+/** How often the walker is set down where the bike is, seconds at the most. */
+export const WALKER_EVERY_S = 0.1
+/** The least the deck's up may share with the course's up for the walker to be set down on it (cos 45 degrees). */
+export const WALKER_UP_MIN = Math.SQRT1_2
+/** The walker's settings down on the course, for a picture run's log: taken and refused. */
+export const walkerSet = { ok: 0, no: 0 }
+const walkerAt = { t: -Infinity, at: null as Position | null }
+const wOff = [0, 0, 0]
+
+/**
+ * The walker, and so your published place, kept where the bike is on the course (owner, 2026-12-30: "when I drive a
+ * ways and then go into 3rd person and then rotate to go into cursor mode, the bike is back at the beginning of the
+ * track???"): every WALKER_EVERY_S on the road, the gibson over the deck under the bike is where the walker stands
+ * (store/useWalk.ts placeWalker), so the chain catches up through the walk's own open segment (movement anchoring),
+ * hops like any walk's. (Stepped a gibson at a time instead, the chain fell much farther behind: more segments.) A hop
+ * WALK would not make (past this machine's budget, across a line the planner refuses) is cut to as far toward the bike
+ * as it will go; the rest is asked again a moment later. Not in the air: the walk's own jump carries the bike off the lip.
+ */
+function followWalker(): void {
+  const r = track.rider, l = track.laid
+  if (!l || r.mode !== 'road' || walkFall.active) return
+  // Only on a deck the walker can stand on under its own down (within about 45 degrees of the course's up): set down
+  // on a loop's side or its top, the walker fell, and the fall was taken for JUMP (owner, 2026-12-31: "the bike does
+  // an odd spin while I'm going around the loop"). Round a loop it waits for the far side.
+  if (r.up[1] < WALKER_UP_MIN) return
+  if (track.clock - walkerAt.t < WALKER_EVERY_S) return
+  const h = 0.5
+  toWorld(l, r.at[0] + r.up[0] * h, r.at[1] + r.up[1] * h, r.at[2] + r.up[2] * h, wOff)
+  const to: Position = { x: l.origin.x + BigInt(Math.round(wOff[0])), y: l.origin.y + BigInt(Math.round(wOff[1])), z: l.origin.z + BigInt(Math.round(wOff[2])) }
+  if (walkerAt.at && walkerAt.at.x === to.x && walkerAt.at.y === to.y && walkerAt.at.z === to.z) return
+  walkerAt.t = track.clock
+  if (placeWalker(to)) { walkerAt.at = to; walkerSet.ok++; return }
+  walkerSet.no++
+  // Too far a hop for this machine's budget: as far toward the bike as it will go (halving the way, a few times), so
+  // the walker never falls ever farther behind.
+  const from = walkerAt.at
+  if (!from) return
+  const d = [Number(to.x - from.x), Number(to.y - from.y), Number(to.z - from.z)]
+  for (let k = 0.5; k > 0.03; k /= 2) {
+    const at: Position = { x: from.x + BigInt(Math.round(d[0] * k)), y: from.y + BigInt(Math.round(d[1] * k)), z: from.z + BigInt(Math.round(d[2] * k)) }
+    if (at.x === from.x && at.y === from.y && at.z === from.z) return
+    if (placeWalker(at)) { walkerAt.at = at; walkerSet.ok++; return }
+  }
+}
+
+// The camera behind you on the course, eased in time.
+const cam = { fresh: true, up: new Vector3(0, 1, 0), fwd: new Vector3(0, 0, -1), q: new Quaternion(), savedPos: new Vector3(), savedQuat: new Quaternion(), saved: false }
+const camWant = new Quaternion(), camM = new Matrix4(), camF = new Vector3(), camU = new Vector3(), camR = new Vector3()
+const cEye = new Vector3(), cPos = new Vector3(), cLook = new Vector3(), cRight = new Vector3(), cUp = new Vector3(), basisM = new Matrix4(), rollQ = new Quaternion(), courseQ = new Quaternion(), localQ = new Quaternion()
+const Z = new Vector3(0, 0, 1)
+/** How the chase camera looks down on you, radians, and how quickly its up and its way follow yours, seconds. */
+const CAM_DOWN = (11 * Math.PI) / 180
+/**
+ * How quickly the camera's frame follows the bike's, seconds: one turn of the whole frame (way and up together, a
+ * quaternion eased toward the bike's), never its way and its up apart. Eased apart, round a loop the way caught up with
+ * the lagging up, the two lay along each other and the frame squared from them flipped about the bike (owner,
+ * 2026-12-30: "the bike does a weird flip around the camera when going around the loop").
+ */
+export const FRAME_TAU = 0.1
+
+/** The turn whose -Z is `fwd` and whose +Y is `up` squared to it, into `out`; false where the two lie along each other. */
+export function camFrame(fwd: readonly number[], up: readonly number[], out: Quaternion): boolean {
+  camF.set(fwd[0], fwd[1], fwd[2]).normalize()
+  camU.set(up[0], up[1], up[2])
+  camR.crossVectors(camF, camU)
+  if (camR.lengthSq() < 1e-8) return false
+  camR.normalize()
+  camU.crossVectors(camR, camF).normalize()
+  out.setFromRotationMatrix(camM.makeBasis(camR, camU, camF.negate()))
+  return true
+}
+
+/**
+ * The ride's frame and the camera on the course: at the end of the rig's frame (scene/Scene.tsx), after followCam.
+ * `dt` seconds. Does nothing off the course.
+ */
+export function trackFrame(camera: Camera, dt: number): void {
+  if (!trackOn()) return
+  if (!placeCourse()) return
+  if (!track.riding) tryGetOn()
+  if (!track.riding) return
+  const cs = useCyberspace.getState()
+  if (!cs.walking) return
+  if (!track.paused) stepRide(dt)
+  if (!track.riding) return
+  const r = track.rider
+  const k = cam.fresh ? 1 : 1 - Math.exp(-Math.max(0, dt) / FRAME_TAU)
+  cam.fresh = false
+  // The ride's camera frame (lib/track/follow.ts camUp, camFwd): the bike's surface frame on the road, in the air the up
+  // it took off with, so it stays above and behind the bike through a jump and eases onto the landing's up.
+  if (camFrame(r.camFwd, r.camUp, camWant)) cam.q.slerp(camWant, k)
+  cam.fwd.set(0, 0, -1).applyQuaternion(cam.q)
+  cam.up.set(0, 1, 0).applyQuaternion(cam.q)
+  const behind = followCam.applied ? followCam.distance * 2 ** cs.scaleExp : 0
+  cEye.set(r.at[0], r.at[1], r.at[2]).addScaledVector(vAt.set(r.camUp[0], r.camUp[1], r.camUp[2]), MARKER_EYE)
+  // Square the camera's frame: its way, then its up.
+  cRight.crossVectors(cam.fwd, cam.up).normalize()
+  cUp.crossVectors(cRight, cam.fwd).normalize()
+  const chase = useShip.getState().seated?.ground
+  // On the way between the seat and behind (scene/followCam.ts share): how far along, eased, 0 in the seat.
+  const share = followCam.applied ? followCam.share : 0
+  const glides = !!chase?.chase?.glide
+  if ((glides ? share > 0 : behind > 0.5) && chase?.chase?.level !== undefined) {
+    // The vehicle's own chase framing (lib/ships/ground/ride.ts chase, as scene/followCam.ts frames it off the course):
+    // level along the road's frame, the horizon and the road's vanishing point at the screen's middle, the camera
+    // `rise` over the eye (more as the fans open) and the arm's length behind (owner, 2026-12-30). On the way from the
+    // seat it looks the same way, from the eye up and over the tail to there (followCam lift): the course's frame.
+    const rise = (chaseRise(chase, shipFlight.fans ?? 0) ?? 0) * 2 ** cs.scaleExp * (glides ? share : 1)
+    const lift = glides ? followCam.lift * 2 ** cs.scaleExp : 0
+    cPos.copy(cEye).addScaledVector(cam.fwd, -behind).addScaledVector(cUp, rise + lift)
+    cLook.copy(cam.fwd)
+  } else if (behind > 0.5) {
+    cPos.copy(cEye).addScaledVector(cam.fwd, -behind * Math.cos(CAM_DOWN)).addScaledVector(cUp, behind * Math.sin(CAM_DOWN) + 0.4)
+    cLook.copy(cEye).addScaledVector(cam.fwd, 6).sub(cPos).normalize()
+  } else {
+    cPos.copy(cEye)
+    cLook.copy(cam.fwd)
+  }
+  if (track.shot) {
+    cPos.set(...track.shot.at)
+    cLook.set(...track.shot.look).sub(cPos).normalize()
+    cUp.set(...(track.shot.up ?? [0, 1, 0]))
+  }
+  cRight.crossVectors(cLook, cUp).normalize()
+  cUp.crossVectors(cRight, cLook).normalize()
+  basisM.makeBasis(cRight, cUp, vAt.copy(cLook).negate())
+  localQ.setFromRotationMatrix(basisM)
+  // The lean's share in the camera's roll (lib/ships/ground/ride.ts camRoll).
+  if (shipFlight.camRoll && !track.shot) localQ.multiply(rollQ.setFromAxisAngle(Z, -shipFlight.camRoll))
+  // Into render space.
+  if (!cam.saved) { cam.savedPos.copy(camera.position); cam.savedQuat.copy(camera.quaternion); cam.saved = true }
+  track.M.decompose(vAt, courseQ, cRight)
+  camera.position.copy(cPos).applyMatrix4(track.M)
+  camera.quaternion.copy(courseQ).multiply(localQ)
+  camera.updateMatrixWorld()
+  // What LOOK turns round (lib/ships/rideLook.ts): the bike's eye, and its up, in render space.
+  rideLookAbout.valid = !track.shot
+  rideLookAbout.orbit = glides ? share > 0 : behind > 0.5
+  rideLookAbout.seat = 1 - share
+  // Its up is the bike's own (the surface's), whatever way the course has turned it: the look's pitch is read against it.
+  rideLookAbout.own = true
+  rideLookAbout.pivot.copy(cEye).applyMatrix4(track.M)
+  rideLookAbout.up.set(r.camUp[0], r.camUp[1], r.camUp[2]).applyQuaternion(courseQ).normalize()
+}
+
+/** The camera as the rig left it, before the rig's next frame (scene/Scene.tsx, first thing). */
+export function trackRestore(camera: Camera): void {
+  if (!cam.saved) return
+  camera.position.copy(cam.savedPos)
+  camera.quaternion.copy(cam.savedQuat)
+  camera.updateMatrixWorld()
+  cam.saved = false
+}
+
+// ---------------------------------------------------------------- the bike on the course
+
+const bP = new Vector3(), bUp = new Vector3(), bFwd = new Vector3(), bRight = new Vector3(), bBack = new Vector3(), bQ = new Quaternion(), bLean = new Quaternion()
+const pw = new Matrix4(), pwInv = new Matrix4(), want = new Matrix4(), pScale = new Vector3(), pPos = new Vector3(), pQuat = new Quaternion()
+let moved = false
+
+/**
+ * The bike you ride drawn on the course (scene/ships/ShipOutside.tsx, at the end of its frame): its pivot (the rider's
+ * eye) on the course and the bike turned to it, rolled about its nose by `roll` (radians, as ShipOutside leans it). Off the course it puts the
+ * pivot back as ShipOutside keeps it and says false.
+ *
+ * The ride height is the one it has on the ground (lib/ships/outside.ts: a ground vehicle is built about its rider's
+ * eye, a walker's eye over its wheels): the eye MARKER_EYE over the deck along the deck's up, so the tires' contact
+ * patches are on the deck's drawn top, which is the surface the ride follows (lib/track/mesh.ts and surface.ts share
+ * sectionPoint), the same height the camera's eye is at (trackFrame). Upside down, in the loop, on a wall: the same,
+ * along that surface's up (owner, 2026-12-30: "the hornet is sinking into the track so I can't see the bottom of the
+ * tire"; it was drawn about the walker's eye over its lifted marker, half a gibson low).
+ */
+export function placeTrackBike(pivot: Object3D, bike: Object3D, roll: number): boolean {
+  if (!track.riding || !track.valid) {
+    if (moved) { pivot.quaternion.identity(); pivot.scale.set(1, 1, 1); moved = false }
+    return false
+  }
+  const r = track.rider
+  track.M.decompose(pPos, courseQ, pScale)
+  bP.set(r.at[0], r.at[1], r.at[2]).applyMatrix4(track.M)
+  bUp.set(r.up[0], r.up[1], r.up[2]).applyQuaternion(courseQ).normalize()
+  bFwd.set(r.fwd[0], r.fwd[1], r.fwd[2]).applyQuaternion(courseQ).normalize()
+  bRight.crossVectors(bFwd, bUp).normalize()
+  bFwd.crossVectors(bUp, bRight).normalize()
+  bBack.copy(bFwd).negate()
+  bQ.setFromRotationMatrix(basisM.makeBasis(bRight, bUp, bBack)).multiply(bLean.setFromAxisAngle(Z, roll))
+  const parent = pivot.parent
+  if (!parent) return false
+  parent.updateWorldMatrix(true, false)
+  pw.copy(parent.matrixWorld)
+  pw.decompose(pPos, pQuat, pScale)
+  bP.addScaledVector(bUp, MARKER_EYE * pScale.x)
+  want.compose(bP, bQ, pScale)
+  pwInv.copy(pw).invert()
+  want.premultiply(pwInv)
+  want.decompose(pivot.position, pivot.quaternion, pivot.scale)
+  bike.quaternion.identity()
+  moved = true
+  return true
+}

@@ -32,7 +32,9 @@
 import { useCyberspace } from '../store/useCyberspace'
 import { useLayers } from '../store/useLayers'
 import { usePad } from '../store/usePad'
-import { walkLookSphereBy } from '../lib/walkLook'
+import { sphereRadPerPx, walkLookSphereBy } from '../lib/walkLook'
+import { rideLookBy, rideLookLet } from '../lib/ships/rideLook'
+import { useShip } from '../store/useShip'
 import { OrbitSphere } from './ui/OrbitSphere'
 import { backToLatest, useMainHistory } from '../store/mainHistory'
 import { useFollowView } from '../store/followView'
@@ -44,6 +46,12 @@ import { useTerrain } from '../store/useTerrain'
 function lookTurn(dx: number, dy: number, ballPx: number): void {
   backToLatest()
   walkLookSphereBy(dx, dy, ballPx)
+}
+
+/** A turn of the ball in a ground vehicle's seat: the view round the bike, never the bike (lib/ships/rideLook.ts). */
+function rideTurn(dx: number, dy: number, ballPx: number): void {
+  const k = sphereRadPerPx(ballPx)
+  rideLookBy(dx * k, -dy * k)
 }
 
 /** The ball as it is drawn, touching nothing: under the hand's layers in TERRAIN, in the button's own place. */
@@ -71,17 +79,21 @@ export function WalkLookSphere(): JSX.Element | null {
   const rideBehind = useRideFrom((s) => s.from !== 'go')
   // In TERRAIN the hand's layers are drawn over the ball's picture (LookBallPicture): after the button, so it stays the one found first.
   const under = useTerrain((s) => s.active)
+  // On a ground vehicle (owner, 2026-12-31: "The look sphere does not work and I think it should when I'm on the bike").
+  const riding = useShip((s) => !!s.seated?.ground)
   const tag = under ? ' is-under' : ''
   if (resting && (on || (rideBehind && finger)) && padOpen) {
     const ball = <OrbitSphere className={`walklook is-riding${tag}`} square onTurn={() => {}} label="LOOK" title="" ariaLabel="Look around" />
     return under ? <>{ball}<LookBallPicture riding /></> : ball
   }
-  if (!walking || !(on || (behind && finger)) || !padOpen) return null
+  // Riding, on a touch screen, LOOK is always there, in the saddle as behind (owner, 2026-12-31).
+  if (!walking || !(on || ((behind || riding) && finger)) || !padOpen) return null
   const ball = (
     <OrbitSphere
       className={`walklook${tag}`}
       square
-      onTurn={mainBack ? lookTurn : walkLookSphereBy}
+      onTurn={riding ? rideTurn : mainBack ? lookTurn : walkLookSphereBy}
+      onEnd={riding ? rideLookLet : undefined}
       label="LOOK"
       title="Drag to look around; keep dragging past the ball."
       ariaLabel="Look around. Drag to turn your view."

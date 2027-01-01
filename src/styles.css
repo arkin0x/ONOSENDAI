@@ -5185,6 +5185,14 @@ select.avatars__input option:checked {
   color: #52e39f;
 }
 
+/* The line above an offload estimate asked again because HOSAKA asked more
+   than the price approved before. Amber: it is a change to read before PAY. */
+.modal__repriced {
+  display: inline-block;
+  margin-bottom: 6px;
+  color: var(--warn);
+}
+
 /* The chain chip when a fold from another device changed this chain. Amber
    for work that went, since it is a loss and it waits to be read; the accent
    for work that arrived, since it is only an explanation and it fades. */
@@ -6899,6 +6907,61 @@ input.dcard__typed { box-sizing: content-box; height: 1em; background: rgba(6, 1
  * letter on the compass now). */
 .recentre--high { top: 12px; right: var(--compass-right); }
 .recentre:active { --fill: var(--hudplate-press); }
+/* RIGHT SHIP (hud/RightShipButton.tsx; owner, 2026-12-31): one small row under the compass, its right edge on the
+ * compass's ("too large ... icon left of the text, all inline"): the ship's wheel, the words and, with a mouse, its key
+ * (CTRL), on RECENTER's plate (they never meet: RECENTER is VIEW's, RIGHT SHIP a ship's). There the whole flight and
+ * faded in only while the ship is tipped off upright, so nothing moves as it comes and goes. */
+.rightship {
+  position: fixed;
+  top: var(--viewmenu-top);
+  right: var(--compass-right);
+  z-index: 10;
+  box-sizing: border-box;
+  height: 26px;
+  border: 0;
+  border-radius: 0;
+  display: inline-flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+  padding: 0 9px 0 8px;
+  margin: 0;
+  font: inherit;
+  font-family: var(--mono);
+  font-size: 7.5px;
+  line-height: 1;
+  letter-spacing: 0.1em;
+  white-space: nowrap;
+  color: #fff;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.9);
+  --chamfer: var(--hudplate-chamfer);
+  --border-c: var(--hudplate-line);
+  --fill: var(--hudplate-fill);
+  background: var(--fill);
+  backdrop-filter: blur(6px);
+  cursor: pointer;
+  touch-action: none;
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition: opacity 220ms ease, visibility 0s linear 220ms, var(--compass-ease);
+}
+.rightship.is-on {
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+  transition: opacity 220ms ease, visibility 0s, var(--compass-ease);
+}
+.rightship__icon { flex: none; display: block; filter: drop-shadow(0 1px 1px rgba(0, 0, 0, 0.9)); }
+.rightship__word { display: block; padding-left: 0.1em; }
+.rightship__key { display: none; font-size: 7px; line-height: 1; padding: 1px 3px; color: #fff; opacity: 0.75; }
+@media (hover: hover) and (pointer: fine) { .rightship__key { display: block; } }
+.rightship:active { --fill: var(--hudplate-press); }
+.rightship:focus-visible { outline: none; --border-w: 2px; --border-c: #fff; }
 .recentre:focus-visible { outline: none; --border-w: 2px; --border-c: #fff; }
 .planechip--0 { --plane-c: var(--accent, #00e5ff); --plane-rgb: 0, 229, 255; }
 .planechip--1 { --plane-c: #c07dff; --plane-rgb: 192, 125, 255; }
@@ -6944,6 +7007,7 @@ input.dcard__typed { box-sizing: content-box; height: 1em; background: rgba(6, 1
 .viewmenu,
 .instruments .hudpanel { transition: var(--compass-ease); }
 .recentre,
+.rightship,
 .viewmenu { --viewmenu-top: calc(12px + var(--compass-size) + 6px); }
 .instruments .hudpanel { --compass-reserve: calc(var(--compass-right) + var(--compass-size) + 8px); }
 /* A panel is new as it opens: it starts at the full compass's reserve, so it widens as the compass eases small. */
@@ -12719,6 +12783,9 @@ a.feed__act { text-decoration: none; }
 .audio-compose .ui-field { margin: 4px 0 2px; }
 .audio-compose__file { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; }
 .lootd__item--chest { align-items: flex-start; }
+/* A Region Marker standing in the bag: read only, its tier where an item's buttons stand, the row as tall as theirs. */
+.lootd__item--placed { min-height: 38px; }
+.lootd__tier { flex: 0 0 auto; color: #fff; border-color: rgba(255, 255, 255, 0.35); }
 /* The composers: a row of controls, the contents list, and the size meter. */
 .compose__row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .compose__row .avatars__input { flex: 1 1 auto; min-width: 0; }
@@ -13938,7 +14005,7 @@ a.feed__act { text-decoration: none; }
 :root[style*="--demo-coach-c"] .viewmenu { top: calc(var(--viewmenu-top) + 8px + var(--demo-coach-c)); }
 /* RECENTER moves down with the compass, 6px under it as ever (hud/RecentreButton.tsx), at every size; in the corner
    itself while the compass is away. */
-:root[style*="--demo-coach-c"] .recentre { top: calc(var(--viewmenu-top) + 8px + var(--demo-coach-c)); }
+:root[style*="--demo-coach-c"] :is(.recentre, .rightship) { top: calc(var(--viewmenu-top) + 8px + var(--demo-coach-c)); }
 :root[style*="--demo-coach-c"] .recentre--high { top: calc(20px + var(--demo-coach-c)); }
 .demo {
   position: fixed;
@@ -15394,6 +15461,7 @@ li.sfold__none { display: block; padding: 10px 4px; font-size: 11px; color: var(
 .compassdock,
 .viewmenu,
 .recentre,
+.rightship,
 .touchhint,
 .spectate {
   translate: calc(-1 * var(--hud-shift-r)) 0;
@@ -21809,6 +21877,11 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 @keyframes pullmark-would { 0%, 100% { opacity: 0.45; } 50% { opacity: 0.8; } }
 @media (prefers-reduced-motion: reduce) { .pullmark.is-would { opacity: 0.8; } }
 .statchip--aurora { position: relative; }
+/* Docked in a parking orbit (AuroraChip.tsx; owner, 2026-12-31): in the triangle's own place and size, lucide's orbit in
+   the HUD's cyan, breathing slowly (its opacity alone, so the browser never paints it again). */
+.orbitmark { color: var(--accent); filter: drop-shadow(0 0 5px rgba(0, 229, 255, 0.85)); animation: orbitmark 3.2s ease-in-out infinite; }
+@keyframes orbitmark { 0%, 100% { opacity: 0.5; } 50% { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .orbitmark { animation: none; } }
 /* The chip grows to hold it (owner, 2026-12-27: "sized appropriately"), after the marks and the count: the row's last
    chip, so nothing else moves. Whether the chip fits the row is measured with its room in (statchip-wrap--measure), so
    it never leaves the row as a well starts to pull. */
@@ -24704,6 +24777,8 @@ body:has(.terrainview.is-behind) :is(.terrain-held, .terrain-compiler, .terrain-
 /* A throttle with an analog band (lib/ships/analogThrottle.ts; owner, 2026-12-28, the Brawler's: "a custom orange
    throttle UI"): the same lever in orange, its foot a wedge that fills as the lever eases up and empties as it springs back. */
 .ship-throttle.is-analog.is-orange { --stick-rgb: 255, 138, 36; }
+/* The Cyber Hornet's (owner, 2026-12-29): the same lever in its yellow, the Chevron's (lib/ships/hornet/hud.ts). */
+.ship-throttle.is-analog.is-yellow { --stick-rgb: 255, 196, 0; }
 .ship-throttle__wedge { fill: rgba(var(--stick-rgb), 0.08); stroke: rgba(var(--stick-rgb), 0.45); stroke-width: 1; stroke-linejoin: miter; }
 .ship-throttle__wedge.is-lit { fill: rgba(var(--stick-rgb), 0.62); stroke: rgb(var(--stick-rgb)); filter: drop-shadow(0 0 4px rgba(var(--stick-rgb), 0.8)); }
 .ship-throttle.is-analog .ship-throttle__notch.is-zero { stroke: rgba(var(--stick-rgb), 0.8); }
@@ -24819,6 +24894,30 @@ body:has(.terrainview.is-behind) :is(.terrain-held, .terrain-compiler, .terrain-
 .ship-speed__u { font-size: 9px; letter-spacing: 0.14em; opacity: 0.8; }
 .ship-speed.is-burn { --border-c: #ffb03c; }
 .ship-speed.is-burn .ship-speed__n { color: #ffb03c; }
+/* A ground vehicle's (ShipSpeed alignRight): its right edge on the hotbar's, off the bike's back wheel. Unseen until it
+   has been placed, so it never shows centred first and then jumps. */
+.ship-speed--edge { left: auto; right: var(--speed-right, 0px); translate: none; visibility: hidden; }
+.ship-speed--edge.is-placed { visibility: visible; }
+/* At every size, touch included (owner, 2026-12-31: "I want it to be aligned to the right edge of the hotbar"): on a
+   touch layout JUMP and ACCEL step up just clear of it instead (ShipSpeed liftPad, --speed-lift). */
+.app:has(.ship-speed--edge) .walkside { translate: 0 calc(-1 * var(--speed-lift, 0px)); }
+/* A ground vehicle's speed from behind (ShipSpeed): the seat's own digits in their family look (lib/ships/hornet/hud.ts
+   chevronSvg), no plate: three digits, leading zeros dimmed, G/S, the four pips for the quarters of the top under them. */
+.ship-speed--digits { height: auto; min-width: 0; padding: 0; gap: 4px; flex-wrap: wrap; justify-content: center; width: 124px; filter: drop-shadow(0 1px 2.5px rgba(0, 0, 0, 0.85)); }
+.ship-speed--digits .ship-speed__n { font-family: 'Monaspace Argon', 'Monaspace Krypton', ui-monospace, monospace; font-size: 30px; letter-spacing: 0; }
+.ship-speed--digits .ship-speed__dim { color: rgba(255, 255, 255, 0.28); }
+.ship-speed--digits .ship-speed__u { font-family: 'Monaspace Argon', 'Monaspace Krypton', ui-monospace, monospace; font-weight: 700; font-size: 8px; letter-spacing: 1.5px; opacity: 1; }
+.ship-speed--digits .ship-speed__pips { flex-basis: 100%; display: flex; justify-content: center; }
+.ship-speed--digits .ship-speed__pips { gap: 3px; margin-top: 2px; }
+.ship-speed--digits .ship-speed__pips i { width: 10px; height: 7px; clip-path: polygon(0 66%, 50% 0, 100% 66%, 100% 100%, 50% 34%, 0 100%); background: rgba(255, 255, 255, 0.42); }
+.ship-speed--digits .ship-speed__pips i.is-on { background: var(--speed-tone, #fff); }
+.ship-speed--digits.is-burn .ship-speed__n { color: inherit; }
+/* A kind's throttle panel with a mouse (TerrainView DeskThrottle): the pad's lever, bottom left; never with a touch dock,
+   whose pad has it. */
+.ship-throttle-desk { display: none; }
+@media (hover: hover) and (pointer: fine) {
+  .app:has(.terraindock:not(.terraindock--touch)) .ship-throttle-desk { display: block; position: fixed; left: 20px; bottom: 20px; width: 122px; height: clamp(150px, 26vh, 220px); z-index: 99; }
+}
 
 /* A Glowcore into the tank (hud/ShipRefuel.tsx): over the throttle's lever on a phone (its --lever tall), at the end of
  * the throttle's chip with a mouse. The tank's own green, red when it is low; dim and dead with no Glowcore, or no room. */
@@ -24886,6 +24985,14 @@ body:has(.terrainview.is-behind) :is(.terrain-held, .terrain-compiler, .terrain-
 .terrain-shipkeys__gap { display: inline-block; width: 10px; }
 /* No box of its own: the names lie in the chip's row exactly as they did. */
 .terrain-shipkeys__keys { display: contents; }
+/* Four controls or more (ShipKeysChip stacked): each name over its keys, the groups side by side, so the chip takes no
+   more room beside the hotbar than a ship's three in a row (at 1440 the bike's four in a row ran off the screen). */
+.terrain-shipkeys--stacked { gap: 12px; }
+.terrain-shipkeys--stacked .terrain-shipkeys__pips { margin-right: 0; }
+.terrain-shipkeys__group { display: inline-flex; flex-direction: column; align-items: center; gap: 3px; line-height: 1; }
+.terrain-shipkeys__name { font-size: 8px; letter-spacing: 0.14em; }
+.terrain-shipkeys__caps { display: inline-flex; gap: 4px; }
+.terrain-shipkeys__caps .terrain-key { margin: 0; }
 /* STOW WORKPAD (store/workPadStore.ts): the throttle chip's own insides kept unseen so it keeps its size, the words over them. */
 .terrain-shipkeys--stow { position: relative; cursor: pointer; }
 .terrain-shipkeys__ghost { display: contents; visibility: hidden; }
@@ -25032,3 +25139,189 @@ body:has(.terrainview.is-behind) :is(.terrain-held, .terrain-compiler, .terrain-
 /* The Hammer's slot, whichever slot it is in: a worn yellow line, its head drawn in it as the Compiler's is. */
 .terrain-slot--hammer { --terrain-line: rgba(226, 186, 64, 0.7); color: #e8c25a; }
 .terrain-slot--hammer.is-on { --terrain-line: #e8c25a; }
+
+/* ---------- The Region Marker (hud/MarkerChip.tsx; DECK-0010 §8.19, owner 2026-12-28) ----------
+ * Its own line above the status row, kept while the Marker is on so nothing under it moves as a name comes and goes.
+ * The chip: the status row's plate and height, a Signpost and the name in the HUD's capitals, cut with "..." when long;
+ * one glow as you cross into a named room. The sheet opens under it as the Aurora's list does. */
+.markerline {
+  position: relative;
+  display: flex;
+  align-items: flex-start;
+  min-height: var(--row-h);
+  pointer-events: none;
+  max-width: calc(100vw - var(--instruments-x) - var(--compass-reserve) - var(--hud-shift-l, 0px) - var(--hud-shift-r, 0px));
+}
+.statchip--marker {
+  gap: 7px;
+  max-width: 100%;
+  padding: 0 12px 0 10px;
+  font-size: 10px;
+  letter-spacing: 0.16em;
+}
+.statchip--marker svg { color: #fff; flex: none; filter: drop-shadow(0 0 2px rgba(220, 236, 255, 0.6)); }
+.statchip__marker { overflow: hidden; text-overflow: clip; min-width: 0; }
+.statchip--marker.is-crossed { animation: marker-crossed 2.4s ease-out 1; }
+@keyframes marker-crossed {
+  0% { --border-c: rgba(255, 255, 255, 0.95); filter: drop-shadow(0 0 8px rgba(220, 236, 255, 0.85)); }
+  100% { --border-c: var(--hudplate-line); filter: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .statchip--marker.is-crossed { animation: none; --border-c: rgba(255, 255, 255, 0.9); }
+}
+/* Every tier (hud/MarkerChip.tsx): the stack mark, a public tier's amber, the proof's progress, the address. */
+.statchip__stack { opacity: 0.75; }
+.statchip--marker.is-public svg { color: #ffc56b; filter: drop-shadow(0 0 2px rgba(255, 181, 71, 0.55)); }
+.statchip--proving { position: relative; overflow: hidden; }
+.statchip--proving svg { color: #ffc56b; }
+.statchip__pct { flex: none; font-variant-numeric: tabular-nums; color: #ffc56b; }
+.statchip__bar { position: absolute; left: 10px; right: 10px; bottom: 3px; height: 2px; background: rgba(255, 255, 255, 0.12); }
+.statchip__bar > span { display: block; height: 100%; background: #ffb547; transition: width 0.25s linear; }
+.markersheet__proof { display: flex; flex-direction: column; gap: 6px; padding: 4px 12px 10px; }
+.markersheet__prooftop { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 26px; }
+.markersheet__proofname { font-size: 10px; letter-spacing: 0.16em; color: #ffc56b; white-space: nowrap; overflow: hidden; }
+.markersheet__proofbar { display: block; height: 3px; background: rgba(255, 255, 255, 0.12); }
+.markersheet__proofbar > span { display: block; height: 100%; background: #ffb547; transition: width 0.25s linear; }
+.markersheet__proofwords { font-size: 11px; color: #fff; }
+.markersheet__unsent { display: flex; align-items: flex-start; gap: 7px; margin: 0; padding: 0 12px 10px; font-size: 11px; line-height: 1.4; color: #fff; }
+.markersheet__unsent svg { flex: none; margin-top: 1px; color: #ffc56b; }
+.markeraddress { list-style: none; margin: 0; padding: 0 8px 8px; display: flex; flex-direction: column; gap: 2px; }
+.markeraddress__row {
+  display: grid; grid-template-columns: 64px minmax(0, 1fr) auto; align-items: center; gap: 8px; width: 100%;
+  min-height: 28px; padding: 0 6px; background: none; border: 0; border-left: 2px solid transparent; color: #fff;
+  font: inherit; font-size: 10px; letter-spacing: 0.14em; text-align: left; cursor: pointer;
+}
+.markeraddress__row.is-on { border-left-color: rgba(220, 236, 255, 0.85); background: rgba(220, 236, 255, 0.06); }
+.markeraddress__row.is-public.is-on { border-left-color: #ffb547; }
+.markeraddress__tier { color: var(--dim); font-size: 8.5px; letter-spacing: 0.18em; }
+.markeraddress__row.is-public .markeraddress__tier { color: #ffc56b; }
+.markeraddress__title { overflow: hidden; white-space: nowrap; }
+.markeraddress__more { color: var(--dim); font-variant-numeric: tabular-nums; }
+.markersheet { --auroralist-max: 320px; width: min(320px, calc(100vw - var(--instruments-x) - var(--compass-reserve) - var(--hud-shift-l, 0px) - var(--hud-shift-r, 0px))); }
+.markersheet__head { display: flex; flex-direction: column; gap: 8px; padding: 6px 12px 10px; }
+.markersheet__title {
+  margin: 0;
+  font-family: var(--mono);
+  font-size: 17px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  line-height: 1.25;
+  color: #fff;
+  overflow-wrap: anywhere;
+  text-shadow: 0 0 8px rgba(220, 236, 255, 0.35);
+}
+.markersheet__desc {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--fg);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.markersheet__by { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.markersheet__name { font-size: 11px; color: #fff; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.markersheet__dates { display: flex; flex-wrap: wrap; gap: 4px 16px; margin: 0; font-size: 10px; }
+.markersheet__dates > div { display: flex; gap: 6px; }
+.markersheet__dates dt { color: var(--dim); letter-spacing: 0.14em; text-transform: uppercase; }
+.markersheet__dates dd { margin: 0; color: #fff; font-variant-numeric: tabular-nums; }
+.markersheet__acts { display: flex; gap: 6px; padding: 0 12px 10px; }
+.markersheet__acts .auroralist__choice { flex: 1 1 0; justify-content: center; }
+.markerlist { border-top: 1px solid rgba(255, 255, 255, 0.1); padding: 0 12px; }
+.markerlist__name { display: flex; flex-direction: column; gap: 2px; }
+.markerlist__title { font-size: 10.5px; letter-spacing: 0.12em; color: #fff; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.markerlist__by { font-size: 10px; color: var(--dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.markerlist__row.is-off .markerlist__title { color: var(--dim); }
+/* The fields, in the sheet and on the placing card. */
+.markerform { display: flex; flex-direction: column; gap: 8px; padding: 4px 12px 12px; }
+.markerplace .markerform { padding: 0; }
+.markerform__field { display: grid; grid-template-columns: 1fr auto; gap: 4px; align-items: baseline; }
+.markerform__label { font-size: 9.5px; letter-spacing: 0.14em; color: var(--dim); }
+.markerform__count { font-size: 9.5px; color: var(--dim); font-variant-numeric: tabular-nums; }
+.markerform__title, .markerform__desc {
+  grid-column: 1 / -1;
+  box-sizing: border-box;
+  width: 100%;
+  border: 0;
+  outline: none;
+  --chamfer: 6px; --border-c: var(--hudplate-line); --fill: rgba(4, 10, 16, 0.72);
+  color: #fff;
+  font-family: var(--mono);
+  font-size: 13px;
+  padding: 8px 10px;
+  pointer-events: auto;
+}
+.markerform__title { height: 36px; letter-spacing: 0.06em; }
+.markerform__desc { resize: none; line-height: 1.4; min-height: 64px; }
+.markerform__title:focus, .markerform__desc:focus { --border-c: var(--accent, #00e5ff); }
+.markerform__title[aria-invalid='true'], .markerform__desc[aria-invalid='true'] { --border-c: rgba(255, 181, 71, 0.8); }
+.markerform__go {
+  height: 34px;
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  --chamfer: 8px; --border-c: var(--ok); --fill: var(--ok);
+  border: 0; color: #05070d; font: inherit; font-size: 11px; font-weight: 800; letter-spacing: 0.14em; cursor: pointer;
+  pointer-events: auto;
+}
+.markerform__go:disabled { --border-c: rgba(82, 227, 159, 0.4); --fill: rgba(82, 227, 159, 0.16); color: rgba(200, 245, 255, 0.5); cursor: default; }
+.markerform__wait { font-variant-numeric: tabular-nums; }
+.markerform__refusal { font-size: 10.5px; color: #ffb547; }
+.markerplace { width: min(360px, calc(100vw - 24px)); }
+/* The sizes on the placing card (hud/MarkerTierPicker.tsx): seven equal cells, each its marker's picture, its name and its
+   side; the chosen one outlined white, a locked one dimmed with a lock; the public sizes (Lattice and up) in the
+   approved sheet's amber. The facts under the row are always two lines tall, so nothing moves as sizes are tried. */
+.markertiers { display: flex; flex-direction: column; gap: 6px; }
+.markertiers__row { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 3px; }
+.markertier {
+  position: relative;
+  display: flex; flex-direction: column; align-items: center; justify-content: flex-end; gap: 1px;
+  height: 62px; min-width: 0; padding: 3px 0 4px;
+  --chamfer: 6px; --border-c: var(--hudplate-line); --fill: rgba(4, 10, 16, 0.72);
+  border: 0; color: #fff; font: inherit; cursor: pointer; pointer-events: auto;
+}
+.markertier__art { width: 30px; height: 30px; object-fit: contain; flex: none; margin-bottom: 1px; filter: drop-shadow(0 0 2px rgba(0, 0, 0, 0.6)); }
+.markertier__name { font-size: 7.5px; font-weight: 700; letter-spacing: 0.08em; line-height: 1.1; max-width: 100%; overflow: hidden; text-overflow: clip; white-space: nowrap; }
+.markertier__side { font-size: 7.5px; letter-spacing: 0.02em; color: var(--dim); line-height: 1.1; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.markertier__lock { position: absolute; top: 4px; right: 4px; color: rgba(255, 255, 255, 0.75); }
+.markertier.is-on { --border-c: rgba(255, 255, 255, 0.95); --fill: rgba(20, 34, 46, 0.86); }
+.markertier.is-on .markertier__side { color: #fff; }
+.markertier.is-public .markertier__name { color: #ffc56b; }
+.markertier.is-public.is-on { --border-c: #ffb547; }
+.markertier.is-locked .markertier__art { opacity: 0.38; filter: grayscale(0.6) drop-shadow(0 0 2px rgba(0, 0, 0, 0.6)); }
+.markertier.is-locked .markertier__name, .markertier.is-locked .markertier__side { opacity: 0.55; }
+.markertiers__facts { display: flex; flex-direction: column; gap: 2px; min-height: 28px; font-size: 9.5px; letter-spacing: 0.1em; }
+.markertiers__line { color: #fff; }
+.markertiers__note { display: inline-flex; align-items: center; gap: 5px; color: var(--fg); min-height: 12px; }
+.markertiers__note svg { flex: none; }
+.markertiers__facts.is-public .markertiers__note { color: #ffc56b; }
+.markertiers__note.is-locked { color: var(--dim); }
+@media (max-width: 380px) { .markertier__name { font-size: 6.5px; letter-spacing: 0.04em; } .markertier__art { width: 26px; height: 26px; } }
+/* A phone held upright: the card is taller than the well's, so it stands over JUMP and DOWN (which are drawn over
+   TERRAIN), 8px clear of their top, never under them. */
+@media (max-width: 899px) and (min-height: 521px) {
+  .app:has(.terrainview .terraindock--touch) .markerplace { bottom: calc(var(--walkside-bottom) + var(--walkside-lift) + var(--air-raise, 0px) + var(--walkside-h) + 8px); }
+}
+
+/* A ship's own display on the screen from the seat (terrain/ShipScreenHud.tsx): over the scene, under the controls, never touched. */
+.ship-screen-hud { position: fixed; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 1; }
+
+/* A ground vehicle's seat: DOWN is ACCEL (hud/TouchControls.tsx walkPad), the same round button in the same place; lit in
+   the bike's yellow while held. */
+.walkside .touchpad__key--down.is-accel .touchpad__sub { font-size: 7px; letter-spacing: 0.1em; padding-left: 0.1em; }
+.walkside .touchpad__key--down.is-accel.is-held { background: rgba(255, 196, 0, 0.42); border-color: rgb(255, 196, 0); color: #fff; }
+
+/* A ship's own colours on JUMP and ACCEL while you sit in it (lib/ships/padKeys.ts, owner 2026-12-31): the ring, the
+   glow and the press in its colour, the dark plate and white words kept for contrast; ACCEL held stays filled. */
+.app .walkside[data-ship-keys][data-ship-keys] :is(.touchpad__key--jump, .touchpad__key--down) {
+  --face-rgb: var(--ship-key-rgb);
+  background-color: var(--terrain-key-plate, rgba(5, 6, 8, 0.88));
+  background-image: linear-gradient(rgba(var(--ship-key-rgb), 0.14), rgba(var(--ship-key-rgb), 0.14));
+  box-shadow: 0 0 10px var(--ship-key-glow), inset 0 0 0 3px rgba(6, 14, 22, 0.55), inset 0 0 0 4px rgba(var(--ship-key-rgb), 0.35);
+}
+.app .walkside[data-ship-keys][data-ship-keys] :is(.touchpad__key--jump, .touchpad__key--down):not(:active) { border-color: var(--ship-key-ring); color: var(--ship-key-label); }
+.app .walkside[data-ship-keys][data-ship-keys] :is(.touchpad__key--jump, .touchpad__key--down):active,
+.app .walkside[data-ship-keys][data-ship-keys] .touchpad__key--down.is-held {
+  background-color: rgba(var(--ship-key-rgb), 0.42);
+  background-image: none;
+  border-color: var(--ship-key-ring);
+  color: var(--ship-key-label);
+  box-shadow: 0 0 18px var(--ship-key-glow), inset 0 0 0 3px rgba(6, 14, 22, 0.3), inset 0 0 0 4px rgba(var(--ship-key-rgb), 0.7);
+}

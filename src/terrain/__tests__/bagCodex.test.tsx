@@ -158,8 +158,9 @@ describe('the CODEX', () => {
   it('GROUND: NEBULAS, RARE BLOCKS and MATERIALS with how many of each are found; found ones by picture, name and first date', async () => {
     const m = await mount(createElement(InventorySheet))
     try {
-      expect(heads(m)).toEqual(['NEBULAS2 / 8', 'RARE BLOCKS1 / 8', 'MATERIALS0 / 8'])
-      expect(tiles(m)).toHaveLength(24)
+      // MATERIALS: the eight, the six Well Cores and the six Wells, all out (lib/gravityWell/wellCore.ts, wellItem.ts).
+      expect(heads(m)).toEqual(['NEBULAS2 / 8', 'RARE BLOCKS1 / 8', 'MATERIALS0 / 20'])
+      expect(tiles(m)).toHaveLength(36)
       const words = found(m).map((h) => textOf(h))
       expect(words).toEqual(['Light blue hazeDec 14, 2026', 'Red nebula coreDec 15, 2026', 'GlowcoreDec 14, 2026'])
       // Every found tile has the 80px chamfered picture.
@@ -171,7 +172,7 @@ describe('the CODEX', () => {
   it('an unfound entry is a silhouette: no name, no date, nothing to press, and its name said nowhere', async () => {
     const m = await mount(createElement(InventorySheet))
     try {
-      expect(dark(m)).toHaveLength(21)
+      expect(dark(m)).toHaveLength(33)
       for (const t of dark(m)) {
         expect(textOf(t)).toBe('')
         expect(t.props['aria-label']).toBe('Not found yet')

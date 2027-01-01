@@ -33,7 +33,7 @@ import { startCoordRoute, useCoordRoute } from './useCoordRoute'
 import { exitHyperspaceView, useHyperspace } from './useHyperspace'
 import { useToast } from './useToast'
 import { useChat } from './useChat'
-import { appMinted, hopHome, keyMintedOnLoad, samePosition, useCyberspace, VIEW_FOCUS_LABEL } from './useCyberspace'
+import { appMinted, hopHome, keyMintedOnLoad, samePosition, savedLocal, useCyberspace, VIEW_FOCUS_LABEL } from './useCyberspace'
 import { DEFAULT_LAYERS, useLayers, type SceneLayer } from './useLayers'
 import { useShards } from './useShards'
 import { useWalk } from './useWalk'
@@ -549,17 +549,27 @@ export function spawnPlace(pubkey: string): { x: bigint; y: bigint; z: bigint; p
 
 /**
  * The publishing switch from before the tour, kept on the device while the
- * tour runs: the tour's LOCAL is saved like any switch change, so a reload
- * mid-tour (or a closed tab) would otherwise forget that the visitor was
- * LIVE and leave them LOCAL for good (rehearsal, 2026-10-15).
+ * tour runs: the tour's LOCAL outlives a reload, so a reload mid-tour (or a
+ * closed tab) would otherwise forget that the visitor was LIVE and leave
+ * them LOCAL for good (rehearsal, 2026-10-15).
  */
 export const PREV_LIVE_KEY = 'onosendai:demo:prevLive'
+/** The visitor was LIVE; and the same from an earlier build, whose tour saved its LOCAL as if the visitor had chosen it. */
+const WAS_LIVE = 'live', WAS_LIVE_OLD = '1'
 
 function readPrevLive(): boolean | null {
-  try { const v = localStorage.getItem(PREV_LIVE_KEY); return v === null ? null : v === '1' } catch { return null }
+  try { const v = localStorage.getItem(PREV_LIVE_KEY); return v === null ? null : v === WAS_LIVE || v === WAS_LIVE_OLD } catch { return null }
 }
 function writePrevLive(v: boolean | null): void {
-  try { if (v === null) localStorage.removeItem(PREV_LIVE_KEY); else localStorage.setItem(PREV_LIVE_KEY, v ? '1' : '0') } catch { /* private mode */ }
+  try { if (v === null) localStorage.removeItem(PREV_LIVE_KEY); else localStorage.setItem(PREV_LIVE_KEY, v ? WAS_LIVE : '0') } catch { /* private mode */ }
+}
+
+/** The tour is over: the switch as it was before, unless the visitor chose LOCAL since, in this window or another. */
+function switchBack(prev: boolean): void {
+  let chosen = savedLocal(useCyberspace.getState().identity.pubkey)
+  try { if (localStorage.getItem(PREV_LIVE_KEY) === WAS_LIVE_OLD) chosen = false } catch { /* private mode */ }
+  writePrevLive(null)
+  useCyberspace.getState().setLive(prev && !chosen, true)
 }
 
 /**
@@ -575,9 +585,7 @@ export function restoreAfterUnfinishedTour(): void {
     restoreSession({ ...session, scaleExp: useCyberspace.getState().scaleExp, spectate: null })
   }
   const prev = readPrevLive()
-  if (prev === null) return
-  writePrevLive(null)
-  if (useCyberspace.getState().live !== prev) useCyberspace.getState().setLive(prev)
+  if (prev !== null) switchBack(prev)
 }
 
 /**
@@ -699,8 +707,9 @@ export const useDemo = create<DemoState>((set, get) => {
         // LIVE is pressed (wentLive): FINISH used to flip a new visitor to
         // LIVE, and their next hop published the whole tour chain (review of
         // #337, 2026-10-15). Any other identity gets its own switch back.
-        const prev = readPrevLive() ?? (isTourKey() ? false : cs.live)
-        writePrevLive(prev)
+        const kept = readPrevLive()
+        const prev = kept ?? (isTourKey() ? false : cs.live)
+        if (kept === null) writePrevLive(prev)
         set({ prevLive: prev })
       }
       // What stood down is said once, so the cancel is never silent (review of #1128).
@@ -713,7 +722,7 @@ export const useDemo = create<DemoState>((set, get) => {
       // change that a waiting /tutorial ask reacts to, and with the tour not
       // yet active it would start the tutorial, which the tour then paused,
       // and the ask was lost (review of the no-broadcast change).
-      if (cs.live) cs.setLive(false)
+      if (cs.live) cs.setLive(false, true)
       enter(at >= 0 ? at : 0)
     },
 
@@ -755,8 +764,7 @@ export const useDemo = create<DemoState>((set, get) => {
       const session = readSession()
       if (session) restoreSession(session)
       writeSession(null)
-      if (useCyberspace.getState().live !== get().prevLive) useCyberspace.getState().setLive(get().prevLive)
-      writePrevLive(null)
+      switchBack(get().prevLive)
       set({ active: false, minimized: false, camera: null })
       // Off the /demo address. An entry the tour pushed itself is stepped
       // back off, so Back from the page you return to does not land on a

@@ -251,6 +251,29 @@ describe('the hX wall in the scene', () => {
     expect((u().uFlip.value as Array<{ x: number; y: number }>)[0].y).toBe(0)
   })
 
+  it('a wall you walk along reads the way it does straight on, whatever an earlier view left (never mirrored)', async () => {
+    await stand(at((1n << 17n) - 6n, B + 4096n, B + 4096n))
+    const m = wall()
+    m.updateWorldMatrix(true, false)
+    const cam = root.state().camera
+    const eyeW = new V3c(0.5, 0.5, 0.5).applyMatrix4(m.matrixWorld)
+    const lookAt = async (x: number, y: number, z: number): Promise<{ x: number; y: number }> => {
+      cam.position.copy(eyeW)
+      cam.lookAt(new V3c(x, y, z).applyMatrix4(m.matrixWorld))
+      cam.updateMatrixWorld()
+      await root.frame()
+      const f = (u().uFlip.value as Array<{ x: number; y: number }>)[0]
+      return { x: f.x, y: f.y }
+    }
+    for (let i = 0; i < 40; i++) await root.frame()
+    const straight = await lookAt(6, 0.8, 0.5)
+    // Walking down the wall (its along axis square to the screen's right), looking a little down, with the last answer
+    // mirrored (the size survey's orbit, or another face in the slot): the words come back the right way round.
+    const flip = (u().uFlip.value as Array<{ x: number; y: number }>)[0]
+    flip.x = 1 - straight.x
+    expect(await lookAt(0.5, 0.5 - 6 * Math.tan((18 * Math.PI) / 180), 6.5)).toEqual(straight)
+  })
+
   it('the label grid is pinned to the wall\'s own gibsons: its shift is the frame\'s origin mod the grid\'s period, on every face', async () => {
     // Off every axis's period, so a shift left at nothing shows: x 3 short of the 2^17 line, y and z near their 2^17 lines too.
     const p = at((1n << 17n) - 3n, (5n << 17n) + 2n, (9n << 17n) - 4n)

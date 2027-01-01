@@ -43,14 +43,18 @@ import { gather, smashCells, type Cell } from './arrangement'
 import { BLUEPRINT_RECORD_KIND, BLUEPRINT_RELAY_READY, WINDOW_ABOVE, WINDOW_BELOW, gameOnlyPrize, isPrize, openPrize, readRecord, type Arrangement, type Prize, type RecordEvent } from './format'
 import { keyOf } from './keyClient'
 import { COMPILER_RECIPE, MISSILE_BATTERY_RECIPE, MISSILE_RECIPE, QUARRY_CHARGE_COUNT, QUARRY_CHARGE_RECIPE, SWARM_POD_RECIPE, sameArrangement } from './recipes'
-import { BLUEPRINT_SHIPS } from '../ships/shipDef'
+import { BLUEPRINT_SHIPS, shipBuildsOf, shipKind } from '../ships/shipDef'
 import { shipOpen } from '../ships/released'
 import { AURORA_NAME, BATTERY_LOOKUP, BATTERY_NAME, MISSILE_LOOKUP, MISSILE_NAME, POD_LOOKUP, POD_NAME, QUARRY_LOOKUP, QUARRY_NAME } from './gameCard'
 import { CARD_BUILDS } from './knownBuilds'
+import { MARKER_CARD_ID } from './gameCard'
+import { markerOn } from '../marker/markerFlag'
 import { salvagePick } from '../salvage/salvage'
 import { AURORA_LOOKUP, AURORA_RECIPE } from '../aurora/auroraRecipe'
 import { MISSILE_BATTERY_COUNT, MISSILE_COUNT } from '../swarm/swarmRules'
 import { FLARE_NAME, flareOf } from '../flare/flareRecipe'
+import { wellCoreOf, wellCoresOpen } from '../gravityWell/wellCore'
+import { wellItemOf, wellItemsOpen } from '../gravityWell/wellItem'
 import { materialRecipeOf } from '../materials/materialRecipes'
 import { materialsOn } from '../materials/released'
 import { isMade } from '../terrain/blocks'
@@ -203,10 +207,20 @@ export async function compile(a: Arrangement, deps: SmashDeps): Promise<{ lookup
   if (sameArrangement(a, AURORA_RECIPE)) return { lookup: AURORA_LOOKUP, found: [{ prize: { type: 'tool', tool: 'aurora' }, name: AURORA_NAME, maker: 'game', lookup: AURORA_LOOKUP, record: null }], offline: false, unknown: 0, more: false }
   // A ship's recipe (lib/ships/shipDef.ts) yields that ship from the client's own copy, once that ship is out
   // (lib/ships/released.ts); records under its lookup are never read.
-  for (const k of BLUEPRINT_SHIPS) if (shipOpen(k.id) && sameArrangement(a, k.recipe)) return { lookup: k.lookup, found: [{ prize: { type: 'tool', tool: 'ship', ship: k.id }, name: k.name, maker: 'game', lookup: k.lookup, record: null }], offline: false, unknown: 0, more: false }
+  // A blueprint with a slot of your choice (the Cyber Hornet's color) has a build for each, each its own kind (shipBuildsOf).
+  for (const k of BLUEPRINT_SHIPS) if (shipOpen(k.id)) for (const b of shipBuildsOf(k)) if (sameArrangement(a, b.arrangement)) return { lookup: k.lookup, found: [{ prize: { type: 'tool', tool: 'ship', ship: b.ship }, name: shipKind(b.ship)?.name ?? k.name, maker: 'game', lookup: k.lookup, record: null }], offline: false, unknown: 0, more: false }
   // A Salvage's three (lib/salvage/salvage.ts), the Voidsiren's (lib/voidsiren/recipe.ts) and the Quarry Charge+'s, each its own prize from the
   // client's own copy, whether or not its blueprint has come yet; records under their lookups are never read.
-  for (const b of CARD_BUILDS) if (sameArrangement(a, b.arrangement)) return { lookup: b.lookup, found: [{ prize: b.prize, name: b.name, maker: 'game', lookup: b.lookup, record: null }], offline: false, unknown: 0, more: false }
+  // The Region Marker's only while the Marker is on: off, its build is a build like any other.
+  for (const b of CARD_BUILDS) if ((b.cardId !== MARKER_CARD_ID || markerOn()) && sameArrangement(a, b.arrangement)) return { lookup: b.lookup, found: [{ prize: b.prize, name: b.name, maker: 'game', lookup: b.lookup, record: null }], offline: false, unknown: 0, more: false }
+  // A box of Singularity cores standing upright, turned about +Y any way, yields its Well Core (lib/gravityWell/wellCore.ts), from the client's own
+  // copy, under its blueprint's lookup; records under it are never read.
+  const well = materialsOn() && wellCoresOpen() ? wellCoreOf(a) : null
+  if (well) return { lookup: well.lookup, found: [{ prize: { type: 'block', block: well.id, count: 1 }, name: well.name, maker: 'game', lookup: well.lookup, record: null }], offline: false, unknown: 0, more: false }
+  // A Well Core in its Coil, Cobaltine and Chromeblade yields its Well (lib/gravityWell/wellItem.ts), where the Wells are
+  // open, from the client's own copy, whether or not its blueprint has come yet; records under its lookup are never read.
+  const wellItem = materialsOn() && wellItemsOpen() ? wellItemOf(a) : null
+  if (wellItem) return { lookup: wellItem.lookup, found: [{ prize: { type: 'block', block: wellItem.id, count: 1 }, name: wellItem.name, maker: 'game', lookup: wellItem.lookup, record: null }], offline: false, unknown: 0, more: false }
   // A material's recipe yields its blocks, from the client's own copy as the others do.
   const material = materialsOn() ? materialRecipeOf(a) : null
   if (material) return { lookup: material.lookup, found: [{ prize: { type: 'block', block: material.id, count: material.count }, name: material.title, maker: 'game', lookup: material.lookup, record: null }], offline: false, unknown: 0, more: false }

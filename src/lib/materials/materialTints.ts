@@ -39,6 +39,10 @@ const TINTS: Readonly<Record<number, MaterialTint>> = {
   70: { face: '#4d3a14', edge: '#ffb52e' },
   // Mossweave: deep green.
   71: { face: '#0b3a26', edge: '#7dffcf' },
+  // The Well Cores (lib/gravityWell/wellCore.ts): violet-black; a heart and points too fine for a cell, so its picture.
+  ...Object.fromEntries([72, 73, 74, 75, 76, 77].map((id) => [id, { face: '#160b2a', edge: '#b48cff', icon: true as const }])),
+  // The Wells (lib/gravityWell/wellItem.ts): steel, violet at the seams; blades and rings too fine for a cell, so its picture.
+  ...Object.fromEntries([78, 79, 80, 81, 82, 83].map((id) => [id, { face: '#2a3140', edge: '#b48cff', icon: true as const }])),
 }
 
 /** A material's tint, or null for a block that has none (rock keeps its tile). */

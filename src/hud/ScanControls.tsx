@@ -160,7 +160,10 @@ function ScanDock(): JSX.Element {
   const limitsKnown = useCyberspace((s) => s.cloud.limits !== null)
   const cloudStatus = useCyberspace((s) => s.cloud.status)
   const cloudJob = useCyberspace((s) => s.cloud.job)
-  const price = useCyberspace((s) => scanPrice(height, s))
+  // A purchase refused for HOSAKA asking more puts its price on the button (ScanState.repriced).
+  const repriced = useScan((s) => s.repriced)
+  const ladderOrAsked = useCyberspace((s) => scanPrice(height, s))
+  const price = repriced ? scanPrice(height) : ladderOrAsked
   // The benchmark landing moves the local max (localKeyCeiling reads it) and the time.
   const hopHeight = useCalibration((s) => s.hopHeight)
   const cantorMsByHeight = useCalibration((s) => s.cantorMsByHeight)

@@ -22,6 +22,19 @@ const flat = (c: Rgb, k = 1, glow = 0): Px => [Math.min(255, c[0] * k), Math.min
 /** How far a pixel is from the tile's edge: 0 on it. */
 const inset = (x: number, y: number): number => Math.min(x, y, 15 - x, 15 - y)
 
+/** A Well Core's tile: a black heart, a lit violet ring round it, violet-black beyond. */
+function wellTile(x: number, y: number): Px {
+  const d = Math.hypot(x - 7.5, y - 7.5)
+  return d < 3.2 ? flat([4, 2, 8]) : d < 4.6 ? flat([200, 160, 255], 1, 0.9) : flat([22, 11, 42])
+}
+
+/** A Well's tile: a steel plate with its corners cut, a blue Coil bezel and the violet glow of its vent in the middle. */
+function wellItemTile(x: number, y: number): Px {
+  const d = Math.hypot(x - 7.5, y - 7.5), corner = Math.min(x, 15 - x) + Math.min(y, 15 - y)
+  if (corner < 3) return flat([30, 52, 86], 1, 0.2)
+  return d < 2.2 ? flat([4, 2, 8]) : d < 3.6 ? flat([170, 110, 255], 1, 0.9) : d < 4.8 ? flat([36, 58, 140], 1, 0.2) : flat([200, 206, 216])
+}
+
 const TILES: Readonly<Record<number, (x: number, y: number) => Px>> = {
   64: (x) => (x === 9 ? flat([14, 17, 21]) : x < 9 ? flat([74, 83, 94]) : flat([104, 114, 126])),
   // A mirror's bands: sky over a dark horizon over ground.
@@ -33,6 +46,10 @@ const TILES: Readonly<Record<number, (x: number, y: number) => Px>> = {
   70: (x, y) => (inset(x, y) >= 3 ? flat([255, 190, 80], 1, 0.9) : inset(x, y) === 2 ? flat([20, 15, 8]) : flat([66, 58, 46])),
   // Fine needles brushed one way: slanted hairlines of mint on deep green.
   71: (x, y) => ((x + 2 * y) % 5 === 0 ? flat([70, 190, 140]) : (x + 2 * y) % 5 === 1 ? flat([4, 40, 24]) : flat([6, 78, 46])),
+  // The Well Cores: a black heart in a lit violet ring, on violet-black.
+  ...Object.fromEntries([72, 73, 74, 75, 76, 77].map((id) => [id, wellTile])),
+  // The Wells: a steel plate, corners cut, its violet vent.
+  ...Object.fromEntries([78, 79, 80, 81, 82, 83].map((id) => [id, wellItemTile])),
 }
 
 /** A material's tile, row by row, or null: lit from the top left, a bevel on every edge. */

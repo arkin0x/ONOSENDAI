@@ -1,0 +1,49 @@
+/* practice.css - the live state practice page (PracticePage.tsx): a full screen view, who is doing what in the
+   corner, and the two choices under the thumb. Plates and chamfers are the house ones (styles.css .hudplate,
+   hud/ui/chamfer.css). */
+.practice { position: fixed; inset: 0; background: var(--bg); overflow: hidden; }
+.practice__view { position: absolute; inset: 0; touch-action: none; }
+.practice__who {
+  position: absolute;
+  top: max(12px, env(safe-area-inset-top, 0px));
+  left: max(12px, env(safe-area-inset-left, 0px));
+  display: grid;
+  gap: 7px;
+  /* As wide as the longest word it says, so it never changes size. */
+  width: 196px;
+  padding: 10px 14px;
+  font-size: 12px;
+  pointer-events: none;
+}
+.practice__doing { display: flex; align-items: center; gap: 10px; white-space: nowrap; }
+.practice__doing i { width: 9px; height: 9px; transform: rotate(45deg); flex: none; }
+.practice__controls {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: max(18px, env(safe-area-inset-bottom, 0px));
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  pointer-events: none;
+}
+.practice-choice { display: flex; align-items: center; gap: 4px; padding: 4px; pointer-events: auto; }
+.practice-choice__name { padding: 0 8px 0 12px; font-size: 11px; }
+.practice-choice__one {
+  --chamfer: 6px;
+  min-width: 76px;
+  height: 44px;
+  border: 0;
+  background: transparent;
+  color: #fff;
+  font: inherit;
+  letter-spacing: inherit;
+  text-shadow: inherit;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.practice-choice--big { --chamfer: 12px; font-size: 16px; }
+.practice-choice--big .practice-choice__one { --chamfer: 9px; width: min(41vw, 190px); height: 60px; font-size: 16px; }
+.practice-choice__one.is-on { background: var(--accent); color: #031016; text-shadow: none; }
+.practice-choice__one:focus-visible { outline: none; box-shadow: none; text-decoration: underline; text-underline-offset: 4px; }

@@ -6,7 +6,7 @@
  *
  * Pure: runs in the blocks worker.
  */
-import { add, AMBER, BLACK, cross, CUBE, FIRE, type Kit, len, light, type Mat, MIRROR, mul, neg, norm, PANELS, SHADE, SMOOTH, STEEL, sub, type V, WINDING, type Frame } from './kit'
+import { add, AMBER, BLACK, cross, CUBE, FIRE, type Facing, type Kit, len, light, type Mat, MIRROR, mul, neg, norm, PANELS, SHADE, SMOOTH, STEEL, sub, type V, WINDING, type Frame } from './kit'
 
 const dot = (a: V, b: V): number => a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 export const W = (f: Frame, p: V): V => [f.o[0] + f.x[0] * p[0] + f.y[0] * p[1] + f.z[0] * p[2], f.o[1] + f.x[1] * p[0] + f.y[1] * p[1] + f.z[1] * p[2], f.o[2] + f.x[2] * p[0] + f.y[2] * p[1] + f.z[2] * p[2]]
@@ -73,6 +73,8 @@ function stamp(key: string, k: Kit, f: Frame, make: (k: Kit, f: Frame) => void):
       quad: (a: V, b: V, c: V, d: V, m: Mat, uv?: [number, number][]) => { made.push((kk, g) => kk.quad(W(g, a), W(g, b), W(g, c), W(g, d), m, uv)) },
       fan: (q: V[], m: Mat, uv?: [number, number][]) => { made.push((kk, g) => kk.fan(at(g, q), m, uv)) },
       loft: (rings: V[][], m: Mats, capA?: V | null, capB?: V | null, closed = true) => { made.push((kk, g) => kk.loft(rings.map((r) => at(g, r)), m, capA ? W(g, capA) : capA, capB ? W(g, capB) : capB, closed)) },
+      face: (fc: Facing | null) => { made.push((kk, g) => kk.face(fc && { ...fc, at: fc.at && W(g, fc.at), line: fc.line && [W(g, fc.line[0]), Dr(g, fc.line[1])] })) },
+      unface: () => { made.push((kk) => kk.unface()) },
     } as unknown as Kit, HOME)
     if (STAMPS.size > 600) STAMPS.clear()
     STAMPS.set(key, list = made)
@@ -155,19 +157,34 @@ function skirtFar(k: Kit, f: Frame): void {
   const yT = 0.48, r0 = SKIRT_HOLE, r1 = 0.487, pw = 1.9, wall = 0.013
   const Rr = (t: number): number => r0 + (r1 - r0) * Math.pow(t, pw), S = (t: number): number => ((r1 - r0) * pw * Math.pow(Math.max(t, 1e-4), pw - 1)) / (yT - Y1), Y = (t: number): number => Y1 + (yT - Y1) * t
   const band: Mat = { ...STEEL, c: mul(STEEL.c, 0.6), rough: 0.2 }
+  // Facing (Kit.face): the shell out from the axis, the mouth up out of the housing.
+  k.face(OUT)
   shell(k, f, [0, 0.3, 0.36, 0.64, 0.7, 1].map((t) => square(Y(t), Rr(t), S(t))), (s) => (s === 1 || s === 3 ? band : shine(0.34, 0.04)))
+  k.unface()
   const y = yT - 0.004
+  k.face({ at: [0, 0, 0] })
   k.loft([pts(f, square(yT, r1, 0)), pts(f, square(yT, r1 - wall, 0)), pts(f, square(y, 0.36, 0)), pts(f, square(y, 0.2, 0)), pts(f, square(y, 0.09, 0))], (r) => (r === 0 ? RIM : r === 1 ? shine(0.25, 0.25) : hot([0.05, 0.3][r - 2])))
   k.fan(pts(f, square(y, 0.09, 0)), hot(1.3, 0.6))
+  k.unface()
 }
+/** A skirt's facing, in its frame (HOME while it is stamped): out from its axis, or into it. */
+const OUT: Facing = { line: [[0, 0, 0], [0, 1, 0]] }, IN: Facing = { ...OUT, inward: true }
 function skirt(k: Kit, f: Frame): void {
   const yT = 0.48, r0 = SKIRT_HOLE, r1 = 0.487, pw = 1.9, wall = 0.013
   const Rr = (t: number): number => r0 + (r1 - r0) * Math.pow(t, pw), S = (t: number): number => ((r1 - r0) * pw * Math.pow(Math.max(t, 1e-4), pw - 1)) / (yT - Y1), Y = (t: number): number => Y1 + (yT - Y1) * t
   const band: Mat = { ...STEEL, c: mul(STEEL.c, 0.6), rough: 0.2 }
+  // Facing (Kit.face): the shell out from the axis, the lip up, the inside into the axis, the throat's floor up the throat.
+  k.face(OUT)
   shell(k, f, [0, 0.3, 0.36, 0.64, 0.7, 1].map((t) => square(Y(t), Rr(t), S(t))), (s) => (s === 1 || s === 3 ? band : shine(0.34, 0.04)))
+  k.unface(); k.face({ at: [0, yT - 0.1, 0] })
   k.loft([pts(f, square(yT, r1, 0)), pts(f, square(yT, r1 - wall, 0))], RIM)
-  shell(k, f, [square(yT, r1 - wall, S(1)), square(Y(0.64), Rr(0.64) - wall, S(0.64)), square(Y(0.3), Rr(0.3) - wall, S(0.3)), square(Y1, r0 - wall, 0.1), square(-0.17, 0.185, 0.4), square(-0.37, 0.1, 0.45)], (s) => (s === 0 ? shine(0.25, 0.25) : hot([0, 0.03, 0.09, 0.32, 1.0][s], s === 4 ? 0.3 : 0)))
+  const inner = [square(yT, r1 - wall, S(1)), square(Y(0.64), Rr(0.64) - wall, S(0.64)), square(Y(0.3), Rr(0.3) - wall, S(0.3)), square(Y1, r0 - wall, 0.1), square(-0.17, 0.185, 0.4), square(-0.37, 0.1, 0.45)]
+  const im = (s: number): Mat => (s === 0 ? shine(0.25, 0.25) : hot([0, 0.03, 0.09, 0.32, 1.0][s], s === 4 ? 0.3 : 0))
+  k.unface(); k.face(IN)
+  shell(k, f, inner, im)
+  k.unface(); k.face({ at: [0, -0.5, 0] })
   k.fan(pts(f, square(-0.368, 0.1, 0)), hot(1.55, 1))
+  k.unface()
 }
 
 /** Chromeblade alone: one swept fin of mirror. A fine point at the nose, a ridge that climbs in one sweep to a fine point high at the back. Six large faces. */
@@ -186,39 +203,82 @@ interface Plane { n: V; c: number; draw: boolean; polish: number }
 const FACES: V[] = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]]
 const lerp = (a: V, b: V, t: number): V => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t]
 
+/** How far each face of a Darkglass block stands from its middle (FACES order), the middle half the cube's side above the cell's floor: a face against a block runs out to the cell's own face (blocks look), any other is the lone cube's. */
+export function glassReach(join: readonly boolean[]): number[] {
+  const h = CUBE_SIDE / 2
+  return [join[0] ? 0.5 : h, join[1] ? 0.5 : h, join[2] ? 1 - h : h, h, join[4] ? 0.5 : h, join[5] ? 0.5 : h]
+}
+/** The bit in a cube facet's spare byte (sat) that says the block has no cut corner: all three faces round it are against blocks. The six below it say which faces are (FACES order). */
+export const CUBE_NO_CUT = 64
+
+/**
+ * The blocks look of a Darkglass block (placed materials read as blocks, 2026-12-31): which faces meet a block, so run
+ * out to the cell's own face and are not drawn (`join`); whether it keeps its cut corner (`cut`); and, for each face
+ * that meets more Darkglass, how far that block's own faces reach and whether it has its cut (`glass`, null where the
+ * face meets no Darkglass). Where two joined blocks do not cover each other (one is taller, or the other's cut corner is
+ * there) this block draws the part of its face that shows.
+ */
+export interface GlassJoin { join: readonly boolean[]; cut: boolean; glass: ReadonlyArray<{ reach: readonly number[]; cut: boolean } | null> }
+
+type Poly = V[]
+/** What of a flat polygon lies where dot(n, q) <= c. */
+function clipTo(poly: Poly, n: V, c: number): Poly {
+  const next: Poly = []
+  for (let e = 0; e < poly.length; e++) {
+    const a = poly[e], b = poly[(e + 1) % poly.length], da = dot(n, a) - c, db = dot(n, b) - c
+    if (da <= 1e-9) next.push(a)
+    if ((da < -1e-9 && db > 1e-9) || (da > 1e-9 && db < -1e-9)) next.push(lerp(a, b, da / (da - db)))
+  }
+  return next
+}
+
 /**
  * The cube in cell p, standing on the cell's floor: its faces into the glass. The face on rock is not drawn and is seen
  * straight through. Each facet says which cell it is of in its colour bytes, which faces are open in its roughness and
  * how polished it is in its light, so the shader can follow a ray through the whole body from any one face.
- * `dusk` lays the one flat quad of shade on the rock under it.
+ * `dusk` lays the one flat quad of shade on the rock under it. With `blocks`, the blocks look (GlassJoin): touching
+ * blocks join into one body, and every block keeps its cut corner unless it is closed in on all three sides of it.
  */
-export function glassCube(gk: Kit, p: V, onRock: boolean, dusk: boolean): void {
+export function glassCube(gk: Kit, p: V, onRock: boolean, dusk: boolean, blocks?: GlassJoin): void {
   const h = CUBE_SIDE / 2, o: V = [p[0] + 0.5, p[1] + h, p[2] + 0.5], open = [false, false, false, onRock, false, false]
-  const planes: Plane[] = FACES.map((n, i) => ({ n, c: h, draw: !open[i], polish: 0 }))
+  const join = blocks?.join ?? [false, false, false, false, false, false], off = (i: number): boolean => open[i] || join[i]
+  const cs = glassReach(join)
+  const planes: Plane[] = FACES.map((n, i) => ({ n, c: cs[i], draw: !off(i), polish: 0 }))
   for (let i = 0; i < 6; i++) for (let j = i + 1; j < 6; j++) {
-    if (i >> 1 === j >> 1 || open[i] || open[j]) continue
-    planes.push({ n: norm(add(FACES[i], FACES[j])), c: (2 * h - CUBE_BEVEL) / Math.SQRT2, draw: true, polish: 0.4 })
+    if (i >> 1 === j >> 1 || off(i) || off(j)) continue
+    planes.push({ n: norm(add(FACES[i], FACES[j])), c: (cs[i] + cs[j] - CUBE_BEVEL) / Math.SQRT2, draw: true, polish: 0.4 })
   }
-  const cn = norm([1, 1, 1])
-  planes.push({ n: cn, c: dot(cn, [h - CUBE_CUT, h, h]), draw: true, polish: 1 })
+  const cn = norm([1, 1, 1]), cut = blocks ? blocks.cut : true
+  if (cut) planes.push({ n: cn, c: dot(cn, [cs[0] - CUBE_CUT, cs[2], cs[4]]), draw: true, polish: 1 })
   const cell: V = [(p[0] + 16) / 255, (p[1] + 16) / 255, (p[2] + 16) / 255], mask = onRock ? 8 : 0
-  planes.forEach((pl, i) => {
-    if (!pl.draw) return
-    // The plane as a wide square, cut back by every other plane: what is left is the face.
-    const n = pl.n, u = norm(cross(Math.abs(n[1]) < 0.9 ? [0, 1, 0] : [1, 0, 0], n)), v = cross(n, u), c = mul(n, pl.c)
-    let poly: V[] = [[-2, -2], [2, -2], [2, 2], [-2, 2]].map(([a, b]) => add(c, add(mul(u, a), mul(v, b))))
-    planes.forEach((q, j) => {
-      if (j === i || poly.length < 3) return
-      const next: V[] = []
-      for (let e = 0; e < poly.length; e++) {
-        const a = poly[e], b = poly[(e + 1) % poly.length], da = dot(q.n, a) - q.c, db = dot(q.n, b) - q.c
-        if (da <= 1e-9) next.push(a)
-        if ((da < -1e-9 && db > 1e-9) || (da > 1e-9 && db < -1e-9)) next.push(lerp(a, b, da / (da - db)))
-      }
-      poly = next
-    })
-    if (poly.length >= 3) gk.fan(poly.map((q) => add(o, q)), { c: cell, rough: mask / 255, emit: pl.polish, mode: CUBE })
-  })
+  const bits = join.reduce((s, q, i) => s + (q ? 1 << i : 0), 0) + (cut ? 0 : CUBE_NO_CUT)
+  const face = (poly: Poly, polish: number): void => { if (poly.length >= 3) gk.fan(poly.map((q) => add(o, q)), { c: cell, rough: mask / 255, emit: polish, mode: CUBE, sat: bits / 255 }) }
+  /** A plane as a wide square, cut back by every other plane: what is left is its face. */
+  const faceOf = (i: number): Poly => {
+    const pl = planes[i], n = pl.n, u = norm(cross(Math.abs(n[1]) < 0.9 ? [0, 1, 0] : [1, 0, 0], n)), v = cross(n, u), c = mul(n, pl.c)
+    let poly: Poly = [[-2, -2], [2, -2], [2, 2], [-2, 2]].map(([a, b]) => add(c, add(mul(u, a), mul(v, b))))
+    planes.forEach((q, j) => { if (j !== i && poly.length >= 3) poly = clipTo(poly, q.n, q.c) })
+    return poly
+  }
+  planes.forEach((pl, i) => { if (pl.draw) face(faceOf(i), pl.polish) })
+  // Where a joined block of Darkglass does not cover this one's face: past the edge of its face, and in its cut corner.
+  if (blocks) for (let i = 0; i < 6; i++) {
+    const nb = blocks.glass[i]
+    if (!join[i] || !nb) continue
+    const whole = faceOf(i), r = nb.reach, a = i >> 1, [u, w] = [0, 1, 2].filter((q) => q !== a), ax = (q: number, s: number): V => { const e: V = [0, 0, 0]; e[q] = s; return e }
+    // Its face on this plane, in this block's frame: the same reach across (only the plane's own axis is moved).
+    let rest = whole
+    for (const [q, s] of [[u, 1], [u, -1], [w, 1], [w, -1]] as const) {
+      const lim = r[2 * q + (s > 0 ? 0 : 1)]
+      face(clipTo(rest, mul(ax(q, s), -1), -lim), 0)
+      rest = clipTo(rest, ax(q, s), lim)
+    }
+    if (nb.cut) {
+      // Its cut corner, moved into this block's frame by the step between the two.
+      const step = FACES[i], cA = dot(cn, [r[0] - CUBE_CUT, r[2], r[4]]) + dot(cn, step)
+      face(clipTo(rest, neg(cn), -cA), 0)
+    }
+  }
   if (dusk) {
     const y = p[1] + 0.004, a = 0.5 - h - CUBE_DUSK, b = 0.5 + h + CUBE_DUSK
     gk.fan([[p[0] + a, y, p[2] + a], [p[0] + a, y, p[2] + b], [p[0] + b, y, p[2] + b], [p[0] + b, y, p[2] + a]], { c: cell, rough: 0, mode: SHADE })

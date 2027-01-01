@@ -30,6 +30,8 @@
  * again only when what they show changed (memo).
  */
 
+import { isWellCore, wellCoresOpen } from '../lib/gravityWell/wellCore'
+import { isWellItem, wellItemsOpen } from '../lib/gravityWell/wellItem'
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { ChartColumn, Landmark, Layers, Bird, Pin, PinOff } from 'lucide-react'
 import {
@@ -211,11 +213,14 @@ function groupsOf(section: Exclude<CodexSection, 'stats' | 'sprites' | 'wells'>,
     })
     if (materialsOn()) {
       const had = collectedFor(me)
+      // The Well Cores (lib/gravityWell/wellCore.ts) only where they are open, as their blueprints are.
+      // The Wells likewise (lib/gravityWell/wellItem.ts).
+      const made = MADE_ENTRIES.filter((e) => (wellCoresOpen() || !isWellCore(e.block)) && (wellItemsOpen() || !isWellItem(e.block)))
       groups.push({
         word: 'MATERIALS',
-        total: MADE_ENTRIES.length,
+        total: made.length,
         count: 0,
-        tiles: MADE_ENTRIES.map((e) => {
+        tiles: made.map((e) => {
           const first = rec.first[madeFirstKey(e.block)] ?? null
           return { entry: e, first, found: (had[e.block] ?? 0) > 0 || first !== null }
         }),

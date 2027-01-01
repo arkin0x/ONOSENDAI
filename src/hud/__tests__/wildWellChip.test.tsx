@@ -837,3 +837,38 @@ describe('nothing changes or removes a wild well', () => {
     expect(published.n).toBe(0)
   })
 })
+
+describe('docked in a parking orbit (owner, 2026-12-31: "the warning triangle icon in the gravity well chip should turn into a cyan breathing Orbit icon")', () => {
+  it('the triangle\'s place holds the cyan orbit mark while docked, the same slot and size, no text; leaving, the triangle again', async () => {
+    const { useOrbitDocked } = await import('../../store/shipOrbit')
+    beside()
+    const m = await mount(createElement(AuroraChip))
+    const k = wildKey(well, 0)
+    const chip = (): Host => classed(m, 'statchip--aurora')[0]
+    const slot = (): Host => classedIn(chip(), 'statchip__pullslot')[0]
+    useWellPull.setState({ wells: new Set([k]), warned: new Set([k]), on: true }); await settle()
+    expect(classedIn(slot(), 'pullmark')).toHaveLength(1)
+    const text = textOf(chip())
+    // Docked: the pull is set aside (no triangle), the orbit mark in its place.
+    useOrbitDocked.setState({ docked: true })
+    useWellPull.setState({ wells: new Set(), warned: new Set() }); await settle()
+    expect(String(slot().props.className).split(' ')).toContain('is-on')
+    expect(classedIn(slot(), 'pullmark')).toHaveLength(0)
+    const mark = classedIn(slot(), 'orbitmark')
+    expect(mark).toHaveLength(1)
+    expect(String(mark[0].props.width)).toBe('18')
+    expect(String(mark[0].props.className)).toMatch(/lucide-orbit/)
+    expect(String(chip().props['aria-label'])).toContain('Docked in orbit.')
+    expect(textOf(chip())).toBe(text)
+    // Leaving: back to the triangle while it pulls.
+    useOrbitDocked.setState({ docked: false })
+    useWellPull.setState({ wells: new Set([k]), warned: new Set([k]) }); await settle()
+    expect(classedIn(slot(), 'orbitmark')).toHaveLength(0)
+    expect(classedIn(slot(), 'pullmark')).toHaveLength(1)
+    await m.unmount()
+    // Cyan (the HUD's accent), breathing slowly, still under reduced motion.
+    const css = readFileSync(new URL('../../styles.css', import.meta.url), 'utf8')
+    expect(css).toMatch(/\.orbitmark \{ color: var\(--accent\);[^}]*animation: orbitmark 3\.2s ease-in-out infinite; \}/)
+    expect(css).toMatch(/@media \(prefers-reduced-motion: reduce\) \{ \.orbitmark \{ animation: none; \} \}/)
+  })
+})

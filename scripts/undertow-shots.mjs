@@ -70,6 +70,7 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name ==
   await page.waitForTimeout(5000)
   const dismiss = () => page.evaluate(() => { for (const b of document.querySelectorAll('button')) if (/^\s*(LATER|GOT IT|OK)\s*$/.test(b.textContent ?? '')) b.click() })
   await dismiss()
+  const isPhone = name.startsWith('412')
   const shot = async (what) => { await page.screenshot({ path: `${OUT}/${what}-${name}.png`, timeout: 120000 }) }
 
   /** What the page says now: read only. */
@@ -123,38 +124,74 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name ==
   await view(true)
   await page.waitForTimeout(2500)
   await shot('grid')
-  await accel(true)
+  // A phone drives on UNDERTOW's pads (hud/HoverPads.tsx): DRIVE slid up, STEER nudged; a desk holds Shift.
+  const padBox = async (sel) => { const el = page.locator(sel).first(); return (await el.count()) ? await el.boundingBox() : null }
+  const drive = await padBox('.hoverdrive'), steerPad = await padBox('.hoverpad.hoversteer')
+  if (isPhone) {
+    check(name, 'the pads are up: STEER on the left, DRIVE on the right, no throttle lever', !!drive && !!steerPad && drive.x > steerPad.x && (await page.locator('.ship-throttle').count()) === 0, JSON.stringify({ drive, steerPad }))
+    const look = await padBox('.orbsquare.walklook:not(.walklook--picture)'), jump = await padBox('.walkside .touchpad__key--jump')
+    check(name, 'LOOK and JUMP stand inboard of DRIVE, clear of it', !!look && !!jump && look.x + look.width <= drive.x && jump.x + jump.width <= drive.x, JSON.stringify({ look, jump }))
+    await page.mouse.move(drive.x + drive.width / 2, drive.y + drive.height * 0.6)
+    await page.mouse.down()
+    await page.mouse.move(drive.x + drive.width / 2, drive.y + drive.height * 0.6 - 90, { steps: 6 })
+  } else await accel(true)
   const s4 = await until((s) => s.v >= 180 || s.piece !== 'HV-GATE' && s.piece !== 'HV-ST-1024', 40000)
+  if (isPhone) {
+    // Both thumbs down: DRIVE held up, STEER slid a little right (the layout as it is ridden).
+    const tp = await page.evaluate(async () => (await import('/src/lib/ships/undertow/pad.ts')).hoverPad.drive)
+    check(name, 'DRIVE slid up asks for full drive', tp > 0.95, String(tp))
+    await page.evaluate(async () => { const m = await import('/src/store/useShip.ts'); m.pushSide(0.35) })
+    await page.waitForTimeout(300)
+    await shot('pads')
+    await page.evaluate(async () => { const m = await import('/src/store/useShip.ts'); m.pushSide(0) })
+  }
   await shot('straight')
-  check(name, 'ACCEL held: speed building on the main straight', s4.v > 100 && s4.mode === 'road', JSON.stringify(s4))
-  await accel(false)
+  check(name, (isPhone ? 'DRIVE' : 'ACCEL') + ' held: speed building on the main straight', s4.v > 100 && s4.mode === 'road', JSON.stringify(s4))
+  if (isPhone) await page.mouse.up(); else await accel(false)
   const put = (spec) => page.evaluate(async (spec) => {
     const tr = await import('/src/scene/trackRide.ts')
     const st = await import('/src/lib/ships/undertow/state.ts')
     const t = tr.track, c = t.course, r = t.rider
     const pl = c.placed.find((q) => q.def.id === spec.id)
     r.mode = 'road'; r.face = 'top'; r.piece = pl.index; r.s = spec.s; r.w = spec.w ?? 0; r.psi = spec.psi ?? 0; r.v = spec.v ?? 256
-    st.undertowLive.brakeL = spec.bl ?? 0; st.undertowLive.brakeR = spec.br ?? 0
+    const u = st.undertowLive
+    u.brakeL = spec.bl ?? 0; u.brakeR = spec.br ?? 0; u.turn = spec.turn ?? 0; u.slide = spec.slide ?? 0
+    u.float = spec.float ?? 0.9 - 0.3 * Math.min(1, (spec.v ?? 256) / 256); u.speed = spec.v ?? 256; u.top = 256; u.squeeze = spec.squeeze ?? 0.25
+    const lk = await import('/src/lib/ships/rideLook.ts')
+    lk.rideLook.yaw = spec.look ?? 0; lk.rideLook.pitch = 0; lk.rideLook.held = !!spec.look
     t.paused = true
     // Posed where it was put (a step of no time only poses: lib/track/follow.ts stepRider).
     const f = await import('/src/lib/track/follow.ts')
     f.stepRider(c, t.index, r, 0, { target: r.v, accel: 1, decel: 1, yawRate: 0, push: 0, laneOn: false, laneStrength: 1, jump: 0 })
     return pl.index
   }, spec)
-  const frames = [
-    ['sweeper', { id: 'HV-SW-512-90', s: 400, w: -34, v: 256 }],
-    ['airbrake', { id: 'HV-CN-256-90', s: 200, w: 10, v: 230, br: 1 }],
-    ['cork', { id: 'HV-CORK-1024', s: 512, w: 0, v: 256 }],
-    ['bank', { id: 'HV-BANK-512-90', s: 400, w: 0, v: 200 }],
+  // Posed, from behind, then the same from the seat: the turns (waves out on the outside), on the floor and on a wall
+  // turning toward the floor, the float at rest and low in the dip, the airbrake, the nose's speed light.
+  const posed = [
+    ['left', { id: 'HV-ST-1024', s: 300, w: 0, v: 240, turn: -1, slide: 0.35 }],
+    ['right', { id: 'HV-ST-1024', s: 300, w: 0, v: 240, turn: 1, slide: -0.35 }],
+    ['wall', { id: 'HV-SW-512-90', s: 400, w: -34, v: 256, turn: 1, slide: -0.35 }],
+    ['float', { id: 'HV-ST-1024', s: 500, w: 0, v: 128, float: 0.9 }],
+    ['low', { id: 'HV-DIP-768', s: 250, w: 0, v: 256, float: 0.3, squeeze: 0.9 }],
+    ['airbrake', { id: 'HV-CN-256-90', s: 200, w: 10, v: 230, br: 1, turn: 0.7 }],
+    ['nose', { id: 'HV-ST-1024', s: 300, w: 0, v: 160 }],
   ]
-  for (const [what, spec] of frames) { await put(spec); await page.waitForTimeout(2500); await shot(what) }
+  for (const [what, spec] of [...posed, ['cork', { id: 'HV-CORK-1024', s: 512, w: 0, v: 256 }]]) { await put(spec); await page.waitForTimeout(2500); await shot(what) }
   await view(false)
-  await put({ id: 'HV-ST-1024', s: 300, w: 0, v: 224 })
-  await page.waitForTimeout(2500)
-  await shot('seat')
-  await put({ id: 'HV-ST-1024', s: 300, w: 0, v: 224, bl: 1 })
+  for (const [what, spec] of posed) { await put(spec); await page.waitForTimeout(2000); await shot('seat-' + what) }
+  await put({ id: 'HV-ST-1024', s: 300, w: 0, v: 256 })
   await page.waitForTimeout(1500)
-  await shot('seatbrake')
+  await shot('seat-top')
+  // LOOK in the seat turns the head, never the craft (owner, 2026-12-31): the ride let go for a second, stopped, with
+  // the look turned 0.9 rad and held; the heading must not move.
+  await put({ id: 'HV-ST-1024', s: 300, w: 0, v: 0, look: 0.9 })
+  const before = await state()
+  await page.evaluate(async () => { (await import('/src/scene/trackRide.ts')).track.paused = false })
+  for (let i = 0; i < 10; i++) { await page.evaluate(async () => { const lk = await import('/src/lib/ships/rideLook.ts'); lk.rideLook.yaw = 0.9; lk.rideLook.held = true }); await page.waitForTimeout(100) }
+  const after = await state()
+  await shot('seat-look')
+  check(name, 'LOOK held in the seat turns the head only: the heading stays', Math.abs(after.psi - before.psi) < 0.02 && Math.abs(after.w - before.w) < 1, JSON.stringify({ before: before.psi, after: after.psi }))
+  await page.evaluate(async () => { const lk = await import('/src/lib/ships/rideLook.ts'); lk.rideLookLet() })
   await page.evaluate(async () => { (await import('/src/scene/trackRide.ts')).track.paused = false })
   console.log(`[${name}] events answered at the socket here (none reached a relay): ${sent}`)
   await ctx.close()

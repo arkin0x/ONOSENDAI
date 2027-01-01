@@ -1,6 +1,6 @@
 /**
  * undertowCockpit.ts - UNDERTOW from the seat, cockpit A1 EDGE LIGHTS (the owner's pick, 2026-12-31): the long hood
- * ahead with the speed as a bar of light along each of its edges (eight marks filling from the cab toward the nose,
+ * ahead with the speed as one smooth bar of light along each of its edges (filling from the cab toward the nose,
  * white-hot at the top), the low dash with its one screen (the core, the speed, the airbrakes), the engine pods' knife
  * edges and the nose pads either side, and the airbrake flaps standing up at the view's edges when they are out
  * (state.ts undertowLive). The middle of the view is clear: the road is seen over the hood.
@@ -16,7 +16,7 @@ import { BufferGeometry, Float32BufferAttribute, Group, Matrix4, Mesh, MeshBasic
 import { COCKPIT_ORDER, type Cockpit } from '../look/cockpit'
 import type { ShipFlightState } from '../look/shipFlightState'
 import { shipFlight } from '../flight'
-import { rideLookAbout } from '../rideLook'
+import { rideLook, rideLookAbout } from '../rideLook'
 import { saddleDrop } from '../ground/ride'
 import { UNDERTOW } from '../shipDef'
 import { undertowModule } from './data'
@@ -97,6 +97,9 @@ export function buildUndertowCockpit(): Cockpit {
   const set = (): void => {
     pose.identity()
     pose.multiply(turn.makeRotationX(-pitch))
+    // LOOK's turn undone on the craft (owner, 2026-12-31: "when you're in first person and you use the look sphere, it
+    // actually turns the whole craft instead of just turning where you're looking"): the head turns, the craft stays.
+    if (Number.isFinite(rideLook.yaw) && rideLook.yaw !== 0) pose.multiply(turn.makeRotationY(rideLook.yaw))
     if (drop > 0) pose.multiply(turn.makeTranslation(0, -drop * UNDERTOW_SCALE, 0))
     pose.multiply(turn.makeRotationZ(-lean * (1 - (ride.seat?.roll ?? 0))))
     pose.multiply(size)
@@ -122,7 +125,7 @@ export function buildUndertowCockpit(): Cockpit {
       seenAt = now
       const u = undertowLive
       const top = num(u.top) > 0 ? u.top : num(state.topSpeed) > 0 ? state.topSpeed : 256
-      body.live({ brakeL: u.brakeL, brakeR: u.brakeR, squeeze: u.squeeze, accel: u.accel, speed: Math.max(Math.abs(num(u.speed)), Math.abs(num(state.speed))), top, lip: u.lip, lipSide: u.lipSide, clock: now / 1000 })
+      body.live({ brakeL: u.brakeL, brakeR: u.brakeR, squeeze: u.squeeze, accel: u.accel, speed: Math.max(Math.abs(num(u.speed)), Math.abs(num(state.speed))), top, lip: u.lip, lipSide: u.lipSide, clock: now / 1000, float: u.float, turn: u.turn, air: u.air })
       pitchStep = step; pitchFresh = fresh
       if (!(rideLookAbout.valid && rideLookAbout.own)) pitch = fresh ? num(shipFlight.pitch) : ease(pitch, num(shipFlight.pitch), step, 0.04)
       lean = still ? 0 : fresh ? num(shipFlight.lean) : ease(lean, num(shipFlight.lean), step, 0.06)

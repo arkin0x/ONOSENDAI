@@ -25,6 +25,13 @@ export const undertowLive = {
   lipSide: 0,
   /** The nose drawn ahead of the path, radians, positive to the right (ARC LAG). */
   noseYaw: 0,
+  /**
+   * The turn this frame, -1 hard left to 1 hard right (the steering and the airbrakes' bite, eased): the antigrav waves
+   * stream out on the OUTSIDE of the turn (turn left, they push out to the right; owner, 2026-12-31), the fins swing.
+   */
+  turn: 0,
+  /** The hull's sideways slide before the turn catches it, gibsons at scale 1, positive right (drawn, not ridden). */
+  slide: 0,
   /** The ride's clock when it last landed, seconds (the dip, the thump). */
   landedAt: -Infinity,
   clock: 0,

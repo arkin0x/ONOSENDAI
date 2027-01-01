@@ -137,6 +137,7 @@ import { stepCursor } from '../store/cursorStep'
 import { pressNearestKey } from './padGap'
 import { WalkStickHome, WalkStickZone } from './WalkStick'
 import { ShipThrottle } from './ShipThrottle'
+import { HoverDrivePad, HoverSteerPad } from './HoverPads'
 import { ShipRefuel } from './ShipRefuel'
 import { holdAccel, useShip, useShipAccel } from '../store/useShip'
 import { padKeyStyle } from '../lib/ships/padKeys'
@@ -475,6 +476,8 @@ export function TouchControls(): JSX.Element {
   const seated = useShip((st) => st.seated !== null)
   // A ground vehicle's seat: DOWN is ACCEL (walkPad), lit while held.
   const groundSeat = useShip((st) => !!st.seated?.ground)
+  // UNDERTOW's seat under a finger: a steering pad on the left and the drive pad on the right (hud/HoverPads.tsx).
+  const hoverSeat = useShip((st) => !!st.seated?.ground?.hover)
   const accelOn = useShipAccel((st) => st.on)
   // The seat's own colours on JUMP and ACCEL (lib/ships/padKeys.ts), asked as the seat changes; on foot, the controls' own.
   const shipKeys = useShip((st) => st.seated?.padKeys)
@@ -982,7 +985,7 @@ export function TouchControls(): JSX.Element {
           </>
         )}
         {/* WALK's left: the stick's resting place, or W A S D with a mouse or keys (hud/WalkStick.tsx). */}
-        {walking && atHead && <span className={`walkstick-slot${veil('pad.arrows')}`}>{seated ? <><ShipThrottle finger={finger} terrain={terrainOn} />{finger && <ShipRefuel />}</> : <WalkStickHome finger={finger} held={stickHeld} terrain={terrainOn} />}</span>}
+        {walking && atHead && <span className={`walkstick-slot${veil('pad.arrows')}`}>{seated ? (hoverSeat && finger ? <HoverSteerPad /> : <><ShipThrottle finger={finger} terrain={terrainOn} />{finger && <ShipRefuel />}</>) : <WalkStickHome finger={finger} held={stickHeld} terrain={terrainOn} />}</span>}
         {!walking && pad.map(padKey)}
         {/* The hub doubles as the scale readout and its reset: a tap returns
             to 2^0, the finest scale. Hiding the pad lives on the canvas tap,
@@ -1006,6 +1009,7 @@ export function TouchControls(): JSX.Element {
       {/* WALK's right: JUMP and DOWN, round, on a thumb's arc (owner, 2026-11-28), where they always stood. GRAVITY is
           DOWN's other face now (owner, 2026-12-03: store/downGravity.ts), so the chip that stood under them is gone and
           they keep their places. */}
+      {walking && atHead && hoverSeat && finger && <HoverDrivePad />}
       {walking && (
         <div ref={sideGuard} className="walkside" data-ship-keys={keyStyle ? '' : undefined} style={keyStyle as CSSProperties | undefined} role="group" aria-label="Jump and down">
           {sideKeys.map(padKey)}

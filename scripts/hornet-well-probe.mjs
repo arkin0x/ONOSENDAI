@@ -105,55 +105,75 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name ==
   const outside = () => page.evaluate(async () => (await import('/src/store/followView.ts')).useFollowView.getState().outside)
   if (!(await outside())) { await page.keyboard.press('KeyV'); await page.waitForTimeout(2500) }
 
-  const sample = () => page.evaluate(async () => {
+  // Every frame, in the page: where the walk has the bike and where it is drawn (cheap; read back at the end).
+  await page.evaluate(async () => {
     const { wellField, wellWalker, wellHold } = await import('/src/store/wellHold.ts')
     const m = await import('/src/scene/wellMirror.ts')
     const { shipFlight } = await import('/src/lib/ships/flight.ts')
-    const f = wellField, b = wellWalker
-    const c = [f.cx[0], f.cy[0], f.cz[0]], rc = f.rc[0]
-    const rel = [b.p[0] - c[0], b.p[1] - c[1], b.p[2] - c[2]]
-    const r = Math.hypot(...rel)
-    const n = rel.map((x) => x / r)
+    const { walkEye } = await import('/src/lib/walkEye.ts')
     const dot = (a, q) => a[0] * q[0] + a[1] * q[1] + a[2] * q[2]
     const deg = (x) => Math.round((Math.acos(Math.max(-1, Math.min(1, x))) * 180) / Math.PI * 10) / 10
-    const out = { active: wellHold.active, onCore: b.onCore, grounded: b.grounded, lat: deg(n[1]), walkH: +(r - rc).toFixed(3), walkUpOff: deg(dot(b.up, n)), speed: +Math.hypot(...b.v).toFixed(1), lean: +((shipFlight.lean ?? 0) * 57.3).toFixed(1) }
-    const w = m.mirrorWellsForTest().find((x) => x.shown) ?? m.mirrorWellsForTest()[0]
-    const ship = window.__scene?.getObjectByName('ship-outside')
-    if (w && ship) {
-      ship.updateWorldMatrix(true, false)
-      const e = ship.matrixWorld.elements
-      const pos = [e[12], e[13], e[14]]
-      const up = [e[4], e[5], e[6]]; const ul = Math.hypot(...up)
-      const fw = [-e[8], -e[9], -e[10]]; const fl = Math.hypot(...fw)
-      const cc = [w.centre.x, w.centre.y, w.centre.z]
-      const d = [pos[0] - cc[0], pos[1] - cc[1], pos[2] - cc[2]]; const dl = Math.hypot(...d)
-      const nn = d.map((x) => x / dl)
-      const g = w.mat.uniforms.uGib.value
-      out.drawnEyeH = +((dl - w.rc) * g).toFixed(3)
-      out.drawnUpOff = deg(dot(up.map((x) => x / ul), nn))
-      out.drawnNosePitch = +(90 - deg(dot(fw.map((x) => x / fl), nn))).toFixed(1)
-      const cam = window.__camera
-      const cd = [cam.position.x - cc[0], cam.position.y - cc[1], cam.position.z - cc[2]]
-      out.camH = +((Math.hypot(...cd) - w.rc) * g).toFixed(2)
+    window.__wlog = []
+    window.__wsample = () => {
+      const f = wellField, b = wellWalker
+      const i = b.core >= 0 ? b.core : Math.max(0, f.heldCore)
+      const c = [f.cx[i], f.cy[i], f.cz[i]], rc = f.rc[i]
+      const rel = [b.p[0] - c[0], b.p[1] - c[1], b.p[2] - c[2]]
+      const r = Math.hypot(...rel)
+      const n = rel.map((x) => x / r)
+      const out = { t: Math.round(performance.now()), active: wellHold.active, onCore: b.onCore, lat: deg(n[1]), walkH: +(r - rc).toFixed(3), walkUpOff: deg(dot(b.up, n)), speed: +Math.hypot(...b.v).toFixed(1), lean: +((shipFlight.lean ?? 0) * 57.3).toFixed(1) }
+      const w = m.mirrorWellsForTest().find((x) => x.shown) ?? m.mirrorWellsForTest()[0]
+      const ship = window.__scene?.getObjectByName('ship-outside')
+      if (w) {
+        const g = w.mat.uniforms.uGib.value
+        const cc = [w.centre.x, w.centre.y, w.centre.z]
+        const hOf = (p) => +((Math.hypot(p[0] - cc[0], p[1] - cc[1], p[2] - cc[2]) - w.rc) * g).toFixed(3)
+        out.feetH = hOf([walkEye.x, walkEye.y, walkEye.z])
+        const cam = window.__camera
+        out.camH = hOf([cam.position.x, cam.position.y, cam.position.z])
+        if (ship) {
+          ship.updateWorldMatrix(true, false)
+          const e = ship.matrixWorld.elements
+          const pos = [e[12], e[13], e[14]]
+          const up = [e[4], e[5], e[6]]; const ul = Math.hypot(...up)
+          const fw = [-e[8], -e[9], -e[10]]; const fl = Math.hypot(...fw)
+          const d = [pos[0] - cc[0], pos[1] - cc[1], pos[2] - cc[2]]; const dl = Math.hypot(...d)
+          const nn = d.map((x) => x / dl)
+          out.shipH = hOf(pos)
+          out.shipUpOff = deg(dot(up.map((x) => x / ul), nn))
+          out.nosePitch = +(90 - deg(dot(fw.map((x) => x / fl), nn))).toFixed(1)
+        }
+      }
+      return out
     }
-    return out
+    const tick = () => { try { window.__wlog.push(window.__wsample()) } catch (e) { window.__wlog.push({ err: String(e) }) } requestAnimationFrame(tick) }
+    requestAnimationFrame(tick)
   })
+  const sample = () => page.evaluate(() => window.__wsample())
   const shot = async (what) => { await page.screenshot({ path: `${OUT}/${what}-${name}.png`, timeout: 120000 }) }
-  console.log(`[${name}] rest`, JSON.stringify(await sample()))
-  await shot('rest')
-  // Drive on at the step asked.
-  await page.evaluate(async (step) => { const sh = await import('/src/store/useShip.ts'); sh.setThrottle(step) }, STEP)
-  const t0 = Date.now()
-  let k = 0
-  const marks = new Set()
-  while (Date.now() - t0 < SECONDS * 1000) {
-    const s = await sample()
-    console.log(`[${name}] t=${((Date.now() - t0) / 1000).toFixed(1)}`, JSON.stringify(s))
-    for (const L of [45, 90, 135, 180]) if (!marks.has(L) && s.lat >= L - 6 && s.lat <= L + 6) { marks.add(L); await shot(`lat${L}`) }
-    k++
-    await page.waitForTimeout(100)
+  const station = async (what) => {
+    console.log(`[${name}] ${what} 3P`, JSON.stringify(await sample()))
+    await shot(`${what}-3p`)
+    await page.keyboard.press('KeyV'); await page.waitForTimeout(2000)
+    console.log(`[${name}] ${what} 1P`, JSON.stringify(await sample()))
+    await shot(`${what}-1p`)
+    await page.keyboard.press('KeyV'); await page.waitForTimeout(2000)
   }
-  if (process.env.FIRST === '1') { await page.keyboard.press('KeyV'); await page.waitForTimeout(1500); await shot('saddle'); console.log(`[${name}] saddle`, JSON.stringify(await sample())) }
+  await station('lat0')
+  // Drive on at the step asked, stopping to look at each latitude.
+  for (const L of [45, 90, 135, 175]) {
+    await page.evaluate(async (step) => { (await import('/src/store/useShip.ts')).setThrottle(step) }, STEP)
+    const t0 = Date.now()
+    let s = await sample()
+    while (Date.now() - t0 < SECONDS * 1000 && !(s.lat >= L)) { await page.waitForTimeout(50); s = await sample() }
+    console.log(`[${name}] moving at lat ${L}`, JSON.stringify(s))
+    await page.evaluate(async () => { (await import('/src/store/useShip.ts')).setThrottle(0) })
+    await page.waitForTimeout(2500)
+    await station(`lat${L}`)
+  }
+  const log = await page.evaluate(() => window.__wlog)
+  console.log(`[${name}] frames`, log.length)
+  for (let j = 0; j < log.length; j += 6) console.log(`[${name}] f`, JSON.stringify(log[j]))
   await ctx.close()
 }
 await browser.close()

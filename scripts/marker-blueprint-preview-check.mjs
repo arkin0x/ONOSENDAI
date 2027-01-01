@@ -78,10 +78,11 @@ for (const who of ['fresh', 'returning']) for (const screen of SCREENS) {
     })
     await page.screenshot({ path: `${OUT}/${who}-${name}-2-list.png` })
     const row = page.locator('li[data-blueprint$="/game:region-marker"]').first()
+    await row.waitFor({ timeout: 15_000 }).catch((e) => console.log(`[${tag}] no row: ${e.message.split('\n')[0]}`))
     await row.scrollIntoViewIfNeeded().catch(() => {})
-    const ex = row.getByRole('button', { name: /Examine/ }).first()
-    if (await ex.isVisible().catch(() => false)) await ex.click()
-    else { await row.click().catch(() => {}); await page.waitForTimeout(500); await page.getByRole('button', { name: /Examine The Region Marker/ }).first().click().catch(() => {}) }
+    const ex = page.getByRole('button', { name: 'Examine The Region Marker' }).first()
+    // A real click, as a person's: what stands over the button (a tutorial's card) would stop it, and is said.
+    await ex.click({ timeout: 15_000 }).catch((e) => console.log(`[${tag}] EXAMINE not clicked: ${e.message.split('\n').slice(0, 6).join(' | ')}`))
   }
   await page.waitForTimeout(3500)
   const sizes = await page.locator('.bp-ex__size').count()

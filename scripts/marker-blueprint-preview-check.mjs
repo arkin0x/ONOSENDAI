@@ -3,7 +3,7 @@
  * examine within the first minute, holding none of its blocks (the owner, 2027-01-01, on his own account: "no blueprint
  * here..."). Two browsers, each at 412x915 with a finger and 1440x900 with a mouse:
  *   fresh     a new profile with nothing stored, as the app starts for anyone new (its first-run screens put away by
- *             Escape, as a person would)
+ *             Escape, and the mouse the tutorial captures freed, as a person would)
  *   returning a profile with a key and the tutorial long done, as the owner's device is
  * Each waits for the blueprint to arrive by itself (nothing is granted by hand), then goes the way a person does: the
  * NEW BLUEPRINT notice's OPEN if it is up, else the bag's BLUEPRINTS, TOOLS, The Region Marker, EXAMINE; and checks the
@@ -91,6 +91,10 @@ for (const who of ['fresh', 'returning']) for (const screen of SCREENS) {
     const box = await ex.boundingBox().catch(() => null)
     const over = box ? await page.evaluate(([x, y]) => { const e = document.elementFromPoint(x, y); return e ? `${e.tagName}.${String(e.className).slice(0, 60)} ${e.getAttribute('aria-label') ?? ''}` : 'nothing' }, [box.x + box.width / 2, box.y + box.height / 2]) : 'no box'
     step(`EXAMINE at ${JSON.stringify(box)}, on top there: ${over}; pointer lock ${await page.evaluate(() => !!document.pointerLockElement)}`)
+    // A new desktop player walks the tutorial with the mouse captured, and the card's clicks go to the yellow triangle
+    // drawn in its place (hooks/virtualCursor.ts), which a page click cannot move: free it as the browser's Esc does.
+    await page.evaluate(() => { try { document.exitPointerLock() } catch {} })
+    await page.waitForTimeout(300)
     await ex.click({ timeout: 15_000 }).catch((e) => console.log(`[${tag}] EXAMINE not clicked: ${e.message.split('\n').slice(0, 6).join(' | ')}`))
   }
   step(`EXAMINE pressed (${way})`)

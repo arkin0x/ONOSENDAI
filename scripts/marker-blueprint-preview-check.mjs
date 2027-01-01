@@ -31,6 +31,7 @@ const SCREENS = [
 for (const who of ['fresh', 'returning']) for (const screen of SCREENS) {
   const { name, ...opts } = screen
   const tag = `${who} ${name}`
+  if (process.env.ONLY && process.env.ONLY !== `${who}-${name}`) continue
   const ctx = await browser.newContext(opts)
   await ctx.route((u) => !/^(https?:\/\/(localhost|127\.0\.0\.1)|data:|blob:)/.test(u.toString()), (r) => r.abort())
   await ctx.routeWebSocket(/.*/, (ws) => {
@@ -46,6 +47,7 @@ for (const who of ['fresh', 'returning']) for (const screen of SCREENS) {
     await page.addInitScript(([pk, ns]) => { try { if (sessionStorage.getItem('seeded')) return; sessionStorage.setItem('seeded', '1'); localStorage.setItem('onosendai:live', '0'); localStorage.setItem('onosendai:tutorial', 'off'); localStorage.setItem('onosendai:nsec', ns); localStorage.setItem('onosendai:signer', JSON.stringify({ kind: 'local', pubkey: pk, nsec: ns })) } catch {} }, [pk, ns])
   }
   const t0 = Date.now()
+  const step = (what) => console.log(`[${tag}] ${Math.round((Date.now() - t0) / 1000)} s: ${what}`)
   await page.goto(URL)
   // The blueprint arrives by itself: nothing here grants it.
   const arrived = await page.evaluate(async () => {
@@ -64,7 +66,9 @@ for (const who of ['fresh', 'returning']) for (const screen of SCREENS) {
   for (let i = 0; i < 3; i++) { await page.keyboard.press('Escape'); await page.waitForTimeout(300) }
   await page.getByRole('button', { name: 'LATER' }).click({ timeout: 1500 }).catch(() => {})
   await page.waitForTimeout(800)
+  step('first-run screens put away')
   await page.screenshot({ path: `${OUT}/${who}-${name}-1-arrived.png` })
+  step('shot')
   // The way in: the notice's OPEN when it is up, else the bag's list.
   let way = 'notice'
   const notice = page.locator('.bp-unlock__open').first()
@@ -76,14 +80,20 @@ for (const who of ['fresh', 'returning']) for (const screen of SCREENS) {
     await page.evaluate(async () => {
       for (const word of [/^\s*BLUEPRINTS\s*$/, /^\s*TOOLS/]) { [...document.querySelectorAll('button, [role=tab]')].find((b) => word.test(b.textContent ?? ''))?.click(); await new Promise((r) => setTimeout(r, 700)) }
     })
+    step('the list open')
     await page.screenshot({ path: `${OUT}/${who}-${name}-2-list.png` })
+    step('shot')
     const row = page.locator('li[data-blueprint$="/game:region-marker"]').first()
     await row.waitFor({ timeout: 15_000 }).catch((e) => console.log(`[${tag}] no row: ${e.message.split('\n')[0]}`))
     await row.scrollIntoViewIfNeeded().catch(() => {})
     const ex = page.getByRole('button', { name: 'Examine The Region Marker' }).first()
     // A real click, as a person's: what stands over the button (a tutorial's card) would stop it, and is said.
+    const box = await ex.boundingBox().catch(() => null)
+    const over = box ? await page.evaluate(([x, y]) => { const e = document.elementFromPoint(x, y); return e ? `${e.tagName}.${String(e.className).slice(0, 60)} ${e.getAttribute('aria-label') ?? ''}` : 'nothing' }, [box.x + box.width / 2, box.y + box.height / 2]) : 'no box'
+    step(`EXAMINE at ${JSON.stringify(box)}, on top there: ${over}; pointer lock ${await page.evaluate(() => !!document.pointerLockElement)}`)
     await ex.click({ timeout: 15_000 }).catch((e) => console.log(`[${tag}] EXAMINE not clicked: ${e.message.split('\n').slice(0, 6).join(' | ')}`))
   }
+  step(`EXAMINE pressed (${way})`)
   await page.waitForTimeout(3500)
   const sizes = await page.locator('.bp-ex__size').count()
   const title = await page.locator('.bp-ex__headname').first().textContent().catch(() => null)

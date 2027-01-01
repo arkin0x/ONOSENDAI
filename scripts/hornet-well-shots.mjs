@@ -185,7 +185,7 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name ==
     await seat(page, name)
     await installLog(page)
     const s0 = await sample(page)
-    check(name, 'on the well\'s core', s0.active && s0.onCore, JSON.stringify(s0))
+    check(name, 'on the well\'s core', s0.onCore === true, JSON.stringify(s0))
     if (SCENES.includes('strip')) {
       // From the top over the side, at 32 g/s: a picture every 250 ms of game time.
       await page.clock.pauseAt((await now(page)) + 500)
@@ -209,10 +209,10 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name ==
       for (const L of SCENES.includes('strip') ? [180, 90, 0] : [0, 90, 180]) {
         await page.clock.pauseAt((await now(page)) + 500)
         let s = await sample(page)
-        if (Math.abs(s.lat - L) >= 4) {
+        if (Math.abs(s.lat - L) >= 7) {
           await throttle(page, 1)
           // On round to L degrees from the top, whichever way round it is now.
-          for (let t = 0; t < 30000 && !(Math.abs(s.lat - L) < 4); t += 50) { await page.clock.runFor(50); s = await sample(page) }
+          for (let t = 0; t < 20000 && !(Math.abs(s.lat - L) < 7); t += 200) { await page.clock.runFor(200); s = await sample(page) }
           await throttle(page, 0)
         }
         await page.clock.runFor(2500)

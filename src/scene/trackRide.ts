@@ -24,6 +24,7 @@ import { courseOf, stackChecks, trackStack, type Stack } from '../lib/track/stac
 import { CourseIndex, freshNear } from '../lib/track/surface'
 import { freshRider, hoverHit, placeRider, stepRider } from '../lib/track/follow'
 import { BOOST, boostStep } from '../lib/track/boost'
+import { freshLift, liftPads, liftStep, type LiftPad } from '../lib/track/lift'
 import { floatFrame, hoverFrame, hoverReset } from '../lib/ships/undertow/hover'
 import { padBrake } from '../lib/ships/undertow/pad'
 import { undertowLive } from '../lib/ships/undertow/state'
@@ -302,8 +303,27 @@ function startRide(o: Over): void {
   cam.fresh = true
 }
 
+/** The lifts between the stacked courses (lib/track/lift.ts), for the stack they were found in. */
+const lift = freshLift()
+let liftFor: { c: Stack | null; pads: LiftPad[] } = { c: null, pads: [] }
+const STILL = { target: 0, accel: 1, decel: 1, yawRate: 0, push: 0, laneOn: false, laneStrength: 1, jump: 0 }
+/** A lift's step: true while one carries you (lib/track/lift.ts), the ride itself held still meanwhile. */
+function liftRide(c: Stack, dt: number): boolean {
+  if (trackBuilderOn()) return false
+  if (liftFor.c !== c) liftFor = { c, pads: liftPads(c) }
+  if (!liftFor.pads.length) return false
+  const r = track.rider
+  return liftStep(lift, liftFor.pads, r, dt, (p) => c.placed[p.toPiece].p[1] - c.placed[p.piece].p[1], (p) => {
+    // Set down on the other gate at the same place along and across, facing as you came, its own laps running.
+    r.piece = p.toPiece
+    stepRider(c, track.index!, r, 0, STILL, track.clock)
+    lapsFor(p.toPiece)
+  })
+}
+
 function endRide(): void {
   if (!track.riding) return
+  Object.assign(lift, freshLift())
   walkerAt.at = null
   walkerAt.t = -Infinity
   track.riding = false
@@ -351,6 +371,24 @@ export function walkerOnDeck(): Over | null {
   return overAt
 }
 
+/**
+ * The walker set down on the start line of the course (its first: the track builder's own), half a gibson over the deck,
+ * where it is not standing on that gate already: the track builder's RIDE (store/trackBuilderRide.ts) seats you at the gate. True
+ * when it stands on a deck.
+ */
+export function walkerToGate(): boolean {
+  if (!lay() || !track.laid) return false
+  const c = course(), k = c.courses[0]
+  if (!k) return false
+  const gate = k.gate + (c.offset[k.def.id] ?? 0)
+  if (walkerOnDeck()?.piece === gate) return true
+  const f = frameAt(c.placed[gate], k.def.startS, fr)
+  const l = track.laid
+  toWorld(l, f.p[0] + f.U[0] * 0.5, f.p[1] + f.U[1] * 0.5, f.p[2] + f.U[2] * 0.5, wOff)
+  placeWalker({ x: l.origin.x + BigInt(Math.round(wOff[0])), y: l.origin.y + BigInt(Math.round(wOff[1])), z: l.origin.z + BigInt(Math.round(wOff[2])) })
+  return !!walkerOnDeck()
+}
+
 /** In a ground vehicle's seat, standing on a deck, not yet on the course: the course takes you. */
 function tryGetOn(): void {
   if (track.riding || !useShip.getState().seated?.ground || !useCyberspace.getState().walking || walkFall.active) return
@@ -392,6 +430,14 @@ function stepRide(dt: number): void {
   const jumped = walkFall.active && !fellBefore && !!fallState()?.rose
   fellBefore = walkFall.active
   const roadBefore = track.rider.mode === 'road'
+  // A lift between the stacked courses carrying you (lib/track/lift.ts): nothing else moves you meanwhile.
+  if (liftRide(c, dt)) {
+    track.clock += Math.max(0, Math.min(0.25, dt))
+    trackHold.speed = 0
+    airCarrier.air = false
+    followWalker()
+    return
+  }
   // A hovercraft (UNDERTOW, lib/ships/undertow/hover.ts): its airbrakes and the path lagging the nose; the full brake.
   const steerYaw = steerRate(shipFlight.strafe, speed, g)
   const hv = g.hover ? hoverFrame(dt, shipFlight.strafe, steerYaw, open, padBrake()) : null

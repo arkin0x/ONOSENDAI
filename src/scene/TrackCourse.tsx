@@ -15,6 +15,7 @@ import { useFrame } from '@react-three/fiber'
 import { Group, Vector3, type PerspectiveCamera } from 'three'
 import { buildCourseView, dropPieceViews, NEAR_G, pieceViews, setLevels, showLevel, trackMaterials, trackUniforms, type PieceView, type TrackMaterials } from '../lib/track/mesh'
 import { trackStack } from '../lib/track/stack'
+import { liftView } from '../lib/track/liftMesh'
 import { trackBraidInside } from '../lib/track/switch'
 import { trackBuilderOn } from '../lib/track/builder/flag'
 import { useTrackBuilder } from '../store/trackBuilder'
@@ -32,7 +33,10 @@ function TestCourses(): JSX.Element | null {
   const shared = useMemo(() => trackUniforms(), [])
   // Every course at once, stacked (lib/track/stack.ts): The Glassworks above, The Meridian, The Gauntlet below.
   const view = useMemo(() => buildCourseView(trackStack(trackBraidInside()), shared), [shared])
+  // The LIFT between two stacked courses (UNDERTOW's: lib/track/lift.ts), drawn with them.
+  const lifts = useMemo(() => { const l = liftView(trackStack(trackBraidInside())); if (l) view.group.add(l.group); return l }, [view])
   useEffect(() => () => view.dispose(), [view])
+  useEffect(() => () => lifts?.dispose(), [lifts])
   useEffect(() => {
     view.group.matrixAutoUpdate = false
     view.group.visible = false
@@ -44,6 +48,7 @@ function TestCourses(): JSX.Element | null {
     g.visible = true
     g.matrix.copy(track.M)
     g.matrixWorldNeedsUpdate = true
+    lifts?.tick(state.clock.elapsedTime)
     camLocal.copy(state.camera.position).applyMatrix4(track.inv)
     shared.uCam.value.copy(camLocal)
     const cam = state.camera as PerspectiveCamera

@@ -18,6 +18,7 @@
  *   12-halfpipe   up the half-pipe's wall; 13-hairpin round the hairpin; 14-pipe in the pipe; the boost pad's push
  *   16-wrackline  WRACKLINE, the ready-made hard course, from the menu; 17a..g its hardest stretch in UNDERTOW, posed
  *   18-stack-*    SHOT_FROM=stack: UNDERTOW's preview (`&course=wrackline`), WRACKLINE over THE TIDEWAY: its gate, its fallaway and kicker, THE TIDEWAY under it
+ *   19-lift-*     SHOT_FROM=stack SHOT_COURSE=tideway: the LIFT pad on THE TIDEWAY's gate, up to WRACKLINE and back down
  *   15-long       a 120 piece track (loaded from its text): frame times, CPU slowed 4x
  * In LOCAL with a throwaway key; every socket is answered here, so nothing reaches a relay.
  * Usage: node scripts/trackbuilder-shots.mjs [http://localhost:5311/] [out dir]; SHOT_SCREEN=412x915 (or 1440x900).
@@ -214,7 +215,47 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name ==
     const s1 = await until((x) => x.riding, 10000)
     const on = () => page.evaluate(async () => (await import('/src/scene/trackRide.ts')).track.on)
     check(name, `UNDERTOW starts on ${START}, its own laps`, s1.riding && (await on()) === START, JSON.stringify({ on: await on(), s1 }))
-    if (START === 'tideway') { await ctx.close(); continue }
+    if (START === 'tideway') {
+      // The LIFT (lib/track/lift.ts): the pad on THE TIDEWAY's gate takes you up to WRACKLINE's, and back down.
+      const onGate = (course, spec) => page.evaluate(async ([course, spec]) => {
+        const tr = await import('/src/scene/trackRide.ts')
+        const t = tr.track, c = t.course, r = t.rider
+        const pl = c.placed.find((q) => q.course === course && q.def.id === 'HV-GATE')
+        r.mode = 'road'; r.face = 'top'; r.piece = pl.index; r.s = spec.s; r.w = spec.w; r.psi = 0; r.v = spec.v ?? 0
+        t.paused = !!spec.hold
+        if (t.index) (await import('/src/lib/track/follow.ts')).stepRider(c, t.index, r, 0, { target: 0, accel: 1, decel: 1, yawRate: 0, push: 0, laneOn: false, laneStrength: 1, jump: 0 })
+      }, [course, spec])
+      const where = () => page.evaluate(async () => { const t = (await import('/src/scene/trackRide.ts')).track; return { on: t.on, course: t.course.placed[t.rider.piece]?.course, y: Math.round(t.rider.at[1]), s: Math.round(t.rider.s), w: Math.round(t.rider.w) } })
+      await dismiss()
+      await view(true)
+      await onGate('tideway', { s: 96, w: -15, hold: true }); await page.waitForTimeout(1800); await shot('19-lift-pad')
+      await view(false)
+      await onGate('tideway', { s: 110, w: -15, hold: true }); await page.waitForTimeout(1500); await shot('19-lift-pad-seat')
+      await view(true)
+      await onGate('tideway', { s: 182, w: -15 })
+      const y0 = (await where()).y
+      // (Timed in the ride's own steps: a slow software renderer takes longer in wall time.)
+      const waitFor = async (test, ms) => { const t0 = Date.now(); let w = await where(); while (!test(w) && Date.now() - t0 < ms) { await page.waitForTimeout(100); w = await where() } return w }
+      const mid = await waitFor((w) => w.y > y0 + 120, 20000)
+      await shot('19-lift-rising')
+      await waitFor((w) => w.course === 'wrackline', 20000)
+      await page.waitForTimeout(800)
+      const top = await where()
+      await shot('19-lift-top')
+      check(name, 'the LIFT pad carries you up, smoothly, onto WRACKLINE\'s gate, its laps running', mid.y > y0 + 20 && top.course === 'wrackline' && top.on === 'wrackline' && Math.abs(top.s - 182) <= 2 && Math.abs(top.w + 15) <= 2, JSON.stringify({ y0, mid, top }))
+      await page.waitForTimeout(2500)
+      check(name, 'set down, it waits: still on WRACKLINE while you stay on the pad', (await where()).course === 'wrackline', JSON.stringify(await where()))
+      await onGate('wrackline', { s: 240, w: -15 }); await page.waitForTimeout(3000)
+      await onGate('wrackline', { s: 182, w: -15 })
+      const yTop = (await where()).y
+      await waitFor((w) => w.y < yTop - 120, 20000); await shot('19-lift-falling')
+      await waitFor((w) => w.course === 'tideway', 20000)
+      await page.waitForTimeout(800)
+      const down = await where()
+      check(name, 'and the pad on WRACKLINE takes you back down to THE TIDEWAY', down.course === 'tideway' && down.on === 'tideway', JSON.stringify(down))
+      await shot('19-lift-down')
+      await ctx.close(); continue
+    }
     await dismiss()
     await view(true)
     await put({ id: 'HV-FALL-512', s: 120, w: 0, v: 200, hold: true }); await page.waitForTimeout(1500); await shot('18-stack-fallaway')
@@ -360,14 +401,8 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name ==
   if (process.env.SHOT_STOP === 'ride') { await ctx.close(); continue }
   // ---- ride it in the Hornet
   await tap(btn('Ride'))
-  await page.waitForTimeout(1200)
-  await gravityOn()
-  await page.waitForTimeout(2500)
-  const s8a = await state()
-  check(name, 'RIDE: the builder away, standing on the start gate', !s8a.open && s8a.gravity && !s8a.falling && s8a.onDeck && s8a.walls > 50, JSON.stringify(s8a))
-  await pressSlot(await slotOf('hornet'))
   const s8b = await until((s) => s.riding, 10000)
-  check(name, 'the Hornet sat in on the gate: riding the built track', s8b.seated === 'hornet' && s8b.riding && s8b.piece === 'GATE', JSON.stringify(s8b))
+  check(name, 'RIDE: the builder away, and you in the Hornet on the gate (a Hornet track), nothing else pressed', !s8b.open && s8b.seated === 'hornet' && s8b.riding && s8b.piece === 'GATE' && s8b.walls > 50, JSON.stringify(s8b))
   await dismiss()
   await view(true)
   await accel(true)
@@ -404,12 +439,13 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name ==
   await shot('10-newkit')
   check(name, 'the new-piece loop (leap, half-pipe, hairpins, pipe, boost, wave) laid and closed', loaded === null && s10.closed && s10.courseClosed, JSON.stringify({ loaded, ...s10 }))
   await tap(btn('Ride'))
-  await page.waitForTimeout(1500)
-  await gravityOn()
-  await page.waitForTimeout(2500)
-  await pressSlot(await slotOf('undertow'))
   const s11a = await until((s) => s.riding, 10000)
-  check(name, 'UNDERTOW sat in on the new-piece loop', s11a.seated === 'undertow' && s11a.riding && s11a.piece === 'HV-GATE', JSON.stringify(s11a))
+  if (!s11a.riding) console.log(`[${name}] why not seated: ${JSON.stringify(await page.evaluate(async () => {
+    const tr = await import('/src/scene/trackRide.ts'), sh = await import('/src/store/useShip.ts'), te = await import('/src/store/useTerrain.ts'), d = await import('/src/lib/ships/shipDef.ts')
+    const w = (await import('/src/store/useWalk.ts')).useWalk.getState()
+    return { toGate: tr.walkerToGate(), onDeck: tr.walkerOnDeck(), canSit: sh.canSit(), inHand: te.shipInHand()?.id ?? null, hotbar: te.useTerrain.getState().inventory.hotbar, undertow: d.UNDERTOW.itemId, kinds: d.SHIP_KINDS.map((k) => k.id), gravity: w.gravity, laid: !!tr.track.laid }
+  }))}`)
+  check(name, 'RIDE on a hovercraft track: you in the last hovercraft (UNDERTOW) on the gate', s11a.seated === 'undertow' && s11a.riding && s11a.piece === 'HV-GATE', JSON.stringify(s11a))
   await dismiss()
   await view(true)
   await accel(true)
@@ -458,10 +494,6 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name ==
   await shot('16-wrackline')
   check(name, 'WRACKLINE loads from the menu, closed', s16.kit === 'hover' && s16.closed && s16.courseClosed && s16.steps === 22, JSON.stringify(s16))
   await tap(btn('Ride'))
-  await page.waitForTimeout(1500)
-  await gravityOn()
-  await page.waitForTimeout(2000)
-  await pressSlot(await slotOf('undertow'))
   const s17 = await until((s) => s.riding, 10000)
   check(name, 'UNDERTOW on WRACKLINE', s17.seated === 'undertow' && s17.riding, JSON.stringify(s17))
   await dismiss()

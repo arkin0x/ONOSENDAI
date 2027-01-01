@@ -26,6 +26,7 @@ import { fitsHere, paletteKit, trackBuilder, useTrackBuilder } from '../store/tr
 import { thumbKey, useBuilderThumbs } from '../scene/trackBuilderThumbs'
 import { useShip } from '../store/useShip'
 import { ModalClose } from '../hud/ui/ModalClose'
+import { rideBuilt } from '../store/trackBuilderRide'
 import { placeLap } from './TrackLapHud'
 import './trackBuilderHud.css'
 
@@ -129,7 +130,7 @@ function BuilderPanel(): JSX.Element | null {
           {status === 'closes' && <button type="button" className="tb-status__go" onClick={() => trackBuilder.pickGroup('close')}><Link2 size={13} strokeWidth={2.25} aria-hidden />CLOSES</button>}
           {status === 'gap' && <button type="button" className="tb-status__go" onClick={() => trackBuilder.pickGroup('close')}>GAP {fmtG(close!.g)} g</button>}
         </span>
-        <button type="button" className="tb-ride chamfered" onClick={() => trackBuilder.closeBuilder()} aria-label="Ride" title="Ride">
+        <button type="button" className="tb-ride chamfered" onClick={() => rideBuilt()} aria-label="Ride" title="Ride">
           <Flag size={14} strokeWidth={2.25} aria-hidden /> RIDE
         </button>
         <ModalClose onClose={() => trackBuilder.closeBuilder()} label="Close the builder" />

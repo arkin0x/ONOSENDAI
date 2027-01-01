@@ -489,6 +489,17 @@ void main() {
       float w = band(uu, -17.7, -17.3) + band(uu, -10.7, -10.3) + band(uu, 10.3, 10.7) + band(uu, 17.3, 17.7) + band(uu, 24.3, 24.7) + band(uu, 31.3, 31.7);
       col = mix(col, cDash * 0.85, min(w, 1.0) * dashes(s - 1.6, 3.2, 6.4) * band(u, -aL + 1.4, aR - 0.4));
     }
+    // Inside a tube (a tunnel, the hovercraft's pipe): the walls darken to the hull's dark metal as they curl round
+    // over you, so the floor stays the light way on and the tube reads as a tube, not one wash of deck (owner's frames,
+    // 2027-01-01); a lit rib round the wall every 32 g, cyan on your left and amber on your right, as the glass has.
+    if (marks > 6.5 && marks < 7.5) {
+      float rl = clamp((-u - aL) / max(lL, 1.0), 0.0, 1.0), rr = clamp((u - aR) / max(lR, 1.0), 0.0, 1.0);
+      float round = max(rl, rr);
+      // Flat, not lit: seen edge on from inside, a lit wall's sky sheen was the wash itself.
+      col = mix(col, cHull * 1.6, smoothstep(0.04, 0.45, round) * 0.94);
+      float rib = band(mod(s + 16.0, 32.0), 15.75, 16.25) * smoothstep(0.02, 0.08, round);
+      col = mix(col, (u < 0.0 ? cLeft : cRight) * 1.25, rib);
+    }
     // A tunnel's roof seam.
     if (marks > 6.5 && marks < 7.5 && lL > ${(TUNNEL_CURL * 0.97).toFixed(2)}) col = mix(col, cWhite * 1.2, band(u, eL + 0.9, eL + 1.4) * dashes(s, 12.0, 32.0));
     // The lit edge on each side: cyan on your left, amber on your right.

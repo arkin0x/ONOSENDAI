@@ -119,7 +119,7 @@ export interface ShipLook {
    * inside for a screen `w` by `h` CSS pixels at `speed` of `top` gibsons a second, kept above the bottom `clearBottom`
    * share where the controls are. Left out, none.
    */
-  screenHud?: (o: { w: number; h: number; speed: number; top: number; clearBottom?: number; keepAbove?: number }) => string
+  screenHud?: (o: { w: number; h: number; speed: number; top: number; clearBottom?: number; keepAbove?: number; airL?: number; airR?: number }) => string
   /**
    * Where a missile fired from the seat (its WEAPON's LAUNCH, store/useSwarm.ts) leaves from, in the world: from the eye
    * `eye` along the frame's F, its right R and up V; `side` 1 right, -1 left; `shot` the barrage's count. Written into

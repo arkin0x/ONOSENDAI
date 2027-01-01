@@ -134,11 +134,15 @@ function down(code: string): void { if (isShift(code)) shiftHeld = true; walkKey
 function up(code: string): void { if (isShift(code)) shiftHeld = false; walkKeyUp(code, shiftHeld) }
 function press(code: string): void { down(code); up(code) }
 
-/** Facing `deg` degrees right of -Z, `pitch` degrees up. */
+/**
+ * Facing `deg` degrees right of -Z, `pitch` degrees up. Cyberspace is left-handed (lib/space.ts): right = up x forward,
+ * so facing -Z the right is -X, and a turn right swings the nose toward -X. A ship that flies takes its attitude from
+ * this facing (store/shipAttitude.ts), so a mirrored right would be read as the true one.
+ */
 function face(deg: number, pitch = 0): void {
   const r = (deg * Math.PI) / 180, p = (pitch * Math.PI) / 180
-  walkFacing.forward = { x: Math.sin(r) * Math.cos(p), y: Math.sin(p), z: -Math.cos(r) * Math.cos(p) }
-  walkFacing.right = { x: Math.cos(r), y: 0, z: Math.sin(r) }
+  walkFacing.forward = { x: -Math.sin(r) * Math.cos(p), y: Math.sin(p), z: -Math.cos(r) * Math.cos(p) }
+  walkFacing.right = { x: -Math.cos(r), y: 0, z: Math.sin(r) }
   walkFacing.valid = true
 }
 
@@ -338,7 +342,8 @@ describe('the throttle', () => {
     expect(at[1]).toBeGreaterThan(20)
     expect(at[2]).toBeLessThan(-40)
     expect(at[1] / -at[2]).toBeCloseTo(Math.tan(Math.PI / 6), 1)
-    face(90)
+    // Turned left a quarter: facing +X.
+    face(-90)
     frames(2000)
     expect(rel(start)[0]).toBeGreaterThan(20)
     expect(fluidState().v.x).toBeCloseTo(SKIFF.steps[2], 3)
@@ -352,7 +357,8 @@ describe('the thrusters', () => {
     frames(1200)
     down('KeyD')
     frames(1000)
-    expect(fluidState().v.x).toBeCloseTo(SKIFF.thrust, 3)
+    // Facing -Z, the ship's right is -X (left-handed).
+    expect(fluidState().v.x).toBeCloseTo(-SKIFF.thrust, 3)
     expect(-fluidState().v.z).toBeCloseTo(SKIFF.steps[1], 3)
     expect(shipFlight.strafe).toBe(1)
     up('KeyD')
@@ -375,7 +381,7 @@ describe('the thrusters', () => {
     await seated()
     down('KeyA')
     frames(800)
-    expect(fluidState().v.x).toBeCloseTo(-SKIFF.thrust, 3)
+    expect(fluidState().v.x).toBeCloseTo(SKIFF.thrust, 3)
     expect(fluidState().v.z).toBeCloseTo(0, 6)
     up('KeyA')
     frames(400)
@@ -386,7 +392,7 @@ describe('the thrusters', () => {
     await seated()
     pushSide(0.5)
     frames(800)
-    expect(fluidState().v.x).toBeCloseTo(SKIFF.thrust / 2, 3)
+    expect(fluidState().v.x).toBeCloseTo(-SKIFF.thrust / 2, 3)
     pushSide(0)
     frames(400)
     expect(speed()).toBe(0)
@@ -857,7 +863,9 @@ describe('diving and climbing straight (owner, 2026-12-25)', () => {
         look(from + 2)
         frame(16)
         expect(shipFlight.yawRate, `pitch ${pitch} from ${from}`).toBeCloseTo(want, 1)
-        expect(Math.abs(shipFlight.pitchRate), `pitch ${pitch} from ${from}`).toBeLessThan(0.01)
+        // Read about the ship's own axes (store/shipAttitude.ts), a turn of the heading this steep is mostly yaw and part
+        // roll; a frame's finite step leaves only a second-order touch of pitch (about 0.02 a second here).
+        expect(Math.abs(shipFlight.pitchRate), `pitch ${pitch} from ${from}`).toBeLessThan(0.03)
         exitShip()
       }
     }

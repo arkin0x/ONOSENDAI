@@ -93,7 +93,7 @@
  */
 
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
-import { ArrowBigDownDash, ArrowBigUpDash, ArrowDownToLine, Box, Eye, Fingerprint, Globe, Move, Octagon, RotateCcw, Route, Scan, ScanSearch, Star, Undo2 } from 'lucide-react'
+import { ArrowBigDownDash, ArrowBigUpDash, ArrowDownToLine, Box, ChevronsUp, Eye, Fingerprint, Globe, Move, Octagon, RotateCcw, Route, Scan, ScanSearch, Star, Undo2 } from 'lucide-react'
 import { Key } from '../terrain/TerrainKey'
 import { holdLook, holdLookHeld } from '../terrain/holdLook'
 import { toggleSavedChunks, useSavedChunksUi } from '../terrain/savedChunksUi'
@@ -138,7 +138,8 @@ import { pressNearestKey } from './padGap'
 import { WalkStickHome, WalkStickZone } from './WalkStick'
 import { ShipThrottle } from './ShipThrottle'
 import { ShipRefuel } from './ShipRefuel'
-import { useShip } from '../store/useShip'
+import { holdAccel, useShip, useShipAccel } from '../store/useShip'
+import { padKeyStyle } from '../lib/ships/padKeys'
 import { useFingerInput } from '../hooks/useFingerInput'
 import { regionAtOriginalSize, toggleRegion, useRegion } from '../store/useRegion'
 import { holdEnd, holdEndAll, holdStart } from '../store/walkHold'
@@ -227,6 +228,8 @@ export interface PadKey {
   single?: boolean
   /** aria-pressed, for a key that is a switch (DOWN's GRAVITY face: true, gravity is on). */
   pressed?: boolean
+  /** Held for as long as the finger is down, wherever it slides, and nothing else (a ground vehicle's ACCEL, padPress). */
+  press?: { down: () => void; up: () => void }
 }
 
 /**
@@ -254,7 +257,7 @@ export interface PadKey {
  *
  * Each key holds its direction while pressed (store/walkHold.ts).
  */
-export function walkPad(gravity: boolean, move: (name: MoveName) => () => void, cTwice: boolean = customModesApply(), caught = false): PadKey[] {
+export function walkPad(gravity: boolean, move: (name: MoveName) => () => void, cTwice: boolean = customModesApply(), caught = false, ground = false): PadKey[] {
   // The keyboard's C twice switches gravity past the tour only (hooks/useKeyboard.ts walkKeyDown): on the teaching list C
   // is a plain step, so the hint names Z alone there.
   const keys = cTwice ? '(Z, or C twice)' : '(Z)'
@@ -266,12 +269,38 @@ export function walkPad(gravity: boolean, move: (name: MoveName) => () => void, 
     // DOWN doubles as GRAVITY (store/downGravity.ts, owner 2026-12-03): GRAVITY while gravity is on, a tap turns it
     // off; DOWN while it is off, a quick double press turns it on.
     // Caught by Mossweave (owner, 2026-12-25): the same button reads CAUGHT, and a tap lets go; gravity stays on.
-    downFace(gravity, caught) === 'caught'
+    // In a ground vehicle's seat (lib/ships/ground/ride.ts) DOWN is ACCEL: held, the speed climbs (Shift on the keyboard).
+    ground
+      ? { cell: 'down', tone: 'accel', glyph: <ChevronsUp size={22} strokeWidth={2} aria-hidden />, sub: 'ACCEL', title: 'Accelerate while held (Shift)', label: 'Accelerate while held', keyHint: 'SHIFT', act: () => { holdAccel(true) }, press: { down: () => holdAccel(true), up: () => holdAccel(false) } }
+      : downFace(gravity, caught) === 'caught'
       ? { cell: 'down', tone: 'gravity', glyph: <ArrowDownToLine size={20} strokeWidth={2} aria-hidden />, sub: 'CAUGHT', title: `Mossweave has you. Tap to let go ${keys}`, label: 'Mossweave has you. Tap to let go', keyHint: 'Z', act: () => { pressGravityOff() }, single: true, pressed: true, caught: true }
       : downFace(gravity) === 'gravity'
       ? { cell: 'down', tone: 'gravity', glyph: <ArrowDownToLine size={20} strokeWidth={2} aria-hidden />, sub: 'GRAVITY', title: `Gravity is on. Tap to turn it off ${keys}`, label: 'Gravity is on. Tap to turn it off', keyHint: 'Z', act: () => { pressGravityOff() }, single: true, pressed: true }
       : { cell: 'down', glyph: <ArrowBigDownDash size={20} strokeWidth={2} aria-hidden />, sub: 'DOWN', title: `Down one cell (C). Double press to turn gravity on ${keys}`, label: 'Down. Double press to turn gravity on', keyHint: 'C', onPress: () => pressDown() === 'gravity', ...key('down', true) },
   ]
+}
+
+/** A held key's handlers (PadKey.press): down on pointerdown, up on its lift or a cancel; sliding off it is no let-go. */
+export function padPress(b: PadKey): {
+  onPointerDown: (e: React.PointerEvent) => void
+  onPointerUp: () => void
+  onPointerCancel: () => void
+  onLostPointerCapture: () => void
+  onContextMenu: (e: React.MouseEvent) => void
+} {
+  const up = (): void => b.press?.up()
+  return {
+    onPointerDown: (e) => {
+      e.preventDefault()
+      e.stopPropagation()
+      try { e.currentTarget.setPointerCapture(e.pointerId) } catch { /* not every pointer can be held */ }
+      b.press?.down()
+    },
+    onPointerUp: up,
+    onPointerCancel: up,
+    onLostPointerCapture: up,
+    ...noCallout,
+  }
 }
 
 /**
@@ -444,6 +473,12 @@ export function TouchControls(): JSX.Element {
   const [stickHeld, setStickHeld] = useState(false)
   // In a ship the throttle stands where the stick does (hud/ShipThrottle.tsx).
   const seated = useShip((st) => st.seated !== null)
+  // A ground vehicle's seat: DOWN is ACCEL (walkPad), lit while held.
+  const groundSeat = useShip((st) => !!st.seated?.ground)
+  const accelOn = useShipAccel((st) => st.on)
+  // The seat's own colours on JUMP and ACCEL (lib/ships/padKeys.ts), asked as the seat changes; on foot, the controls' own.
+  const shipKeys = useShip((st) => st.seated?.padKeys)
+  const keyStyle = padKeyStyle(shipKeys?.())
   const building = useBuilder((s) => s.active)
   // A placing session past the tour (store/placeSession.ts): the Builder works under the cards, but the pad is VIEW's.
   const placing = useBuilder((s) => s.active && s.quiet)
@@ -468,7 +503,8 @@ export function TouchControls(): JSX.Element {
   const viewDock = useViewDock()
   const viewBag = useViewBag()
   const nudgeOpen = useNudge((n) => n.open)
-  // X is the 2^x's while it resets the scale, else RECALL's (store/nudgeReset.ts): printed on the one it presses.
+  // NUDGE open with the scale above 2^0: X resets the zoom, and RECALL's button reads RESET ZOOM and does the same; at
+  // 2^0 it is RECALL again (store/nudgeReset.ts; owner, 2026-12-31). X stays printed on that one button.
   const xIsScale = useXResetsScale()
   // The pointer that last pressed NUDGE (and toggled it), so that press's own click is not a second toggle.
   const nudgePressId = useRef<number | null>(null)
@@ -585,7 +621,7 @@ export function TouchControls(): JSX.Element {
   const padHint = (letter: string, arrow: string): string => (arrowKeys ? arrow : letter)
   // The six arrows are the MOVE card's too (hud/cursorMoves.tsx): one list, one step (store/cursorStep.ts stepCursor).
   const six = Object.fromEntries(cursorMoveKeys(padHint, arrowKeys ? VIEW_PAD_KEYS : {}).map((k) => [k.cell, { ...k, act: move(k.cell) }])) as Record<MoveName, PadKey>
-  const pad: PadKey[] = walking ? walkPad(gravity, move, customModesApply(), caught) : [
+  const pad: PadKey[] = walking ? walkPad(gravity, move, customModesApply(), caught, groundSeat) : [
     six.away,
     six.up,
     six.toward,
@@ -612,7 +648,7 @@ export function TouchControls(): JSX.Element {
     <button
       key={b.cell}
       className={
-        `touchpad__key touchpad__key--${b.cell}${b.hint ? ' is-zoomhint' : ''}${b.tone ? ` is-${b.tone}` : ''}${plated && !walking ? ' chamfered' : ''}` +
+        `touchpad__key touchpad__key--${b.cell}${b.hint ? ' is-zoomhint' : ''}${b.tone ? ` is-${b.tone}` : ''}${b.press && accelOn ? ' is-held' : ''}${plated && !walking ? ' chamfered' : ''}` +
         // Mossweave's vines round DOWN (hud/MossVines.tsx), with walls and ceilings on.
         padVinesClass(b, walking) +
         // Emptied rather than removed: the cell keeps its place in the
@@ -623,8 +659,8 @@ export function TouchControls(): JSX.Element {
       title={b.title}
       aria-label={b.label ?? b.title}
       disabled={b.disabled}
-      aria-pressed={b.pressed}
-      {...(b.single ? padTap(b) : walking && b.hold ? padHold(b) : bind(b.act))}
+      aria-pressed={b.press ? (b.cell === 'down' && accelOn) : b.pressed}
+      {...(b.press ? padPress(b) : b.single ? padTap(b) : walking && b.hold ? padHold(b) : bind(b.act))}
     >
       <PadVines b={b} walking={walking} />
       {b.glyph}
@@ -688,6 +724,9 @@ export function TouchControls(): JSX.Element {
   const touring = useDemo((s) => s.active)
   const recallInViewSlot = viewFromMain && !walking && (!cursorHome || (!building && !touring && recallsBehind()))
   const stopInView = !recallInViewSlot && (computing || stopping || (!resting && !rideOn) || (regionActive && regionGrown))
+  // RESET ZOOM's X lives on RECALL's button; only where that button is not on screen (a tour's VIEW with the cursor home)
+  // is it printed on the 2^x, as before.
+  const xOnHub = xIsScale && viewFromMain && !walking && !recallInViewSlot && !stopInView
   const viewOnButton = (
     <button
       key="mode-view"
@@ -807,20 +846,21 @@ export function TouchControls(): JSX.Element {
   const cancelButton = (inViewSlot: boolean): JSX.Element => (
     <button
       key={inViewSlot ? 'recall-view' : 'cancel'}
-      className={`touchops__cancel${inViewSlot ? ' touchops__recall' : ''}${xIsScale ? ' is-keyless' : ''}${veil('pad.recall')}${recallAway ? ' touchops__away' : ''}${cham}`}
+      className={`touchops__cancel${inViewSlot ? ' touchops__recall' : ''}${xIsScale ? ' is-zoomreset' : ''}${veil('pad.recall')}${recallAway ? ' touchops__away' : ''}${cham}`}
       aria-hidden={recallAway || undefined}
       tabIndex={recallAway ? -1 : undefined}
       title={walking && riding ? 'Stop the ride and go back to where you got on (X)'
         : walking ? 'Stop the walk where the chain is now (X)'
         : computing ? 'Cancel proof (X)'
+        : xIsScale ? 'Reset the zoom to 2^0 (X)'
         : !resting && scanning && scanBuying() ? 'Recall the cursor and the view to your avatar, still in SCAN. HOSAKA keeps scanning (X)'
         : !resting ? 'Cancel the route or the HOSAKA job (X)'
         : regionActive && regionGrown ? 'Reset the region to its size when region mode started (RECALL)'
         : building ? 'Bring the build cursor back to your avatar, still in BUILD (X)'
         : regionActive ? 'Recall the cursor to where region mode started; there already, end region mode and recall it home, still in VIEW'
-        : viewing && recallsBehind() && cursorOnYou ? `Recall: the camera back behind you${xIsScale ? '' : ' (X)'}`
-        : scanning ? `Recall the cursor and the view to your avatar, still in SCAN${xIsScale ? '' : ' (X)'}`
-        : viewing ? `Recall the cursor and the view to your avatar, still in VIEW${xIsScale ? '' : ' (X)'}` : 'Recall cursor (X)'}
+        : viewing && recallsBehind() && cursorOnYou ? 'Recall: the camera back behind you (X)'
+        : scanning ? 'Recall the cursor and the view to your avatar, still in SCAN (X)'
+        : viewing ? 'Recall the cursor and the view to your avatar, still in VIEW (X)' : 'Recall cursor (X)'}
       {...noCallout}
       onPointerDown={(e) => {
         e.preventDefault(); e.stopPropagation()
@@ -831,6 +871,8 @@ export function TouchControls(): JSX.Element {
           else if (!roles.ring.includes('walk')) leaveWalk()
           return
         }
+        // NUDGE open above 2^0: RESET ZOOM, as X and the 2^x do (store/nudgeReset.ts).
+        if (xIsScale) { resetScale(); return }
         recall()
       }}
     >
@@ -840,10 +882,10 @@ export function TouchControls(): JSX.Element {
         // the eye's size, the word and the key.
         // RECALL brings the cursor back to you: an undo arrow (owner, 2026-12-05: "the return icon is a person. it should
         // be like an undo arrow"), not LocateFixed, which the recentre button uses (review 2 of #1133).
-        ? <>{computing || stopping ? <Octagon size={17} strokeWidth={2} aria-hidden /> : regionActive && regionGrown ? <RotateCcw size={17} strokeWidth={2} aria-hidden /> : <Undo2 size={inViewSlot ? 16 : 17} strokeWidth={2} aria-hidden />}<span className={inViewSlot ? 'touchops__word' : 'touchops__sr'}>{computing || stopping ? 'STOP' : regionActive && regionGrown ? 'RESET' : 'RECALL'}</span></>
-        : withKey(computing || stopping ? 'STOP' : regionActive && regionGrown ? 'RESET' : say('RECALL', plain), 'X')}
-      {/* Its key boxed, as MAIN prints keys (terrain/TerrainKey.tsx), on VIEW's row with a mouse; unseen in its place
-          while X is the 2^x's (is-keyless), so the icon and the word never move. */}
+        ? <>{computing || stopping ? <Octagon size={17} strokeWidth={2} aria-hidden /> : (regionActive && regionGrown) || xIsScale ? <RotateCcw size={inViewSlot ? 16 : 17} strokeWidth={2} aria-hidden /> : <Undo2 size={inViewSlot ? 16 : 17} strokeWidth={2} aria-hidden />}<span className={inViewSlot ? 'touchops__word' : 'touchops__sr'}>{computing || stopping ? 'STOP' : regionActive && regionGrown ? 'RESET' : xIsScale ? (inViewSlot ? <span className="touchops__fit">RESET ZOOM</span> : 'RESET ZOOM') : 'RECALL'}</span></>
+        : withKey(computing || stopping ? 'STOP' : regionActive && regionGrown ? 'RESET' : xIsScale ? say('RESET ZOOM', plain) : say('RECALL', plain), 'X')}
+      {/* Its key boxed, as MAIN prints keys (terrain/TerrainKey.tsx), on VIEW's row with a mouse: X, RESET ZOOM or RECALL alike.
+          RESET ZOOM sits on one line in RECALL's own room (styles.css .is-zoomreset), so the icon and the key never move. */}
       {viewDock && !walking && <Key desktop>X</Key>}
     </button>
   )
@@ -949,11 +991,11 @@ export function TouchControls(): JSX.Element {
         {!walking && <button
           className={`touchpad__hub${plated ? ' chamfered' : ''}${veil('pad.zoom')}`}
           aria-label={`Scale 2^${scaleExp}. Tap to reset scale to 2^0.`}
-          title={xIsScale ? 'Reset scale to 2^0 (X)' : 'Reset scale to 2^0'}
-          aria-keyshortcuts={xIsScale ? 'X' : undefined}
+          title={xOnHub ? 'Reset scale to 2^0 (X)' : 'Reset scale to 2^0'}
+          aria-keyshortcuts={xOnHub ? 'X' : undefined}
           {...noCallout}
           onPointerDown={(e) => { e.preventDefault(); e.stopPropagation(); resetScale() }}
-        >2^{scaleExp}{xIsScale && <span className="touchpad__keyhint" aria-hidden>X</span>}</button>}
+        >2^{scaleExp}{xOnHub && <span className="touchpad__keyhint" aria-hidden>X</span>}</button>}
       </div>
 
       {/* The stick's zone: the lower left, under every button, a finger's only (hud/WalkStick.tsx). With the menu
@@ -965,7 +1007,7 @@ export function TouchControls(): JSX.Element {
           DOWN's other face now (owner, 2026-12-03: store/downGravity.ts), so the chip that stood under them is gone and
           they keep their places. */}
       {walking && (
-        <div ref={sideGuard} className="walkside" role="group" aria-label="Jump and down">
+        <div ref={sideGuard} className="walkside" data-ship-keys={keyStyle ? '' : undefined} style={keyStyle as CSSProperties | undefined} role="group" aria-label="Jump and down">
           {sideKeys.map(padKey)}
         </div>
       )}

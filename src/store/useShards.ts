@@ -2250,8 +2250,8 @@ interface ShardsState {
    * copy no longer says where it came from).
    */
   cancelDeploy: (asked?: boolean, workshop?: string) => void
-  /** Hide the pending thing at the cursor. `confirmed` is the yes to a HOSAKA ask. */
-  deploy: (confirmed?: boolean) => Promise<void>
+  /** Hide the pending thing at the cursor. `confirmed` is the yes to a HOSAKA ask: the price it was for, when it had one. */
+  deploy: (confirmed?: boolean | number) => Promise<void>
   /**
    * Take one item out of its bag. `keepObject`: a shard hidden by reference
    * whose object has just been resealed under the same `d` by an EDIT, so the
@@ -5807,7 +5807,8 @@ export const useShards = create<ShardsState>((set, get) => {
       const workshopBack = workshop ?? (asked && pending?.type === 'shard' && pending.from === 'workshop' ? pending.shardId : null)
       set({ pending: null, deployStatus: 'idle', deployError: null, deployNote: null, deployMining: false, deployAsk: null, chestBack, ...(workshopBack ? { workshopBack } : {}) })
     },
-    confirmDeploy: () => { set({ deployAsk: null }); void get().deploy(true) },
+    // The yes is for the price that was asked: the key is bought at no more.
+    confirmDeploy: () => { const sats = get().deployAsk?.sats; set({ deployAsk: null }); void get().deploy(typeof sats === 'number' ? sats : true) },
     declineDeploy: () => set({ deployAsk: null }),
 
     deploy: async (confirmed = false) => {
@@ -5997,8 +5998,10 @@ export const useShards = create<ShardsState>((set, get) => {
           set({ deployStatus: 'error', deployError: `Height ${deployHeight} is past what this machine computes, and cloud compute is off.` })
           return
         }
+        // HOSAKA's price list, asked for again when it is old: this hide is priced from the list there is, the next from it.
+        void cs.refreshCloudPrices?.()
         const quote = regionKeyQuote(deployHeight, cs.cloud.provider)
-        if (!confirmed && needsAsk(cs.cloudPrefs.mode, quote?.sats ?? null, cs.cloudPrefs.autoMaxSats)) {
+        if (confirmed === false && needsAsk(cs.cloudPrefs.mode, quote?.sats ?? null, cs.cloudPrefs.autoMaxSats)) {
           set({ deployAsk: { sats: quote?.sats ?? null, seconds: quote?.seconds ?? null }, deployError: null })
           return
         }
@@ -6273,7 +6276,9 @@ export const useShards = create<ShardsState>((set, get) => {
           still()
           // Hiding has no lookup id to compare against yet: the purchase checks
           // what it can (lib/regionKeyCheck.ts) and refuses a wrong key.
-          const held = await useSecrets.getState().buy(at, plane, deployHeight)
+          // At the price said yes to: the ask's, else the ladder's the budget let through.
+          const approvedSats = typeof confirmed === 'number' ? confirmed : regionKeyQuote(deployHeight, cs.cloud.provider)?.sats ?? null
+          const held = await useSecrets.getState().buy(at, plane, deployHeight, undefined, approvedSats)
           if (!held) throw new Error(useSecrets.getState().buyError ?? 'HOSAKA could not compute the key.')
           // Never seal with a key whose lookup id is not its own (spec §7.2), whatever held it.
           if (!keyFitsLookup(held.keyHex, held.lookupId)) throw new Error(wrongKeyMessage('its lookup id is not the sha256 of its key'))
@@ -6881,7 +6886,10 @@ export const useShards = create<ShardsState>((set, get) => {
           handBackOnSwitch?.(owner, pending)
           return
         }
-        if (get().pending === pending) set({ deployStatus: 'error', deployNote: null, deployMining: false, deployError: reason })
+        // HOSAKA asked more for the key than the price said yes to: nothing was paid at it, and the new price is asked about.
+        const again = useSecrets.getState().buyRepriced
+        const reask = again && again.height === deployHeight && reason === useSecrets.getState().buyError ? { sats: again.sats, seconds: regionKeyQuote(again.height, cyber().cloud.provider)?.seconds ?? null } : null
+        if (get().pending === pending) set({ deployStatus: 'error', deployNote: null, deployMining: false, deployError: reason, ...(reask ? { deployAsk: reask } : {}) })
         else useToast.getState().show({ label: 'AN EARLIER HIDE FAILED', meta: `${reason} Nothing from it was placed.`, mark: 'build' })
       }
     },

@@ -1,7 +1,8 @@
 /**
  * shipWell.test.ts - a seated ship beside a gravity well (store/walkFluid.ts wellFrame, store/wellPull.ts).
  *
- * Wells do not pull ships yet. So:
+ * Wells pull ships everywhere since 2.67.0 (store/shipWells.ts; that pull: shipWellsPull.test.ts). With it switched off
+ * (a preview's `?shipwells=0`), as here, so a seat's own rules are seen alone:
  * - past a 32-core core a ship flies the very path it flies with no well in the room, frame for frame;
  * - seated, nothing says you are pulled (no hold, so no streaks; no well told to the chip, none warned of), even with
  *   the GRAVITY switch left on; the moment you are out and on foot, the well takes hold and the chip is told.
@@ -58,7 +59,7 @@ import { canonicalQuaternion, type Position, type ViewAxes } from '../../lib/spa
 import { walkKeyDown, walkKeyUp, walkKeysReleased } from '../../hooks/useKeyboard'
 import { emptyInventory, withShip } from '../../lib/terrain/terrainDb'
 import { SKIFF } from '../../lib/ships/shipDef'
-import { allStop, enterShip, exitShip, holdBurn, setThrottle, shipGravityHolds, tickShip } from '../useShip'
+import { allStop, enterShip, exitShip, holdBurn, setThrottle, shipGravityHolds, tickShip, useShip } from '../useShip'
 import { resetDownPresses } from '../downGravity'
 import { wellHold } from '../wellHold'
 import { loadGravity } from '../walkGravity'
@@ -170,9 +171,12 @@ afterEach(() => {
 import { sameRoom } from '../../lib/gravityWell/wellRules'
 import { wellField, resetWellHold } from '../wellHold'
 import { useWellPull } from '../wellPull'
-import { SAILFIN, type ShipKind } from '../../lib/ships/shipDef'
+import { HORNET, SAILFIN, type ShipKind } from '../../lib/ships/shipDef'
 
-afterEach(() => { wellField.clear(); resetWellHold() })
+import { setShipWellsForTest } from '../shipWells'
+
+beforeEach(() => { setShipWellsForTest(false) })
+afterEach(() => { wellField.clear(); resetWellHold(); setShipWellsForTest(true) })
 
 /** One well of `cores`, `o` gibsons from the start, in your plane, applied at once. */
 function well(o: V3, cores: number): void {
@@ -219,7 +223,7 @@ function flight(): V3[] {
   return path
 }
 
-describe('a seated ship beside a gravity well: wells do not pull ships yet', () => {
+describe('a seated ship beside a gravity well, the pull on ships switched off', () => {
   for (const kind of [SKIFF, SAILFIN]) {
     it(`${kind.name} flies past a 32-core core exactly as with no well there, frame for frame`, async () => {
       await seatedIn(kind)
@@ -578,5 +582,53 @@ describe('gravity on as you sit down beside a well: on foot again, you fall', ()
     const p0 = where()
     frames(2000)
     expect(where()[1]).toBeLessThan(p0[1] - 5)
+  })
+})
+
+describe('a ground vehicle in a gravity well (the Cyber Hornet, slice 2): wells do pull it', () => {
+  it('the well holds it as it holds a walker, and it rides there at its own speed, still seated', async () => {
+    floor(start)
+    await seatedIn(HORNET)
+    well([0, 24, 0], 8)
+    frames(3000)
+    expect(wellHold.active).toBe(true)
+    // Round the core at its first stage: the way it rides, frame by frame, never more than 32 g/s goes, and well on its way.
+    setThrottle(HORNET.steps.indexOf(32))
+    frames(1000)
+    let path = 0, was = where()
+    for (let t = 0; t < 2000; t += 16) {
+      frames(16)
+      const now = where()
+      path += Math.hypot(...now.map((v, i) => v - was[i]))
+      was = now
+    }
+    expect(path).toBeGreaterThan(32 * 2 * 0.4)
+    expect(path).toBeLessThan(32 * 2 * 1.2)
+    expect(wellHold.active).toBe(true)
+    expect(useShip.getState().seated?.id).toBe('hornet')
+    expect(useWalk.getState().gravity).toBe(true)
+  })
+
+  it('with the ships\' pull switched on (as everywhere since 2.67.0): still held as a walker, never the ships\' pull, never slung past its speed', async () => {
+    setShipWellsForTest(true)
+    floor(start)
+    await seatedIn(HORNET)
+    well([0, 24, 0], 8)
+    frames(3000)
+    expect(wellHold.active).toBe(true)
+    setThrottle(HORNET.steps.indexOf(32))
+    frames(1000)
+    let path = 0, was = where()
+    for (let t = 0; t < 2000; t += 16) {
+      frames(16)
+      expect(wellHold.ship).toBe(false)
+      const now = where()
+      path += Math.hypot(...now.map((v, i) => v - was[i]))
+      was = now
+    }
+    expect(path).toBeGreaterThan(32 * 2 * 0.4)
+    expect(path).toBeLessThan(32 * 2 * 1.2)
+    expect(wellHold.active).toBe(true)
+    expect(useShip.getState().seated?.id).toBe('hornet')
   })
 })

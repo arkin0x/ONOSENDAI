@@ -12,6 +12,9 @@
  */
 
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { fakeBolt11 } from '../../store/fixtures/fakeBolt11'
+// Records from an earlier build name no HOSAKA: they belong to the default one (lib/cloud.ts providerOf), which here is this test's.
+vi.stubEnv('VITE_HOSAKA_URL', 'http://fake')
 import { movedOn } from '../../test/movedOn'
 
 vi.hoisted(() => {
@@ -161,9 +164,38 @@ describe('RIDE VIA HOSAKA', () => {
     expect(useHyperspace.getState().destination).toBeNull()
   })
 
+  it('is bought at the price on the button: HOSAKA asking more is never paid, and the button takes its price (M-12)', async () => {
+    await boarded()
+    const before = useCyberspace.getState().events.length
+    const { HosakaError } = await import('../../lib/hosaka')
+    const { sharedQuote } = await import('../useRideQuote')
+    fake.submitRide.mockRejectedValueOnce(new HosakaError(409, 'price_above_approved', 'x', { error: 'price_above_approved', cost_msats: 9_000, max_cost_msats: 6_000 }))
+    await startHosakaRide(OFFER)
+    expect(fake.submitRide).toHaveBeenCalledTimes(1)
+    expect(fake.submitRide.mock.calls[0][6]).toBe(6_000)
+    const s = useCyberspace.getState()
+    expect(s.cloud.rideError).toBe('HOSAKA now asks 9 sats, more than the 6 sats you approved. Nothing was charged. Check the new price and ride again.')
+    expect(s.events).toHaveLength(before)
+    expect(s.proof.status).toBe('idle')
+    expect(loadCloudJob(s.identity.pubkey)).toBeNull()
+    // The ride's quote is HOSAKA's price now, for the button.
+    const q = sharedQuote(s.cloudPrefs.apiUrl, 100, 105)
+    expect((await q.promise)?.costMsats).toBe(9_000)
+    q.leave()
+
+    // An invoice over the price is the same: never shown.
+    const deposit: HosakaDeposit = { deposit_id: 'dep-9', status: 'pending', amount_msats: 9_000, bolt11: fakeBolt11(9_000), payment_hash: 'h', created_at: 1, expires_at: Math.floor(Date.now() / 1000) + 3600, settled_at: null, settled_msats: null, preimage: null }
+    fake.submitRide.mockResolvedValueOnce({ id: 'job-ride', status: 'pending', cost_msats: 9_000, poll_token: 'tok', result: null, error: null, payment_required: true, amount_due_msats: 9_000, deposit })
+    useCyberspace.setState({ cloud: { ...useCyberspace.getState().cloud, status: 'idle', rideError: null } })
+    await startHosakaRide(OFFER)
+    expect(useCyberspace.getState().cloud.invoice).toBeNull()
+    expect(fake.waitForDeposit).not.toHaveBeenCalled()
+    expect(useCyberspace.getState().cloud.rideError).toMatch(/^HOSAKA now asks 9 sats/)
+  })
+
   it('by invoice: the invoice modal opens, the job is on disk first, and it starts once the node says paid', async () => {
     const prev = await boarded()
-    const deposit: HosakaDeposit = { deposit_id: 'dep-1', status: 'pending', amount_msats: 6_000, bolt11: 'lnbc60n1fake', payment_hash: 'h', created_at: 1, expires_at: Math.floor(Date.now() / 1000) + 3600, settled_at: null, settled_msats: null, preimage: null }
+    const deposit: HosakaDeposit = { deposit_id: 'dep-1', status: 'pending', amount_msats: 6_000, bolt11: fakeBolt11(6_000), payment_hash: 'h', created_at: 1, expires_at: Math.floor(Date.now() / 1000) + 3600, settled_at: null, settled_msats: null, preimage: null }
     fake.submitRide.mockResolvedValue({ id: 'job-ride', status: 'pending', cost_msats: 6_000, poll_token: 'tok', result: null, error: null, payment_required: true, amount_due_msats: 6_000, deposit })
     const paid = deferred<HosakaDeposit>()
     fake.waitForDeposit.mockReturnValue(paid.promise)
@@ -174,7 +206,7 @@ describe('RIDE VIA HOSAKA', () => {
     await vi.waitFor(() => expect(useCyberspace.getState().cloud.status).toBe('awaiting_payment'))
     const c = useCyberspace.getState().cloud
     expect(c.invoiceOpen).toBe(true)
-    expect(c.invoice?.bolt11).toBe('lnbc60n1fake')
+    expect(c.invoice?.bolt11).toBe(deposit.bolt11)
     expect(loadCloudJob(useCyberspace.getState().identity.pubkey)?.stage).toBe('awaiting_payment')
     expect(loadCloudJob(useCyberspace.getState().identity.pubkey)?.ride).toEqual({ fromHeight: 100, toHeight: 105, asOf: 110, toCoordHex: expect.stringMatching(/^[0-9a-f]{64}$/) })
     // The head is held: a commit is refused while it computes.
@@ -278,7 +310,7 @@ describe('RIDE VIA HOSAKA', () => {
     expect(useCyberspace.getState().proof.status).toBe('computing')
 
     // A second HOSAKA ride is refused before any submit.
-    expect(await useCyberspace.getState().rideViaHosaka({ previousId: prev, fromHeight: 100, toHeight: 105, toCoordHex: 'cd'.repeat(32), estSeconds: 60 })).toBe(false)
+    expect(await useCyberspace.getState().rideViaHosaka({ previousId: prev, fromHeight: 100, toHeight: 105, toCoordHex: 'cd'.repeat(32), estSeconds: 60 , approvedMsats: 6_000})).toBe(false)
     expect(fake.submitRide).toHaveBeenCalledTimes(1)
     // A local ride is refused too.
     useRideRun.setState({ hosaka: false })

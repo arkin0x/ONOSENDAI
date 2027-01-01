@@ -154,6 +154,14 @@ function main(): void {
   let calmed = 0
   const wear = (): void => built.object.traverse((o) => {
     const m = (o as Mesh).material as ShaderMaterial | undefined
+    // A ship of plain lit materials (the Cyber Hornet's) mirrors the same bay: the sharpest of its maps.
+    // The bay's maps are as bright as the black metal's shader wants them: a plain material takes them at `lit` of its own
+    // strength (&lit=0.375), so its sheen reads as the others' does.
+    const lit = m as unknown as { isMeshStandardMaterial?: boolean; envMap: CubeTexture | null; envMapIntensity: number; needsUpdate: boolean; userData: Record<string, number> } | undefined
+    if (lit && lit.isMeshStandardMaterial && lit.envMap !== maps[0]) {
+      lit.userData.bayEnv ??= lit.envMapIntensity
+      lit.envMap = maps[0]; lit.envMapIntensity = lit.userData.bayEnv * num('lit', 0.375); lit.needsUpdate = true
+    }
     if (!m || !m.uniforms || !m.uniforms.uSky0) return
     m.uniforms.uSky0.value = maps[0]; m.uniforms.uSky1.value = maps[1]; m.uniforms.uSky2.value = maps[2]
     if (calm && m.fragmentShader.includes(PANELS)) { m.fragmentShader = m.fragmentShader.replace(PANELS, 'tint *= 0.6; if (false) {'); m.needsUpdate = true; calmed++ }
@@ -254,7 +262,9 @@ function main(): void {
     const parts: string[] = []
     built.object.traverse((o) => { const m = (o as Mesh).material as ShaderMaterial | undefined; if ((o as Mesh).isMesh && m) parts.push(`${o.name || o.type}:${m.type}:${m.defines && 'SIMPLE' in m.defines ? 'SIMPLE' : 'full'}:${solidOf(o) ? 'solid' : 'light'}`) })
     const sizeOf = box.getSize(new Vector3())
-    W.__stats = { ship: id, fov: Math.round(camera.fov * 100) / 100, aim: aim.toArray().map((n) => Math.round(n * 100) / 100), box: sizeOf.toArray().map((n) => Math.round(n * 100) / 100), parts, calmed, calls: gl.info.render.calls }
+    let skyMetal = 0
+    built.object.traverse((o) => { if (((o as Mesh).material as ShaderMaterial | undefined)?.uniforms?.uSky0) skyMetal++ })
+    W.__stats = { ship: id, skyMetal, fov: Math.round(camera.fov * 100) / 100, aim: aim.toArray().map((n) => Math.round(n * 100) / 100), box: sizeOf.toArray().map((n) => Math.round(n * 100) / 100), parts, calmed, calls: gl.info.render.calls }
     W.__png = canvas.toDataURL('image/png')
     W.__ready = true
   }

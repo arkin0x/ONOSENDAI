@@ -275,6 +275,9 @@ export function Avatar(): JSX.Element | null {
   const worn = useAvatars((s) => s.shards[pubkey] ?? null)
   const seated = ship !== null && !spectating
   const aboard = seated && (!walking || outside)
+  // A ground vehicle that glides between the seat and behind (lib/ships/ground/ride.ts chase.glide) is kept from the seat
+  // too, only its body hidden: its trail goes on being laid, so the way to the seat and back never cuts it.
+  const keptSeated = seated && walking && !outside && !!ship.ground?.chase?.glide
   // From inside, a gravity well's reflection shows you as others see you (MirrorBody).
   const mirrored = walking && !outside && wellHere
   // Made while you sit, not in the middle of a flight as a well comes up or you first look at your ship.
@@ -385,7 +388,7 @@ export function Avatar(): JSX.Element | null {
         {/* Seen from behind in VIEW you are whole already, and a well shows that: no second body (store/followView.ts). */}
         {mirrored && !seated && <MirrorBody own={forEye}><AvatarShape pubkey={pubkey} color="#ff2323" /></MirrorBody>}
       </group>
-      {aboard && <ShipOutside id={ship.id} eye={pilotEye()} />}
+      {(aboard || keptSeated) && <ShipOutside id={ship.id} eye={pilotEye()} shown={aboard} />}
       {/* Its lights on the blocks round it, from inside it or out (scene/ships/ShipGlow.tsx). */}
       {seated && <ShipGlow id={ship.id} eye={pilotEye()} />}
       {mirrored && seated && <MirrorBody own={forEye}><ShipOutside id={ship.id} eye={pilotEye()} fromSeat /></MirrorBody>}

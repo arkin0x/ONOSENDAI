@@ -78,6 +78,16 @@ describe('moving off localStorage', () => {
     expect(await c.readCached('k')).toEqual(['built when written'])
   })
 
+  it('a change is made on what is kept at that moment, so none of two tabs\' at once is lost', async () => {
+    const a = await import('../deviceCache')
+    vi.resetModules()
+    const b = await import('../deviceCache')
+    expect(b).not.toBe(a)
+    const add = (n: number) => (kept: unknown) => [...(kept as number[] | undefined ?? []), n]
+    await Promise.all([a.changeCached('k', add(1)), b.changeCached('k', add(2)), a.changeCached('k', add(3)), b.changeCached('k', () => undefined)])
+    expect((await a.readCached('k') as number[]).sort()).toEqual([1, 2, 3])
+  })
+
   it('without IndexedDB the old key is left where it is', async () => {
     ;(globalThis as { indexedDB?: unknown }).indexedDB = undefined
     mem.set('old:key', JSON.stringify([1, 2]))

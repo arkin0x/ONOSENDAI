@@ -10,10 +10,11 @@
  * 2026-10-12).
  */
 
-import { useMemo } from 'react'
+import { useMemo, type ComponentProps } from 'react'
 import { GRID_RADIUS, placeCentre, type Position, type ViewAxes } from '../lib/space'
 import { alignedOrigin, useCyberspace } from '../store/useCyberspace'
 import { OtherAvatar } from './OtherAvatar'
+import { useLiveOf } from '../store/liveState'
 import { useMutes } from '../store/useMutes'
 import { useDrawReach } from './buildZoom'
 
@@ -30,6 +31,12 @@ const AVATAR_SCALE_LIMIT = 10
 
 interface Props {
   axes: ViewAxes
+}
+
+/** One of them, as they move now while they are live (store/liveState.ts); else from their chain alone. */
+function Target(p: ComponentProps<typeof OtherAvatar>): JSX.Element {
+  const live = useLiveOf(p.pubkey)
+  return <OtherAvatar {...p} live={live} />
 }
 
 export function TargetAvatars({ axes }: Props): JSX.Element | null {
@@ -71,7 +78,7 @@ export function TargetAvatars({ axes }: Props): JSX.Element | null {
   return (
     <>
       {near.map((t) => (
-        <OtherAvatar key={t.id} pubkey={t.id} color={t.color} center={t.centre} position={t.at} movedAt={targets[t.id]?.lastActive ?? null} place={place} label={t.label} labelOpacity={0.9} />
+        <Target key={t.id} pubkey={t.id} color={t.color} center={t.centre} position={t.at} movedAt={targets[t.id]?.lastActive ?? null} place={place} label={t.label} labelOpacity={0.9} />
       ))}
     </>
   )

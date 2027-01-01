@@ -10,16 +10,17 @@
 
 import { hosakaComputing } from '../lib/cloud'
 import { useCyberspace } from '../store/useCyberspace'
+import { useProviderMark } from './useProviderMark'
 
 export function HosakaPulse(): JSX.Element | null {
   const status = useCyberspace((s) => s.cloud.status)
-  const provider = useCyberspace((s) => s.cloud.provider)
+  const mark = useProviderMark()
   if (!hosakaComputing(status)) return null
   return (
     <img
       className="hosaka-pulse"
-      src={provider?.logo ?? '/hosaka-mark.png'}
-      alt="HOSAKA job in progress"
+      src={mark.src}
+      alt={`${mark.name} job in progress`}
       role="status"
       width={308}
       height={334}

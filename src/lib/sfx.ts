@@ -88,6 +88,8 @@ export const SFX_GAP_MS: Record<SfxName, number> = {
   hammerClang: 70, compilerClang: 70,
   // A well's: never over itself (store/wellSounds.ts says when, once an entry and once a landing).
   wellEnter: 1500, wellEnterWild: 1500, wellLand: 400, wellLandWild: 400,
+  // An orbit's (store/orbitSounds.ts): the beep at most 5 a second, its fastest; the lock once.
+  orbitBeep: 150, orbitLock: 1500,
 }
 
 /** The loudest a bounce gets: about the message chime's (lib/chime.ts, 0.08). */
@@ -235,6 +237,7 @@ const VOICES = {
   mossCatch: MOSS_CATCH, mossLetGo: MOSS_LET_GO, mossJump: MOSS_JUMP, mossLand: MOSS_LAND,
   wellEnter: wellVoice('wellEnter', WELL_ENTER), wellEnterWild: wellVoice('wellEnterWild', WELL_ENTER_WILD),
   wellLand: wellVoice('wellLand', WELL_LAND), wellLandWild: wellVoice('wellLandWild', WELL_LAND_WILD),
+  orbitBeep: fileVoice('orbitBeep'), orbitLock: fileVoice('orbitLock'),
   ...Object.fromEntries(Object.keys(RARE_FILES).map((r) => [r, rareVoice(r as RareSound)])),
 } as Record<SfxName, SfxVoice>
 

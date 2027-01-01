@@ -20,7 +20,7 @@
  * you follow, then everyone else, newest first).
  */
 
-import { BLUEPRINT_SHIPS } from '../ships/shipDef'
+import { BLUEPRINT_SHIPS, shipBuildsOf, shipKind } from '../ships/shipDef'
 import { shipOpen } from '../ships/released'
 import type { BlueprintCard } from './blueprintDb'
 import { arrangementFrom } from './arrangement'
@@ -35,6 +35,7 @@ import { VOIDSIREN_LOOKUP, VOIDSIREN_NAME, VOIDSIREN_RECIPE } from '../voidsiren
 import { MARKER_LOOKUP, MARKER_RECIPE } from '../marker/markerRecipe'
 import { MARKER_CARD_ID, MARKER_PRIZE_NAME } from './gameCard'
 import { MATERIAL_RECIPES } from '../materials/materialRecipes'
+import { WELL_CORES, coreBox, wellCoreTurns, wellCoresOpen } from '../gravityWell/wellCore'
 import { materialsOn } from '../materials/released'
 import { isMade } from '../terrain/blocks'
 import { hiddenRecipeOf } from './hiddenRecipes'
@@ -91,11 +92,15 @@ const MATERIAL_BUILDS: ReadonlyArray<GameBuild> = MATERIAL_RECIPES.map((m) => ({
 
 /** A ship's, one per kind whose recipe the code holds and that is out (lib/ships/released.ts): a ship not out yet is no build the game knows. */
 // Known where its kind is open and the materials it is built of exist (as its blueprint: gameBlueprint.ts shipGifts).
-const shipBuilds = (): GameBuild[] => !materialsOn() ? [] : BLUEPRINT_SHIPS.filter((k) => shipOpen(k.id)).map((k) => ({ name: k.name, one: k.name.replace(/^The /, ''), arrangement: k.recipe }))
+const shipBuilds = (): GameBuild[] => !materialsOn() ? [] : BLUEPRINT_SHIPS.filter((k) => shipOpen(k.id)).flatMap((k) => shipBuildsOf(k).map((b) => { const name = shipKind(b.ship)?.name ?? k.name; return { name, one: name.replace(/^The /, ''), arrangement: b.arrangement } }))
+
+/** The Well Cores' (lib/gravityWell/wellCore.ts), each box every way it stands, where they are open. */
+const WELL_CORE_BUILDS: ReadonlyArray<GameBuild> = WELL_CORES.flatMap((w) => wellCoreTurns(w).map((box) => ({ name: w.name, makes: w.name, one: w.name, arrangement: coreBox(box) })))
+const wellCoreBuilds = (): ReadonlyArray<GameBuild> => (materialsOn() && wellCoresOpen() ? WELL_CORE_BUILDS : [])
 
 /** Every build the game knows on this page, all of them public: its recipes, a ship's once it is out, and the materials' where they can be made. */
 export const gameBuilds = (): ReadonlyArray<GameBuild> => {
-  const more = [...shipBuilds(), ...(materialsOn() ? MATERIAL_BUILDS : [])]
+  const more = [...shipBuilds(), ...(materialsOn() ? MATERIAL_BUILDS : []), ...wellCoreBuilds()]
   // With nothing more it is the game's own list, itself.
   return more.length ? [...GAME_BUILDS, ...more] : GAME_BUILDS
 }

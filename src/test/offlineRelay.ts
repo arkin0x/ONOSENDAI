@@ -22,6 +22,7 @@ export const offlineRelay = {
   countRelay: async (_url: string, _filter: Filter, _maxWait?: number): Promise<number | null> => null,
   publishOnceTo: async (url: string, _event: NostrEvent) => ({ ok: true as const, accepted: [normalizeURL(url)] }),
   publishLight: async (_event: NostrEvent): Promise<boolean> => true,
+  publishLive: async (_event: NostrEvent): Promise<string> => 'failed',
   query: async (_filter: Filter): Promise<NostrEvent[]> => [],
   queryAny: async (_relays: string[], _filter: Filter, _maxWait?: number): Promise<NostrEvent[]> => [],
   queryEach: async (_filter: Filter, _maxWait?: number): Promise<RelayAnswer[]> => [nothing('wss://offline.invalid')],

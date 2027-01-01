@@ -26,6 +26,7 @@ import { useCalibration } from '../lib/calibration'
 import { Explanation } from './Explanation'
 import { GoArrow } from './ui/GoArrow'
 import { CopyValue } from './ui/CopyValue'
+import { useProviderMark } from './useProviderMark'
 
 const MODES: Array<[CloudMode, string]> = [['auto', 'AUTO'], ['ask', 'ASK'], ['off', 'OFF']]
 /** The amounts most people want, so the common case is one tap. */
@@ -69,7 +70,7 @@ const BALANCE_STALE_MS = 10 * 60 * 1000
 export function CloudPanel(): JSX.Element {
   const prefs = useCyberspace((s) => s.cloudPrefs)
   const cloud = useCyberspace((s) => s.cloud)
-  const provider = cloud.provider
+  const mark = useProviderMark()
   const [editingUrl, setEditingUrl] = useState(false)
   const [topUpOpen, setTopUpOpen] = useState(false)
   const [topUpSats, setTopUpSats] = useState('1000')
@@ -134,9 +135,9 @@ export function CloudPanel(): JSX.Element {
       </header>
 
       {/* The provider's mark, first thing under the title: this is the panel
-          whose work happens on someone else's machine. HOSAKA's for now; the
-          plan is for the connected provider to serve its own (hosaka-api #6). */}
-      <img className="cloud__mark" src={provider?.logo ?? '/hosaka-mark.png'} alt={provider?.name ?? 'HOSAKA'} width={308} height={334} decoding="async" />
+          whose work happens on someone else's machine. The provider's own logo,
+          else HOSAKA's only for HOSAKA, else the neutral mark (lib/providerMark.ts). */}
+      <img className="cloud__mark" src={mark.src} alt={mark.name} width={308} height={334} decoding="async" />
 
       <div className="cloud__modes" role="radiogroup" aria-label="Cloud mode">
         {MODES.map(([mode, label]) => (

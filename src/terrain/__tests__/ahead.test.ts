@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { setFarReach } from '../farTerrain'
 import {
   FINE_FURTHER, FULL_MAX_TOUCH, SEEN_HOLD_MS, TURN_REST_MS, ahead, beside, chunkDist, chunkRank, drawnFull, fineWanted, fullMax, fullOffsets, fullRadius, fullRank, keepRank,
-  askedRadius, meshWanted, noteAhead, noteSeen, noteView, onScreen, resetAhead, seenLately, setFullFit, type V3,
+  askedRadius, meshWanted, noteAhead, noteSeen, noteView, onScreen, pathOffsets, resetAhead, seenLately, setFullFit, type V3,
 } from '../ahead'
 
 const N: V3 = [0, 0, 1], E: V3 = [1, 0, 0], UP: V3 = [0, 1, 0]
@@ -196,5 +196,28 @@ describe('calm', () => {
     for (let t = 0; t <= 3000; t += 100) noteAhead(true, E, [0.5, 0.5, 0.5 + (2 * t) / 1000], true, 3, t)
     const at = Math.floor(ahead.at[2])
     expect(chunkDist([0, 0, at + 3])).toBeLessThan(chunkDist([0, 0, at - 3]))
+  })
+})
+
+describe("a ground vehicle's way ahead (pathOffsets)", () => {
+  it('along the way, the chunks under it and either side, nearest first, out to its reach and never past', () => {
+    // At the middle of chunk (0, 0, 0), riding -z, down -y, 4 chunks ahead.
+    const offs = pathOffsets([0.5, 0.5, 0.5], [0, 0, -1], [0, -1, 0], 4)
+    const keys = offs.map((o) => o.join(','))
+    expect(keys[0]).toBe('0,0,0')
+    for (let z = 0; z >= -4; z--) expect(keys).toContain(`0,0,${z}`)
+    // The ground under it, a quarter chunk down, from the middle of a chunk stays in it; either side, further on.
+    expect(keys).toContain('-1,0,-4')
+    expect(keys).toContain('1,0,-4')
+    expect(offs.every((o) => o[2] <= 0 && o[2] >= -5)).toBe(true)
+    expect(new Set(keys).size).toBe(keys.length)
+    // Nearest first along the way.
+    const along = offs.filter((o) => o[0] === 0 && o[1] === 0).map((o) => o[2])
+    expect(along).toEqual([...along].sort((a, b) => b - a))
+  })
+  it('near a chunk floor, the chunk under it too; and never more than asked', () => {
+    const offs = pathOffsets([0.5, 0.1, 0.5], [1, 0, 0], [0, -1, 0], 2)
+    expect(offs.map((o) => o.join(','))).toContain('0,-1,0')
+    expect(pathOffsets([0.5, 0.5, 0.5], [1, 0, 0], [0, -1, 0], 1000, 20)).toHaveLength(20)
   })
 })

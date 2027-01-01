@@ -70,6 +70,7 @@ beforeEach(() => {
   buy.mockClear()
   useSecrets.setState({ buy })
   useShards.setState({ mine: [], pending: null, deployStatus: 'idle', deployError: null, deployAsk: null })
+  useSecrets.setState({ buyRepriced: null, buyError: null })
 })
 
 describe('the HOSAKA ask for a hide', () => {
@@ -98,6 +99,29 @@ describe('the HOSAKA ask for a hide', () => {
     await useShards.getState().deploy()
     expect(useShards.getState().deployAsk).toBeNull()
     expect(buy).toHaveBeenCalledTimes(1)
+  })
+
+  it('the key is bought at the price said yes to, and HOSAKA asking more comes back as a fresh ask at its price (M-12)', async () => {
+    setUp(provider({ hop, region_key }), 'auto', 260, 26)
+    buy.mockImplementationOnce(async () => {
+      useSecrets.setState({ buyError: 'HOSAKA now asks 400 sats, more than the 250 sats you approved.', buyRepriced: { height: 26, sats: 400 } })
+      return null
+    })
+    await useShards.getState().deploy()
+    expect(buy).toHaveBeenLastCalledWith(expect.anything(), expect.anything(), 26, undefined, 250)
+    // Asked, though 400 is past the budget only; a yes is for 400 and no more.
+    expect(useShards.getState().deployAsk).toEqual({ sats: 400, seconds: 660 })
+    useShards.getState().confirmDeploy()
+    await vi.waitFor(() => expect(buy).toHaveBeenCalledTimes(2))
+    expect(buy).toHaveBeenLastCalledWith(expect.anything(), expect.anything(), 26, undefined, 400)
+  })
+
+  it('a yes to an ask is a yes to its price', async () => {
+    setUp(provider({ hop, region_key }), 'ask', 0, 28)
+    await useShards.getState().deploy()
+    useShards.getState().confirmDeploy()
+    await vi.waitFor(() => expect(buy).toHaveBeenCalledTimes(1))
+    expect(buy).toHaveBeenLastCalledWith(expect.anything(), expect.anything(), 28, undefined, 1500)
   })
 })
 

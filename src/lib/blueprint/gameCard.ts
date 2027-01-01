@@ -8,7 +8,7 @@ import { BUILT_IN, SALVAGE_SHARES, SALVAGE_TIERS, salvageName, type SalvageTier 
 import { MISSILE_BATTERY_COUNT, MISSILE_COUNT } from '../swarm/swarmRules'
 import { BLUEPRINT_SHIPS, SHIP_KINDS, isVehicleCard, isVehiclePrize, shipByCard, shipOfPrize } from '../ships/shipDef'
 import { hiddenPrizeOf } from './hiddenRecipes'
-import { MATERIAL_RECIPES, materialByCard } from '../materials/materialRecipes'
+import { madeAbout, materialByCard } from '../materials/materialRecipes'
 import { blockName } from '../terrain/blocks'
 import { VOIDSIREN_NAME } from '../voidsiren/recipe'
 import { AMMO_CAN_CARD_ID, AMMO_CAN_NAME, AMMO_CAN_WHAT } from '../ships/ammoCan'
@@ -182,7 +182,7 @@ export const toolName = (p: { type: string; tool?: string; tier?: number }): str
 export function toolWhat(p: { type: string; tool?: string; tier?: number; block?: number; count?: number }): string {
   const ship = shipOfPrize(p)
   if (ship) return ship.about ?? `${ship.name}. It joins your hotbar: tap its slot to get in, and again to get out.`
-  if (isBlockPrize(p)) return MATERIAL_RECIPES.find((m) => m.id === p.block)?.about ?? 'Blocks to build with.'
+  if (isBlockPrize(p)) return madeAbout(p.block) ?? 'Blocks to build with.'
   if (isFlarePrize(p)) return 'A beacon you set down and light from your hotbar. For a short time it can be seen in its own color from anywhere in Cyberspace.'
   if (isSalvagePrize(p)) return `An upgrade you fit to your tools, so smashing gives blocks back. ${salvageWhat(p.tier)}`
   if (isPodPrize(p)) return 'A missile launcher for your back. It fires at whatever you aim at, and its missiles destroy only blocks.'

@@ -63,7 +63,8 @@ import { ownsShip } from '../terrain/terrainDb'
 import { shipOpen } from '../ships/released'
 import { craftAny, unlocked, type UnlockRule } from './unlockRules'
 import type { ShardModel } from 'sno-core/shards'
-import { MATERIAL_GIFTS } from '../materials/materialGifts'
+import { MATERIAL_GIFTS, WELL_CORE_GIFTS } from '../materials/materialGifts'
+import { wellCoresOpen } from '../gravityWell/wellCore'
 import { materialsOn } from '../materials/released'
 
 export { COMPILER_CARD_ID, GAME_MAKER, GAME_NO_DEPLOY, QUARRY_CARD_ID, QUARRY_KEY_HEX, QUARRY_LOOKUP, QUARRY_NO_DEPLOY, gameNoDeploy, isGameCard } from './gameCard'
@@ -386,7 +387,7 @@ export const AMMO_CAN_GIFT: GameGift = {
 const ammoGifts = (): GameGift[] => (materialsOn() && GUN_SHIPS.some((k) => shipOpen(k.id)) ? [AMMO_CAN_GIFT] : [])
 
 /** Every gift given on this page, in the order they are checked: the game's, a ship's once it is out, the materials' where they can be made, the Ammo Can's once a ship with a gatling is out, the Voidsiren's, the Region Marker's while it is on, the Quarry Charge+'s, and Salvage's. */
-export const gameGifts = (): readonly GameGift[] => [...GAME_GIFTS, ...shipGifts(), ...(materialsOn() ? MATERIAL_GIFTS : []), ...ammoGifts(), VOIDSIREN_GIFT, ...(markerOn() ? [MARKER_GIFT] : []), QUARRY_PLUS_GIFT, ...SALVAGE_GIFTS]
+export const gameGifts = (): readonly GameGift[] => [...GAME_GIFTS, ...shipGifts(), ...(materialsOn() ? MATERIAL_GIFTS : []), ...(materialsOn() && wellCoresOpen() ? WELL_CORE_GIFTS : []), ...ammoGifts(), VOIDSIREN_GIFT, ...(markerOn() ? [MARKER_GIFT] : []), QUARRY_PLUS_GIFT, ...SALVAGE_GIFTS]
 
 /**
  * A game blueprint's record: every block shown, the prize public with its pictures (or described, with none). A record

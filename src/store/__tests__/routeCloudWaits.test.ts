@@ -19,6 +19,7 @@
  */
 
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { fakeBolt11 } from '../fixtures/fakeBolt11'
 
 const { fake, storage } = vi.hoisted(() => {
   const m = new Map<string, string>()
@@ -745,7 +746,7 @@ describe('two identities on one device, each buying a HOSAKA step (review of #58
   })
 
   const depositOf = (id: string, status: HosakaDeposit['status'] = 'pending'): HosakaDeposit => ({
-    deposit_id: id, status, amount_msats: 15_000, bolt11: `lnbc-${id}`, payment_hash: 'h', created_at: 1, expires_at: Math.floor(Date.now() / 1000) + 3600, settled_at: null, settled_msats: status === 'settled' ? 15_000 : null, preimage: null,
+    deposit_id: id, status, amount_msats: 15_000, bolt11: fakeBolt11(15_000), payment_hash: 'h', created_at: 1, expires_at: Math.floor(Date.now() / 1000) + 3600, settled_at: null, settled_msats: status === 'settled' ? 15_000 : null, preimage: null,
   })
 
   it('a deposit the first identity left unclaimed survives the second one buying; switched back, it is claimed (review of #597)', async () => {
@@ -785,7 +786,7 @@ describe('two identities on one device, each buying a HOSAKA step (review of #58
     const A = S().identity.pubkey
     const at = wirePosition(S().position)
     // The first identity's hop landed; its cubes were still computing when the socket dropped.
-    saveKeysTicket({ version: 1, pubkey: A, jobId: 'job-a', pollToken: 'tok-a', to: at, plane: S().plane, at: Date.now() })
+    saveKeysTicket({ version: 1, pubkey: A, jobId: 'job-a', pollToken: 'tok-a', to: at, plane: S().plane, at: Date.now(), apiUrl: 'http://fake' })
     fake.waitForJob.mockRejectedValueOnce(new Error('socket dropped'))
     await S().collectCloudKeys()
     expect(loadKeysTicket(A)?.jobId).toBe('job-a')
@@ -793,7 +794,7 @@ describe('two identities on one device, each buying a HOSAKA step (review of #58
     // Another identity's paid hop leaves its own ticket, as the hop flow writes it, and collects it.
     await asIdentity(skB)
     const B = S().identity.pubkey
-    saveKeysTicket({ version: 1, pubkey: B, jobId: 'job-b', pollToken: 'tok-b', to: at, plane: S().plane, at: Date.now() })
+    saveKeysTicket({ version: 1, pubkey: B, jobId: 'job-b', pollToken: 'tok-b', to: at, plane: S().plane, at: Date.now(), apiUrl: 'http://fake' })
     fake.waitForJob.mockResolvedValueOnce({ ...completed({ destination_keys: [{ height: 13, secret_key: 'b1'.repeat(32), lookup_id: 'b2'.repeat(32) }] }), id: 'job-b' })
     await S().collectCloudKeys()
     expect(useSecrets.getState().keys['b2'.repeat(32)]).toBeTruthy()

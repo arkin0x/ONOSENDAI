@@ -1,14 +1,15 @@
 /**
- * nudgeReset.ts - X in VIEW with NUDGE open: the scale back to 2^0, as a tap on the pad's 2^x (owner, 2026-12-20: "in
- * view mode, nudge panel open - X should reset the 2^x to 2^0").
+ * nudgeReset.ts - X in VIEW with NUDGE open and the scale above 2^0: the scale back to 2^0, as a tap on the pad's 2^x
+ * (owner, 2026-12-20: "in view mode, nudge panel open - X should reset the 2^x to 2^0").
  *
- * X is RECALL in VIEW, and STOP while something runs. With NUDGE open it is the scale's; RECALL is its button then, and X
- * again once NUDGE is shut. What X has to stop comes first, NUDGE open or not: a proof, a route, a HOSAKA job, a scan.
- * Region mode keeps its own X (the region back to one cell, store/useRegion.ts), and so does placing (the build cursor
- * home). At 2^0 already, X does nothing: a second press never takes the cursor home.
+ * X is RECALL in VIEW, and STOP while something runs. With NUDGE open and the scale above 2^0 it resets the zoom, and
+ * RECALL's button reads RESET ZOOM and does the same; at 2^0 X is RECALL again, NUDGE open or not (owner, 2026-12-31:
+ * "I want to be able to press X to return the cursor to my avatar"). What X has to stop comes first, NUDGE open or not:
+ * a proof, a route, a HOSAKA job, a scan. Region mode keeps its own X (the region back to one cell,
+ * store/useRegion.ts), and so does placing (the build cursor home).
  *
- * One rule for the key (hooks/useKeyboard.ts) and for where X is printed (hud/TouchControls.tsx: on the 2^x or on RECALL),
- * so the two never disagree.
+ * One rule for the key (hooks/useKeyboard.ts) and for RECALL's button (hud/TouchControls.tsx: RESET ZOOM or RECALL, X
+ * printed on it either way), so the two never disagree.
  */
 
 import { useSyncExternalStore } from 'react'
@@ -20,11 +21,11 @@ import { useRegion } from './useRegion'
 import { scanBuying, useScan } from './useScan'
 import { useShards } from './useShards'
 
-/** Whether X sets the scale back to 2^0 now. */
+/** Whether X sets the scale back to 2^0 now: NUDGE open, nothing to stop, and the scale above 2^0. */
 export function xResetsScale(): boolean {
   if (!useNudge.getState().open || !customModesApply()) return false
   const s = useCyberspace.getState()
-  if (!s.viewing() || s.walking) return false
+  if (!s.viewing() || s.walking || s.scaleExp <= 0) return false
   if (useBuilder.getState().active || useShards.getState().pending !== null || useRegion.getState().active) return false
   const scan = useScan.getState()
   if (scan.active && (scan.job || scan.confirm)) return false

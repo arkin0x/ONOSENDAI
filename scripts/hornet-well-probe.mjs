@@ -108,7 +108,6 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name ==
   // Every frame, in the page: where the walk has the bike and where it is drawn (cheap; read back at the end).
   await page.evaluate(async () => {
     const { wellField, wellWalker, wellHold } = await import('/src/store/wellHold.ts')
-    const m = await import('/src/scene/wellMirror.ts')
     const { shipFlight } = await import('/src/lib/ships/flight.ts')
     const { walkEye } = await import('/src/lib/walkEye.ts')
     const dot = (a, q) => a[0] * q[0] + a[1] * q[1] + a[2] * q[2]
@@ -122,27 +121,27 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name ==
       const r = Math.hypot(...rel)
       const n = rel.map((x) => x / r)
       const out = { t: Math.round(performance.now()), active: wellHold.active, onCore: b.onCore, lat: deg(n[1]), walkH: +(r - rc).toFixed(3), walkUpOff: deg(dot(b.up, n)), speed: +Math.hypot(...b.v).toFixed(1), lean: +((shipFlight.lean ?? 0) * 57.3).toFixed(1) }
-      const w = m.mirrorWellsForTest().find((x) => x.shown) ?? m.mirrorWellsForTest()[0]
+      // Render axes are cyberspace's in the default view, one cell a gibson: the feet (walkEye) are the walk's point,
+      // on the surface, so everything drawn is measured from them along the surface's normal there.
       const ship = window.__scene?.getObjectByName('ship-outside')
-      if (w) {
-        const g = w.mat.uniforms.uGib.value
-        const cc = [w.centre.x, w.centre.y, w.centre.z]
-        const hOf = (p) => +((Math.hypot(p[0] - cc[0], p[1] - cc[1], p[2] - cc[2]) - w.rc) * g).toFixed(3)
-        out.feetH = hOf([walkEye.x, walkEye.y, walkEye.z])
-        const cam = window.__camera
-        out.camH = hOf([cam.position.x, cam.position.y, cam.position.z])
-        if (ship) {
-          ship.updateWorldMatrix(true, false)
-          const e = ship.matrixWorld.elements
-          const pos = [e[12], e[13], e[14]]
-          const up = [e[4], e[5], e[6]]; const ul = Math.hypot(...up)
-          const fw = [-e[8], -e[9], -e[10]]; const fl = Math.hypot(...fw)
-          const d = [pos[0] - cc[0], pos[1] - cc[1], pos[2] - cc[2]]; const dl = Math.hypot(...d)
-          const nn = d.map((x) => x / dl)
-          out.shipH = hOf(pos)
-          out.shipUpOff = deg(dot(up.map((x) => x / ul), nn))
-          out.nosePitch = +(90 - deg(dot(fw.map((x) => x / fl), nn))).toFixed(1)
-        }
+      const E = [walkEye.x, walkEye.y, walkEye.z]
+      const along = (p) => +dot([p[0] - E[0], p[1] - E[1], p[2] - E[2]], n).toFixed(3)
+      const cam = window.__camera
+      out.camUp = along([cam.position.x, cam.position.y, cam.position.z])
+      if (ship) {
+        ship.updateWorldMatrix(true, false)
+        const e = ship.matrixWorld.elements
+        const pos = [e[12], e[13], e[14]]
+        const up = [e[4], e[5], e[6]]; const ul = Math.hypot(...up)
+        const fw = [-e[8], -e[9], -e[10]]; const fl = Math.hypot(...fw)
+        const gp = new ship.position.constructor(); ship.parent.parent.getWorldPosition(gp)
+        out.groupUp = along([gp.x, gp.y, gp.z])
+        out.shipUp = along(pos)
+        const d = [pos[0] - E[0], pos[1] - E[1], pos[2] - E[2]]; const du = dot(d, n)
+        out.shipTan = +Math.hypot(d[0] - du * n[0], d[1] - du * n[1], d[2] - du * n[2]).toFixed(3)
+        out.shipUpOff = deg(dot(up.map((x) => x / ul), n))
+        out.nosePitch = +(90 - deg(dot(fw.map((x) => x / fl), n))).toFixed(1)
+        out.shown = ship.visible
       }
       return out
     }

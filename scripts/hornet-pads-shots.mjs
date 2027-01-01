@@ -5,7 +5,8 @@
  *              a phone's thumbs on STEER and the lever (smooth under the first stage, then a detent a stage, both thumbs at
  *              once); a desk's keys moving them, their caps printed; a touch laptop's touch then mouse; LOOK in the seat
  *              turning the head only (the bike's cockpit against the camera)
- *   jump       JUMP after a long ride: the lever at about the second stage round the course, JUMP pressed every few seconds on a straight with room to land, the ride traced
+ *   jump       JUMP after a long ride: the lever at about the second stage round the course a minute (RIDE_MS), then eight
+ *              times set down on a long straight and JUMP pressed once, the ride traced frame by frame
  * In LOCAL with a throwaway key; every socket is answered here, so nothing reaches a relay.
  * Usage: node scripts/hornet-pads-shots.mjs [http://localhost:5311/] [out dir]; SHOT_SCREEN=390x844 (or 1440x900),
  *   SHOT_PART=jump (one part only), RIDE_MS (the long ride's length).
@@ -325,57 +326,64 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name ==
       for (let k = 1; k <= 8; k++) { await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: lx, y: ly - 9 * k, id: 7, radiusX: 8, radiusY: 8, force: 1 }] }); await page.waitForTimeout(40) }
       await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
     } else await page.evaluate(async () => (await import('/src/store/useShip.ts')).setThrottle(2))
-    let pressed = 0, leapt = 0, firstDead = null, skips = 0
+    let pressed = 0, leapt = 0, firstDead = null
+    // A long ride first, round the course at the second stage, no JUMP: the walker left behind as it was when JUMP died.
+    const RIDE_MS = Number(process.env.RIDE_MS ?? 60000)
     const t0 = Date.now()
-    const RIDE_MS = Number(process.env.RIDE_MS ?? 90000)
     while (Date.now() - t0 < RIDE_MS) {
-      await page.waitForTimeout(1200)
+      await page.waitForTimeout(5000)
+      const st = await state()
+      if (!st.riding) { console.log(`[${name}]   the ride ended on its own at ${Math.round((Date.now() - t0) / 1000)} s`); break }
+    }
+    const w0 = await walker()
+    console.log(`[${name}]   after the long ride: ${JSON.stringify({ ...(await state()), anchor: undefined })} walker ${JSON.stringify(w0)}`)
+    // Then JUMP, again and again: each time the bike set down on a long straight far along (the walker left farther
+    // behind each time), pointed down it, then JUMP pressed once.
+    for (let round = 0; round < 8; round++) {
+      const p = await page.evaluate(async (round) => {
+        const tr = await import('/src/scene/trackRide.ts'), f = await import('/src/lib/track/follow.ts')
+        const t = tr.track, c = t.course, r = t.rider
+        const all = c.placed.map((q, i) => [q, i]).filter(([q]) => q.def.id === 'ST-512')
+        if (!all.length) return { error: 'no ST-512' }
+        const [, idx] = all[round % all.length]
+        f.placeRider(c, r, idx, 40)
+        r.w = 0; r.psi = 0; r.v = 48; r.mode = 'road'
+        return { piece: c.placed[r.piece].def.id, v: Math.round(r.v) }
+      }, round)
+      if (p.error) { console.log(`[${name}]   ${p.error}`); break }
+      await frames(10)
       const before = await state()
-      if (!before.riding) { console.log(`[${name}]   the ride ended (out of the seat) after jump ${pressed}`); break }
-      if (before.mode !== 'road') continue
-      // Pressed only on a straight with room ahead to land on it (a leap keeps its heading: off a bend it flies off the
-      // course, and the failsafe ends the ride, as ever).
-      const len = /^ST-(\d+)/.exec(before.piece ?? '')?.[1]
-      // A leap keeps its heading, so only pointed down the road (the bike drifts on its heading off the deck otherwise).
-      const psi = await page.evaluate(async () => (await import('/src/scene/trackRide.ts')).track.rider.psi)
-      if (len && skips++ % 4 === 0) console.log(`[${name}]   on ${before.piece} at ${before.frac} v ${before.v} psi ${psi.toFixed(3)}`)
-      // Either way along it (psi near 0, or near pi the wrong way round), with room ahead that way.
-      const back = Math.abs(psi) > Math.PI / 2, off = back ? Math.PI - Math.abs(psi) : Math.abs(psi)
-      if (!len || (back ? before.frac : 1 - before.frac) * Number(len) < Math.max(40, before.v * 2.2) || off > 0.12) continue
-      const w0 = await walker()
+      if (!before.riding || before.mode !== 'road') { console.log(`[${name}]   not on the road after the set down: ${JSON.stringify(before)}`); break }
+      const wb = await walker()
       if (touch) await tapAt(await padBox('.walkside .touchpad__key--jump'))
       else { await page.keyboard.down('Space'); await page.waitForTimeout(120); await page.keyboard.up('Space') }
-      // The ride sampled every frame for three seconds after the press: the bike's mode, the seat, the ride, the asks.
+      // The ride sampled every frame after the press: the bike's mode, the seat, the ride, the asks.
       const trace = await page.evaluate(async () => {
         const { track } = await import('/src/scene/trackRide.ts')
         const { jumpAsk } = await import('/src/lib/ships/ground/jumpAsk.ts')
         const ship = (await import('/src/store/useShip.ts')).useShip
         const out = []
         let last = ''
-        const t0 = performance.now()
-        while (performance.now() - t0 < 3000) {
+        for (let i = 0; i < 120; i++) {
           await new Promise((r) => requestAnimationFrame(r))
           const r = track.rider
           const row = `${r.mode}|${track.riding ? 'ride' : 'noride'}|${ship.getState().seated?.id ?? 'out'}|ask${jumpAsk.n}`
-          if (row !== last) { out.push(`${Math.round(performance.now() - t0)}ms ${row} y${r.pos?.[1]?.toFixed?.(1)} airS${r.airS?.toFixed?.(2)}`); last = row }
+          if (row !== last) { out.push(`f${i} ${row} airS${r.airS?.toFixed?.(2)}`); last = row }
+          if (out.length >= 3) break
         }
         return out
       })
-      console.log(`[${name}]   trace ${trace.join(' ; ')}`)
-      const after = await state()
-      const left = trace.some((row) => { const [mode, ride] = row.split(' ')[1].split('|'); return mode !== 'road' && ride === 'ride' })
-      const w1 = await walker()
       pressed++
-      const ok = left
+      const ok = trace.some((row) => { const [mode, ride] = row.split(' ')[1].split('|'); return mode !== 'road' && ride === 'ride' })
       if (ok) leapt++
-      else if (firstDead === null) firstDead = Math.round((Date.now() - t0) / 1000)
-      console.log(`[${name}] jump ${pressed} at ${Math.round((Date.now() - t0) / 1000)} s: ${ok ? 'leapt' : 'DEAD'} piece ${before.piece} v ${before.v} gap ${before.placeGap} walker ${JSON.stringify(w0)} -> ${JSON.stringify(w1)}`)
-      if (!ok && pressed % 3 === 0) await shot(`jump-dead-${pressed}`)
-      await until((s) => s.mode === 'road', 4000)
-      if (!(await state()).riding) { console.log(`[${name}]   the ride ended after jump ${pressed}`); break }
+      else if (firstDead === null) firstDead = round + 1
+      console.log(`[${name}] jump ${pressed}: ${ok ? 'leapt' : 'DEAD'} on ${before.piece} v ${before.v} gap ${before.placeGap} walker ${JSON.stringify(wb)}; trace ${trace.join(' ; ')}`)
+      if (!ok) await shot(`jump-dead-${pressed}`)
+      if (round === 3) await shot('jump-in-air')
+      await until((s) => s.mode === 'road' || !s.riding, 6000)
     }
     await shot('jump-long-ride')
-    check(name, 'JUMP after a long ride: every press on the deck takes the bike off it', pressed >= 6 && leapt === pressed, JSON.stringify({ pressed, leapt, firstDead }))
+    check(name, 'JUMP after a long ride: every press on the deck takes the bike off it, the walker left behind or not', pressed === 8 && leapt === pressed, JSON.stringify({ pressed, leapt, firstDead }))
   }
   console.log(`[${name}] events answered at the socket here (none reached a relay): ${sent}`)
   await ctx.close()

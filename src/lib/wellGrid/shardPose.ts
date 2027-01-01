@@ -10,7 +10,7 @@
  * | north | east x up: on every face that is the face's own down direction (FACE_BASIS t, as (s, n, t) is right handed) |
  * | spin | a bearing, whole degrees 0..359, of the way the shard's +Z faces, clockwise from north seen from above (0 north, 90 east), exactly as on the Earth; it turns the frame about up and nothing else |
  * | its cell | the cell its origin is in: a cell of the built layers, or of shell -1 under the ground (k -32 to -1: shards only, never a block), so a shard whose body stands above its origin rests on the ground (owner, 2027-01-01) |
- * | settling | placed, a shard's origin goes into the layer of the aimed cell's column that puts its lowest point on that cell's floor or just over it, never under (settleOrigin); the origin alone places it, and the seat follows from it (settleLayers) |
+ * | settling | placed, a shard's origin goes into the layer of the aimed cell's column that puts its lowest point nearest that cell's floor, within half a layer (settleOrigin); none placed when no point is left over the floor (buriedFrom); the origin alone places it, and the seat follows from it (settleLayers) |
  *
  * Why the face's own directions and not a pole: a pole's north is undefined at the pole itself, and on a well the
  * poles are the middles of the top and bottom faces, where building starts. The face's across and down are defined at
@@ -84,13 +84,14 @@ export const shardLayer = (g: WellGrid, k: number): boolean => Number.isInteger(
 
 /**
  * How many layers a shard's origin is over the cell it is seated in (settleOrigin; may be negative: under it). `low`:
- * its lowest point over its origin, along its own up (gibsons). The fewest layers that leave no point under the seat's
- * floor: it never sinks into what it stands on, and floats over it by less than a layer; a shard whose origin is at its
- * base stands exactly on the floor. The same rule both ways, so the seat follows from the stored origin and the model
- * alone (the origin's layer less this), on every device.
+ * its lowest point over its origin, along its own up (gibsons). The nearest whole layer: the one that puts its lowest
+ * point closest to the seat's floor, so it sinks into what it stands on by half a layer at most, or floats over it by
+ * less than half a layer; an exact half sinks (coordinator, 2027-01-01: a shard floating over the ground reads as the
+ * floating shard being fixed). A shard whose origin is at its base stands exactly on the floor. The same rule both
+ * ways, so the seat follows from the stored origin and the model alone (the origin's layer less this), on every device.
  */
 export function settleLayers(g: WellGrid, low: number): number {
-  return Math.ceil(-low / g.h - 1e-9)
+  return Math.ceil(-low / g.h - 0.5 - 1e-9) || 0
 }
 
 /** A shard's lowest point over its origin, along its own up (its model's Y), from its points; 0 with none. */
@@ -101,10 +102,20 @@ export function lowestOf(points: ReadonlyArray<Vec3>): number {
 }
 
 /**
+ * Whether a shard settled into `origin` from `seat` would have no point over the seat's floor (the ground for a seat
+ * on it): sunk out of sight, so it is not placed (owner, 2027-01-01: "the shard must reach above the ground").
+ */
+export function buriedFrom(g: WellGrid, seat: Cell, origin: Cell, points: ReadonlyArray<Vec3>): boolean {
+  let high = -Infinity
+  for (const v of points) if (v[1] > high) high = v[1]
+  return Number.isFinite(high) && (origin.k - seat.k) * g.h + high <= 1e-9
+}
+
+/**
  * The cell a shard's origin goes into when it is placed with `seat` the aimed cell (owner, 2027-01-01: "auto-settle the
  * lowest point onto the ground on place"; coordinator 2027-01-01: the stored record alone places it, the same on every
- * device): the same column, settleLayers over the seat, so its lowest point is on the seat's floor or just over it,
- * never under (the ground for a seat on it). `points` are the shard's points in its model's axes at its size
+ * device): the same column, settleLayers over the seat, so its lowest point is within half a layer of the seat's floor
+ * (the ground for a seat on it). `points` are the shard's points in its model's axes at its size
  * (gibsons); lowest is along its own up (its model's -Y, whatever its spin), as the world stands a shard on its base.
  * Held to shell -1 and the built layers (shardLayer). No points: the seat itself. It is drawn from that origin and
  * nothing else. A wide flat base still meets the curve at its middle only, as before.

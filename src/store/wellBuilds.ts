@@ -9,7 +9,7 @@
  * | the grid | lib/wellGrid: the cube-sphere grid of rules 1 and 2, one shell (8 layers on a 32 core) |
  * | the builds | each well's cells, kept in this device's storage only, keyed by the well id W and the cell (`f:i:j:k`): stored relative to the core's centre, in its frame |
  * | place, mine | TERRAIN's PLACE and MINE, aimed by the exact ray walk in the well frame (scene/TerrainLayer.tsx asks wellAimAt first): a block from the hotbar into the cell before the face hit, taken from the bag as PLACE takes it; MINE takes a built cell back into the bag. The core is never dug |
- * | a shard | a shard in hand is set on the cell, standing on the well's local up there, in the same frame (scene/WellBuilds.tsx); kept by the cell its origin is in, which may be in shell -1 under the ground, settled so its lowest point is on the aimed cell's floor or just over it, never under; the entry alone places it, the same on every device (lib/wellGrid/shardPose.ts settleOrigin; owner and coordinator, 2027-01-01) |
+ * | a shard | a shard in hand is set on the cell, standing on the well's local up there, in the same frame (scene/WellBuilds.tsx); kept by the cell its origin is in, which may be in shell -1 under the ground, settled so its lowest point is nearest the aimed cell's floor, within half a layer; the entry alone places it, the same on every device (lib/wellGrid/shardPose.ts settleOrigin; owner and coordinator, 2027-01-01) |
  * | walking | the walker's step (lib/gravityWell/wellWalk.ts) asks wellBuildsHook: it stands on a cell's outer sphere and stops at its side planes (lib/wellGrid/collide.ts); standing on a build is standing on its well, so a wild well's build carries you (rule 4) |
  * | step 2 | a moving copy of a real wild well with a 16 core, planted near the start (for this page load only), its builds kept by the real well's W: drawn at the core's place now plus their offset |
  *
@@ -25,7 +25,7 @@ import { placedBounds, type Placed } from 'sno-core/parts'
 import { positionHex } from '../lib/events'
 import { cellOf, gridOf, inLayers, rayWalk, sameCell, type Cell, type RayHit, type WellGrid } from '../lib/wellGrid/wellGrid'
 import { snapToBuild, sweepBuilds } from '../lib/wellGrid/collide'
-import { facingSpin, lowestOf, modelPoints, settleLayers, settleOrigin, shardLayer, shardSpin, wellShardMatrix } from '../lib/wellGrid/shardPose'
+import { buriedFrom, facingSpin, lowestOf, modelPoints, settleLayers, settleOrigin, shardLayer, shardSpin, wellShardMatrix } from '../lib/wellGrid/shardPose'
 import { firstShardWall, poseShardWall, snapShardWalls, sweepShardWalls, type ShardWall } from '../lib/wellGrid/shardWalls'
 import { wallMesh, withAuthoredConstrain, type WallMesh } from '../lib/walkConstrain'
 import { offsetCell, type WellLook, type WellOffset } from '../lib/wellGrid/wellStep'
@@ -858,8 +858,11 @@ export function placeShardOnWell(aim: WellAim, id: string, model: ShardModel | n
   if (b.blocks.has(key) || seatedIn(aim.well.id, b, key) !== undefined) return true
   if (inBody(aim.well, t)) { st.say('Step back to place it.'); return true }
   const spin = aimSpin(aim, quarters)
-  // Kept by the cell its origin is in, settled so its lowest point is on the aimed cell's floor or just over it (shardPose.ts settleOrigin).
-  const origin = settledShardCell(aim.well.grid, t, spin, model ?? shardModelOf(id), unit)
+  // Kept by the cell its origin is in, settled so its lowest point is nearest the aimed cell's floor, within half a layer (shardPose.ts settleOrigin).
+  const shape = model ?? shardModelOf(id)
+  const origin = settledShardCell(aim.well.grid, t, spin, shape, unit)
+  // Sunk out of sight there (a thin shard, settled half a layer down): not placed.
+  if (shape && buriedFrom(aim.well.grid, t, origin, modelPoints(shape.vertices, 2 ** unit, TICKS_PER_UNIT, axesBox(shape)))) return true
   const at = cellKey(origin)
   // Another shard's origin is in that cell already: the two cannot both be kept there.
   if (b.shards.has(at)) return true
@@ -882,7 +885,7 @@ export function shardModelOf(id: string): ShardModel | null {
 
 /**
  * The cell a shard's origin goes into when placed into `seat` at `spin` and size `unit` (a model unit 2^unit gibsons):
- * its lowest point on the seat's floor or just over it (lib/wellGrid/shardPose.ts settleOrigin); the seat itself without a model.
+ * its lowest point nearest the seat's floor (lib/wellGrid/shardPose.ts settleOrigin); the seat itself without a model.
  */
 export function settledShardCell(g: WellGrid, seat: Cell, spin: number, model: ShardModel | null, unit: number): Cell {
   if (!model) return { ...seat }

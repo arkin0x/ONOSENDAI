@@ -19,11 +19,11 @@ import { cardViews, useCardSheet, type CardViews } from './cardSheet'
 import { ExamineSheet, type ExamineBlueprint, type ExamineMaker, type KeptScroll, type SheetSteps } from './ExamineSheet'
 
 /** A sheet's place while another is over it. */
-type Place = Pick<KeptScroll, 'at' | 'view'> & Required<Pick<KeptScroll, 'clock' | 'tile'>>
+type Place = Pick<KeptScroll, 'at' | 'view'> & Required<Pick<KeptScroll, 'clock' | 'tile' | 'size'>>
 /** A sheet stepped to. */
 interface Step { n: number; rowKey: string; place: Place }
 
-const newPlace = (keep?: KeptScroll): Place => ({ at: keep?.at ?? null, view: keep?.view, clock: { current: null }, tile: { current: -1 } })
+const newPlace = (keep?: KeptScroll): Place => ({ at: keep?.at ?? null, view: keep?.view, clock: { current: null }, tile: { current: -1 }, size: keep?.size ?? { current: null } })
 const keepIn = (place: Place, keep?: KeptScroll): KeptScroll => ({
   ...place,
   save: (at) => { place.at = at; keep?.save(at) },

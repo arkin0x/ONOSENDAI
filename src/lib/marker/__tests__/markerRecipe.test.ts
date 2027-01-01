@@ -7,7 +7,7 @@
 import { bytesToHex } from '@noble/hashes/utils.js'
 import { afterEach, describe, expect, it } from 'vitest'
 import { isPrize } from '../../blueprint/format'
-import { MARKER_GIFT, gameGifts } from '../../blueprint/gameBlueprint'
+import { MARKER_GIFT, gameGifts, giftDue } from '../../blueprint/gameBlueprint'
 import { MARKER_CARD_ID, MARKER_NO_DEPLOY, MARKER_PRIZE_NAME, TOOL_CARD_ORDER, gameNoDeploy, gamePrizeName, toolName, toolWhat } from '../../blueprint/gameCard'
 import { keyOf } from '../../blueprint/keyClient'
 import { CARD_BUILDS, GAME_BUILDS } from '../../blueprint/knownBuilds'
@@ -70,6 +70,15 @@ describe('the switch', () => {
     expect(placeable({ ...inv, hotbar: [MARKER_ID, ...inv.hotbar.slice(1)], slot: 0 })).toBeNull()
     expect(keptTools([MARKER_ID], { compiler: false, charges: false, marker: false })[0]).toBe(0)
   }, 30_000)
+
+  it('the blueprint is due with any of its four blocks, or at once where Markers are granted to test with (a preview\'s ?marker=<n>)', () => {
+    const pk = 'b'.repeat(64)
+    expect(giftDue(MARKER_GIFT, pk, {})).toBe(false)
+    for (const id of MARKER_TYPES) expect(giftDue(MARKER_GIFT, pk, { [id]: 1 })).toBe(true)
+    setMarkerGrantForTest(2)
+    // Granted only where the page may grant (lib/blueprint/devGrant.ts previewHost): never on the production host.
+    expect(giftDue(MARKER_GIFT, pk, {})).toBe(markersGranted() > 0)
+  })
 
   it('on: the blueprint is given, the slot joins the bar once, and placing never spends one', () => {
     setMarkerOnForTest(true)

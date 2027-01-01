@@ -41,7 +41,7 @@ export const NOCTURNE_TUNE: HoverTune = {
    * it runs about 25 degrees sideways. One airbrake out pivots the nose 95 degrees a second: a tap swings the tail.
    * The slide is held to 40 degrees and costs up to 25% of the speed a second fully sideways.
    */
-  drift: { grip: 2.2, brakeGrip: 2, pivotDeg: 95, maxSlipDeg: 40, slipCost: 0.25 },
+  drift: { grip: 2.2, brakeGrip: 2, pivotDeg: 95, maxSlipDeg: 40, slipCost: 0.25, movingAt: 24 },
   /** SOFT FLOAT: a soft, slow spring: it sinks in a dip, lifts over a crest and bobs after. */
   spring: { hz: 0.9, zeta: 0.3, give: 0.006, most: 0.5 },
   jump: false,

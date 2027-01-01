@@ -15,6 +15,7 @@ import { NOCTURNE_TUNE } from '../../nocturne/tune'
 import { UNDERTOW_TUNE } from '../../undertow/tune'
 import { hoverFrame, hoverReset, setHoverTouchForTest } from '../../undertow/hover'
 import { padAsk } from '../../undertow/pad'
+import { undertowLive } from '../../undertow/state'
 import { heightSteer } from '../technique'
 
 /** The airbrake's turn the seated craft settles at: its bite (APSIS's scaled by its float's steering), NOCTURNE's drift pivot held to its slide. */
@@ -46,6 +47,7 @@ describe('the seated craft\'s knobs', () => {
     const ride = (): { bite: number; climb: number } => {
       setHoverTouchForTest(true)
       hoverReset()
+      undertowLive.speed = 200
       let out = hoverFrame(0.016, 1, 0, true)
       for (let i = 0; i < 125; i++) out = hoverFrame(0.016, 1, 0, true)
       hoverReset()

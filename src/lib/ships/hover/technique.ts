@@ -81,11 +81,14 @@ export function hoverTechnique<O extends { yaw: number; full: number; scrub: num
   // DRIFT: the nose turns by the steering and the airbrakes' pivot; the path turns toward the nose as the cushion grips.
   const nose = (Number.isFinite(steerYaw) ? steerYaw : 0) + clamp(brakeDiff, -1, 1) * dr.pivotDeg * D
   const grip = Math.max(0.05, dr.grip + dr.brakeGrip * clamp(out.full, 0, 1))
+  const movingAt = Math.max(1, dr.movingAt)
   let slip = (hoverExtra.slip + nose * d) / (1 + grip * d)
   const most = dr.maxSlipDeg * D
   slip = clamp(slip, -most, most)
   hoverExtra.slip = slip
-  out.yaw = grip * slip
+  // The path follows only while the craft is moving (the speed the float last saw): at rest the slide settles back onto
+  // the path and never turns the craft in place.
+  out.yaw = grip * slip * clamp(live.speed / movingAt, 0, 1)
   // Drawn: the nose ahead of the path by the slip, the hull slid to the outside, the waves out on the outside.
   live.noseYaw = slip
   live.slide = clamp(-slip * 1.2, -1.2, 1.2)

@@ -12,7 +12,7 @@ import { APSIS_TUNE } from '../../apsis/tune'
 import { NOCTURNE_TUNE } from '../../nocturne/tune'
 import { UNDERTOW_TUNE } from '../../undertow/tune'
 
-afterEach(() => { setHoverTuneForTest(null); hoverReset(); setHoverTouchForTest(null) })
+afterEach(() => { setHoverTuneForTest(null); hoverReset(); setHoverTouchForTest(null); undertowLive.speed = 0 })
 
 const D = Math.PI / 180
 const steer = (deg: number): number => deg * D
@@ -28,7 +28,7 @@ describe('UNDERTOW', () => {
 
 describe('NOCTURNE: DRIFT', () => {
   it('turns its nose at once and its path only as the cushion grips: the hull slides', () => {
-    pickHoverTune('nocturne'); techniqueReset(); setHoverTouchForTest(false)
+    pickHoverTune('nocturne'); techniqueReset(); setHoverTouchForTest(false); undertowLive.speed = 200
     const out = hoverFrame(0.1, 1, steer(50), true)
     // The path turns far less than the nose asked in the first tenth of a second; the nose is drawn ahead.
     expect(out.yaw).toBeLessThan(steer(50) * 0.4)
@@ -42,8 +42,17 @@ describe('NOCTURNE: DRIFT', () => {
     expect(o.scrub).toBeGreaterThan(0)
   })
 
+  it('never turns at rest: a slide left over settles back onto the path', () => {
+    pickHoverTune('nocturne'); techniqueReset(); setHoverTouchForTest(false); undertowLive.speed = 0
+    hoverExtra.slip = 0.2
+    let turned = 0
+    for (let i = 0; i < 60; i++) turned += hoverFrame(0.05, 0, 0, true).yaw * 0.05
+    expect(Math.abs(turned)).toBe(0)
+    expect(Math.abs(hoverExtra.slip)).toBeLessThan(0.01)
+  })
+
   it('pivots its nose on one airbrake: a tap swings the tail', () => {
-    pickHoverTune('nocturne'); techniqueReset()
+    pickHoverTune('nocturne'); techniqueReset(); undertowLive.speed = 200
     setHoverTouchForTest(false)
     hoverKeys.right = true
     for (let i = 0; i < 20; i++) hoverFrame(0.016, 0, 0, true)

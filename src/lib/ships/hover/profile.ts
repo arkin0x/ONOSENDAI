@@ -24,9 +24,9 @@ export interface HoverExtras {
   /**
    * DRIFT: the path turns toward the nose at `grip` of the slip a second (more by `brakeGrip` with both airbrakes out);
    * one airbrake fully out pivots the nose `pivotDeg` a second; the slip is held to `maxSlipDeg`; sliding fully sideways
-   * costs `slipCost` of the speed a second.
+   * costs `slipCost` of the speed a second. Under `movingAt` gibsons a second the path follows less, none at rest.
    */
-  readonly drift?: { readonly grip: number; readonly brakeGrip: number; readonly pivotDeg: number; readonly maxSlipDeg: number; readonly slipCost: number }
+  readonly drift?: { readonly grip: number; readonly brakeGrip: number; readonly pivotDeg: number; readonly maxSlipDeg: number; readonly slipCost: number; readonly movingAt: number }
   /**
    * FLOAT HEIGHT, set in flight between floatControl's min and max (0 to 1 of the way): `rateS` seconds bottom to top,
    * `start` where it begins. The steering is `steerLow` of its own at the lowest, `steerHigh` at the highest; the top

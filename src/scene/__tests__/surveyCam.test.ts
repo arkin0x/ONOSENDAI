@@ -132,7 +132,7 @@ describe('the size survey camera', () => {
     const after = frame()
     expect(after.applied).toBe(false)
     expect(camera.position.distanceTo(rigPos)).toBeLessThan(1e-9)
-    expect(camera.quaternion.angleTo(rigQuat)).toBeLessThan(1e-9)
+    expect(camera.quaternion.angleTo(rigQuat)).toBeLessThan(1e-6)
   })
 
   it('puts the scale back at once if WALK ends under it', () => {

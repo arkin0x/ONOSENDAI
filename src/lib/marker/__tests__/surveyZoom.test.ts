@@ -6,7 +6,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   RENDER_LOW, SURVEY_TIERS, aimShare, bandTangents, distanceOf, edgeLabel, fitDistance, moveSeconds, publicTier, regionBase,
-  regionCentreOffset, slerpDir, splitZoom, surveyDirection, tiersInside, viewBasis, zoomAt, zoomOf, type V3,
+  regionCentreOffset, slerpDir, splitZoom, surveyBand, surveyDirection, tiersInside, viewBasis, zoomAt, zoomOf, type V3,
 } from '../surveyZoom'
 
 const UP: V3 = [0, 1, 0]
@@ -155,5 +155,19 @@ describe('easing', () => {
     expect(h[1]).toBeCloseTo(Math.SQRT1_2, 9)
     const o = slerpDir(a, [-1, 0, 0], 0.5)
     expect(Math.hypot(...o)).toBeCloseTo(1, 9)
+  })
+})
+
+describe('the band the region is framed in', () => {
+  it('on a phone held upright: below the HUD\'s top share, above the card', () => {
+    expect(surveyBand(412, 915, { left: 26, top: 310, right: 386, bottom: 646 })).toEqual({ left: 0, top: 101, right: 412, bottom: 310 })
+  })
+  it('on a desktop: everything above the card', () => {
+    expect(surveyBand(1440, 900, { left: 540, top: 430, right: 900, bottom: 767 })).toEqual({ left: 0, top: 0, right: 1440, bottom: 430 })
+  })
+  it('gives up the top share, then the card, before framing in a sliver', () => {
+    expect(surveyBand(412, 915, { left: 0, top: 250, right: 412, bottom: 900 })).toEqual({ left: 0, top: 0, right: 412, bottom: 250 })
+    expect(surveyBand(412, 915, { left: 0, top: 120, right: 412, bottom: 900 })).toBeNull()
+    expect(surveyBand(1440, 900, null)).toBeNull()
   })
 })

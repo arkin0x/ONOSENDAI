@@ -59,29 +59,33 @@ const LIVERY = {
   topNum: [[5.0, 2.9], [5.0, -2.9]], topNumSize: 0.34, topPolys: [], seamTop: [[[4.95, 0.8], [4.4, 1.6], [2.0, 2.2]], [[5.9, 0.1], [6.5, 0.6]]],
 }
 
-// ---- the dash: THE STAVE. Five fine lines across it, the core's lozenge on them in the middle, an airbrake each side as a rank of keys.
+// ---- the dash: a fine chrome rail across it, the core's lozenge in its bezel in the middle, an airbrake blade each side
+// (the screen's display in the same hand: hud.ts). No staff and no keys (owner, 2027-01-01: "The music note HUD on the
+// Nocturne is silly ... I only liked the stave taillights").
 export const DASH = { phi: 40 * D, at: [0, 2.46, -0.02], X0: -0.62, X1: 0.62, Y0: -0.11, Y1: 0.13, brow: [[-0.62, 0], [-0.5, 0.058], [-0.17, 0.1], [0.17, 0.1], [0.5, 0.058], [0.62, 0]] }
-const GRAY = 'rgba(196,202,214,', VIO = '#b47aff', HOT = '#f4f6ff'
+const GRAY = 'rgba(196,202,214,', VIO = '#b47aff', HOT = '#f4f6ff', AMBER = '#ffb000'
 /** The dash's picture (no speed on it: the screen's display has the number), drawn onto `c` again whenever an airbrake on it changes. */
 export function dashArt(c, brake) {
   const S = DASH, p = dashPen(c, S)
   p.rect(S.X0, S.Y0, S.X1 - S.X0, S.Y1 - S.Y0, '#040506')
   p.line(S.brow, GRAY + '0.6)', 0.008); p.line(S.brow.map(([a, b]) => [a, b - 0.01]), GRAY + '1)', 0.0016, 0.35)
-  // the stave: five fine lines the whole width, bending down at the ends as the cape does
-  const bend = (x) => -0.03 * (x / 0.58) ** 2
-  for (let i = 0; i < 5; i++) p.line(span(-0.58, 0.58, 24).map((x) => [x, -0.064 + i * 0.024 + bend(x)]), GRAY + '1)', 0.0016, i === 2 ? 0.75 : 0.45)
+  // the rail: one fine chrome line each side of the core, pointed at its outer ends, with a hairline under it
+  for (const s of [1, -1]) {
+    p.poly([[s * 0.1, -0.012], [s * 0.44, -0.012], [s * 0.47, -0.016], [s * 0.44, -0.02], [s * 0.1, -0.02]], GRAY + '1)', null, 0.002, 0.55)
+    p.line([[s * 0.12, -0.034], [s * 0.4, -0.034]], GRAY + '1)', 0.0012, 0.3)
+    for (let k = 0; k < 3; k++) p.rect(s * (0.135 + k * 0.012) - 0.003, 0.064, 0.006, 0.012, GRAY + '1)', 0.4)
+  }
   // the core: a broad lozenge in a chrome bezel, the only color here
   p.poly([[-0.082, -0.016], [0, 0.046], [0.082, -0.016], [0, -0.078]], '#040506', GRAY + '1)', 0.004)
   p.poly([[-0.064, -0.016], [0, 0.032], [0.064, -0.016], [0, -0.064]], VIO)
   p.line([[-0.064, -0.016], [0.064, -0.016]], '#e8d8ff', 0.0022, 0.9)
-  // the airbrakes: a rank of five keys a side, standing on the stave; they light from the middle out as the panel comes up
+  // the airbrakes: a slanted blade past each end of the rail, splayed outward; an outline folded, chrome as it opens,
+  // amber fully out
   for (const s of [1, -1]) {
     const v = brake[s > 0 ? 1 : 0] ?? 0
-    for (let k = 0; k < 5; k++) {
-      const x = s * (0.2 + k * 0.072), h = 0.05 + (k % 2 ? 0.014 : 0) + k * 0.004, y0 = -0.064 + bend(x), on = v > 0.05 && v * 5 > k - 0.001
-      p.poly([[x - 0.017, y0], [x + 0.017, y0], [x + 0.017, y0 + h], [x - 0.017, y0 + h]], on ? HOT : null, on ? HOT : GRAY + '1)', 0.0022, on ? 1 : 0.55)
-    }
-    for (let k = 0; k < 4; k++) p.rect(s * (0.135 + k * 0.012) - 0.003, 0.064, 0.006, 0.012, GRAY + '1)', 0.4)
+    const x = s * 0.52, blade = [[x - s * 0.018, -0.05], [x + s * 0.004, -0.05], [x + s * 0.03, 0.03], [x + s * 0.008, 0.03]]
+    const fill = v > 0.95 ? AMBER : v > 0.05 ? HOT : null
+    p.poly(blade, fill, fill ?? GRAY + '1)', 0.0024, fill ? 0.35 + 0.65 * Math.min(1, v) : 0.55)
   }
 }
 

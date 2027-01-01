@@ -7,7 +7,7 @@
  * The walker builds a rock floor and a Mossweave ceiling over it in TERRAIN, places an Aurora, jumps into the ceiling
  * and walks a few steps on it, upside down. The spectator stands 2^30 gibsons away and spectates them. Checked:
  *
- * - the spectator's sky is the walker's Aurora, theirs (seen);
+ * - the spectator's sky is the walker's Aurora, theirs (seen), and its dome is drawn;
  * - the spectator listens in the walker's room, and sends no live message into it;
  * - the avatar the spectator draws hangs from the ceiling: its top toward cyberspace down.
  *
@@ -223,6 +223,15 @@ ok('the spectator draws the walker hanging from the ceiling: top toward cyberspa
 await sleep(4_000)
 const sentInRoom = r.log.filter((e) => e.who === 'spectator' && e.kind === LIVE && e.d === room).length
 ok('the spectator sends nothing into the walker\'s room', sentInRoom === 0, { sentInRoom, spectatorLiveBefore: sentBefore, spectatorLiveNow: r.log.filter((e) => e.who === 'spectator' && e.kind === LIVE).length })
+
+/** Whether the spectator's sky dome is drawn, and how bright its zenith is (scene/AuroraSky.tsx). */
+const dome = () => spectator.page.evaluate(() => {
+  let on = null
+  window.__scene?.traverse((o) => { const u = o.material?.uniforms?.uZenith; if (u) on = { drawn: o.visible, zenith: +(u.value.r + u.value.g + u.value.b).toFixed(4) } })
+  return on
+})
+const lit = await until(async () => { const d = await dome(); return d?.drawn && d.zenith > 0 ? d : null }, 20_000)
+ok('the spectator sees the walker\'s Aurora sky over them', !!lit, lit ?? (await dome()))
 
 // 4. Pictures: both pages, phone then desktop.
 for (const [on, width, height] of [['phone', 412, 915], ['desktop', 1440, 900]]) {

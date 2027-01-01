@@ -126,17 +126,21 @@ async function installLog(page) {
     const cs = (await import('/src/store/useCyberspace.ts')).useCyberspace
     const dot = (a, q) => a[0] * q[0] + a[1] * q[1] + a[2] * q[2]
     const deg = (x) => Math.round((Math.acos(Math.max(-1, Math.min(1, x))) * 180) / Math.PI * 10) / 10
+    const { fluidState } = await import('/src/store/walkFluid.ts')
     window.__wsample = () => {
       const f = wellField, b = wellWalker
       if (!wellHold.active) return { active: false, speed: +(shipFlight.speed ?? 0).toFixed(1) }
-      const i = b.core >= 0 ? b.core : Math.max(0, f.heldCore)
-      const rel = [b.p[0] - f.cx[i], b.p[1] - f.cy[i], b.p[2] - f.cz[i]]
+      // From the well's centre in whole gibsons plus the walk's fraction (as the tests measure): never the field's
+      // anchored numbers, which a crossing re-bases between frames.
+      const c = cs.getState().cursor, fr = fluidState().frac, W = window.__wellAt
+      const rel = [Number(c.x - BigInt(W.x)) + fr.x, Number(c.y - BigInt(W.y)) + fr.y, Number(c.z - BigInt(W.z)) + fr.z]
       const r = Math.hypot(...rel)
       const n = rel.map((x) => x / r)
+      const i = { rc: W.rc }
       const axes = cs.getState().axes()
       const nr = [0, 0, 0]
       ;['x', 'y', 'z'].forEach((a, k) => { const d = renderDirection(axes, a); for (let j = 0; j < 3; j++) nr[j] += d[j] * n[k] })
-      const out = { n: n.map((x) => Math.round(x * 1e4) / 1e4), onCore: b.onCore, lat: deg(n[1]), walkH: +(r - f.rc[i]).toFixed(3), walkUpOff: deg(dot(b.up, n)), speed: +(shipFlight.speed ?? 0).toFixed(1), pitch: +((shipFlight.pitch ?? 0) * 57.3).toFixed(1) }
+      const out = { n: n.map((x) => Math.round(x * 1e4) / 1e4), onCore: b.onCore, lat: deg(n[1]), walkH: +(r - i.rc).toFixed(3), walkUpOff: deg(dot(b.up, n)), speed: +(shipFlight.speed ?? 0).toFixed(1), pitch: +((shipFlight.pitch ?? 0) * 57.3).toFixed(1) }
       const ship = window.__scene?.getObjectByName('ship-outside')
       if (ship) {
         ship.updateWorldMatrix(true, false)
@@ -170,6 +174,7 @@ async function setWell(page, cores = 32) {
       wellField.set([{ key: `${placementKey(well)}|1`, at: well.at, plane: well.plane, cores, strength: 1, instant: true }], performance.now())
       useGravityWells.setState((s) => ({ owners: [{ owner: well.owner, wells: [well] }], version: s.version + 1 }))
     }
+    window.__wellAt = { x: String(well.at.x), y: String(well.at.y), z: String(well.at.z), rc: cores }
     set()
     window.__keepWell = setInterval(() => { if (useGravityWells.getState().owners[0]?.owner !== well.owner) set() }, 500)
     const w = (await import('/src/store/useWalk.ts')).useWalk
@@ -188,6 +193,9 @@ for (const cores of (process.env.CORES ?? '8,32').split(',').map(Number)) {
   await page.waitForTimeout(4000)
   await seat(page, name)
   await installLog(page)
+  // Nothing drawn while measuring (the game's frame runs whole, only the picture is skipped), so this runner keeps a
+  // real frame rate; drawn again for each picture.
+  await page.evaluate(() => { const g = window.__gl; window.__draw = g.render.bind(g); g.render = () => {} })
   // Frames a second, the page's own count.
   await page.evaluate(() => { window.__frames = 0; const f = () => { window.__frames++; requestAnimationFrame(f) }; requestAnimationFrame(f) })
   const fps = async (ms) => { const a = await page.evaluate(() => window.__frames); await page.waitForTimeout(ms); return ((await page.evaluate(() => window.__frames)) - a) * 1000 / ms }
@@ -225,7 +233,9 @@ for (const cores of (process.env.CORES ?? '8,32').split(',').map(Number)) {
       await page.keyboard.up('KeyD')
     }
     console.log(`[${cores}] SUMMARY stage ${stage}: height ${lo.toFixed(3)}..${hi.toFixed(3)} off the core ${off} turn off its circle ${most.toFixed(1)} deg, fps ${(await fps(500)).toFixed(1)}`)
+    await page.evaluate(() => { window.__gl.render = window.__draw })
     await shot(page, name, `speed-${cores}-stage-${stage}`)
+    await page.evaluate(() => { window.__gl.render = () => {} })
   }
   await throttle(page, 0)
   await ctx.close()

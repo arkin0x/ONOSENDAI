@@ -4,7 +4,7 @@
  *
  *   01-right-ship      tipped, unlocked: RIGHT SHIP as before
  *   02-lock-off        pressed: righted as before, the button LOCK UPRIGHT, white, LockOpen
- *   03-lock-on         pressed: LOCK UPRIGHT gold, Lock; the ship flies by the upright look
+ *   03-lock-on         pressed: LOCKED, gold, Lock; the ship flies by the upright look
  *   04-pole-1..6       locked, a drag up, held: the nose climbs to straight up and stops there, no flip, no spin
  *   05-pole-pushed     the drag kept on past it: still short of straight up, the heading kept
  *   06-unlocked-pole   pressed again: unlocked and nothing turned; nose up is off upright, so RIGHT SHIP shows, as ever
@@ -127,8 +127,8 @@ async function fly(size) {
   // 3. Pressed: locked, gold.
   await press()
   await run(600)
-  const c = await shot('03-lock-on', 'LOCK UPRIGHT on, gold')
-  check(`${size}: locked: gold, Lock, the attitude parked`, c.locked && c.cls.includes('is-locked') && /lucide-lock(?!-open)/.test(c.icon) && c.color === 'rgb(255, 207, 74)' && !c.att, `${c.cls} ${c.color} att ${c.att}`)
+  const c = await shot('03-lock-on', 'LOCKED, gold')
+  check(`${size}: locked: LOCKED, gold, Lock, the attitude parked`, c.word === 'LOCKED' && c.locked && c.cls.includes('is-locked') && /lucide-lock(?!-open)/.test(c.icon) && c.color === 'rgb(255, 207, 74)' && !c.att, `${c.cls} ${c.color} att ${c.att}`)
   check(`${size}: same slot locked`, !!c.box && c.box.every((x, i) => Math.abs(x - b.box[i]) < 0.5))
   check(`${size}: kept on this device`, /"on":/.test(c.kept), c.kept)
   if (!phone) {

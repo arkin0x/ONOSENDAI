@@ -1,8 +1,8 @@
 /**
  * rightShipButton.test.tsx - the one slot under the compass while you fly a ship (hud/RightShipButton.tsx; owner,
  * 2027-01-01): RIGHT SHIP with the ship's wheel while tipped and unlocked, as before; LOCK UPRIGHT with LockOpen while
- * unlocked and upright; gold with Lock once locked. The CTRL key printed in every state, both words in one cell so the
- * button is the same width in each, and nothing at all out of a flying seat.
+ * unlocked and upright; LOCKED in gold with Lock once locked. The CTRL key printed in every state, both words in one cell so the
+ * button is the same width in each (every word in one cell), and nothing at all out of a flying seat.
  */
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
@@ -50,6 +50,7 @@ describe('RIGHT SHIP / LOCK UPRIGHT, one slot', () => {
     expect(html).toContain('lucide-ship-wheel')
     expect(html).toContain('<span class="rightship__word">RIGHT SHIP</span>')
     expect(html).toContain('<span class="rightship__word is-spare">LOCK UPRIGHT</span>')
+    expect(html).toContain('<span class="rightship__word is-spare">LOCKED</span>')
     expect(html).toContain('<kbd class="rightship__key" aria-hidden="true">CTRL</kbd>')
     expect(html).toContain('aria-keyshortcuts="Control"')
   })
@@ -62,29 +63,36 @@ describe('RIGHT SHIP / LOCK UPRIGHT, one slot', () => {
     expect(html).toContain('lucide-lock-open')
     expect(html).toContain('<span class="rightship__word">LOCK UPRIGHT</span>')
     expect(html).toContain('<span class="rightship__word is-spare">RIGHT SHIP</span>')
+    expect(html).toContain('<span class="rightship__word is-spare">LOCKED</span>')
     expect(html).toContain('aria-pressed="false"')
     expect(html).toContain('>CTRL</kbd>')
   })
 
-  it('locked: gold (is-locked), Lock, pressed, CTRL; RIGHT SHIP never over it', () => {
+  it('locked: LOCKED, gold (is-locked), Lock, pressed, CTRL; RIGHT SHIP never over it', () => {
     useShip.setState({ seated: SAILFIN })
     setLockUpright(true)
     const html = draw()
     expect(cls(html)).toEqual(expect.arrayContaining(['is-on', 'is-lock', 'is-locked']))
     expect(html).toMatch(/lucide-lock(?!-open)/)
     expect(html).not.toContain('lucide-lock-open')
+    expect(html).toContain('<span class="rightship__word">LOCKED</span>')
+    expect(html).toContain('<span class="rightship__word is-spare">LOCK UPRIGHT</span>')
     expect(html).toContain('aria-pressed="true"')
     expect(html).toContain('>CTRL</kbd>')
   })
 
-  it('both words in every state (the width never changes), faded in place under a card or menu', () => {
+  it('all three words in every state (the width never changes), faded in place under a card or menu', () => {
     useShip.setState({ seated: SAILFIN })
-    for (const right of [true, false]) {
+    for (const [right, locked] of [[true, false], [false, false], [false, true]]) {
       useRightShip.setState({ shows: right })
+      setLockUpright(locked)
       const html = draw()
       expect(html).toContain('>RIGHT SHIP</span>')
       expect(html).toContain('>LOCK UPRIGHT</span>')
+      expect(html).toContain('>LOCKED</span>')
+      expect(html.match(/class="rightship__word"/g)).toHaveLength(1)
     }
+    setLockUpright(false)
     const hidden = draw(true)
     expect(cls(hidden)).not.toContain('is-on')
     expect(hidden).toContain('tabindex="-1"')

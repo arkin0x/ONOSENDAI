@@ -13,8 +13,9 @@
  * button ... Lock Upright should have lucide lock-open icon, and when activated the border, icon, and text should become
  * gold and the icon should change to lucide lock"; "pressing RIGHT SHIP rights your ship as it does today. the button
  * turns to unlocked LOCK UPRIGHT white, and pressing again locks and turns to gold"): the same slot the whole flight.
- * RIGHT SHIP while tipped and unlocked, exactly as before; LOCK UPRIGHT otherwise, white with LockOpen, gold with Lock
- * once locked (store/lockUpright.ts). Both words sit in one cell, so the button is as wide in every state.
+ * RIGHT SHIP while tipped and unlocked, exactly as before; LOCK UPRIGHT otherwise, white with LockOpen; once locked,
+ * LOCKED in gold with Lock (owner, 2027-01-01: "when it's locked and golden, change the text to 'LOCKED'";
+ * store/lockUpright.ts). Every word sits in one cell, so the button is as wide in every state.
  */
 
 import { useEffect } from 'react'
@@ -26,6 +27,9 @@ import { useShip } from '../store/useShip'
 import { walkDown } from '../store/useWalk'
 
 function press(): void { rightShipPress(upOf(walkDown())) }
+
+/** Every word the slot shows, all in one cell: the widest sets the button's width in every state. */
+const WORDS = ['RIGHT SHIP', 'LOCK UPRIGHT', 'LOCKED'] as const
 
 export function RightShipButton({ hidden = false }: { hidden?: boolean }): JSX.Element | null {
   const flying = useShip((s) => !!s.seated && !s.seated.ground)
@@ -55,6 +59,7 @@ export function RightShipButton({ hidden = false }: { hidden?: boolean }): JSX.E
     ? 'Right ship: upright again, the heading kept'
     : locked ? 'Lock upright: on, the ship held upright' : 'Lock upright: off, the ship turns freely'
   const Icon = right ? ShipWheel : locked ? Lock : LockOpen
+  const word = right ? 'RIGHT SHIP' : locked ? 'LOCKED' : 'LOCK UPRIGHT'
   const cls = ['rightship', 'chamfered', shows ? 'is-on' : '', right ? 'is-right' : 'is-lock', !right && locked ? 'is-locked' : ''].filter(Boolean).join(' ')
   return (
     <button
@@ -73,8 +78,7 @@ export function RightShipButton({ hidden = false }: { hidden?: boolean }): JSX.E
     >
       <Icon className="rightship__icon" size={12} strokeWidth={2} aria-hidden="true" />
       <span className="rightship__words" aria-hidden>
-        <span className={right ? 'rightship__word' : 'rightship__word is-spare'}>RIGHT SHIP</span>
-        <span className={right ? 'rightship__word is-spare' : 'rightship__word'}>LOCK UPRIGHT</span>
+        {WORDS.map((w) => <span key={w} className={w === word ? 'rightship__word' : 'rightship__word is-spare'}>{w}</span>)}
       </span>
       <kbd className="rightship__key" aria-hidden>{RIGHT_SHIP_KEY}</kbd>
     </button>

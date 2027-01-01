@@ -19,10 +19,11 @@ import { useCyberspace } from './useCyberspace'
 import { useWellSpot } from './wellTakes'
 import type { Cell } from '../lib/wellGrid/wellGrid'
 import { useWorkshop } from './useWorkshop'
+import { resolvePartsShared } from '../lib/parts'
 import { useTerrain, headNow } from './useTerrain'
 import { busy, startHeld } from './hotbarPlace'
 import { endMainPlacing, mainPlacing, placeMainAt } from './mainPlace'
-import { buildsOf, centreInField, placeShardOnWell, wellAim, wellCursor, wellLook, wellNudge, wellPending, wellShardAim, type WellAim } from './wellBuilds'
+import { centreInField, placeShardOnWell, shardSeatedAt, wellAim, wellCursor, wellLook, wellNudge, wellPending, wellShardAim, type WellAim } from './wellBuilds'
 import { wellNudgeHook } from './wellNudgeHook'
 import { moveNameOf, stepCell } from '../lib/wellGrid/wellStep'
 import { cellCentre } from '../lib/wellGrid/wellGrid'
@@ -43,6 +44,9 @@ export function pendingWellShard(): { id: string; model: ShardModel } | null {
 wellPending.shard = () => pendingWellShard() !== null
 // A workshop shard's own size, for one put on a well straight from the hand.
 wellPending.unitOf = (id) => useWorkshop.getState().shards.find((x) => x.id === id)?.unit ?? 0
+wellPending.modelOf = (id) => (useWorkshop.getState().shards.find((x) => x.id === id) as ShardModel | undefined) ?? null
+wellPending.stamp = () => useWorkshop.getState().shards
+wellPending.partsOf = (m) => resolvePartsShared(m)
 
 /** The quarter turns about up the lined-up TURN card adds to a shard's facing on a well (its Y), else none. */
 export function wellQuarters(): number {
@@ -66,7 +70,7 @@ const cellSpot = (well: string, c: Cell): string => `well:${well}:${c.f}:${c.i}:
  */
 export function wellSpot(aim: WellAim): string | null {
   const h = aim.hit?.cell
-  if (!aim.air && h && buildsOf(aim.well.id).shards.has(`${h.f}:${h.i}:${h.j}:${h.k}`)) return cellSpot(aim.well.id, h)
+  if (!aim.air && h && shardSeatedAt(aim.well.id, h) !== null) return cellSpot(aim.well.id, h)
   return aim.target ? cellSpot(aim.well.id, aim.target) : null
 }
 
@@ -77,12 +81,12 @@ export function placePendingOnWell(aim: WellAim): boolean {
   // On the spot of the last one: it waits for a move, as the cards' PLACED HERE says (useShards atLastSpot).
   if (wellSpot(aim) === useWellSpot.getState().spot && atLastSpot(useShards.getState(), useCyberspace.getState())) return true
   const t = aim.target
-  const key = `${t.f}:${t.i}:${t.j}:${t.k}`
-  const before = buildsOf(aim.well.id).shards.has(key)
+  // Seated in the aimed cell (its origin may be under it, or over it: store/wellBuilds.ts settledShardCell).
+  const before = shardSeatedAt(aim.well.id, t) !== null
   // At the size the cards say (SCALE), as the world places it.
   const placed = placeShardOnWell(aim, p.id, p.model, wellQuarters(), useShards.getState().deployUnit)
   // In the cell now: the cards go on as after any placement (lined up again, the count, DONE).
-  if (!before && buildsOf(aim.well.id).shards.has(key)) useShards.getState().placedElsewhere(cellSpot(aim.well.id, t))
+  if (!before && shardSeatedAt(aim.well.id, t) !== null) useShards.getState().placedElsewhere(cellSpot(aim.well.id, t))
   return placed
 }
 

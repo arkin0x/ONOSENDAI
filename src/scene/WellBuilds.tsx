@@ -26,7 +26,7 @@ import { clearTable, seeThroughTable, tileTable } from '../lib/terrain/blocks'
 import { idx } from '../lib/terrain/coords'
 import { ATLAS, CELL, PER_ROW, buildAtlas } from '../lib/terrain/tiles'
 import { stateAt } from '../lib/wildWells/wildWells'
-import { aimSpin, blockForWell, buildsOf, inBody, placeableOnWell, shardInHand, wellModel, wellPending, wellShardAim, startWellBuild, useWellBuilds, wellAirRefusal, type SandboxWell } from '../store/wellBuilds'
+import { aimSpin, blockForWell, buildsOf, inBody, placeableOnWell, settledShardCell, shardInHand, wellModel, wellPending, wellShardAim, startWellBuild, useWellBuilds, wellAirRefusal, type SandboxWell } from '../store/wellBuilds'
 import { useCyberspace } from '../store/useCyberspace'
 import { useWorkshop } from '../store/useWorkshop'
 import { wildClock } from '../store/wildClock'
@@ -308,10 +308,12 @@ export function wellShardFit(model: ShardModel, unit: number): { s: number; lift
  * ShardMesh draws a model in the render mapping (z flipped, lib/pose.ts); this frame is the well's own axes, so the flip
  * is undone here (FLIP_Z) and the model's +X, +Y and +Z land on the frame's exactly, never mirrored.
  */
-function Fitted({ model, unit, ghost = false }: { model: ShardModel; unit: number; ghost?: boolean }): JSX.Element {
+function Fitted({ model, unit, ghost = false, seated = false }: { model: ShardModel; unit: number; ghost?: boolean; seated?: boolean }): JSX.Element {
   const fit = useMemo(() => wellShardFit(model, unit), [model, unit])
+  // Kept by its origin's cell (store/wellBuilds.ts settledShardCell): drawn with its origin on the foot. One kept before
+  // that (no sink) stands with its lowest point on its cell's floor, as it did.
   return (
-    <group position={[0, fit.lift, 0]}>
+    <group position={[0, seated ? 0 : fit.lift, 0]}>
       <group scale={FLIP_Z}>
         {ghost ? <ShardMesh shard={model} scale={fit.s} ghost headlamp world noBloom edges /> : <ShardMesh shard={model} scale={fit.s} world headlamp />}
       </group>
@@ -323,7 +325,7 @@ function Fitted({ model, unit, ghost = false }: { model: ShardModel; unit: numbe
 const FLIP_Z: [number, number, number] = [1, 1, -1]
 
 /** One shard standing on the well, at its spin. */
-function WellShard({ grid, cell, spin, unit, model }: { grid: WellGrid; cell: Cell; spin: number; unit: number; model: ShardModel }): JSX.Element {
+function WellShard({ grid, cell, spin, unit, model, seated }: { grid: WellGrid; cell: Cell; spin: number; unit: number; model: ShardModel; seated: boolean }): JSX.Element {
   const ref = useRef<Group>(null)
   useEffect(() => {
     const g = ref.current
@@ -333,7 +335,7 @@ function WellShard({ grid, cell, spin, unit, model }: { grid: WellGrid; cell: Ce
   }, [grid, cell, spin])
   return (
     <group ref={ref} matrixAutoUpdate={false}>
-      <Fitted model={model} unit={unit} />
+      <Fitted model={model} unit={unit} seated={seated} />
     </group>
   )
 }
@@ -347,6 +349,7 @@ function WellShardGhost({ well, model }: { well: SandboxWell; model: ShardModel 
   // The size the cards say (SCALE), as the world's ghost.
   const unit = useShards((s) => s.deployUnit)
   const m = useMemo(() => new Array<number>(16), [])
+  const settled = useRef<{ key: string; model: ShardModel | null; cell: Cell }>({ key: '', model: null, cell: { f: 0, i: 0, j: 0, k: 0 } })
   useFrame(() => {
     const g = ref.current
     if (!g) return
@@ -355,12 +358,17 @@ function WellShardGhost({ well, model }: { well: SandboxWell; model: ShardModel 
     const t = a && a.target && (a.air || !inBody(well, a.target)) ? a.target : null
     g.visible = t !== null
     if (!a || !t) return
-    g.matrix.fromArray(wellShardMatrix(well.grid, t, aimSpin(a, wellQuarters()), m))
+    // Exactly as it will stand once placed: its origin in the cell it settles into (store/wellBuilds.ts settledShardCell),
+    // worked out again only when the cell, the turn, the size or the shard changes.
+    const spin = aimSpin(a, wellQuarters())
+    const key = `${t.f}:${t.i}:${t.j}:${t.k}:${spin}:${unit}`
+    if (settled.current.key !== key || settled.current.model !== model) settled.current = { key, model, cell: settledShardCell(well.grid, t, spin, model, unit) }
+    g.matrix.fromArray(wellShardMatrix(well.grid, settled.current.cell, spin, m))
     g.matrixWorldNeedsUpdate = true
   })
   return (
     <group ref={ref} matrixAutoUpdate={false} visible={false} userData={{ wellGhost: true }}>
-      <Fitted model={model} unit={unit} ghost />
+      <Fitted model={model} unit={unit} ghost seated />
     </group>
   )
 }
@@ -381,7 +389,7 @@ function WellFrame({ well, axes }: { well: SandboxWell; axes: ViewAxes }): JSX.E
     const model = (shards.find((s) => s.id === id) as ShardModel | undefined) ?? wellModel(id) ?? undefined
     if (!model) return []
     const [f, i, j, k] = key.split(':').map(Number)
-    return [{ key, cell: { f, i, j, k }, spin: builds.spins.get(key) ?? 0, unit: builds.units.get(key) ?? 0, model }]
+    return [{ key, cell: { f, i, j, k }, spin: builds.spins.get(key) ?? 0, unit: builds.units.get(key) ?? 0, model, seated: builds.sinks.has(key) }]
   }), [well, version, shards])
   // The aim: the hit cell's outline and the ghost where PLACE would go.
   const aim = useMemo(() => {
@@ -459,7 +467,7 @@ function WellFrame({ well, axes }: { well: SandboxWell; axes: ViewAxes }): JSX.E
   return (
     <group ref={frame} name="well-builds" matrixAutoUpdate={false}>
       {meshes.map((mesh) => <primitive key={mesh.id} object={mesh} />)}
-      {standing.map((s) => <WellShard key={s.key} grid={well.grid} cell={s.cell} spin={s.spin} unit={s.unit} model={s.model} />)}
+      {standing.map((s) => <WellShard key={s.key} grid={well.grid} cell={s.cell} spin={s.spin} unit={s.unit} model={s.model} seated={s.seated} />)}
       {held && <WellShardGhost well={well} model={held} />}
       <primitive object={aim.ghost} />
       <primitive object={aim.ghostLines} />

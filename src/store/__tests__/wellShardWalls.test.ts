@@ -299,6 +299,32 @@ describe('still shards on a well stop a walker (owner, 2027-01-01)', () => {
     expect(wellWalker.onCore).toBe(true)
   })
 
+  it('a jump standing pressed against a shard side: it rises, and W over the top lands on it', () => {
+    const lo: V3 = [-3, 0, -3], hi: V3 = [3, 1.5, 3]
+    const well = shardWell(box('Dais', lo, hi))
+    enterWalk()
+    walkKeyDown(key('KeyW'))
+    for (let t = 0; t < 300; t++) { frame(16); if (outside(inModel(well, drawn()), lo, hi) < 0.15) break }
+    for (let t = 0; t < 30; t++) frame(16)
+    walkKeyUp('KeyW')
+    for (let t = 0; t < 30; t++) frame(16)
+    expect(outside(inModel(well, drawn()), lo, hi)).toBeLessThan(0.2)
+    expect(wellWalker.grounded).toBe(true)
+    walkKeyDown(key('Space')); frame(16); walkKeyUp('Space')
+    let highest = 0, held = false
+    for (let t = 0; t < 200; t++) {
+      frame(16)
+      const q = inModel(well, drawn())
+      highest = Math.max(highest, over(well.grid))
+      if (!held && q[1] > 1.7) { walkKeyDown(key('KeyW')); held = true }
+      if (held && Math.abs(q[0]) < 2 && Math.abs(q[2]) < 2) { walkKeyUp('KeyW'); held = false; break }
+    }
+    if (held) walkKeyUp('KeyW')
+    expect(highest).toBeGreaterThan(1.7)
+    for (let t = 0; t < 120; t++) frame(16)
+    expect(inModel(well, drawn())[1]).toBeCloseTo(1.5, 2)
+  })
+
   it('a jump onto a shard 2 gibsons tall: stood on its top, and walked along it', () => {
     const lo: V3 = [-3, 0, -3], hi: V3 = [3, 2, 3]
     const well = shardWell(box('Crate', lo, hi))

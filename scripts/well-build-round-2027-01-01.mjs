@@ -137,9 +137,10 @@ for (const S of SIZES.length ? SIZES : ['412x915', '1440x900']) {
     const strip = async (bufs, name, height = 360) => {
       const p2 = await ctx.newPage()
       const imgs = bufs.map((b) => `<img src="data:image/png;base64,${b.toString('base64')}" style="height:${height}px;margin-right:4px">`).join('')
-      await p2.setContent(`<html><body style="margin:0;background:#000;display:flex;width:max-content">${imgs}</body></html>`)
+      await p2.setContent(`<html><body style="margin:0;background:#000"><div id="strip" style="display:flex;width:max-content">${imgs}</div></body></html>`)
       await p2.waitForTimeout(500)
-      await p2.screenshot({ path: `${OUT}/${S}-${name}.png`, fullPage: true })
+      // The frames only, not the page round them.
+      await p2.locator('#strip').screenshot({ path: `${OUT}/${S}-${name}.png` })
       await p2.close()
     }
     /**
@@ -249,7 +250,8 @@ for (const S of SIZES.length ? SIZES : ['412x915', '1440x900']) {
 
     if (ONLY.includes('still')) {
       // The platform 7 cells ahead along +x, its origin on the ground.
-      await setUp({}, { shards: { [`${F}:40:32:0`]: 'wellround-platform' }, sinks: { [`${F}:40:32:0`]: 0 } })
+      const still = { shards: { [`${F}:40:32:0`]: 'wellround-platform' }, sinks: { [`${F}:40:32:0`]: 0 } }
+      await setUp({}, still)
       await look([1, -0.1, 0])
       await page.waitForTimeout(2500)
       // Up to its side in strides, until a stride moves you no further (held there; W held long against a face you
@@ -284,23 +286,29 @@ for (const S of SIZES.length ? SIZES : ['412x915', '1440x900']) {
           const C = new Float64Array(3)
           const at = () => { wellField.centreOf(wellField.slotOf(w.key), C); const q = [wellWalker.p[0] - C[0], wellWalker.p[1] - C[1], wellWalker.p[2] - C[2]]; return { x: q[0], over: Math.hypot(...q) - w.grid.r } }
           const until = async (done, ms) => { const t0 = performance.now(); while (!done() && performance.now() - t0 < ms) await new Promise((r) => requestAnimationFrame(r)) }
+          const before = { active: wellHold.active, grounded: wellWalker.grounded, set: !!wellHold.jump }
           wellHold.jump?.()
+          const after = { grounded: wellWalker.grounded, v: [...wellWalker.v].map((q) => +q.toFixed(2)) }
           let top = 0
           await until(() => { top = Math.max(top, at().over); return at().over > 1.7 }, 3000)
-          k.walkKeyDown({ code: 'KeyW', ctrlKey: false, shiftKey: false, altKey: false, metaKey: false, preventDefault: () => {} })
-          await until(() => at().x > 5.6 || (wellWalker.grounded && at().over < 0.05), 3000)
+          const down = (code) => k.walkKeyDown({ code, ctrlKey: false, shiftKey: false, altKey: false, metaKey: false, preventDefault: () => {} })
+          down('KeyW')
+          // Let go over its near half, allowing for the next frame's move (a slow runner's frames are long).
+          let t = performance.now(), dt = 0.016
+          await until(() => { const n = performance.now(); dt = Math.min(0.25, (n - t) / 1000); t = n; return at().x + Math.max(0, wellWalker.v[0]) * dt > 5.6 || (wellWalker.grounded && at().over < 0.05) }, 3000)
           k.walkKeyUp('KeyW')
+          const let_go = +at().x.toFixed(3)
           await until(() => wellWalker.grounded, 5000)
+          await new Promise((r) => setTimeout(r, 800))
           const e = at()
-          return { top: +top.toFixed(3), x: +e.x.toFixed(3), over: +e.over.toFixed(3) }
+          return { before, after, let_go, top: +top.toFixed(3), x: +e.x.toFixed(3), over: +e.over.toFixed(3) }
         })
         console.log(S, 'jump', tries, JSON.stringify(jumped))
         if (jumped.over > 1) break
-        // Back off and up to its side again.
-        await key('KeyS', true); await page.waitForTimeout(250); await key('KeyS', false)
-        await page.waitForTimeout(800)
+        // From the start again, and up to its side.
+        await setUp({}, still)
         await look([1, -0.1, 0])
-        await page.waitForTimeout(800)
+        await page.waitForTimeout(2500)
         await toSide()
       }
       await page.waitForTimeout(1000)

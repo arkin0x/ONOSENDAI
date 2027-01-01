@@ -150,12 +150,20 @@ function bodyHit(walls: readonly ShardWall[], a: V, p: V, height: number): { s: 
  */
 const HEIGHTS = [FOOT, BODY / 4, BODY / 2, HEAD]
 
-/** The first face the body meets moving from `a` to `p`: the index into HEIGHTS it met at (`at`), `feet` for 0. */
+/**
+ * The first face the body meets moving from `a` to `p`: the index into HEIGHTS it met at (`at`), `feet` for 0. An
+ * underside (a face looking down) counts only for the head: under the body's head it is a flat base's lip lifted off
+ * the curve, over feet beside its side, and a jump pressed against that side was held there (2027-01-01).
+ */
 function bodyFirst(walls: readonly ShardWall[], a: V, p: V): { s: number; n: [number, number, number]; feet: boolean; at: number } | null {
   let best: { s: number; n: [number, number, number]; feet: boolean; at: number } | null = null
+  upAt(a)
+  const u0 = UP[0], u1 = UP[1], u2 = UP[2]
   for (let q = 0; q < HEIGHTS.length; q++) {
     const h = bodyHit(walls, a, p, HEIGHTS[q])
-    if (h && (!best || h.s < best.s)) best = { ...h, feet: q === 0, at: q }
+    if (!h || (best && h.s >= best.s)) continue
+    if (q < HEIGHTS.length - 1 && h.n[0] * u0 + h.n[1] * u1 + h.n[2] * u2 <= -GROUND) continue
+    best = { ...h, feet: q === 0, at: q }
   }
   return best
 }

@@ -242,10 +242,10 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name ==
       // A held turn (D) on the well: the path must curve off the great circle it was on (the racers' probe, 2027-01-01).
       await page.clock.pauseAt((await now(page)) + 500)
       await throttle(page, 1)
-      await page.clock.runFor(1500)
-      const a = (await sample(page)).n
-      await page.clock.runFor(100)
-      const b = (await sample(page)).n
+      let a, b
+      for (let t = 0; t < 6; t++) { await page.clock.runFor(250); const s = await sample(page); console.log(`[${name}] driving ${(t + 1) * 250} ms ${JSON.stringify(s)}`); a = b; b = s.n }
+      check(name, 'held by the well while driving', !!(a && b))
+      if (!a || !b) { await page.clock.resume(); await ctx.close(); continue }
       const plane = [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
       const pl = Math.hypot(...plane)
       await page.keyboard.down('KeyD')

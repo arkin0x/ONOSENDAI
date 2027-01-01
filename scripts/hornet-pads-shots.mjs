@@ -325,11 +325,11 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name ==
       for (let k = 1; k <= 8; k++) { await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: lx, y: ly - 9 * k, id: 7, radiusX: 8, radiusY: 8, force: 1 }] }); await page.waitForTimeout(40) }
       await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
     } else await page.evaluate(async () => (await import('/src/store/useShip.ts')).setThrottle(2))
-    let pressed = 0, leapt = 0, firstDead = null
+    let pressed = 0, leapt = 0, firstDead = null, skips = 0
     const t0 = Date.now()
     const RIDE_MS = Number(process.env.RIDE_MS ?? 90000)
     while (Date.now() - t0 < RIDE_MS) {
-      await page.waitForTimeout(2500)
+      await page.waitForTimeout(1200)
       const before = await state()
       if (!before.riding) { console.log(`[${name}]   the ride ended (out of the seat) after jump ${pressed}`); break }
       if (before.mode !== 'road') continue
@@ -338,7 +338,8 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name ==
       const len = /^ST-(\d+)/.exec(before.piece ?? '')?.[1]
       // A leap keeps its heading, so only pointed down the road (the bike drifts on its heading off the deck otherwise).
       const psi = await page.evaluate(async () => (await import('/src/scene/trackRide.ts')).track.rider.psi)
-      if (!len || (1 - before.frac) * Number(len) < Math.max(40, before.v * 2.2) || Math.abs(psi) > 0.06) continue
+      if (len && skips++ % 4 === 0) console.log(`[${name}]   on ${before.piece} at ${before.frac} v ${before.v} psi ${psi.toFixed(3)}`)
+      if (!len || (1 - before.frac) * Number(len) < Math.max(40, before.v * 2.2) || Math.abs(psi) > 0.12) continue
       const w0 = await walker()
       if (touch) await tapAt(await padBox('.walkside .touchpad__key--jump'))
       else { await page.keyboard.down('Space'); await page.waitForTimeout(120); await page.keyboard.up('Space') }

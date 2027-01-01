@@ -75,8 +75,13 @@ export const walkFrac = { x: 0, y: 0, z: 0 }
  * by it, never nearer the feet's height than the near plane's room, so a
  * stair is climbed smoothly and never looked at from inside. The avatar is
  * drawn on the step itself.
+ *
+ * `well`: on a gravity well's curved surface (`?wellbuild=1`, a build's
+ * layer stepped up onto: store/walkFluid.ts wellRise), the trail is along
+ * `well.up` instead, a unit vector in cyberspace axes (the step's own up, out
+ * from the core's centre), while `well.on`; `up` is then not used.
  */
-export const walkRise: { offset: number; up: { axis: AxisName; dir: 1 | -1 } } = { offset: 0, up: { axis: 'y', dir: 1 } }
+export const walkRise: { offset: number; up: { axis: AxisName; dir: 1 | -1 }; well: { on: boolean; up: [number, number, number] } } = { offset: 0, up: { axis: 'y', dir: 1 }, well: { on: false, up: [0, 1, 0] } }
 
 /**
  * Which way a fall's up is (walkFall): cyberspace `axis` in direction `dir`,

@@ -145,12 +145,16 @@ export function sweepBuilds(g: WellGrid, solid: Solid, p0: V, p: V, v: V, ground
     if (rin < 0) { rx -= rin * nn[0]; ry -= rin * nn[1]; rz -= rin * nn[2] }
     a[0] = hx; a[1] = hy; a[2] = hz
     if (!headFirst && hit.through === 'top') {
-      // On the cell's top: exactly on its outer sphere.
+      // On the cell's top, the rest of the move run as high over it as the sweep runs over the ground: a slide started
+      // exactly on the top sphere starts inside the cell to the ray walk, which then meets nothing at all, and the next
+      // step's riser was walked into with no step up (owner's sandbox, 2027-01-01: stuck at the second stair, then the
+      // camera in the riser). Put back onto the top sphere once the move is done (below).
       const top = g.r + (c.k + 1) * g.h
       const rho = len3(hx, hy, hz)
-      a[0] = hx * top / rho; a[1] = hy * top / rho; a[2] = hz * top / rho
+      const over = top + lift + EPS
+      a[0] = hx * over / rho; a[1] = hy * over / rho; a[2] = hz * over / rho
       standing = true
-      n[0] = a[0] / top; n[1] = a[1] / top; n[2] = a[2] / top
+      n[0] = hx / rho; n[1] = hy / rho; n[2] = hz / rho
     }
     p[0] = a[0] + rx; p[1] = a[1] + ry; p[2] = a[2] + rz
   }

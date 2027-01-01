@@ -1781,7 +1781,7 @@ export function Rig(): JSX.Element {
         // the near plane's room, and kept out of the step in front. The
         // camera and what it looks at move together (the target, below), so
         // the way you look is unchanged.
-        rise: walkRise.offset < 0 ? { offset: walkRise.offset, axis: walkRise.up.axis, dir: walkRise.up.dir } : undefined,
+        rise: walkRise.offset < 0 ? { offset: walkRise.offset, axis: walkRise.up.axis, dir: walkRise.up.dir, lean: walkRise.well.on ? walkRise.well.up : undefined } : undefined,
         now: performance.now(),
       }, eyeVec)
       eyeShift.current.copy(eyeVec).multiplyScalar(eyeMix.current)

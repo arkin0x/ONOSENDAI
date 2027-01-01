@@ -225,6 +225,7 @@ export function resetFluid(): void {
   wildCarry.key = ''
   carryFrom.key = ''
   walkRise.offset = 0
+  walkRise.well.on = false
   st.v = zero()
   st.run = 0
   st.moss = 0
@@ -540,7 +541,7 @@ export function groundFluid(now: number = walkNow()): void {
     if (d) {
       if (foot.h === null) footLands(cs, d, now)
       groundWalker(now, d)
-    } else { footLetGo(); resetFoot(); walkRise.offset = 0 }
+    } else { footLetGo(); resetFoot(); if (!walkRise.well.on) walkRise.offset = 0 }
     handOver(cs, false)
     return
   }
@@ -746,6 +747,7 @@ function groundWalker(now: number, face: Readonly<AxisDirection> | null = null):
   if (walkRise.offset > -1e-4 * stepG) walkRise.offset = 0
   walkRise.up.axis = ui
   walkRise.up.dir = up.dir
+  walkRise.well.on = false
   foot.h = h
   foot.extra = h - base
   foot.upAxis = ui
@@ -867,6 +869,7 @@ export function stepFloor(lead: readonly [number, number, number], now: number =
     walkRise.offset -= jump
     walkRise.up.axis = up.axis
     walkRise.up.dir = up.dir
+    walkRise.well.on = false
   }
   stepKeep.lift = lift
   return lift
@@ -1589,6 +1592,7 @@ function wellFrame(gravity: boolean, idle: boolean, g: AxisDirection, plane: num
     wellHold.active = false
     wildCarry.key = ''
     carryFrom.key = ''
+    walkRise.well.on = false
     noPull()
     // Its landings start again from nothing the next time the wells take it: nothing heard while they did not.
     forgetCore()
@@ -1672,11 +1676,15 @@ function wellWalk(dt: number, now: number, length: bigint, plane: number): void 
   // Its speed down along its up coming in: whether coming to stand on a core is a landing, and how hard (store/wellSounds.ts).
   const down = -(b.v[0] * b.up[0] + b.v[1] * b.up[1] + b.v[2] * b.up[2])
   carryOn(dt)
+  // Standing on a well (its core or a build's top): how high over its centre, for a step up's trail (wellRise).
+  const riseCore = b.grounded ? b.core : -1
+  const riseFrom = riseCore >= 0 ? radiusOn(riseCore) : NaN
   for (subIo[SUB_LEFT] = dt; subIo[SUB_LEFT] > 1e-9 && fluidOn() && wellHold.active; subIo[SUB_LEFT] -= SUB_DT) {
     subIo[SUB_DT_I] = Math.min(SUB_DT, subIo[SUB_LEFT])
     wellSubstep(length, plane)
   }
   walkFromBody(k)
+  wellRise(riseCore, riseFrom, dt, k)
   carryNext()
   // Standing again: the double jump is back.
   if (b.grounded) wellAir.spent = false
@@ -1688,6 +1696,43 @@ function wellWalk(dt: number, now: number, length: bigint, plane: number): void 
   wellView.turned = true
   tellPull(dt)
   hearCore(b.onCore, b.onCore && b.core >= 0 && wellField.isMoving(b.core), down, now, b.grounded)
+}
+
+/** Where the well's centre is, for radiusOn. */
+const riseC = vec3()
+
+/** The walker's distance from the centre of the well in slot `core`, gibsons, or NaN when it is not known. */
+function radiusOn(core: number): number {
+  if (st.anchor) wellField.setAnchor(st.anchor)
+  if (!wellField.centreOf(core, riseC)) return NaN
+  const p = wellWalker.p
+  return Math.hypot(p[0] - riseC[0], p[1] - riseC[1], p[2] - riseC[2])
+}
+
+/**
+ * A step up on a well's curved surface (a build's layer, `?wellbuild=1`; owner, 2027-01-01: "should feel like anywhere
+ * else in cyberspace: a smooth step-up"), as fluid WALK's riser (groundWalker, RISE_FOLLOW_SPEED): the feet are on the
+ * step at once, and whatever they rose faster than RISE_FOLLOW_SPEED the camera trails, fading over GLIDE_TAU_S, along
+ * the step's own up (lib/walkEye.ts walkRise.well). `core` is the slot of the well the walker stood on as the frame's
+ * steps began (-1: none) and `from` its distance from that centre then. Standing on a world face under the wells,
+ * groundWalker trails it as everywhere.
+ */
+function wellRise(core: number, from: number, dt: number, k: number): void {
+  const b = wellWalker
+  if (wellHold.stand) return
+  let off = walkRise.well.on ? walkRise.offset * Math.exp(-dt / GLIDE_TAU_S) : 0
+  if (core >= 0 && b.grounded && b.core === core) {
+    const to = radiusOn(core)
+    const jump = to - from - RISE_FOLLOW_SPEED * k * dt
+    if (jump > 0) off -= jump
+    if (to > 1e-9) {
+      const u = walkRise.well.up
+      u[0] = (b.p[0] - riseC[0]) / to; u[1] = (b.p[1] - riseC[1]) / to; u[2] = (b.p[2] - riseC[2]) / to
+    }
+  }
+  if (off > -1e-4 * k) off = 0
+  walkRise.offset = off
+  walkRise.well.on = off < 0
 }
 
 // ---------------------------------------------------------------------------

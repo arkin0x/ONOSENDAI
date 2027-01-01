@@ -76,7 +76,7 @@ export interface EyeFrame {
    * are asked of the camera where it really is: a trail below the next
    * step's top is kept out of that step.
    */
-  rise?: { offset: number; axis: AxisDirection['axis']; dir: 1 | -1 }
+  rise?: { offset: number; axis: AxisDirection['axis']; dir: 1 | -1; lean?: readonly number[] }
   now: number
 }
 
@@ -108,8 +108,15 @@ export class WalkEyeRig {
     if (f.turn) out.applyQuaternion(f.turn)
     // A stair's trail (walkRise): down along its up, never nearer the feet's height than EYE_ROOM.
     if (f.rise && f.rise.offset < 0) {
-      const r = renderDirection(f.axes, f.rise.axis)
-      this.lower.set(r[0] * f.rise.dir, r[1] * f.rise.dir, r[2] * f.rise.dir)
+      const l = f.rise.lean
+      if (l) {
+        // On a gravity well's surface: along the step's own up (cyberspace axes), as the picture is drawn after the turn.
+        const x = renderDirection(f.axes, 'x'), y = renderDirection(f.axes, 'y'), z = renderDirection(f.axes, 'z')
+        this.lower.set(l[0] * x[0] + l[1] * y[0] + l[2] * z[0], l[0] * x[1] + l[1] * y[1] + l[2] * z[1], l[0] * x[2] + l[1] * y[2] + l[2] * z[2])
+      } else {
+        const r = renderDirection(f.axes, f.rise.axis)
+        this.lower.set(r[0] * f.rise.dir, r[1] * f.rise.dir, r[2] * f.rise.dir)
+      }
       const above = out.dot(this.lower)
       out.addScaledVector(this.lower, Math.max(f.rise.offset / 2 ** f.scaleExp, -Math.max(0, above - EYE_ROOM)))
     }
@@ -190,7 +197,10 @@ export class WalkEyeRig {
   }
 }
 
-/** Ways round the eye a face is looked for in (wellEye): eight across the walker's up, and up and down along it. */
+/** How far over the feet the eye is reached from (wellEye), gibsons: clear of the top a walker stands on, far under any eye. */
+const FOOT_LIFT = 0.01
+
+/** Ways round the eye a face is looked for in (wellEye): eight across the walker's up (level and on a slant up and down), and up and down along it. */
 const AROUND = 8
 
 /**
@@ -211,21 +221,26 @@ export function wellEye(cursor: Position, plane: number, lead: readonly number[]
     const share = wellBuildsOpen(cursor, plane, at(q), [w[0] * span, w[1] * span, w[2] * span])
     return share >= 1 ? length : Math.min(length, Math.max(0, share * span - margin))
   }
-  const len = Math.hypot(eye[0], eye[1], eye[2])
+  // Reached from a hair over the feet, along up: feet standing on a build's top are on its outer sphere, which the ray
+  // walk counts as inside that build, and the eye was then held at the feet, down in the step (owner, 2027-01-01: "the
+  // camera clips into the block face").
+  const foot = [u[0] * FOOT_LIFT, u[1] * FOOT_LIFT, u[2] * FOOT_LIFT]
+  const rel = [eye[0] - foot[0], eye[1] - foot[1], eye[2] - foot[2]]
+  const len = Math.hypot(rel[0], rel[1], rel[2])
   if (len > 1e-9) {
-    const s = along([0, 0, 0], [eye[0] / len, eye[1] / len, eye[2] / len], len) / len
+    const s = along(foot, [rel[0] / len, rel[1] / len, rel[2] / len], len) / len
     if (s < 1) {
-      const straight = [eye[0] * s, eye[1] * s, eye[2] * s]
+      const straight = [foot[0] + rel[0] * s, foot[1] + rel[1] * s, foot[2] + rel[2] * s]
       // Up, then over, as eyePlace reaches a head over the feet: straight up to its height, then level out to it; which
       // ever keeps the eye higher.
-      const ev = eye[0] * u[0] + eye[1] * u[1] + eye[2] * u[2]
-      const flat = [eye[0] - u[0] * ev, eye[1] - u[1] * ev, eye[2] - u[2] * ev]
+      const ev = rel[0] * u[0] + rel[1] * u[1] + rel[2] * u[2]
+      const flat = [rel[0] - u[0] * ev, rel[1] - u[1] * ev, rel[2] - u[2] * ev]
       const fl = Math.hypot(flat[0], flat[1], flat[2])
       let best = straight
       if (ev > 0 && fl <= ev) {
-        const rv = along([0, 0, 0], u, ev)
+        const rv = along(foot, u, ev)
         if (rv > s * ev + 1e-9) {
-          const top = [u[0] * rv, u[1] * rv, u[2] * rv]
+          const top = [foot[0] + u[0] * rv, foot[1] + u[1] * rv, foot[2] + u[2] * rv]
           const rl = fl > 0 ? along(top, [flat[0] / fl, flat[1] / fl, flat[2] / fl], fl) : 0
           best = fl > 0 ? [top[0] + (flat[0] / fl) * rl, top[1] + (flat[1] / fl) * rl, top[2] + (flat[2] / fl) * rl] : top
         }
@@ -241,9 +256,13 @@ export function wellEye(cursor: Position, plane: number, lead: readonly number[]
   a = [a[0] / al, a[1] / al, a[2] / al]
   const b = [u[1] * a[2] - u[2] * a[1], u[2] * a[0] - u[0] * a[2], u[0] * a[1] - u[1] * a[0]]
   const ways: number[][] = []
+  // Level, and half way up and down: a stair's nosing under and ahead of the eye is nearest on a slant (2027-01-01).
+  const H = Math.SQRT1_2
   for (let n = 0; n < AROUND; n++) {
     const t = (2 * Math.PI * n) / AROUND
-    ways.push([a[0] * Math.cos(t) + b[0] * Math.sin(t), a[1] * Math.cos(t) + b[1] * Math.sin(t), a[2] * Math.cos(t) + b[2] * Math.sin(t)])
+    const w = [a[0] * Math.cos(t) + b[0] * Math.sin(t), a[1] * Math.cos(t) + b[1] * Math.sin(t), a[2] * Math.cos(t) + b[2] * Math.sin(t)]
+    ways.push(w)
+    for (const e of [H, -H]) ways.push([w[0] * H + u[0] * e, w[1] * H + u[1] * e, w[2] * H + u[2] * e])
   }
   ways.push(u, [-u[0], -u[1], -u[2]])
   for (let step = 0; step < 4; step++) {

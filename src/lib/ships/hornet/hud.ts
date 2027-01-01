@@ -31,6 +31,9 @@ export interface ChevronInput {
   colour: HornetColour
   /** How much of the height the controls along the bottom take (0 to 1): the digits and pips stay above them. */
   clearBottom?: number
+  /** The highest top of a control standing under the digits (a racer's JUMP over LOOK on a narrow phone), px: the
+   * whole unit stays above it. */
+  keepAbove?: number
 }
 
 /** The Chevron's stroke at a share k of the top speed, between `t0` and `t1`. */
@@ -62,7 +65,9 @@ export function chevronSvg(o: ChevronInput): string {
   // it and the pips under them, all over the controls along the bottom.
   const floor = h * (1 - Math.min(0.6, Math.max(0, o.clearBottom ?? 0))) - 40 * s
   const size = 46 * s
-  const lowFoot = Math.min(h * 0.615, h * (1 - Math.min(0.6, Math.max(0, o.clearBottom ?? 0))) - 8 * s - (6 * s + size * 0.78 + size * 0.4))
+  const unit = 6 * s + size * 0.78 + size * 0.4
+  const lowFoot = Math.min(h * 0.615, h * (1 - Math.min(0.6, Math.max(0, o.clearBottom ?? 0))) - 8 * s - unit,
+    o.keepAbove !== undefined && Number.isFinite(o.keepAbove) ? o.keepAbove - 8 * s - unit : Infinity)
   const cx = w / 2, hw = (phone ? 68 : 190) * s, hh = (phone ? 44 : 96) * s, tmax = (phone ? 26 : 54) * s
   const ay = phone ? lowFoot - hh : 640 * sy
   const t = chevronThick(k, 1.6 * s, tmax)

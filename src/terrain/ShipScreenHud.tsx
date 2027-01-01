@@ -15,6 +15,20 @@ import { seatHudRoll } from '../lib/ships/rideLook'
 /** How often it is drawn, ms. */
 const EVERY_MS = 50
 
+/**
+ * The highest top of a racer's pad standing under the speed's digits (hud/RacerPads.tsx; a narrow phone's JUMP over
+ * LOOK), px: only one the digits' own width crosses, so the lever and STEER beside them never lift them.
+ */
+function middleControlTop(w: number): number | undefined {
+  const half = Math.min(110, w * 0.2)
+  let top: number | undefined
+  for (const el of document.querySelectorAll('.racerpad, .walkside--racer .touchpad__key')) {
+    const r = el.getBoundingClientRect()
+    if (r.width > 0 && r.left < w / 2 + half && r.right > w / 2 - half) top = Math.min(top ?? Infinity, r.top)
+  }
+  return top
+}
+
 function bottomShare(): number {
   const bar = document.querySelector('.terrain-hotbar')
   const h = window.innerHeight
@@ -38,11 +52,12 @@ export function ShipScreenHud(): JSX.Element | null {
       if (!el) return
       const w = window.innerWidth, h = window.innerHeight
       const speed = Math.round(Math.abs(shipFlight.speed) * 2) / 2
-      const key = `${w}x${h}:${speed}:${shipFlight.top}`
+      const keepAbove = middleControlTop(w)
+      const key = `${w}x${h}:${speed}:${shipFlight.top}:${keepAbove ?? ''}`
       if (key === was) return
       was = key
       el.setAttribute('viewBox', `0 0 ${w} ${h}`)
-      el.innerHTML = draw({ w, h, speed, top: shipFlight.top, clearBottom: bottomShare() })
+      el.innerHTML = draw({ w, h, speed, top: shipFlight.top, clearBottom: bottomShare(), keepAbove })
       // It turns about its own middle (what it draws), as if mounted there.
       try { const b = el.getBBox(); if (b.width > 0) el.style.transformOrigin = `${Math.round(b.x + b.width / 2)}px ${Math.round(b.y + b.height / 2)}px` } catch { /* upright */ }
     }

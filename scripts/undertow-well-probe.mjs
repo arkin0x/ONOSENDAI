@@ -153,22 +153,58 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name ==
   // The drive: W held (a desk) or the top detent (a phone's pad, set directly: the probe is about the ride, not the pad).
   if (opts.hasTouch) await page.evaluate(async () => { const p = await import('/src/lib/ships/undertow/pad.ts'); p.hoverPad.locked = true })
   await page.keyboard.down('KeyW')
-  for (let i = 1; i <= 12; i++) {
+  for (let i = 1; i <= 8; i++) {
     await page.waitForTimeout(500)
-    const s = await state()
-    console.log(`[${name}] drive ${i * 0.5}s: ${JSON.stringify(s)}`)
-    if (i % 4 === 0) await page.screenshot({ path: `${OUT}/p2-drive-${i}-${name}.png`, timeout: 120000 })
+    console.log(`[${name}] drive ${i * 0.5}s: ${JSON.stringify(await state())}`)
   }
-  // A turn held: D.
+  // Every frame for a while, in the page: the camera's least share of the core radius (under 1: inside the core), and
+  // the plane the path goes round in (p x v), before and after D is held.
+  const sweep = (turn) => page.evaluate(async ([turn]) => {
+    const cs = (await import('/src/store/useCyberspace.ts')).useCyberspace
+    const { fluidState } = await import('/src/store/walkFluid.ts')
+    const w = window.__probeWell
+    const at = () => { const c = cs.getState(); const fr = fluidState().frac; return [Number(c.cursor.x - BigInt(w.x)) + fr.x, Number(c.cursor.y - BigInt(w.y)) + fr.y, Number(c.cursor.z - BigInt(w.z)) + fr.z] }
+    let core = null
+    window.__scene.traverse((o) => { const g = o.geometry; if (!core && o.isMesh && o.visible && g) { if (!g.boundingSphere) g.computeBoundingSphere(); if (Math.abs((g.boundingSphere?.radius ?? 0) * o.matrixWorld.getMaxScaleOnAxis() - 32) < 1.5) core = o } })
+    let least = 9, n = 0
+    const planes = []
+    let prev = at()
+    const t0 = performance.now()
+    while (performance.now() - t0 < 2000) {
+      await new Promise((r) => requestAnimationFrame(r))
+      n++
+      if (core) { const c = core.geometry.boundingSphere.center.clone().applyMatrix4(core.matrixWorld); const R = core.geometry.boundingSphere.radius * core.matrixWorld.getMaxScaleOnAxis(); least = Math.min(least, window.__camera.position.distanceTo(c) / R) }
+      const p = at(), v = [p[0] - prev[0], p[1] - prev[1], p[2] - prev[2]]
+      const nn = [p[1] * v[2] - p[2] * v[1], p[2] * v[0] - p[0] * v[2], p[0] * v[1] - p[1] * v[0]], L = Math.hypot(...nn)
+      if (L > 1e-6) planes.push(nn.map((x) => x / L))
+      prev = p
+    }
+    const a = planes[0], z = planes[planes.length - 1]
+    const turned = a && z ? Math.round((Math.acos(Math.max(-1, Math.min(1, a[0] * z[0] + a[1] * z[1] + a[2] * z[2]))) * 180) / Math.PI) : null
+    return { frames: n, least: Math.round(least * 100) / 100, pathPlaneTurnedDeg: turned }
+  }, [turn])
+  console.log(`[${name}] 2 s straight, every frame: ${JSON.stringify(await sweep(false))}`)
+  // Top, side and underside frames, taken as the craft passes each.
+  const upY = async () => (await page.evaluate(async () => (await import('/src/store/wellHold.ts')).wellView.up[1]))
+  for (const [what, test] of [['top', (y) => y > 0.85], ['side', (y) => Math.abs(y) < 0.25], ['under', (y) => y < -0.85]]) {
+    let y = await upY()
+    for (let k = 0; k < 60 && !test(y); k++) { await page.waitForTimeout(40); y = await upY() }
+    await page.screenshot({ path: `${OUT}/well-${what}-${name}.png`, timeout: 120000 })
+    console.log(`[${name}] frame ${what}: up.y at the ask ${Math.round(y * 100) / 100}`)
+  }
+  await view(false)
+  for (const [what, test] of [['top', (y) => y > 0.85], ['side', (y) => Math.abs(y) < 0.25], ['under', (y) => y < -0.85]]) {
+    let y = await upY()
+    for (let k = 0; k < 60 && !test(y); k++) { await page.waitForTimeout(40); y = await upY() }
+    await page.screenshot({ path: `${OUT}/seat-${what}-${name}.png`, timeout: 120000 })
+  }
+  console.log(`[${name}] seat, 2 s straight, every frame: ${JSON.stringify(await sweep(false))}`)
+  await view(true)
+  // A turn held: D, every frame.
   await page.keyboard.down('KeyD')
-  for (let i = 1; i <= 6; i++) {
-    await page.waitForTimeout(500)
-    console.log(`[${name}] turn ${i * 0.5}s: ${JSON.stringify(await state())}`)
-  }
+  console.log(`[${name}] 2 s with D held, every frame: ${JSON.stringify(await sweep(true))}`)
   await page.screenshot({ path: `${OUT}/p3-turn-${name}.png`, timeout: 120000 })
   await page.keyboard.up('KeyD'); await page.keyboard.up('KeyW')
-  await view(false)
-  await page.screenshot({ path: `${OUT}/p4-seat-${name}.png`, timeout: 120000 })
   console.log(`[${name}] events answered at the socket here (none reached a relay): ${sent}`)
   await ctx.close()
 }

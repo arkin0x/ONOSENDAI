@@ -1,8 +1,10 @@
 /**
  * followRoom.ts - how much room there is behind you, for VIEW's camera (scene/followCam.ts): the field's blocks, read
  * cell by cell along five rays (the middle of the picture and its corners, so no edge of it looks into a block), and the
- * faces of placed shards, chests and doors (store/walkWalls.ts cameraSweep). It only looks: no wall is built, moved or
- * waited for because a camera asked. Asked several times a frame, so the rays make nothing.
+ * faces of placed shards, chests and doors (store/walkWalls.ts cameraSweep), and the core of the gravity well that holds
+ * you (coreRoom: riding round a core fast, the camera behind was taken inside the ball, owner 2027-01-01: "hovercrafts
+ * just don't seem to work on wells at all"). It only looks: no wall is built, moved or waited for because a camera
+ * asked. Asked several times a frame, so the rays make nothing.
  */
 
 import { Matrix4, Vector3 } from 'three'
@@ -11,6 +13,7 @@ import { csDirectionInto } from '../lib/pose'
 import type { Position, ViewAxes } from '../lib/space'
 import { cameraSweep } from '../store/walkWalls'
 import { terrainSession } from '../store/useTerrain'
+import { wellField, wellHold, wellWalker } from '../store/wellHold'
 import { cellReaders, drawnScale, fieldMatrix, fieldVisible } from './TerrainLayer'
 
 /** How far off the middle ray the corner rays end, in cells: the near plane's corners and a little. */
@@ -24,6 +27,28 @@ const e = new Vector3()
 /** The sweep's start and way, cyberspace axes: written afresh for each ray, kept by nobody. */
 const sweepFrom: [number, number, number] = [0, 0, 0]
 const sweepWay: [number, number, number] = [0, 0, 0]
+/** The held core's middle less the cursor's gibson, gibsons, and its radius (wellField coreFrom). */
+const coreAt = new Float64Array(4)
+/** How far off a core's surface the camera keeps, gibsons: the near plane and a little. */
+export const CORE_CLEAR = 0.8
+
+/**
+ * Where a ray from `f` along `d` (cyberspace axes, gibsons; `d` the whole length) first meets the ball of radius `r`
+ * round `c`, as a share of `d` (0 to 1), or 1 when it never does on the way. Starting inside the ball: 0.
+ */
+export function ballShare(f: readonly number[], d: readonly number[], c: ArrayLike<number>, r: number): number {
+  const fx = f[0] - c[0], fy = f[1] - c[1], fz = f[2] - c[2]
+  const a = d[0] * d[0] + d[1] * d[1] + d[2] * d[2]
+  if (!(a > 1e-12) || !(r > 0)) return 1
+  const b = fx * d[0] + fy * d[1] + fz * d[2]
+  const cc = fx * fx + fy * fy + fz * fz - r * r
+  if (cc <= 0) return 0
+  if (b >= 0) return 1
+  const disc = b * b - a * cc
+  if (disc < 0) return 1
+  const t = (-b - Math.sqrt(disc)) / a
+  return t >= 0 && t < 1 ? t : 1
+}
 
 export class FollowRoom {
   private blocks: ((i: number, j: number, k: number) => boolean) | null = null
@@ -58,8 +83,23 @@ export class FollowRoom {
       csDirectionInto(sweepWay, this.axes, dir.x * best, dir.y * best, dir.z * best)
       const s = cameraSweep(this.plane, this.cursor, sweepFrom, sweepWay)
       if (s !== null) best *= s
+      best *= this.coreRoom()
     }
     return best
+  }
+
+  /**
+   * The share of the last sweep (sweepFrom along sweepWay) clear of the core of the well that holds you, kept CORE_CLEAR
+   * off its surface: 1 with no well holding you. The core is a ball, so one ray is exact.
+   */
+  private coreRoom(): number {
+    if (!wellHold.active || wellWalker.core < 0 || !this.cursor) return 1
+    if (!wellField.coreFrom(wellWalker.core, this.cursor, this.plane, coreAt)) return 1
+    // From a point nearer the surface than the clearance (a low eye), the ball through that point: the camera never
+    // comes in nearer the core than where the sweep starts, and a sweep away from the core is always clear.
+    const away = Math.hypot(sweepFrom[0] - coreAt[0], sweepFrom[1] - coreAt[1], sweepFrom[2] - coreAt[2])
+    const r = Math.max(coreAt[3], Math.min(coreAt[3] + CORE_CLEAR, away - 0.01))
+    return ballShare(sweepFrom, sweepWay, coreAt, r)
   }
 
   /** Whether the render point `p` is inside a block. */

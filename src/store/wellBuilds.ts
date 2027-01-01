@@ -9,7 +9,7 @@
  * | the grid | lib/wellGrid: the cube-sphere grid of rules 1 and 2, one shell (8 layers on a 32 core) |
  * | the builds | each well's cells, kept in this device's storage only, keyed by the well id W and the cell (`f:i:j:k`): stored relative to the core's centre, in its frame |
  * | place, mine | TERRAIN's PLACE and MINE, aimed by the exact ray walk in the well frame (scene/TerrainLayer.tsx asks wellAimAt first): a block from the hotbar into the cell before the face hit, taken from the bag as PLACE takes it; MINE takes a built cell back into the bag. The core is never dug |
- * | a shard | a shard in hand is set on the cell, standing on the well's local up there, in the same frame (scene/WellBuilds.tsx); kept by the cell its origin is in, which may be in shell -1 under the ground, settled so its lowest point rests on the aimed cell's floor (lib/wellGrid/shardPose.ts settleOrigin; owner, 2027-01-01) |
+ * | a shard | a shard in hand is set on the cell, standing on the well's local up there, in the same frame (scene/WellBuilds.tsx); kept by the cell its origin is in, which may be in shell -1 under the ground, settled so its lowest point is on the aimed cell's floor or just over it, never under; the entry alone places it, the same on every device (lib/wellGrid/shardPose.ts settleOrigin; owner and coordinator, 2027-01-01) |
  * | walking | the walker's step (lib/gravityWell/wellWalk.ts) asks wellBuildsHook: it stands on a cell's outer sphere and stops at its side planes (lib/wellGrid/collide.ts); standing on a build is standing on its well, so a wild well's build carries you (rule 4) |
  * | step 2 | a moving copy of a real wild well with a 16 core, planted near the start (for this page load only), its builds kept by the real well's W: drawn at the core's place now plus their offset |
  *
@@ -25,7 +25,7 @@ import { placedBounds, type Placed } from 'sno-core/parts'
 import { positionHex } from '../lib/events'
 import { cellOf, gridOf, inLayers, rayWalk, sameCell, type Cell, type RayHit, type WellGrid } from '../lib/wellGrid/wellGrid'
 import { snapToBuild, sweepBuilds } from '../lib/wellGrid/collide'
-import { facingSpin, modelPoints, settleOrigin, shardLayer, shardSpin, wellShardMatrix } from '../lib/wellGrid/shardPose'
+import { facingSpin, lowestOf, modelPoints, settleLayers, settleOrigin, shardLayer, shardSpin, wellShardMatrix } from '../lib/wellGrid/shardPose'
 import { firstShardWall, poseShardWall, snapShardWalls, sweepShardWalls, type ShardWall } from '../lib/wellGrid/shardWalls'
 import { wallMesh, withAuthoredConstrain, type WallMesh } from '../lib/walkConstrain'
 import { offsetCell, type WellLook, type WellOffset } from '../lib/wellGrid/wellStep'
@@ -86,11 +86,11 @@ export interface Builds {
   /** Each shard's size, as the world's (the deploy's SCALE, a model unit 2^unit gibsons): 0, its own, is not kept. */
   units: Map<string, number>
   /**
-   * Each shard's seat, the cell it was placed into (its lowest point rests on that cell's floor), as layers over the cell
-   * its origin is in (the key). A shard missing here was placed before origins were kept (2027-01-01): its key is its
-   * seat, and it is drawn with its lowest point on that cell's floor, as then.
+   * The shards kept before origins were (2027-01-01), by key: each is its own seat, and is drawn with its lowest point on
+   * its cell's floor, as then. Every other shard is drawn from its origin, the key, and nothing else: the stored entry
+   * alone places it, the same on every device; its seat follows from it (seatKeyOf).
    */
-  sinks: Map<string, number>
+  lifted: Set<string>
 }
 
 export interface WellBuildsState {
@@ -116,45 +116,93 @@ const built = new Map<string, Builds>()
 export function buildsOf(W: string): Builds {
   let b = built.get(W)
   if (b) return b
-  b = { blocks: new Map(), shards: new Map(), spins: new Map(), units: new Map(), sinks: new Map() }
+  b = { blocks: new Map(), shards: new Map(), spins: new Map(), units: new Map(), lifted: new Set() }
   try {
-    const raw = JSON.parse(storage()?.getItem(CELLS_KEY(W)) ?? 'null') as { blocks?: Record<string, number>; shards?: Record<string, string>; spins?: Record<string, number>; units?: Record<string, number>; sinks?: Record<string, number> } | null
+    const raw = JSON.parse(storage()?.getItem(CELLS_KEY(W)) ?? 'null') as { v?: number; blocks?: Record<string, number>; shards?: Record<string, string>; spins?: Record<string, number>; units?: Record<string, number>; lifted?: string[]; sinks?: Record<string, number> } | null
     for (const [k, v] of Object.entries(raw?.blocks ?? {})) if (/^\d:\d+:\d+:\d+$/.test(k) && Number.isInteger(v) && v > 0 && v < 255) b.blocks.set(k, v)
     // A shard's origin may be under the ground, in shell -1 (k -32 to -1); a block never.
     for (const [k, v] of Object.entries(raw?.shards ?? {})) if (/^\d:\d+:\d+:-?\d+$/.test(k) && Number(k.split(':')[3]) >= -32 && typeof v === 'string' && v.length < 256) b.shards.set(k, v)
     for (const [k, v] of Object.entries(raw?.spins ?? {})) if (b.shards.has(k) && Number.isInteger(v) && v >= 0 && v < 360) b.spins.set(k, v)
     for (const [k, v] of Object.entries(raw?.units ?? {})) if (b.shards.has(k) && Number.isInteger(v) && Math.abs(v) <= 16) b.units.set(k, v)
-    for (const [k, v] of Object.entries(raw?.sinks ?? {})) if (b.shards.has(k) && Number.isInteger(v) && Math.abs(v) <= 64) b.sinks.set(k, v)
-    // One made before origins were kept is its own seat; one whose origin is under the ground always has its seat.
-    for (const k of [...b.shards.keys()]) if (Number(k.split(':')[3]) < 0 && !b.sinks.has(k)) { b.shards.delete(k); b.spins.delete(k); b.units.delete(k) }
+    if (raw?.v === 2) {
+      for (const k of Array.isArray(raw.lifted) ? raw.lifted : []) if (typeof k === 'string' && b.shards.has(k) && Number(k.split(':')[3]) >= 0) b.lifted.add(k)
+    } else {
+      // Kept before this form: one with a seat kept (this morning's sandbox) is drawn from its origin; one without was
+      // kept before origins were, and keeps its lift; one under the ground without a seat was never made.
+      const seated = raw?.sinks ?? {}
+      for (const k of [...b.shards.keys()]) {
+        if (k in seated) continue
+        if (Number(k.split(':')[3]) < 0) { b.shards.delete(k); b.spins.delete(k); b.units.delete(k) } else b.lifted.add(k)
+      }
+    }
   } catch { /* none kept */ }
   built.set(W, b)
   return b
 }
 
-/** The key of the seat of the shard kept under `key`, `sink` layers over it. */
-function seatKeyOf(key: string, sink: number | undefined): string {
-  if (!sink) return key
-  const [f, i, j, k] = key.split(':')
-  return `${f}:${i}:${j}:${Number(k) + sink}`
+/** A shard's lowest point over its origin at size `unit`, along its own up (gibsons), by model; null without points. */
+const lows = new WeakMap<ShardModel, Map<number, number | null>>()
+function lowOf(model: ShardModel, unit: number): number | null {
+  let m = lows.get(model)
+  if (!m) { m = new Map(); lows.set(model, m) }
+  if (m.has(unit)) return m.get(unit) ?? null
+  const pts = modelPoints(model.vertices, 2 ** unit, TICKS_PER_UNIT, axesBox(model))
+  const low = pts.length ? lowestOf(pts) : null
+  m.set(unit, low)
+  return low
 }
 
-/** The key of the shard seated in the cell keyed `key` (the cell it was placed into), or undefined. */
-function seatedIn(b: Builds, key: string): string | undefined {
-  if (b.shards.has(key) && !b.sinks.get(key)) return key
-  // Only a shard settled off its seat sits elsewhere than its key: a few at most, each with a sink.
-  for (const [k, sink] of b.sinks) if (sink && b.shards.has(k) && seatKeyOf(k, sink) === key) return k
-  return undefined
+/** A model's bounds in its own axes when it has no points of its own (its parts'): placedBounds is in the drawn frame, z flipped. */
+function axesBox(model: ShardModel): { min: number[]; max: number[] } | null {
+  if (model.vertices.length) return null
+  const b = placedBounds(model, [])
+  return b ? { min: [b.min[0], b.min[1], -b.max[2]], max: [b.max[0], b.max[1], -b.min[2]] } : null
+}
+
+/**
+ * The key of the seat of the shard kept under `key` in well W (the cell it was placed into): its origin's layer less
+ * settleLayers, from the stored entry and its model alone; the key itself for one lifted, or with no model or well yet.
+ */
+function seatKeyOf(W: string, b: Builds, key: string): string {
+  if (b.lifted.has(key)) return key
+  const id = b.shards.get(key)
+  const model = id ? shardModelOf(id) : null
+  const g = useWellBuilds.getState().wells.find((w) => w.id === W)?.grid
+  if (!model || !g) return key
+  const low = lowOf(model, b.units.get(key) ?? 0)
+  if (low === null) return key
+  const n = settleLayers(g, low)
+  if (!n) return key
+  const [f, i, j, k] = key.split(':')
+  return `${f}:${i}:${j}:${Number(k) - n}`
+}
+
+/** The seats of a well's shards, seat key to origin key: made again when its builds, its models or the parts change. */
+const seatsFor = new Map<string, { stamp: string; models: unknown; seats: Map<string, string> }>()
+function seatsOf(W: string, b: Builds): Map<string, string> {
+  const stamp = `${useWellBuilds.getState().version}:${partsVersion}:${b.shards.size}:${useWellBuilds.getState().wells.length}`
+  const models = wellPending.stamp()
+  const held = seatsFor.get(W)
+  if (held && held.stamp === stamp && held.models === models) return held.seats
+  const seats = new Map<string, string>()
+  for (const key of b.shards.keys()) seats.set(seatKeyOf(W, b, key), key)
+  seatsFor.set(W, { stamp, models, seats })
+  return seats
+}
+
+/** The key of the shard seated in the cell keyed `key` of well W (the cell it was placed into), or undefined. */
+function seatedIn(W: string, b: Builds, key: string): string | undefined {
+  return seatsOf(W, b).get(key)
 }
 
 /** The key of the shard seated in cell `c` of well W (the cell it was placed into), or null. */
 export function shardSeatedAt(W: string, c: Cell): string | null {
-  return seatedIn(buildsOf(W), cellKey(c)) ?? null
+  return seatedIn(W, buildsOf(W), cellKey(c)) ?? null
 }
 
 function keep(W: string): void {
   const b = buildsOf(W)
-  try { storage()?.setItem(CELLS_KEY(W), JSON.stringify({ v: 1, blocks: Object.fromEntries(b.blocks), shards: Object.fromEntries(b.shards), spins: Object.fromEntries([...b.spins].filter(([k, v]) => v !== 0 && b.shards.has(k))), units: Object.fromEntries([...b.units].filter(([k, v]) => v !== 0 && b.shards.has(k))), sinks: Object.fromEntries([...b.sinks].filter(([k]) => b.shards.has(k))) })) } catch { /* private mode: this visit's own */ }
+  try { storage()?.setItem(CELLS_KEY(W), JSON.stringify({ v: 2, blocks: Object.fromEntries(b.blocks), shards: Object.fromEntries(b.shards), spins: Object.fromEntries([...b.spins].filter(([k, v]) => v !== 0 && b.shards.has(k))), units: Object.fromEntries([...b.units].filter(([k, v]) => v !== 0 && b.shards.has(k))), lifted: [...b.lifted].filter((k) => b.shards.has(k)) })) } catch { /* private mode: this visit's own */ }
   useWellBuilds.setState((s) => ({ version: s.version + 1 }))
 }
 
@@ -173,7 +221,7 @@ function solidOf(W: string): (f: number, i: number, j: number, k: number) => boo
 /** What the aim stops at: blocks and shards. */
 function aimSolidOf(W: string): (f: number, i: number, j: number, k: number) => boolean {
   const b = buildsOf(W)
-  return (f, i, j, k) => { const key = `${f}:${i}:${j}:${k}`; return b.blocks.has(key) || seatedIn(b, key) !== undefined }
+  return (f, i, j, k) => { const key = `${f}:${i}:${j}:${k}`; return b.blocks.has(key) || seatedIn(W, b, key) !== undefined }
 }
 
 // ---------------------------------------------------------------------------
@@ -316,6 +364,7 @@ export function resetWellBuildForTest(): void {
   wellField.setSandbox([], performance.now())
   useWellBuilds.setState({ wells: [], version: 0 })
   wallsFor.clear()
+  seatsFor.clear()
 }
 
 // ---------------------------------------------------------------------------
@@ -425,9 +474,9 @@ export function shardWallsOf(w: SandboxWell): ShardWall[] {
     const unit = b.units.get(key) ?? 0
     const s = 2 ** unit
     const mesh = meshOf(model)
-    // Drawn with its origin on the foot; one kept before origins were (no sink) with its lowest point on its floor.
+    // Drawn with its origin on the foot; one kept before origins were (lifted) with its lowest point on its floor.
     let lift = 0
-    if (!b.sinks.has(key)) {
+    if (b.lifted.has(key)) {
       const box = placedBounds(model, [])
       lift = box && Number.isFinite(box.min[1]) ? -box.min[1] * s : 0
     }
@@ -707,7 +756,7 @@ export function wellAirRefusal(aim: WellAim): string | null {
   if (!aim.target) return AIR_OCCUPIED
   const key = cellKey(aim.target)
   const b = buildsOf(aim.well.id)
-  return airProblem([0, 0, 0], () => b.blocks.has(key) || seatedIn(b, key) !== undefined, inBody(aim.well, aim.target) ? [[0, 0, 0]] : [])
+  return airProblem([0, 0, 0], () => b.blocks.has(key) || seatedIn(aim.well.id, b, key) !== undefined, inBody(aim.well, aim.target) ? [[0, 0, 0]] : [])
 }
 
 /** Whether `from` (the field's frame) is near enough a sandbox well that a block put in open air there would float by it: TERRAIN's air ghost is not offered (no world-aligned floating builds). */
@@ -806,10 +855,10 @@ export function placeShardOnWell(aim: WellAim, id: string, model: ShardModel | n
     const why = wellAirRefusal(aim)
     if (why) { st.say(why); return true }
   }
-  if (b.blocks.has(key) || seatedIn(b, key) !== undefined) return true
+  if (b.blocks.has(key) || seatedIn(aim.well.id, b, key) !== undefined) return true
   if (inBody(aim.well, t)) { st.say('Step back to place it.'); return true }
   const spin = aimSpin(aim, quarters)
-  // Kept by the cell its origin is in, settled so its lowest point rests on the aimed cell's floor (shardPose.ts settleOrigin).
+  // Kept by the cell its origin is in, settled so its lowest point is on the aimed cell's floor or just over it (shardPose.ts settleOrigin).
   const origin = settledShardCell(aim.well.grid, t, spin, model ?? shardModelOf(id), unit)
   const at = cellKey(origin)
   // Another shard's origin is in that cell already: the two cannot both be kept there.
@@ -821,7 +870,6 @@ export function placeShardOnWell(aim: WellAim, id: string, model: ShardModel | n
   b.shards.set(at, id)
   b.spins.set(at, spin)
   b.units.set(at, unit)
-  b.sinks.set(at, t.k - origin.k)
   keep(aim.well.id)
   sfx.play('place')
   return true
@@ -834,17 +882,11 @@ export function shardModelOf(id: string): ShardModel | null {
 
 /**
  * The cell a shard's origin goes into when placed into `seat` at `spin` and size `unit` (a model unit 2^unit gibsons):
- * its lowest point onto the seat's floor (lib/wellGrid/shardPose.ts settleOrigin); the seat itself without a model.
+ * its lowest point on the seat's floor or just over it (lib/wellGrid/shardPose.ts settleOrigin); the seat itself without a model.
  */
 export function settledShardCell(g: WellGrid, seat: Cell, spin: number, model: ShardModel | null, unit: number): Cell {
   if (!model) return { ...seat }
-  let box: { min: number[]; max: number[] } | null = null
-  if (!model.vertices.length) {
-    // Its parts' bounds, in the frame renderers draw (z flipped): back into the model's own axes.
-    const b = placedBounds(model, [])
-    box = b ? { min: [b.min[0], b.min[1], -b.max[2]], max: [b.max[0], b.max[1], -b.min[2]] } : null
-  }
-  const origin = settleOrigin(g, seat, spin, modelPoints(model.vertices, 2 ** unit, TICKS_PER_UNIT, box))
+  const origin = settleOrigin(g, seat, spin, modelPoints(model.vertices, 2 ** unit, TICKS_PER_UNIT, axesBox(model)))
   return shardLayer(g, origin.k) ? origin : { ...seat }
 }
 
@@ -863,7 +905,7 @@ export function placeOnWell(aim: WellAim, quarters = 0): boolean {
     const why = wellAirRefusal(aim)
     if (why) { st.say(why); return true }
   }
-  if (b.blocks.has(key) || seatedIn(b, key) !== undefined) return true
+  if (b.blocks.has(key) || seatedIn(aim.well.id, b, key) !== undefined) return true
   if (inBody(aim.well, t)) { st.say('Step back to place it.'); return true }
   const shard = shardInHand()
   if (shard) return placeShardOnWell(aim, shard, null, quarters, wellPending.unitOf(shard))
@@ -882,8 +924,8 @@ export function mineOnWell(aim: WellAim): boolean {
   const b = buildsOf(aim.well.id)
   const key = cellKey(aim.hit.cell)
   // A shard is met at its seat, and kept by its origin's cell.
-  const seated = seatedIn(b, key)
-  if (seated !== undefined && b.shards.delete(seated)) { b.spins.delete(seated); b.units.delete(seated); b.sinks.delete(seated); keep(aim.well.id); sfx.play('mine'); return true }
+  const seated = seatedIn(aim.well.id, b, key)
+  if (seated !== undefined && b.shards.delete(seated)) { b.spins.delete(seated); b.units.delete(seated); b.lifted.delete(seated); keep(aim.well.id); sfx.play('mine'); return true }
   const id = b.blocks.get(key)
   if (id === undefined) return true
   b.blocks.delete(key)

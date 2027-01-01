@@ -311,7 +311,7 @@ export function wellShardFit(model: ShardModel, unit: number): { s: number; lift
 function Fitted({ model, unit, ghost = false, seated = false }: { model: ShardModel; unit: number; ghost?: boolean; seated?: boolean }): JSX.Element {
   const fit = useMemo(() => wellShardFit(model, unit), [model, unit])
   // Kept by its origin's cell (store/wellBuilds.ts settledShardCell): drawn with its origin on the foot. One kept before
-  // that (no sink) stands with its lowest point on its cell's floor, as it did.
+  // that (lifted, store/wellBuilds.ts) stands with its lowest point on its cell's floor, as it did.
   return (
     <group position={[0, seated ? 0 : fit.lift, 0]}>
       <group scale={FLIP_Z}>
@@ -389,7 +389,7 @@ function WellFrame({ well, axes }: { well: SandboxWell; axes: ViewAxes }): JSX.E
     const model = (shards.find((s) => s.id === id) as ShardModel | undefined) ?? wellModel(id) ?? undefined
     if (!model) return []
     const [f, i, j, k] = key.split(':').map(Number)
-    return [{ key, cell: { f, i, j, k }, spin: builds.spins.get(key) ?? 0, unit: builds.units.get(key) ?? 0, model, seated: builds.sinks.has(key) }]
+    return [{ key, cell: { f, i, j, k }, spin: builds.spins.get(key) ?? 0, unit: builds.units.get(key) ?? 0, model, seated: !builds.lifted.has(key) }]
   }), [well, version, shards])
   // The aim: the hit cell's outline and the ghost where PLACE would go.
   const aim = useMemo(() => {

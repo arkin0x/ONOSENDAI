@@ -13,7 +13,7 @@ import { chunkOf, gridOf, pointAt, type Cell } from '../../lib/wellGrid/wellGrid
 import { modelPoints, settleOrigin, wellShardMatrix } from '../../lib/wellGrid/shardPose'
 import { wellChunkKey, wellChunkLookup, wellColumnLookups } from '../../lib/wellGrid/wellKey'
 import { setWellBuildForTest } from '../../lib/wellGrid/switch'
-import { buildsOf, mineOnWell, placeShardOnWell, placedWell, resetWellBuildForTest, settledShardCell, shardSeatedAt, useWellBuilds, wellPlaceAim, type WellAim } from '../wellBuilds'
+import { buildsOf, mineOnWell, placeShardOnWell, placedWell, resetWellBuildForTest, settledShardCell, shardSeatedAt, shardWallsOf, useWellBuilds, wellPlaceAim, type WellAim } from '../wellBuilds'
 
 if (typeof localStorage === 'undefined') {
   const mem = new Map<string, string>()
@@ -77,26 +77,30 @@ describe('settling a shard onto the ground (lib/wellGrid/shardPose.ts settleOrig
         expect({ f: o.f, i: o.i, j: o.j }).toEqual({ f: ground.f, i: ground.i, j: ground.j })
         expect(layer(o.k)).toBe(true)
         const [lo, hi] = reach(model, o, spin)
-        // Never floating, sunk less than a layer, and reaching above the ground.
-        expect(lo).toBeLessThanOrEqual(g.r + 1e-9)
-        expect(lo).toBeGreaterThan(g.r - g.h)
+        // Never under the ground, floating over it by less than a layer, and reaching above it.
+        expect(lo).toBeGreaterThanOrEqual(g.r - 1e-9)
+        expect(lo).toBeLessThan(g.r + g.h)
         expect(hi).toBeGreaterThan(g.r)
-        // A layer higher would float: this is the highest that does not.
-        expect(reach(model, { ...o, k: o.k + 1 }, spin)[0]).toBeGreaterThan(g.r)
-        // Nothing of it nearer the centre than a layer under the ground.
-        expect(reach(model, o, spin)[2]).toBeGreaterThan(g.r - g.h)
+        // A layer lower would sink into it: this is the lowest that does not.
+        expect(reach(model, { ...o, k: o.k - 1 }, spin)[0]).toBeLessThan(g.r)
       }
     })
   }
-  it('on a build: its lowest point onto the seat\'s floor, three layers up', () => {
+  it('on a build: its lowest point on the seat\'s floor or just over it, three layers up', () => {
     const model = box('Floating', [-1, 2, -1], [1, 4, 1])
     const seat = { ...ground, k: 3 }
     const o = settleOrigin(g, seat, 0, modelPoints(model.vertices, 1, 120))
     const [lo] = reach(model, o, 0)
-    expect(lo).toBeLessThanOrEqual(g.r + 3 * g.h + 1e-9)
-    expect(lo).toBeGreaterThan(g.r + 2 * g.h)
+    expect(lo).toBeGreaterThanOrEqual(g.r + 3 * g.h - 1e-9)
+    expect(lo).toBeLessThan(g.r + 4 * g.h)
   })
-  it('thin and over its origin: never buried, raised a layer where the lower one would hide it', () => {
+  it('the spec draft\'s vectors (§9.5): (2, 40, 29, -2) from the ground, (2, 40, 29, 1) from a build 3 up', () => {
+    const model = box('Floating', [-1, 2, -1], [1, 4, 1])
+    expect(settleOrigin(g, ground, 0, modelPoints(model.vertices, 1, 120))).toEqual({ ...ground, k: -2 })
+    expect(settleOrigin(g, { ...ground, k: 3 }, 0, modelPoints(model.vertices, 1, 120))).toEqual({ ...ground, k: 1 })
+    expect(reach(model, { ...ground, k: -2 }, 0)[0] - g.r).toBeCloseTo(2 - 2 * g.h, 9)
+  })
+  it('thin and over its origin: on the ground cell, just over the ground, never buried', () => {
     // 0.2 thick, half a gibson over its origin: a layer down (k -1) would bury it.
     const model = box('Thin', [-1, 0.5, -1], [1, 0.7, 1])
     const o = settleOrigin(g, ground, 0, modelPoints(model.vertices, 1, 120))
@@ -108,8 +112,8 @@ describe('settling a shard onto the ground (lib/wellGrid/shardPose.ts settleOrig
     const o = settleOrigin(g, ground, 0, modelPoints(model.vertices, 2, 120))
     const [lo, hi] = reach(model, o, 0, 1)
     expect(o.k).toBeLessThan(-4)
-    expect(lo).toBeLessThanOrEqual(g.r + 1e-9)
-    expect(lo).toBeGreaterThan(g.r - g.h)
+    expect(lo).toBeGreaterThanOrEqual(g.r - 1e-9)
+    expect(lo).toBeLessThan(g.r + g.h)
     expect(hi).toBeGreaterThan(g.r)
   })
 })
@@ -158,7 +162,8 @@ describe('placed, kept and reloaded (store/wellBuilds.ts)', () => {
     const k = Number(key.split(':')[3])
     expect(k).toBeLessThan(0)
     expect(key).toBe(`${seat.f}:${seat.i}:${seat.j}:${k}`)
-    expect(b.sinks.get(key)).toBe(-k)
+    // Nothing kept but the entry itself: its origin cell, spin and size.
+    expect(b.lifted.size).toBe(0)
     // Drawn where the ghost stood: the same cell the ghost's settle gives.
     expect(settledShardCell(g, seat, b.spins.get(key) ?? 0, model, 0)).toEqual({ ...seat, k })
     // Met at its seat (the aimed cell): PLACE again there is refused, the aim stops there.
@@ -169,7 +174,7 @@ describe('placed, kept and reloaded (store/wellBuilds.ts)', () => {
     resetWellBuildForTest()
     useWellBuilds.setState({ wells: [placedWell(AT, 0)] })
     expect(buildsOf(W).shards.get(key)).toBe('floating')
-    expect(buildsOf(W).sinks.get(key)).toBe(-k)
+    expect(buildsOf(W).lifted.size).toBe(0)
     expect(shardSeatedAt(W, seat)).toBe(key)
     // The aim stops at its seat now, as at any shard: MINE there takes it, with everything kept beside it.
     const eye = pointAt(g, 2, 40.5, 33.5, 2.5)
@@ -178,16 +183,44 @@ describe('placed, kept and reloaded (store/wellBuilds.ts)', () => {
     expect(met?.hit.cell).toEqual(seat)
     mineOnWell(met!)
     expect(buildsOf(W).shards.size).toBe(0)
-    expect(buildsOf(W).sinks.size).toBe(0)
     expect(shardSeatedAt(W, seat)).toBe(null)
   })
 
-  it('kept before origins were: its cell is its seat; an entry under the ground with no seat is not read', () => {
-    const W = useWellBuilds.getState().wells[0].id
-    localStorage.setItem(`onosendai:well-build:cells:${W}`, JSON.stringify({ v: 1, blocks: {}, shards: { '2:40:29:0': 'old', '2:41:29:-3': 'stray' } }))
+  it('another device, or this one reloaded, with only the entry (origin cell, spin, size) and the model: drawn at the same height, met at the same seat', () => {
+    const model = box('Floating', [-1, 2, -1], [1, 4, 1])
+    const aim = aimAtGround()
+    const seat = aim.target!
+    expect(placeShardOnWell(aim, 'floating', model, 0, 0)).toBe(true)
+    const w = useWellBuilds.getState().wells[0]
+    const here = shardWallsOf(w).map((x) => [...x.min, ...x.max])
+    expect(here.length).toBe(1)
+    // Its lowest point rests on the ground or just over it, less than a layer: never in it.
+    const [key] = [...buildsOf(w.id).shards.keys()]
+    const [f, i, j, k] = key.split(':').map(Number)
+    const [lo] = reach(model, { f, i, j, k }, buildsOf(w.id).spins.get(key) ?? 0)
+    expect(lo).toBeGreaterThanOrEqual(g.r - 1e-9)
+    expect(lo).toBeLessThan(g.r + g.h)
+    const kept = JSON.parse(localStorage.getItem(`onosendai:well-build:cells:${w.id}`)!)
+    const models = localStorage.getItem('onosendai:well-build:models')!
+    // The other device: a fresh store holding the entry's fields and the model, nothing of this device's own.
+    localStorage.clear()
+    localStorage.setItem(`onosendai:well-build:cells:${w.id}`, JSON.stringify({ v: 2, shards: kept.shards, spins: kept.spins ?? {}, units: kept.units ?? {} }))
+    localStorage.setItem('onosendai:well-build:models', models)
     resetWellBuildForTest()
     useWellBuilds.setState({ wells: [placedWell(AT, 0)] })
-    expect([...buildsOf(W).shards.keys()]).toEqual(['2:40:29:0'])
+    const there = shardWallsOf(useWellBuilds.getState().wells[0]).map((x) => [...x.min, ...x.max])
+    expect(there.length).toBe(1)
+    for (let n = 0; n < 6; n++) expect(there[0][n]).toBeCloseTo(here[0][n], 9)
+    expect(shardSeatedAt(w.id, seat)).toBe([...buildsOf(w.id).shards.keys()][0])
+  })
+
+  it('kept before origins were: its cell is its seat, lifted as then; an entry under the ground with no seat is not read', () => {
+    const W = useWellBuilds.getState().wells[0].id
+    localStorage.setItem(`onosendai:well-build:cells:${W}`, JSON.stringify({ v: 1, blocks: {}, shards: { '2:40:29:0': 'old', '2:41:29:-3': 'stray', '2:42:29:-2': 'seated' }, sinks: { '2:42:29:-2': 2 } }))
+    resetWellBuildForTest()
+    useWellBuilds.setState({ wells: [placedWell(AT, 0)] })
+    expect([...buildsOf(W).shards.keys()]).toEqual(['2:40:29:0', '2:42:29:-2'])
+    expect([...buildsOf(W).lifted]).toEqual(['2:40:29:0'])
     expect(shardSeatedAt(W, ground)).toBe('2:40:29:0')
   })
 })

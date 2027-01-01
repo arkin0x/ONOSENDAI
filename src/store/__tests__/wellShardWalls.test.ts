@@ -146,7 +146,6 @@ function shardWell(model: ShardModel): SandboxWell {
   wellPending.modelOf = (id) => (id === 'piece' ? model : null)
   const b = buildsOf(well.id)
   b.shards.set('2:40:32:0', 'piece')
-  b.sinks.set('2:40:32:0', 0)
   useWellBuilds.setState((s) => ({ version: s.version + 1 }))
   return well
 }

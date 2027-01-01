@@ -93,7 +93,7 @@ for (const S of SIZES.length ? SIZES : ['412x915', '1440x900']) {
       const h = C.cursor ?? C.position
       const at = { x: h.x, y: h.y - BigInt(wb.SANDBOX_CORES + 3), z: h.z }
       const well = wb.placedWell(at, C.plane)
-      localStorage.setItem(`onosendai:well-build:cells:${well.id}`, JSON.stringify({ v: 1, blocks, shards: shardCells.shards ?? {}, sinks: shardCells.sinks ?? {} }))
+      localStorage.setItem(`onosendai:well-build:cells:${well.id}`, JSON.stringify({ v: 2, blocks, shards: shardCells.shards ?? {} }))
       localStorage.setItem('onosendai:well-build:placed', JSON.stringify({ x: at.x.toString(), y: at.y.toString(), z: at.z.toString(), plane: C.plane }))
       return { r: well.grid.r, id: well.id.slice(0, 16) }
     }, [blocks, shardCells])
@@ -118,7 +118,7 @@ for (const S of SIZES.length ? SIZES : ['412x915', '1440x900']) {
         const q = window.__camera.position.clone().applyMatrix4(o.matrixWorld.clone().invert())
         cam = { at: [q.x, q.y, q.z].map((x) => +x.toFixed(3)), over: +(Math.hypot(q.x, q.y, q.z) - w.grid.r).toFixed(3) }
       })
-      return { cam, walls: wb.shardWallsOf(w).length, hook: !!wellHold.builds, blocks: b.blocks.size, speed: +Math.hypot(v.x, v.y, v.z).toFixed(2), over: +(Math.hypot(...d) - w.grid.r).toFixed(3), cell: g.cellOf(w.grid, d[0], d[1], d[2]), d: d.map((x) => +x.toFixed(3)), grounded: wellWalker.grounded, onCore: wellWalker.onCore, shards: [...b.shards.keys()], sinks: Object.fromEntries(b.sinks) }
+      return { cam, walls: wb.shardWallsOf(w).length, hook: !!wellHold.builds, blocks: b.blocks.size, speed: +Math.hypot(v.x, v.y, v.z).toFixed(2), over: +(Math.hypot(...d) - w.grid.r).toFixed(3), cell: g.cellOf(w.grid, d[0], d[1], d[2]), d: d.map((x) => +x.toFixed(3)), grounded: wellWalker.grounded, onCore: wellWalker.onCore, shards: [...b.shards.keys()], lifted: [...b.lifted] }
     })
     const shot = async (name) => {
       if (await menu()) { await page.keyboard.press('m'); await page.waitForTimeout(800) }
@@ -247,7 +247,7 @@ for (const S of SIZES.length ? SIZES : ['412x915', '1440x900']) {
         T.setState({ inventory: { ...T.getState().inventory, slot: 8 } })
         await new Promise((r) => setTimeout(r, 800))
         const w = wb.useWellBuilds.getState().wells[0]
-        return { shards: [...wb.buildsOf(w.id).shards.keys()], sinks: Object.fromEntries(wb.buildsOf(w.id).sinks) }
+        return { shards: [...wb.buildsOf(w.id).shards.keys()], lifted: [...wb.buildsOf(w.id).lifted] }
       }))
       console.log(S, 'origin press', JSON.stringify(placed))
       if (!placed.shards.some((k) => Number(k.split(':')[3]) < 0)) { console.log(S, 'FAIL origin: not kept under the ground'); failed = true }
@@ -268,7 +268,7 @@ for (const S of SIZES.length ? SIZES : ['412x915', '1440x900']) {
 
     if (ONLY.includes('still')) {
       // The platform 7 cells ahead along +x, its origin on the ground.
-      const still = { shards: { [`${F}:40:32:0`]: 'wellround-platform' }, sinks: { [`${F}:40:32:0`]: 0 } }
+      const still = { shards: { [`${F}:40:32:0`]: 'wellround-platform' } }
       await setUp({}, still)
       await look([1, -0.1, 0])
       await page.waitForTimeout(2500)

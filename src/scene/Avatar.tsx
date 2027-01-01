@@ -464,7 +464,7 @@ export function Avatar(): JSX.Element | null {
           them, and a floor behind it painted over it. 9.5, under the cursor's
           ghost and the deploy box's walls at 10, so they lie over it on every
           frame rather than by distance (review of #494). */}
-      <group ref={drawn}>
+      <group ref={drawn} name="focus-avatar">
         <group ref={forEye}>
           {!aboard && !(walking && hiddenInWalk && !outside) && <AvatarShape pubkey={pubkey} color="#ff2323" renderOrder={9.5} depthTest={false} firstPerson={walking && !outside} dim={dim} fade={padFade} fades={liveFading && spectating} />}
         </group>

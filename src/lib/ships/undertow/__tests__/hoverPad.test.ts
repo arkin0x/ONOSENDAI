@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { hoverFrame, hoverKeys, hoverReset, steerAirbrake } from '../hover'
 import { keySteerOut, keySteerStep } from '../../ground/keySteer'
 import { landingCost, scrapeCost } from '../../../track/follow'
-import { hoverDrive, hoverPad, hoverPadLet, padAsk, padBrake, padShare } from '../pad'
+import { hoverDrive, hoverLockFrame, hoverPad, hoverPadLet, padAsk, padBrake, padDriveMove, padShare } from '../pad'
 import { undertowLive } from '../state'
 import { UNDERTOW_TUNE as T } from '../tune'
 
@@ -126,14 +126,65 @@ describe('air, landings and walls cost speed (owner, 2027-01-01)', () => {
     expect(landingCost(10, 80, T.land)).toBe(T.land.most)
     expect(landingCost(1, 20, T.land)).toBeGreaterThan(landingCost(1, 5, T.land))
   })
-  it('any wall contact scrapes, along it too; angled in, far more; the wall is never the fast line', () => {
-    const along = scrapeCost(0, 0, T.scrape), into = scrapeCost(0.5, 0, T.scrape), high = scrapeCost(0, 1, T.scrape)
+  it('only a piece\'s edge scrapes: along it a little, angled in far more', () => {
+    const along = scrapeCost(0, T.scrape), into = scrapeCost(0.5, T.scrape), away = scrapeCost(-0.5, T.scrape)
     expect(along.share).toBeGreaterThan(0.2)
     expect(into.share).toBeGreaterThan(along.share * 2)
-    expect(high.share).toBeGreaterThan(along.share)
+    expect(away.share).toBe(along.share)
     expect(along.strength).toBeGreaterThan(0.3)
-    // Held along the wall, the strongest climb (the pad's CLIMB to) holds only about half the top against it.
-    const held = (T.climb.to - along.decel) / along.share
-    expect(held).toBeLessThan(T.top * 0.6)
+    expect(into.strength).toBeGreaterThan(along.strength)
+    // The hull's half width: its side at the edge.
+    expect(T.scrape.touch).toBeCloseTo((9 * T.size) / 2, 5)
   })
 })
+
+describe('the top detent (owner, 2027-01-01: "a stage at the very top of the throttle where it sticks to max speed")', () => {
+  it('DRIVE pushed on past full locks it at full; the thumb may leave; a slide down lets it go to a coast', () => {
+    padDriveMove(T.pads.drivePx)
+    expect(hoverPad.locked).toBe(false)
+    padDriveMove(T.pads.drivePx + T.pads.lockPx)
+    expect(hoverPad.locked).toBe(true)
+    // Let go: still full.
+    hoverPad.drive = 0; hoverPad.driving = false
+    expect(hoverDrive()).toBe(1)
+    // A thumb landing on it again, not moved: still full.
+    padDriveMove(0)
+    expect(hoverDrive()).toBe(1)
+    // Slid down past the dead px: let go, and braking as far as it slides.
+    padDriveMove(-(T.pads.dead + 10))
+    expect(hoverPad.locked).toBe(false)
+    expect(hoverDrive()).toBeLessThan(0)
+    hoverPad.drive = 0; hoverPad.driving = false
+    expect(hoverDrive()).toBe(0)
+    // Let go, it coasts down at the coast's rate (no brake).
+    expect(padAsk(200, 0, 0.25, 200, 256)).toBeCloseTo(200 - T.coast.decel * 0.25, 5)
+  })
+  it('W (or Shift) held at full a moment locks it; S lets it go', () => {
+    hoverKeys.up = true
+    hoverLockFrame(T.pads.lockS / 2)
+    expect(hoverPad.locked).toBe(false)
+    hoverLockFrame(T.pads.lockS / 2 + 0.01)
+    expect(hoverPad.locked).toBe(true)
+    hoverKeys.up = false
+    hoverLockFrame(0.1)
+    expect(hoverDrive()).toBe(1)
+    hoverKeys.both = true
+    hoverLockFrame(0.016)
+    expect(hoverPad.locked).toBe(false)
+    hoverKeys.both = false
+    expect(hoverDrive()).toBe(0)
+    // Shift (ACCEL) the same way.
+    hoverLockFrame(T.pads.lockS + 0.01, true)
+    expect(hoverPad.locked).toBe(true)
+  })
+  it('a tap of W never locks', () => {
+    hoverKeys.up = true
+    hoverLockFrame(0.2)
+    hoverKeys.up = false
+    hoverLockFrame(0.016)
+    hoverKeys.up = true
+    hoverLockFrame(0.2)
+    expect(hoverPad.locked).toBe(false)
+  })
+})
+

@@ -7,7 +7,8 @@
 import { describe, expect, it } from 'vitest'
 import { TIDEWAY, HV_HALF } from '../hoverKit'
 import { layCourse, meridianCourse, type Course } from '../course'
-import { freshRider, placeRider, stepRider, type RideInput } from '../follow'
+import { edgeGap, freshRider, hoverHit, placeRider, stepRider, type RideInput } from '../follow'
+import { UNDERTOW_TUNE } from '../../ships/undertow/tune'
 import { CourseIndex } from '../surface'
 
 const DT = 1 / 60
@@ -67,5 +68,31 @@ describe('the hover hold', () => {
     const bike = flat({ hover: undefined })
     expect(bike.events).not.toContain('air')
     expect(bike.r.face).not.toBe('top')
+  })
+})
+
+describe('the edge scrapes, the walls ride free (owner, 2027-01-01: "Riding on walls is a very effective strategy")', () => {
+  const c = layCourse(TIDEWAY)
+  const scrape = UNDERTOW_TUNE.scrape
+  const along = (w: number) => {
+    const got = rideFrom(c, 'HV-ST-1024', 20, 2, { target: 200, accel: 40, laneOn: false, hover: { ...hover, scrape } }, (r) => { r.w = w; r.psi = 0 })
+    return got
+  }
+  it('up a curled wall, well short of its rim: no cost, no sparks', () => {
+    const pl = c.placed.find((q) => q.def.id === 'HV-ST-1024')!
+    const rim = edgeGap(pl, 20, 0)
+    expect(rim.gap).toBeGreaterThan(HV_HALF + 10)
+    const got = along(HV_HALF + 10)
+    expect(got.events).not.toContain('air')
+    expect(got.r.v).toBeCloseTo(200, 0)
+    expect(hoverHit.scrape).toBe(0)
+  })
+  it('the hull at the rim: speed lost and the scrape struck', () => {
+    const pl = c.placed.find((q) => q.def.id === 'HV-ST-1024')!
+    const w = edgeGap(pl, 20, 0).gap - scrape.touch / 2
+    const got = along(w)
+    expect(got.r.v).toBeLessThan(190)
+    expect(hoverHit.scrape).toBeGreaterThan(0.3)
+    expect(hoverHit.scrapeSide).toBe(1)
   })
 })

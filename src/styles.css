@@ -22250,6 +22250,11 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 .hoverpad__caps--drive .hoverpad__cap { left: 50%; translate: -50% 0; }
 .hoverpad__cap--top { top: 8px; }
 .hoverpad__caps--drive .hoverpad__cap--bottom { left: auto; right: 18px; bottom: 30px; translate: none; }
+/* W and SHIFT stacked at full's right, clear of the top detent (the handle locked sits in its jaws). */
+.hoverpad__caps--drive .hoverpad__cap--top { left: auto; right: 14px; top: 52px; translate: none; flex-direction: column; align-items: flex-end; }
+/* THE TOP DETENT over full (lib/ships/undertow/pad.ts hoverLock): dim jaws; locked, lit in the craft's color. */
+.hoverpad__detent { fill: none; stroke: rgba(var(--stick-rgb), 0.45); stroke-width: 1.5; stroke-linejoin: miter; }
+.hoverdrive.is-locked .hoverpad__detent { stroke: rgb(var(--stick-rgb)); stroke-width: 2; filter: drop-shadow(0 0 4px rgba(var(--stick-rgb), 0.9)); }
 /* A racer's own middle control (hud/HoverPads.tsx RACER_MIDDLE: APSIS's FLOAT rocker) stands over LOOK, as wide. */
 .racer-middle {
   position: fixed;

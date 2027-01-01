@@ -11,6 +11,8 @@
  *   bank       on the BANK 512
  *   seat       the seat view on the straight at 224 (the HUD, THE KEEL)
  *   seatbrake  the seat view with the left airbrake out
+ *   (round 4, SHOT_PART=r4) DRIVE's top detent (a thumb, or W and SHIFT, then a slide down or S); a curled wall ridden
+ *   free against the hull at its rim scraping; the camera through the corkscrew from behind, never in the geometry
  *   (round 3) the cluster checked from behind and from the seat; a desk's keys (W set, A, S, Space); a hard landing, a
  *   wall scrape, parked and 128 and 256 from the seat, the black sun; a touch screen laptop switching to the finger
  * In LOCAL with a throwaway key; every socket is answered here, so nothing reaches a relay.
@@ -138,6 +140,105 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name ==
   }
   await view(true)
   await page.waitForTimeout(2500)
+  // Frames drawn, not time: a runner's page draws nothing for a while after a picture.
+  const frames = (n) => page.evaluate((n) => new Promise((r) => { let i = 0; const f = () => (++i >= n ? r() : requestAnimationFrame(f)); requestAnimationFrame(f) }), n)
+  if (PART === 'r4') {
+    // (round 4, owner 2027-01-01) THE TOP DETENT on DRIVE; the edge scrapes and the walls ride free; the camera through
+    // the corkscrew never eaten.
+    const lockNow = () => page.evaluate(async () => { const p = await import('/src/lib/ships/undertow/pad.ts'); const f = (await import('/src/lib/ships/flight.ts')).shipFlight; return { locked: p.hoverPad.locked, drive: p.hoverDrive(), asked: Math.round(f.asked), speed: Math.round(f.speed) } })
+    const drive = await padBox('.hoverdrive')
+    if (isPhone || hybrid) {
+      const cdp = await ctx.newCDPSession(page)
+      const tp = (type, x, y) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x, y, id: 1, radiusX: 8, radiusY: 8, force: 1 }] })
+      const x0 = drive.x + drive.width / 2, y0 = drive.y + drive.height * 0.62
+      await tp('touchStart', x0, y0)
+      for (let k = 1; k <= 10; k++) { await tp('touchMove', x0, y0 - 10 * k); await page.waitForTimeout(30) }
+      await tp('touchEnd', x0, y0)
+      await frames(60)
+      const lk = await lockNow()
+      check(name, 'DRIVE pushed on past full drops into the top detent: full with the thumb gone', lk.locked && lk.drive === 1, JSON.stringify(lk))
+      await shot('drive-locked')
+      await tp('touchStart', x0, y0 - 40)
+      for (let k = 1; k <= 4; k++) { await tp('touchMove', x0, y0 - 40 + 6 * k); await page.waitForTimeout(30) }
+      await tp('touchEnd', x0, y0)
+      await frames(30)
+      const rel = await lockNow()
+      check(name, 'a slide down on DRIVE lets the detent go: a coast (nothing asked)', !rel.locked && rel.drive === 0, JSON.stringify(rel))
+      await shot('drive-released')
+    } else {
+      await page.keyboard.down('KeyW')
+      await frames(90)
+      await page.keyboard.up('KeyW')
+      await frames(30)
+      const lk = await lockNow()
+      check(name, 'W held at full a moment drops DRIVE into the top detent: full with W let go', lk.locked && lk.drive === 1, JSON.stringify(lk))
+      await shot('drive-locked')
+      await page.keyboard.down('KeyS'); await frames(8); await page.keyboard.up('KeyS')
+      await frames(30)
+      const rel = await lockNow()
+      check(name, 'S lets the detent go: a coast (nothing asked)', !rel.locked && rel.drive === 0, JSON.stringify(rel))
+      await shot('drive-released')
+      await page.keyboard.down('ShiftLeft'); await frames(90); await page.keyboard.up('ShiftLeft'); await frames(20)
+      const sh = await lockNow()
+      check(name, 'SHIFT held at full a moment locks it the same way', sh.locked && sh.drive === 1, JSON.stringify(sh))
+      await page.keyboard.down('KeyS'); await frames(8); await page.keyboard.up('KeyS')
+    }
+    // The edge scrapes, the walls ride free: the ride running, set on a curled wall well short of its rim, then with the
+    // hull at the rim; the strongest scrape over 40 frames and the speed's change.
+    const ride = (spec) => page.evaluate(async (spec) => {
+      const tr = await import('/src/scene/trackRide.ts'), f = await import('/src/lib/track/follow.ts'), u = (await import('/src/lib/ships/undertow/state.ts')).undertowLive
+      const p = await import('/src/lib/ships/undertow/pad.ts')
+      const t = tr.track, c = t.course, r = t.rider
+      const pl = c.placed.find((q) => q.def.id === spec.id)
+      const rim = f.edgeGap(pl, spec.s, 0).gap
+      p.hoverPad.locked = true
+      r.mode = 'road'; r.face = 'top'; r.piece = pl.index; r.s = spec.s; r.w = spec.rim ? rim - spec.rim : spec.w; r.psi = spec.psi ?? 0; r.v = 240
+      t.paused = false
+      let most = 0
+      const v0 = r.v
+      for (let i = 0; i < 40; i++) { await new Promise((q) => requestAnimationFrame(q)); most = Math.max(most, u.scrape) }
+      return { rim: Math.round(rim), w: Math.round(r.w), most: Math.round(most * 100) / 100, v0, v: Math.round(r.v), mode: r.mode }
+    }, spec)
+    const wall = await ride({ id: 'HV-ST-1024', s: 200, w: 34, psi: 0 })
+    await shot('wall-ride')
+    check(name, 'up a curled wall, short of its rim: no scrape, the speed kept', wall.most === 0 && wall.mode === 'road' && wall.v >= wall.v0 - 2, JSON.stringify(wall))
+    const edge = await ride({ id: 'HV-ST-1024', s: 200, rim: 1.2, psi: 0.04 })
+    await shot('edge-scrape')
+    check(name, 'the hull at the rim: the scrape struck and the speed lost', edge.most > 0.3, JSON.stringify(edge))
+    // The corkscrew from behind at 256, the ride running: every frame's camera out of the course's geometry.
+    await page.evaluate(async () => {
+      const tr = await import('/src/scene/trackRide.ts'), t = tr.track, c = t.course, r = t.rider
+      const pl = c.placed.find((q) => q.def.id === 'HV-CORK-1024')
+      r.mode = 'road'; r.face = 'top'; r.piece = pl.index; r.s = 0; r.w = 0; r.psi = 0; r.v = 256
+      t.paused = false
+    })
+    let eaten = 0, seen = 0, least = 1
+    for (let k = 1; k <= 6; k++) {
+      const got = await page.evaluate(async () => {
+        const tr = await import('/src/scene/trackRide.ts'), cc = await import('/src/lib/track/camClear.ts')
+        const { Matrix4, Vector3 } = await import('three')
+        const t = tr.track, inv = new Matrix4().copy(t.M).invert()
+        let eaten = 0, seen = 0, least = 1
+        for (let i = 0; i < 20; i++) {
+          await new Promise((q) => requestAnimationFrame(() => setTimeout(q, 0)))
+          const cam = window.__camera
+          if (!cam || !t.riding) continue
+          const p = new Vector3().copy(cam.position).applyMatrix4(inv)
+          seen++
+          if (cc.camInside(t.index, [p.x, p.y, p.z])) eaten++
+          least = Math.min(least, tr.trackCamArm())
+        }
+        return { eaten, seen, least, piece: t.course.placed[t.rider.piece].def.id }
+      })
+      eaten += got.eaten; seen += got.seen; least = Math.min(least, got.least)
+      await shot(`cork-${k}`)
+      if (got.piece !== 'HV-CORK-1024') break
+    }
+    check(name, 'through the corkscrew from behind: the camera never in the course\'s geometry', seen > 20 && eaten === 0, JSON.stringify({ seen, eaten, least }))
+    console.log(`[${name}] events answered at the socket here (none reached a relay): ${sent}`)
+    await ctx.close()
+    continue
+  }
   await shot('grid')
   await cluster('behind')
   const caps = await visible('.hoverpad__caps')

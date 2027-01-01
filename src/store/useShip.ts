@@ -62,7 +62,7 @@ import { engineRunning, ignite } from '../lib/ships/ignition'
 import { EMPTY_CRAWL, EMPTY_DECEL } from '../lib/ships/fuel'
 import { askedSpeed, bandEase, bandLocks, springEase, axisFrame, newAxis } from '../lib/ships/analogThrottle'
 import { hover, hoverKeys } from '../lib/ships/undertow/hover'
-import { hoverDrive, padAsk, padDrives } from '../lib/ships/undertow/pad'
+import { hoverDrive, hoverLockFrame, hoverPad, padAsk, padDrives } from '../lib/ships/undertow/pad'
 import { undertowLive } from '../lib/ships/undertow/state'
 import { accelFrame, chaseStep, fanOpen, fansStep, freshAccel, freshChase, leanStep, leanTarget, ridePitch, steerRate, tanHalfFor } from '../lib/ships/ground/ride'
 import { faceWalkToward, walkSteerBy } from '../lib/walkLook'
@@ -119,7 +119,7 @@ let steer = 0
 const STEER_TAU_S = 0.03
 /** The turn the steering asks now, radians a second, positive to the right: what a ground vehicle leans by. */
 let steerYaw = 0
-const clearGround = (): void => { accel.asked = null; accel.heldS = null; steer = 0; steerYaw = 0; if (useShipAccel.getState().on) useShipAccel.setState({ on: false }) }
+const clearGround = (): void => { hoverPad.locked = false; accel.asked = null; accel.heldS = null; steer = 0; steerYaw = 0; if (useShipAccel.getState().on) useShipAccel.setState({ on: false }) }
 
 /** W held up the band (its press time, ms), and the lever let go (when, and from where), for an analog band. */
 const band = { heldAt: null as number | null, springAt: null as number | null, springFrom: 0, letAt: null as number | null, letHeldAt: null as number | null }
@@ -551,6 +551,8 @@ function groundFrame(dt: number): void {
   const padded = !!g.hover
   if (padded) {
     accel.heldS = null
+    // The top detent (lib/ships/undertow/pad.ts hoverLock): W or Shift held at full long enough locks; S lets go.
+    if (open) hoverLockFrame(dt, useShipAccel.getState().on)
     const d = hoverDriveNow()
     accel.asked = padAsk(accel.asked, open && engineRunning() ? d : Math.min(0, d), dt, speed, k.burn)
   }

@@ -465,7 +465,7 @@ export const UNDERTOW: ShipKind = {
   // Its pads stand on a desktop too, moved by the keys and printing them (hud/HoverPads.tsx): no desk lever, no strip.
   deskThrottle: false,
   keys: [
-    { label: 'THROTTLE', keys: ['W'] },
+    { label: 'THROTTLE', keys: ['W', 'SHIFT'] },
     { label: 'STEER', keys: ['A', 'D'] },
     { label: 'AIRBRAKE', keys: ['Q', 'E'] },
     { label: 'BRAKE', keys: ['S'] },

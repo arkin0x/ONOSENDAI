@@ -68,12 +68,13 @@ export const UNDERTOW_TUNE = {
    */
   land: { perS: 0.08, freeDeg: 4, perDeg: 0.012, most: 0.45, hardAt: 0.25, joltG: 0.22 },
   /**
-   * WALL SCRAPE: any contact with a curled wall costs `base` of the speed a second and `decel` g/s, `angle` more heading
-   * straight into it, and up to `high` more at its top (owner: "it only slows you down if you really angle into it, but
-   * you can ride against it with no issues"). Held on it, the thrust holds you near half the top at the most, so the
-   * wall is never the fast line. lib/track/follow.ts scrapeCost.
+   * EDGE SCRAPE (owner, 2027-01-01: "I only want punishment for touching the edge of the track piece, not going off the
+   * main course. Riding on walls is a very effective strategy, and it should be encouraged in an antigravity context"):
+   * banks, curled walls and half-pipes ride free; the hull within `touch` gibsons of a piece's edge (a wall's rim, a
+   * slab's side, a declared lip: the hull's half width, 9 across at size 0.6) costs `base` of the speed a second and
+   * `decel` g/s, `angle` more heading straight into it, with the sparks and the sound. lib/track/follow.ts hoverEdge.
    */
-  scrape: { base: 0.3, decel: 20, angle: 1.2, high: 0.5 },
+  scrape: { touch: 2.7, base: 0.3, decel: 20, angle: 1.2 },
   /**
    * BANK: the most the craft tilts into a turn, degrees, eased in and out; the camera's share of it (0: the camera never
    * rolls, in the seat or behind). Cut after the first ride (owner, 2026-12-31: "it shouldn't roll so much because it's
@@ -106,9 +107,10 @@ export const UNDERTOW_TUNE = {
    * THE PADS (a touch screen): the left thumb steers, the right thumb's pad is the throttle and the brake (owner,
    * 2026-12-31). `steerPx`: the thumb's slide, CSS px, for a full turn. `drivePx`: the slide up for full drive (the
    * speed asked is that share of the top, climbing at CLIMB's rates) and down for the full brake. `dead`: a thumb's
-   * first px that ask nothing.
+   * first px that ask nothing. THE TOP DETENT (pad.ts hoverLock): `lockPx` px on past full up locks the drive at full,
+   * as W (or Shift) held at full for `lockS` seconds does; a slide down or S lets it go to a coast.
    */
-  pads: { steerPx: 56, drivePx: 70, dead: 3 },
+  pads: { steerPx: 56, drivePx: 70, dead: 3, lockPx: 16, lockS: 0.6 },
   /** SEAT VIEW: the horizon this far down the screen; the eye moved back and down from the model's (craft units). */
   seat: { horizon: 1 / 3, crown: 0.62, back: 0, down: 0 },
 } as const

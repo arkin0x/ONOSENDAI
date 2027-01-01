@@ -153,7 +153,7 @@ export interface ShipKind {
   /**
    * The racers' shared pads in its seat, on every device (hud/RacerPads.tsx; owner, 2027-01-01: "adopt the undertow
    * steer/throttle controls for all racers and the Cyber Hornet"): STEER on the left, its own throttle lever on the
-   * right with LOOK inboard of it, both in its colors (padKeys), JUMP inboard of LOOK, no ACCEL button, no key strip and
+   * right with LOOK inboard of it, both in its colors (padKeys), JUMP over LOOK, no ACCEL button, no key strip and
    * no desk panel (the pads print their keys with a mouse).
    */
   racerPads?: boolean

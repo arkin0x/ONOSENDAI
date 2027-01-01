@@ -25345,6 +25345,8 @@ body:has(.terrainview.is-behind) :is(.terrain-held, .terrain-compiler, .terrain-
   -webkit-user-select: none;
   -webkit-touch-callout: none;
 }
+/* The seat's color on LOOK and the lever (their slots carry it, hud/RacerPads.tsx racerTone): .racerpad's own yellow
+   would win (the fix hover-entrants made for its LOOK, 757bb0d42). */
 .racerlook-slot[style] .racerpad, .racer-speed[style] .ship-throttle { --racer-rgb: inherit; }
 .racerpad__face { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
 .racerpad__plate { fill: rgba(6, 14, 22, 0.5); stroke: rgba(var(--racer-rgb), 0.7); stroke-width: 1.5; transition: fill 120ms linear; }

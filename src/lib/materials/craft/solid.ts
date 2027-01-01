@@ -3,9 +3,9 @@
  * invisible block round it and a wall of them has no gap. A box is [x0, y0, z0, x1, y1, z1] from the cell's middle.
  */
 
-import { Cells, CHROME, COIL, GLASS, HULL, isWellCell, LENS, MOSS, STRUT, THRUSTER, WELL_LO } from './cells'
+import { Cells, CHROME, COIL, GLASS, HULL, isWellCell, isWellItemCell, LENS, MOSS, STRUT, THRUSTER, WELL_LO } from './cells'
 import { AX, add, axisOf, neg, sub, type V } from './kit'
-import { PLATE_HALF, sideHalf, THRUSTER_TOP, wellHeart } from './build'
+import { PLATE_HALF, sideHalf, THRUSTER_TOP, WELL_HOUSING, wellHeart } from './build'
 
 export type SolidBox = [number, number, number, number, number, number]
 
@@ -78,5 +78,7 @@ export function solidBoxes(g: Cells, p: V): SolidBox[] {
   }
   // A Well Core: its heart stops you; its points and rings are light.
   if (isWellCell(v)) { const r = wellHeart(v - WELL_LO) + 0.04; return [[-r, -r, -r, r, r, r]] }
+  // A Well: its housing stops you; its blades and rings are light.
+  if (isWellItemCell(v)) { const r = WELL_HOUSING + 0.02; return [[-r, -r, -r, r, r, r]] }
   return []
 }

@@ -25,6 +25,7 @@ import type { NostrEvent } from '../../lib/events'
 import type { BlueprintCard } from '../../lib/blueprint/blueprintDb'
 import { SHIP_GIFTS, giftRecord, gameGifts, type GameGift } from '../../lib/blueprint/gameBlueprint'
 import { FLARE_CARD_ID, gameNoDeploy, gamePrizeName } from '../../lib/blueprint/gameCard'
+import { WELL_CARD_ID } from '../../lib/gravityWell/wellItem'
 import { recordTemplate, sheetShape, type PrizeReveal, type Sheet } from '../../lib/blueprint/format'
 import { drawAxisView, drawIso, drawSection, drawUpright, middleCuts, turnView } from '../../lib/blueprint/draw'
 import { blockKind } from '../../lib/terrain/blocks'
@@ -74,6 +75,23 @@ describe('the hotbar icon on a blueprint', () => {
   it('every game blueprint carries what it makes, in the list and on the sheet; one with no hotbar slot is on the sheet IN THE WORLD alone', async () => {
     const seen: string[] = []
     for (const gift of gifts()) {
+      // The Gravity Well's one card makes whichever Well its middle core gives (lib/gravityWell/wellItem.ts): it shows
+      // the Well on its sheet and no hotbar icon of one size, as the owner tested it on the preview (2026-12-31).
+      if (gift.cardId === WELL_CARD_ID) {
+        const card = await gameCard(gift)
+        expect(entryOf(card)).toBeNull()
+        const r = await row(card)
+        expect(icons(r)).toEqual([])
+        await r.unmount()
+        const s = await sheet(card)
+        expect(icons(s)).toEqual([])
+        expect(s.says(IN_THE_HOTBAR)).toBe(false)
+        expect(s.says(IN_THE_WORLD)).toBe(true)
+        expect(s.says(gamePrizeName(gift.cardId))).toBe(true)
+        await s.unmount()
+        seen.push(gift.cardId)
+        continue
+      }
       const card = await gameCard(gift)
       // The beacon flare's guide keeps its prize hidden (its centre block decides the flare): the question mark.
       const flare = gift.cardId === FLARE_CARD_ID
@@ -92,7 +110,7 @@ describe('the hotbar icon on a blueprint', () => {
       expect(s.says(gamePrizeName(gift.cardId))).toBe(true)
       await s.unmount()
     }
-    for (const id of ['game:compiler', 'game:quarry-charge', 'game:swarm-pod', 'game:aurora', ...MATERIAL_RECIPES.map((m) => m.cardId)]) expect(seen).toContain(id)
+    for (const id of ['game:compiler', 'game:quarry-charge', 'game:swarm-pod', 'game:aurora', WELL_CARD_ID, ...MATERIAL_RECIPES.map((m) => m.cardId)]) expect(seen).toContain(id)
     expect(entryOf(await gameCard(SHIP_GIFTS.find((g) => g.cardId === SAILFIN.cardId)!))).toBe(SAILFIN.itemId)
   })
 
@@ -224,7 +242,8 @@ describe('the mark in the other corner (owner, 2026-12-23: "something similar fo
   it('every material and nothing else wears the material\'s; the sheet says it by the name', async () => {
     for (const gift of gifts()) {
       const card = await gameCard(gift)
-      expect(blueprintMark(card), gift.cardId).toBe(gift.prize.type === 'block' ? 'material' : 'tool')
+      // The Gravity Well makes a Well, an object you place: the ITEM mark, though its prize is a block.
+      expect(blueprintMark(card), gift.cardId).toBe(gift.prize.type === 'block' && gift.cardId !== WELL_CARD_ID ? 'material' : 'tool')
     }
     const s = await sheet(await gameCard(MATERIAL_GIFTS[0]!))
     expect(textOf(s.all().find((h) => h.props.className === 'bp-item-chip')!)).toBe('MATERIAL')

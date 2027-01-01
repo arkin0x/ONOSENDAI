@@ -153,6 +153,8 @@ export interface WellFields {
   cores: number
   strength: Strength
   placed: number
+  /** Placed from a Well (lib/gravityWell/wellItem.ts, §8.21): `["from", "well"]`, so a pick-up gives the Well back. Absent: from cores. */
+  fromWell?: true
 }
 
 /** The entry's template: exactly the spec's tags, in its order (§8.12.4). Unsigned. */
@@ -167,15 +169,25 @@ export function wellTemplate(f: WellFields & { createdAt: number; out?: boolean 
       ['cores', String(f.cores)],
       ['strength', f.strength],
       ['placed', String(f.placed)],
+      ...(f.fromWell ? [['from', 'well']] : []),
       ...(f.out ? [['status', 'out']] : []),
       ['-'],
     ],
   }
 }
 
-/** A new placement (§8.12.3, §8.12.9): placed is its own created_at, never carried from an older one. */
-export function placingFields(at: Position, plane: Plane, cores: number, strength: Strength, nowS: number): WellFields & { createdAt: number } {
-  return { at, plane, cores, strength, placed: nowS, createdAt: nowS }
+/** A new placement (§8.12.3, §8.12.9): placed is its own created_at, never carried from an older one; from a Well or from cores, its own. */
+export function placingFields(at: Position, plane: Plane, cores: number, strength: Strength, nowS: number, fromWell = false): WellFields & { createdAt: number } {
+  return { at, plane, cores, strength, placed: nowS, createdAt: nowS, ...(fromWell ? { fromWell: true as const } : {}) }
+}
+
+/**
+ * Whether an entry was placed from a Well (§8.12.4): exactly one `["from", "well"]`. Anything else, the tag absent, twice
+ * or with another value, is a well placed from cores. No rule of §8.12 reads it: only what a pick-up gives back.
+ */
+export function placedFromWell(e: Pick<NostrEvent, 'tags'>): boolean {
+  const from = e.tags.filter((t) => t[0] === 'from')
+  return from.length === 1 && from[0].length === 2 && from[0][1] === 'well'
 }
 
 /** A strength change (§8.12.9): the same C, cores and placed, written now. */
@@ -198,7 +210,7 @@ export function fieldsOf(e: Pick<NostrEvent, 'tags'>): (WellFields & { out: bool
   if (typeof c !== 'string' || !HEX64.test(c) || !isCoreStep(cores) || !isStrength(strength) || !Number.isSafeInteger(placed)) return null
   try {
     const p = coordToXyz(hexToCoord(c))
-    return { at: { x: p.x, y: p.y, z: p.z }, plane: p.plane, cores, strength, placed, out: e.tags.some((t) => t[0] === 'status' && t[1] === 'out') }
+    return { at: { x: p.x, y: p.y, z: p.z }, plane: p.plane, cores, strength, placed, out: e.tags.some((t) => t[0] === 'status' && t[1] === 'out'), ...(placedFromWell(e) ? { fromWell: true as const } : {}) }
   } catch { return null }
 }
 

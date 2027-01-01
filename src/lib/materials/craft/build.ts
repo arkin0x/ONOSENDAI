@@ -10,7 +10,7 @@
  * Pure: runs in the blocks worker.
  */
 
-import { Cells, CHROME, COIL, crafted, GLASS, HULL, isWellCell, LENS, MOSS, RUN_REACH, STRUT, THRUSTER, WELL_LO, type CraftField, type Shape } from './cells'
+import { Cells, CHROME, COIL, crafted, GLASS, HULL, isWellCell, isWellItemCell, LENS, MOSS, RUN_REACH, STRUT, THRUSTER, WELL_ITEM_LO, WELL_LO, type CraftField, type Shape } from './cells'
 import { CORNERS_HARD, cubeAt, planOf, sealed } from './limit'
 import {
   add, along, AMBER, AX, axisOf, bead, BLACK, cross, DIRS, DULL, FACETS, FIRE, GLASSM, GUN, H, Kit, LAMP_REACH, light, MIRROR, mul, neg, ngon, norm, PANELS, perp, SMOOTH,
@@ -71,7 +71,7 @@ function padVines(k: Kit, at: V, seed: number): void {
 /** A Well Core's light: the violet of its points. */
 const WELL_VIOLET: V = [0.62, 0.32, 1.0]
 /** The light glowing blocks throw on the pieces beside them. */
-const GLOW: Readonly<Record<number, V>> = { 8: [0.64, 0.3, 1.0], 12: [1.0, 0.35, 0.0], 13: [0.49, 1.0, 0.81], 42: [0.0, 0.9, 1.0], 43: [1.0, 0.0, 1.0], 192: [1.0, 0.23, 0.42], 193: [0.62, 0.3, 1.0], 194: [0.43, 1.0, 0.85], 195: [1.0, 0.88, 0.54], 196: [1, 1, 1], 197: [1.0, 0.76, 0.23], 72: WELL_VIOLET, 73: WELL_VIOLET, 74: WELL_VIOLET, 75: WELL_VIOLET, 76: WELL_VIOLET, 77: WELL_VIOLET }
+const GLOW: Readonly<Record<number, V>> = { 8: [0.64, 0.3, 1.0], 12: [1.0, 0.35, 0.0], 13: [0.49, 1.0, 0.81], 42: [0.0, 0.9, 1.0], 43: [1.0, 0.0, 1.0], 192: [1.0, 0.23, 0.42], 193: [0.62, 0.3, 1.0], 194: [0.43, 1.0, 0.85], 195: [1.0, 0.88, 0.54], 196: [1, 1, 1], 197: [1.0, 0.76, 0.23], 72: WELL_VIOLET, 73: WELL_VIOLET, 74: WELL_VIOLET, 75: WELL_VIOLET, 76: WELL_VIOLET, 77: WELL_VIOLET, 78: WELL_VIOLET, 79: WELL_VIOLET, 80: WELL_VIOLET, 81: WELL_VIOLET, 82: WELL_VIOLET, 83: WELL_VIOLET }
 const marked = (test: (id: number) => boolean): Uint8Array => Uint8Array.from({ length: 256 }, (_, id) => Number(test(id)))
 const CRAFTED = marked(crafted), LIGHTS = marked((id) => !!GLOW[id] || id === THRUSTER || id === LENS || id === STRUT)
 /** Lamps are looked for this far past the field's own cells. */
@@ -188,7 +188,7 @@ function cellOf(g: Cells, p: V, k: Kit, gk: Kit | null, fine: boolean): void {
     case THRUSTER: thruster(g, p, k, fine); break
     case LENS: lens(g, p, k, gk, fine); break
     case MOSS: moss(g, p, k, fine); break
-    default: if (isWellCell(g.id(p))) wellCore(p, g.id(p) - WELL_LO, k, fine)
+    default: if (isWellCell(g.id(p))) wellCore(p, g.id(p) - WELL_LO, k, fine); else if (isWellItemCell(g.id(p))) wellItem(p, g.id(p) - WELL_ITEM_LO, k, fine)
   }
 }
 
@@ -799,5 +799,92 @@ function wellCore(p: V, s: number, k: Kit, fine: boolean): void {
     const u = (i / rest) * Math.PI * 2 + 0.35, up = rest <= 2 ? 0 : (i % 2 === 0 ? 0.38 : -0.38)
     const d = norm([Math.cos(u) * Math.cos(up), Math.sin(up), Math.sin(u) * Math.cos(up)])
     wellPoint(k, c, d, r, (i % 2 === 0 ? 0.43 : 0.34) + 0.008 * s, w * 0.85)
+  }
+}
+
+// ---- The Wells (owner's design, 2026-12-31: onosendai/well-blueprint-2026-12-31/items.png) ----
+// "A rounded housing of Chromeblade plates on a Cobaltine frame, corners cut. The Well Core shows through a round Coil vent
+// on every side. Chrome blades and rings grow with x." The housing is the recipe's own shape, a cube with its corners cut;
+// each size its own count of blades (2, 4, 6, then 8, 10, 12) and rings (one for 1, 2 and 4, two from 8 up), as the Well
+// Core inside it has points and rings. Always a piece alone.
+
+/** Half the housing's side, and how far along each edge its corners are cut. */
+export const WELL_HOUSING = 0.19
+const WELL_CUT = 0.075
+const WELL_BLADES = [2, 4, 6, 8, 10, 12]
+/** The frame under the plates and at the cut corners: Cobaltine, its faint blue lit. The plates: bright steel, as Chromeblade's edge. */
+const FRAME: Mat = { c: [0.11, 0.2, 0.36], rough: 0.32, emit: 0.14, sat: 1 }
+const PLATE: Mat = { c: [0.86, 0.88, 0.92], rough: 0.24 }
+/** A vent's Coil bezel, the core's violet glow seen through it, and the black heart in the middle of the glow (its light kept violet, never white). */
+const BEZEL: Mat = { c: [0.14, 0.24, 0.62], rough: 0.3, emit: 0.08, sat: 1 }
+const VENT_GLOW: Mat = { c: [0.6, 0.3, 1.0], rough: 0.4, emit: 0.34, sat: 1 }
+const WELL_RING: Mat = { c: [0.62, 0.38, 1.0], rough: 0.4, emit: 0.3, sat: 1 }
+/** A blade's facets: mirror and bright steel in turn, so a blade reads silver at any angle. */
+const BLADE_STEEL: Mat = { c: [0.86, 0.9, 1.0], rough: 0.35, emit: 0.1, sat: 0.3 }
+const bladeMat = (_ring: number, side: number): Mat => (side % 2 === 0 ? MIRROR : BLADE_STEEL)
+
+/** A flat polygon facing `out` (its corners in either order). */
+function fanOut(k: Kit, pts: V[], out: V, m: Mat): void {
+  const n = cross(sub(pts[1], pts[0]), sub(pts[2], pts[0]))
+  k.fan(n[0] * out[0] + n[1] * out[1] + n[2] * out[2] < 0 ? [...pts].reverse() : pts, m)
+}
+
+/** A ring of quads between two loops of the same count, every quad facing `out`. */
+function bandOut(k: Kit, a: V[], b: V[], out: V, m: Mat): void {
+  for (let i = 0; i < a.length; i++) {
+    const j = (i + 1) % a.length, q = [a[i], a[j], b[j], b[i]]
+    const n = cross(sub(q[1], q[0]), sub(q[2], q[0]))
+    if (n[0] * out[0] + n[1] * out[1] + n[2] * out[2] < 0) k.quad(q[3], q[2], q[1], q[0], m); else k.quad(q[0], q[1], q[2], q[3], m)
+  }
+}
+
+/** One chrome blade from inside the housing out along d, its tip `L` from the middle: a thin diamond. */
+function wellBlade(k: Kit, c: V, d: V, root: number, L: number, w: number): void {
+  const [x, y] = perp([0, 0, 0], d), base = add(c, mul(d, root)), mid = add(c, mul(d, root + (L - root) * 0.25))
+  const diamond = (o: V, s: number): V[] => [add(o, mul(x, s)), add(o, mul(y, s * 0.34)), add(o, mul(x, -s)), add(o, mul(y, -s * 0.34))]
+  k.loft([diamond(base, w), diamond(mid, w * 0.8)], bladeMat, null, add(c, mul(d, L)))
+}
+
+/** A Well alone in its cell. */
+function wellItem(p: V, s: number, k: Kit, fine: boolean): void {
+  const c = centre(p), h = WELL_HOUSING, t = WELL_CUT, segs = fine ? 20 : 10
+  // The housing: a Cobaltine frame, a cube with its corners cut; on each of its faces four mirror plates with a seam
+  // between them and round the edge, and a vent in the middle.
+  const inset = 0.016, gap = 0.007, hi = h - inset, tc = t - inset * 0.6
+  for (let a = 0; a < 3; a++) for (const sg of [1, -1]) {
+    const b = (a + 1) % 3, e = (a + 2) % 3, out: V = [0, 0, 0]
+    out[a] = sg
+    const at = (u: number, v: number, lift = 0): V => { const q: V = [0, 0, 0]; q[a] = sg * (h + lift); q[b] = u; q[e] = v; return add(c, q) }
+    fanOut(k, [at(h, -h + t), at(h, h - t), at(h - t, h), at(-h + t, h), at(-h, h - t), at(-h, -h + t), at(-h + t, -h), at(h - t, -h)], out, FRAME)
+    for (const su of [1, -1]) for (const sv of [1, -1]) {
+      const q = (u: number, v: number): V => at(su * u, sv * v, 0.004)
+      fanOut(k, [q(gap, gap), q(hi, gap), q(hi, hi - tc), q(hi - tc, hi), q(gap, hi)], out, PLATE)
+    }
+    // The vent: a Coil bezel standing proud of the plates, the core's violet glow in it, and its black heart; bigger as x grows.
+    const ro = 0.118, ri = 0.082 + 0.004 * s, loop = (r: number, lift: number): V[] => Array.from({ length: segs }, (_, i) => { const q = (i / segs) * Math.PI * 2; return at(Math.cos(q) * r, Math.sin(q) * r, lift) })
+    const outer = loop(ro, 0.007), crest = loop((ro + ri) / 2, 0.021), inner = loop(ri, 0.011)
+    bandOut(k, outer, crest, out, BEZEL)
+    bandOut(k, crest, inner, out, BEZEL)
+    fanOut(k, inner, out, VENT_GLOW)
+    fanOut(k, loop(ri * (0.5 + 0.03 * s), 0.013), out, HEART)
+  }
+  for (const sx of [1, -1]) for (const sy of [1, -1]) for (const sz of [1, -1]) {
+    const q = (x: number, y: number, z: number): V => add(c, [sx * x, sy * y, sz * z])
+    fanOut(k, [q(h, h, h - t), q(h, h - t, h), q(h - t, h, h)], norm([sx, sy, sz]), FRAME)
+  }
+  // The rings round it, tipped as the Well Core's are: one, and a second from 8 up.
+  const tip = (deg: number, turn: number): V => { const a = (deg * Math.PI) / 180, u = (turn * Math.PI) / 180; return [Math.sin(a) * Math.cos(u), Math.cos(a), Math.sin(a) * Math.sin(u)] }
+  wellRing(k, c, tip(18, 200), 0.335 + 0.006 * s, 0.009 + 0.001 * s, WELL_RING, fine ? 32 : 16)
+  if (WELL_RINGS[s] > 1) wellRing(k, c, tip(30, 110), 0.385 + 0.006 * s, 0.008 + 0.001 * s, WELL_RING, fine ? 32 : 16)
+  // The blades: the long pair straight up and down out of the top and bottom vents, then the rest round the waist, tipped
+  // up and down in turn and long and short in turn, each out of the housing.
+  const w = 0.032 + 0.002 * s
+  wellBlade(k, c, [0, 1, 0], h * 0.7, 0.49, w)
+  wellBlade(k, c, [0, -1, 0], h * 0.7, 0.49, w)
+  const rest = WELL_BLADES[s] - 2
+  for (let i = 0; i < rest; i++) {
+    const u = (i / rest) * Math.PI * 2 + Math.PI / 4, up = rest <= 2 ? 0 : (i % 2 === 0 ? 0.42 : -0.42)
+    const d = norm([Math.cos(u) * Math.cos(up), Math.sin(up), Math.sin(u) * Math.cos(up)])
+    wellBlade(k, c, d, h * 1.05, (i % 2 === 0 ? 0.47 : 0.4) + 0.004 * s, w * 0.85)
   }
 }

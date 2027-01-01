@@ -45,7 +45,7 @@ describe('DECK-0010 vectors', () => {
   }, 60_000)
 
   it('gathers (DECK-0010 §4.2 as cyberspace #129 words it): the group, isolation, the arrangement and its box and lookup, bare-handed and with the Compiler', async () => {
-    type G = { name: string; world: Cell4[]; hit: [number, number, number]; bare: boolean; reach: number; group: Cell4[]; isolated: boolean; arrangement: boolean; box?: { x: number; y: number; z: number }; lookup?: string }
+    type G = { name: string; world: Cell4[]; hit: [number, number, number]; bare: boolean; reach: number; group: Cell4[]; isolated: boolean; arrangement: boolean; box?: { x: number; y: number; z: number }; lookup?: string; ground?: Cell4[] }
     const cases = vectors.gather as unknown as G[]
     expect(cases.length).toBeGreaterThanOrEqual(21)
     expect((vectors.constants as unknown as { reach_compiler: number; reach_bare: number }).reach_compiler).toBe(COMPILER_REACH)
@@ -55,8 +55,12 @@ describe('DECK-0010 vectors', () => {
       const m = new Map(g.world.map(([x, y, z, id]) => [`${x},${y},${z}`, id]))
       const read = (x: number, y: number, z: number): number => m.get(`${x},${y},${z}`) ?? 0
       expect(g.reach, g.name).toBe(g.bare ? BARE_REACH : COMPILER_REACH)
+      // A case given with its generated ground (§4.2): a block equal to the ground there is natural, and a group of
+      // natural blocks only is never an arrangement.
+      const ground = g.ground ? new Map(g.ground.map(([x, y, z, id]) => [`${x},${y},${z}`, id])) : null
+      const natural = ground ? (x: number, y: number, z: number): boolean => read(x, y, z) !== 0 && read(x, y, z) === (ground.get(`${x},${y},${z}`) ?? 0) : undefined
       // The same gather a smash uses, at that hand's reach.
-      const got = smashGroup(read, g.hit, g.bare)
+      const got = smashGroup(read, g.hit, g.bare, natural)
       expect(got.cells.map(key).sort(), g.name).toEqual(g.group.map(key).sort())
       expect(got.isolated, g.name).toBe(g.isolated)
       expect(!!got.arrangement, g.name).toBe(g.arrangement)

@@ -55,7 +55,8 @@ describe('the sky while you spectate', () => {
   it('a VIEW of your own is out of the room: black, as before', async () => {
     useCyberspace.setState({ focus: { position: before.position, plane: 0, label: 'VIEW', drive: true, view: true }, spectate: null } as never)
     await r.render(createElement(AuroraSky, { axes: useCyberspace.getState().axes() }))
+    // Black: the dome may still be up while its fade runs out, but never lit.
     const d = await dome(400)
-    expect(d.on).toBe(false)
+    expect(d.zenith).toBe(0)
   })
 })

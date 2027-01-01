@@ -12,12 +12,16 @@
  * what a reader does not know it passes by. `writeLive` never writes one
  * that `readLive` would refuse.
  *
- * Two things the draft did not say, needed in practice and written here:
+ * Three things the draft did not say, needed in practice and written here:
  *  - `j` is 1 for a hop, which may glide when it is short, and 2 for a real
  *    jump (a respawn, a hyperjump, another plane), which never does. With one
  *    value a respawn nearby could not be told from a hop.
  *  - one path point with a `g` above 0 stands there for that long, so
  *    somebody who plays without moving needs no second copy of a place.
+ *  - aboard a ship that flies, each look point may carry the ship's top
+ *    after its direction (2.71.0): one `u` for a whole message cannot say a
+ *    loop or a roll. A 2.70 reader reads the first four parts and passes the
+ *    rest by, as every reader does with what it does not know.
  */
 
 import { CLIENT_TAG } from '../client'
@@ -31,8 +35,11 @@ export const ON_FOOT = 0, IN_AIR = 1, FLYING = 2, ABOARD = 3
 
 /** Milliseconds after `t`, the place in sixteenths of a gibson from the room's base, and the mode from here on. */
 export type PathPoint = [dt: number, x: number, y: number, z: number, mode: number]
-/** Milliseconds after `t` and a direction, each part -127 to 127. */
-export type LookPoint = [dt: number, x: number, y: number, z: number]
+/**
+ * Milliseconds after `t` and a direction, each part -127 to 127; aboard a ship that flies, its top then too, the same way,
+ * so a ship looping, rolled or upside down is turned for others as it is (a reader without it goes by `u`).
+ */
+export type LookPoint = [dt: number, x: number, y: number, z: number, ux?: number, uy?: number, uz?: number]
 export type HeldPoint = [dt: number, item: string]
 export type ShipState = [kind: string, step: number, burn: number, colour?: string]
 export type Note = [dt: number, pitch: number, loudness: number, length?: number, bends?: Array<[number, number]>]
@@ -92,7 +99,10 @@ function readLooks(raw: unknown, g: number): LookPoint[] | null {
   const l = listOf<LookPoint>(raw, MAX_LOOKS, (p) => {
     if (!Array.isArray(p) || !isInt(p[0], 0, g)) return null
     const d = readDirection(p, 1)
-    return d && [p[0], d[0], d[1], d[2]]
+    if (!d) return null
+    // A top that does not read is left out alone: the look stands.
+    const top = p.length >= 7 ? readDirection(p, 4) : null
+    return top ? [p[0], d[0], d[1], d[2], top[0], top[1], top[2]] : [p[0], d[0], d[1], d[2]]
   })
   return l && inOrder(l) ? l : null
 }

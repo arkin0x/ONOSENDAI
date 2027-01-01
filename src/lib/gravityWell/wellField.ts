@@ -230,6 +230,11 @@ export class WellField {
   /** Counted up each time the slots may have moved (set, clear): a lock on a slot older than this is found again by key. */
   gen = 0
 
+  /** Whether the well in slot `i` is on its way out (taken away, ramping down to nothing). */
+  going(i: number): boolean {
+    return i >= 0 && i < this.n && this.to[i] === 0
+  }
+
   /** The well key in slot `i` ('' for none). */
   keyOf(i: number): string {
     return i >= 0 && i < this.n ? this.keys[i] : ''

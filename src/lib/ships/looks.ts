@@ -133,6 +133,7 @@ export function toLookState(out: ShipFlightState, f: ShipFlight, steps: readonly
   out.fuelLow = f.fuelLow === true
   out.fuelEmpty = f.fuelEmpty === true
   out.parked = f.parked === true
+  out.docked = f.docked === true
   return out
 }
 

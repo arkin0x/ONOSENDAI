@@ -184,11 +184,14 @@ export class LiveTrack {
       const was = turns[turns.length - 1]
       if (looks) {
         const first: Vec3 = [looks[0][1], looks[0][2], looks[0][3]]
-        const tipped = up !== null && was !== undefined && (up[0] * u[0] + up[1] * u[1] + up[2] * u[2]) < 0.999 * Math.hypot(...up) * Math.hypot(...u)
+        // A flying ship's look points carry its top (lib/live/message.ts LookPoint): its whole turn, each one as it was.
+        const topOf = (i: number): Vec3 => { const l = looks[i]; return l.length >= 7 ? [l[4]!, l[5]!, l[6]!] : u }
+        const tops = looks.some((l) => l.length >= 7)
+        const tipped = !tops && up !== null && was !== undefined && (up[0] * u[0] + up[1] * u[1] + up[2] * u[2]) < 0.999 * Math.hypot(...up) * Math.hypot(...u)
         // Up changed: from the turn they had, over UP_TURN_MS, onto the looks of this message as the new up has them.
         const from = tipped ? h.t0 + UP_TURN_MS : -Infinity
         if (was) {
-          const q = facing(first, u, near, [0, 0, 0, 1])
+          const q = facing(first, topOf(0), near, [0, 0, 0, 1])
           const hold = Math.max(was.t, tipped ? h.t0 : h.t0 - LOOK_GAP_MS)
           if (hold > was.t && turnBetween(was.q, q) > 1) turns.push({ t: hold, q: copyQuat(was.q, [0, 0, 0, 1]), u: was.u })
         }
@@ -196,10 +199,10 @@ export class LiveTrack {
         for (let i = 0; i < looks.length; i++) {
           const t = h.t0 + looks[i][0], next = looks[i + 1]
           if (t < from && next && h.t0 + next[0] <= from) continue
-          turnTo(t < from ? from : t, [looks[i][1], looks[i][2], looks[i][3]], u)
+          turnTo(t < from ? from : t, [looks[i][1], looks[i][2], looks[i][3]], topOf(i))
           started = true
         }
-        if (!started) turnTo(h.t0, first, u)
+        if (!started) turnTo(h.t0, first, topOf(0))
       }
       up = u
 

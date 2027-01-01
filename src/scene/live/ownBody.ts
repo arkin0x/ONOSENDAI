@@ -24,6 +24,7 @@ import { isTool } from '../../lib/terrain/hotbarSlots'
 import { fallState, useWalk } from '../../store/useWalk'
 import { restDrop } from '../../store/walkWalls'
 import { wellView } from '../../store/wellHold'
+import { shipAtt } from '../../store/shipAttitude'
 
 type V3 = [number, number, number]
 
@@ -48,6 +49,8 @@ let originKey: { anchor: Position; scaleExp: number; origin: Position } | null =
 let rest: { at: Position; plane: number; y: number; until: number } | null = null
 const look: V3 = [0, 0, 1], up: V3 = [0, 1, 0]
 let faced = false
+/** `look` and `up` are a flying ship's attitude: kept while it stands parked out of WALK. */
+let shipFaced = false
 
 /** What the hand holds, by its name on the wire: a tool or a block, in TERRAIN only. A key, a shard or anything else carried is never told of. */
 export function heldName(): string {
@@ -88,7 +91,7 @@ export function ownBody(tMs: number, nowMs: number): LiveFrame | null {
     if (!faced) faceMoves()
     // The camera has let go of you in your ship: it stands parked, its nose and its top where they were (store/useShip.ts).
     if (useShip.getState().seated) mode = ABOARD
-    else { up[0] = 0; up[1] = 1; up[2] = 0 }
+    else { up[0] = 0; up[1] = 1; up[2] = 0; shipFaced = false }
   }
   if (![x, y, z].every(Number.isFinite)) return null
 
@@ -111,11 +114,22 @@ export function ownBody(tMs: number, nowMs: number): LiveFrame | null {
   // Dry, it only drifts (lib/ships/fuel.ts), whatever step its throttle is left on: no fire is told of.
   const seated = useShip.getState().seated
   const ship: ShipState | null = mode === ABOARD && seated ? [seated.id, shipFlight.fuelEmpty ? 0 : shipFlight.step, Math.round(Math.min(1, Math.max(0, shipFlight.fuelEmpty ? 0 : shipFlight.burn)) * 100)] : null
-  return { t: tMs, origin, x, y, z, mode, plane, look: [...look], up: [...up], item: heldName(), ship, jump }
+  return { t: tMs, origin, x, y, z, mode, plane, look: [...look], up: [...up], attitude: mode === ABOARD && shipFaced, item: heldName(), ship, jump }
 }
 
-/** In WALK: your body's heading, raised or lowered by where you look. */
+/**
+ * In WALK: your body's heading, raised or lowered by where you look. In a ship that flies, its whole attitude as it is
+ * (store/shipAttitude.ts): the nose and the top, looping, rolled or upside down, never laid level or held off straight up.
+ */
 function face(axes: ViewAxes): void {
+  if (shipAtt.on) {
+    const n = shipAtt.nose, u = shipAtt.up
+    look[0] = n[0]; look[1] = n[1]; look[2] = n[2]
+    up[0] = u[0]; up[1] = u[1]; up[2] = u[2]
+    faced = shipFaced = true
+    return
+  }
+  shipFaced = false
   toCyberVector(v.set(0, 1, 0), axes, up)
   if (wellView.turned) { up[0] = wellView.up[0]; up[1] = wellView.up[1]; up[2] = wellView.up[2] }
   if (!walkFacing.valid) return
@@ -142,6 +156,6 @@ function faceMoves(): void {
 
 /** For tests, and another identity: forget the last frame. */
 export function forgetOwnBody(): void {
-  last.origin = null; last.head = ''; rest = null; faced = false; originKey = null
+  last.origin = null; last.head = ''; rest = null; faced = false; shipFaced = false; originKey = null
   look[0] = 0; look[1] = 0; look[2] = 1
 }

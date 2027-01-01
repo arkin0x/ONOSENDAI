@@ -12,7 +12,7 @@ import { BufferGeometry, Float32BufferAttribute, Group, Matrix4, Mesh, MeshBasic
 import { COCKPIT_ORDER, type Cockpit } from '../look/cockpit'
 import type { ShipFlightState } from '../look/shipFlightState'
 import { shipFlight } from '../flight'
-import { rideLookAbout } from '../rideLook'
+import { rideLook, rideLookAbout } from '../rideLook'
 import { HORNET } from '../shipDef'
 import { hornetColourNow } from './colour'
 import type { HornetColour } from './palette'
@@ -121,6 +121,9 @@ export function buildHornetCockpit(colour: HornetColour = hornetColourNow()): Co
     // Level: the look's pitch taken back out; lowered under the eye so the cowl clears the road ahead and the horizon
     // (owner, 2026-12-30: "the horizon is obscured by the bike's front"); leaned by the share the camera does not take.
     pose.multiply(turn.makeRotationX(-pitch))
+    // LOOK's turn undone on the bike (owner, 2027-01-01: LOOK in the seat turns only the head, never the bike; as
+    // UNDERTOW's): the camera turns round the head, the bike stays pointed down the road.
+    if (Number.isFinite(rideLook.yaw) && rideLook.yaw !== 0) pose.multiply(turn.makeRotationY(rideLook.yaw))
     if (drop > 0) pose.multiply(turn.makeTranslation(0, -drop * HORNET_SCALE, 0))
     pose.multiply(turn.makeRotationZ(-lean * (1 - (ride.seat?.roll ?? 0))))
     pose.multiply(size)

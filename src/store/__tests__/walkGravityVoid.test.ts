@@ -64,6 +64,7 @@ import { useToast } from '../useToast'
 import { useWorkshop } from '../useWorkshop'
 import { AIR_REACH_SPEED, GRAVITY_KEY, HARD_GRAVITY_KEY, affordableAlongY, canStillLand, latestAt, loadGravity, loadHardGravity } from '../walkGravity'
 import { useCalibration } from '../../lib/calibration'
+import { jumpAsk } from '../../lib/ships/ground/jumpAsk'
 import { withConstrain, type Constrain } from '../../lib/walkConstrain'
 
 /** Right +X, up +Y, toward the camera +Z: 'away' walks -Z. Level, as GRAVITY keeps the keys. */
@@ -341,6 +342,23 @@ describe('gravity goes off once nothing could catch you', () => {
     // Coming down by then, and under where it left (the double jump was still in hand).
     expect((clock - t0) / 1000).toBeGreaterThan(0.387)
     expect(at(start)[1]).toBeLessThan(0)
+  })
+
+  it('JUMP pressed while the walker is still in the air is counted for a ground vehicle\'s ride all the same (jumpAsk)', () => {
+    // The Cyber Hornet's JUMP went dead while its walker was still up from the last one (2027-01-01): the ride now hears
+    // every press, whatever the walker does with it.
+    world(start, [boxes('Ledge', 'all', [LEDGE]), [0, -1, 0]])
+    walk(true)
+    const n0 = jumpAsk.n
+    useWalk.getState().press('up')
+    expect(jumpAsk.n).toBe(n0 + 1)
+    frame(100)
+    expect(fallState()).not.toBeNull()
+    useWalk.getState().press('up')
+    expect(jumpAsk.n).toBe(n0 + 2)
+    // A level press is no JUMP.
+    useWalk.getState().press('away')
+    expect(jumpAsk.n).toBe(n0 + 2)
   })
 })
 

@@ -25325,3 +25325,114 @@ body:has(.terrainview.is-behind) :is(.terrain-held, .terrain-compiler, .terrain-
   color: var(--ship-key-label);
   box-shadow: 0 0 18px var(--ship-key-glow), inset 0 0 0 3px rgba(6, 14, 22, 0.3), inset 0 0 0 4px rgba(var(--ship-key-rgb), 0.7);
 }
+
+/* ===== The racers' shared pads (hud/RacerPads.tsx; owner, 2027-01-01: "adopt the undertow steer/throttle controls for
+   all racers and the Cyber Hornet") =====
+   STEER where the throttle lever stood; the craft's own speed control (the Cyber Hornet's lever) on the right at the walk
+   pad's foot; LOOK inboard of it, the two boxes touching and their feet on one line; JUMP over LOOK; a craft's own middle
+   control over LOOK where it has no JUMP. Chamfered plates in the craft's color (--racer-rgb, its padKeys accent; the
+   Hornet's yellow when none is given). On every device: with a mouse STEER, the lever, LOOK and JUMP stay, their keys
+   printed on them. */
+.app:has(.racerpad) { --racerlook-size: clamp(64px, calc(100vw - 305px), 104px); }
+.racerpad {
+  --racer-rgb: 255, 196, 0;
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  pointer-events: auto;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+.racerlook-slot[style] .racerpad, .racer-speed[style] .ship-throttle { --racer-rgb: inherit; }
+.racerpad__face { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+.racerpad__plate { fill: rgba(6, 14, 22, 0.5); stroke: rgba(var(--racer-rgb), 0.7); stroke-width: 1.5; transition: fill 120ms linear; }
+.racerpad.is-held .racerpad__plate { fill: rgba(6, 14, 22, 0.62); stroke: rgb(var(--racer-rgb)); }
+.racerpad__track { stroke: rgba(var(--racer-rgb), 0.32); stroke-width: 2; }
+.racerpad__zero { stroke: rgba(255, 255, 255, 0.7); stroke-width: 2; stroke-linecap: square; }
+.racerpad__fill { stroke: rgb(var(--racer-rgb)); stroke-width: 4; stroke-linecap: square; filter: drop-shadow(0 0 4px rgba(var(--racer-rgb), 0.9)); }
+.racerpad__handle { filter: drop-shadow(0 0 6px rgba(var(--racer-rgb), 0.65)) drop-shadow(0 2px 4px rgba(0, 0, 0, 0.6)); }
+.racerpad__handle polygon { fill: rgba(var(--racer-rgb), 0.34); stroke: rgb(var(--racer-rgb)); stroke-width: 2; }
+.racerpad__word {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 8px;
+  text-align: center;
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.22em;
+  padding-left: 0.22em;
+  color: #fff;
+  text-shadow: 0 0 3px #000, 0 1px 3px #000;
+  pointer-events: none;
+}
+/* The craft's own lever in the cluster's right-hand slot, in the craft's color. */
+.racer-speed {
+  position: fixed;
+  right: var(--controls-right);
+  bottom: calc(var(--walkside-bottom) + var(--walkside-lift));
+  z-index: 103;
+  width: 122px;
+  height: 0;
+}
+.racer-speed .ship-throttle,
+.racer-speed .ship-throttle.is-analog { --stick-rgb: var(--racer-rgb, 255, 196, 0); left: 0; bottom: 0; cursor: grab; }
+/* LOOK: a square plate inboard of the lever, as wide as the room between STEER and the lever allows. */
+.racerlook-slot { display: contents; }
+.racerpad.racerlook {
+  position: fixed;
+  left: auto;
+  right: calc(var(--controls-right) + 122px);
+  bottom: calc(var(--walkside-bottom) + var(--walkside-lift));
+  z-index: 103;
+  width: var(--racerlook-size);
+  height: var(--racerlook-size);
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  cursor: grab;
+}
+.racerpad.racerlook:active { cursor: grabbing; }
+.racerlook__globe { fill: rgba(var(--racer-rgb), 0.16); stroke: none; }
+.racerlook__line { fill: none; stroke: rgba(var(--racer-rgb), 0.55); stroke-width: 1.25; }
+.racerlook__rim { fill: none; stroke: rgba(var(--racer-rgb), 0.85); stroke-width: 1.5; }
+.racerlook.is-held .racerlook__globe { fill: rgba(var(--racer-rgb), 0.3); }
+.racerlook.is-held .racerlook__rim { stroke: rgb(var(--racer-rgb)); filter: drop-shadow(0 0 4px rgba(var(--racer-rgb), 0.8)); }
+/* JUMP over LOOK, centered on it, 10px clear of its top; never dropped with a phone's seat (--seat-drop). */
+.walkside.walkside--racer {
+  right: calc(var(--controls-right) + 122px + (var(--racerlook-size) - var(--jump-size)) / 2);
+  bottom: calc(var(--walkside-bottom) + var(--walkside-lift) + var(--racerlook-size) + 10px);
+  width: var(--jump-size);
+  height: var(--jump-size);
+  transform: none !important;
+}
+.walkside.walkside--racer .touchpad__key--jump { left: 0; bottom: 0; }
+/* A craft's own middle control over LOOK, as wide (RACER_MIDDLE). */
+.racer-middle {
+  position: fixed;
+  right: calc(var(--controls-right) + 122px);
+  bottom: calc(var(--walkside-bottom) + var(--walkside-lift) + var(--racerlook-size, 104px) + 10px);
+  z-index: 103;
+  width: var(--racerlook-size, 104px);
+  pointer-events: auto;
+}
+/* The speed from behind at the hotbar's right end lifts the whole cluster together (terrain/ShipSpeed.tsx liftPad). */
+.app:has(.ship-speed--edge) :is(.racer-speed, .racerpad.racerlook, .racer-middle) { translate: 0 calc(-1 * var(--speed-lift, 0px)); }
+/* The keys printed on the pads with a mouse and keys: A and D at STEER's ends, W and S at the lever's top and foot. */
+.racerpad__caps { position: absolute; inset: 0; pointer-events: none; }
+.racerpad__cap { position: absolute; display: flex; gap: 3px; }
+.racerpad__cap .terrain-key { display: inline-block; min-width: 9px; padding: 0 3px; border: 1px solid rgba(255, 255, 255, 0.45); border-radius: 3px; background: rgba(0, 0, 0, 0.72); color: #fff; font: inherit; font-size: 8px; font-weight: 700; letter-spacing: 0.06em; line-height: 1.4; text-align: center; }
+.racerpad__caps--steer .racerpad__cap { top: 50%; translate: 0 -62%; }
+.racerpad__cap--l { left: 19px; }
+.racerpad__cap--r { right: 19px; }
+.racerpad__caps--speed .racerpad__cap { right: 18px; }
+.racerpad__cap--top { top: 8px; }
+.racerpad__caps--speed .racerpad__cap--bottom { bottom: 30px; }
+/* A desktop keeps a racer's pads (no thumb buttons otherwise): STEER's box and JUMP stay. */
+@media (hover: hover) and (pointer: fine) {
+  .app:has(.terraindock:not(.terraindock--touch)) .touchpad:has(.racersteer) { display: block; }
+  .app:has(.terraindock:not(.terraindock--touch)) .walkside.walkside--racer { display: block; }
+}

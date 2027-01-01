@@ -7,8 +7,9 @@
  * |---|---|
  * | at load: a touch screen whose main pointer is a finger (`pointer: coarse`, a phone or a tablet) | yes |
  * | at load: anything else (a desktop, or a laptop with a touch screen as well as its trackpad) | no |
- * | a finger touches the page | yes, from then on |
- * | a mouse moves or presses | no, until the next touch |
+ * | a finger (or a pen) touches the page | yes, from then on |
+ * | a mouse presses | no, until the next touch |
+ * | a mouse moves | no, until the next touch; not within MOUSE_AFTER_TOUCH_MS of a touch (a touch laptop's cursor jump) |
  * | a key goes down | no change: a key is no pointer |
  *
  * So a phone always has the stick, a desktop never does (WASD walks, and
@@ -39,18 +40,32 @@ function set(next: boolean): void {
   for (const l of listeners) l()
 }
 
+/**
+ * How long after a finger a mouse's MOVE is not taken for the mouse, ms: a touch screen laptop moves its cursor to where
+ * a finger lifts, and a trackpad resting under a palm twitches, and either one swapped the thumb pads straight back to
+ * the key hints (owner, 2027-01-01: "even though I have a touch screen laptop I can't use the touch screen controls on my
+ * laptop"). A mouse press switches at once, whenever it comes.
+ */
+export const MOUSE_AFTER_TOUCH_MS = 800
+let touchedAt = -Infinity
+const now = (): number => (typeof performance !== 'undefined' ? performance.now() : Date.now())
+
 /** What the last input says, from what a pointer event is. Exported for the tests. */
-export function noteInput(e: { pointerType?: string; type: string }): void {
-  if (e.pointerType === 'touch') set(true)
-  else if (e.pointerType === 'mouse') set(false)
+export function noteInput(e: { pointerType?: string; type: string }, at: number = now()): void {
+  if (e.pointerType === 'touch' || e.pointerType === 'pen') { touchedAt = at; set(true) }
+  else if (e.pointerType === 'mouse') {
+    if (e.type === 'pointermove' && at - touchedAt < MOUSE_AFTER_TOUCH_MS) return
+    set(false)
+  }
 }
 
 function attach(): void {
   if (attached || typeof window === 'undefined' || typeof window.addEventListener !== 'function') return
   attached = true
   const opts = { capture: true, passive: true }
-  window.addEventListener('pointerdown', noteInput, opts)
-  window.addEventListener('pointermove', noteInput, opts)
+  const note = (e: PointerEvent): void => noteInput(e)
+  window.addEventListener('pointerdown', note, opts)
+  window.addEventListener('pointermove', note, opts)
 }
 
 /** Whether fingers drive the page now (see the table above). */

@@ -98,7 +98,12 @@ export function useStowPulse(padOut: boolean): { key: number; on: boolean } {
   return { key: n, on: padOut && n !== from }
 }
 
-export function ShipThrottle({ finger, terrain }: { finger: boolean; terrain: boolean }): JSX.Element | null {
+/**
+ * `racer` (hud/RacerPads.tsx; a kind with ShipKind racerPads, the Cyber Hornet): the lever is the cluster's speed control
+ * on the right, on every device: a finger, a pen or a mouse drags it, the keys move it, and with a mouse its keys are
+ * printed at its ends (W at the top, S at the foot). Only the speed: STEER has the sides.
+ */
+export function ShipThrottle({ finger, terrain, racer = false }: { finger: boolean; terrain: boolean; racer?: boolean }): JSX.Element | null {
   const kind = useShip((s) => s.seated)
   const step = useShip((s) => s.step)
   const ease = useShip((s) => s.ease)
@@ -114,8 +119,8 @@ export function ShipThrottle({ finger, terrain }: { finger: boolean; terrain: bo
   const box = useRef<HTMLDivElement | null>(null)
   const [room, setRoom] = useState(Infinity)
   // What stands in the lever's place while the pad is out shows for every input; the lever itself only under a finger.
-  const on = !!kind && (finger || padOut)
-  const cover = useCover('left', on)
+  const on = !!kind && (finger || padOut || racer)
+  const cover = useCover(racer ? 'right' : 'left', on)
   const hold = useCallback((el: HTMLDivElement | null) => { box.current = el; cover(el) }, [cover])
   useEffect(() => {
     if (!on) return
@@ -135,8 +140,8 @@ export function ShipThrottle({ finger, terrain }: { finger: boolean; terrain: bo
     const stay = g.d instanceof AnalogDrag ? g.d.end(g.last as AnalogAsk) : g.d.end(g.last)
     holdBurn(false)
     holdReverse(false)
-    pushSide(0)
-    setSide(0)
+    // A racer's STEER keeps its own thumb's steer: this lever never pushed the sides.
+    if (!racer) { pushSide(0); setSide(0) }
     // Not seated any more (the ship was left mid drag): nothing to set. Below an analog band's first step the lever
     // springs back to 0 (lib/ships/analogThrottle.ts).
     if (!useShip.getState().seated) return
@@ -162,7 +167,7 @@ export function ShipThrottle({ finger, terrain }: { finger: boolean; terrain: bo
   }, [])
 
   // With a mouse the throttle is the chip beside the hotbar (terrain/TerrainView.tsx ShipKeysChip); STOW WORKPAD shows here for both.
-  if (!kind || (!finger && !padOut)) return null
+  if (!kind || (!finger && !padOut && !racer)) return null
   const n = kind.steps.length
   // An analog band (shipDef.ts ShipKind analog): the foot of the lever eases, in the kind's own colour, and the steps over it hold.
   const analog = kind.analog ?? null
@@ -193,7 +198,7 @@ export function ShipThrottle({ finger, terrain }: { finger: boolean; terrain: bo
   }
 
   const down = (e: ReactPointerEvent<HTMLDivElement>): void => {
-    if (drag.current || e.pointerType === 'mouse') return
+    if (drag.current || (e.pointerType === 'mouse' && !racer)) return
     e.preventDefault(); e.stopPropagation()
     try { e.currentTarget.setPointerCapture(e.pointerId) } catch { /* the window hears the lift */ }
     shipThumb.on = true
@@ -212,6 +217,8 @@ export function ShipThrottle({ finger, terrain }: { finger: boolean; terrain: bo
     else if (ask.reverse) holdReverse(true)
     else if (band && band.step === 0) { holdReverse(false); setEase(band.ease) }
     else setThrottle(ask.step)
+    // A racer's lever is the speed alone: STEER has the sides.
+    if (racer) return
     pushSide(ask.side)
     setSide(ask.side)
   }
@@ -249,6 +256,7 @@ export function ShipThrottle({ finger, terrain }: { finger: boolean; terrain: bo
         <svg viewBox="-28 -11 56 22"><polygon points="-21,-10 21,-10 27,-4 27,4 21,10 -21,10 -27,4 -27,-4" /><line x1={-10} y1={0} x2={10} y2={0} /></svg>
       </div>
       <span className="ship-throttle__word" aria-hidden>THROTTLE</span>
+      {racer && !finger && <span className="racerpad__caps racerpad__caps--speed" aria-hidden><span className="racerpad__cap racerpad__cap--top"><Key>W</Key></span><span className="racerpad__cap racerpad__cap--bottom"><Key>S</Key></span></span>}
     </div>
   )
 }

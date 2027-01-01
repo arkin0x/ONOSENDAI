@@ -22580,6 +22580,8 @@ body:has(.terrainview.is-behind) :is(.terrain-held, .terrain-compiler, .terrain-
   /* Not on a laptop with a touch screen as well (TerrainDock.tsx touchCapable): its fingers keep the thumb buttons. */
   /* The cards' NUDGE pad is no thumb button: a mouse opens it from NUDGE over the cards, in GO as in VIEW (hud/PlaceNudge.tsx). */
   .app:has(.terraindock:not(.terraindock--touch)) :is(.touchpad:not(.touchpad--place), .walkside) { display: none; }
+  /* A racer's STEER stays with a mouse too (hud/HoverPads.tsx): live under A and D, its keys printed on it (owner, 2027-01-01). */
+  .app:has(.terraindock:not(.terraindock--touch)) .touchpad:has(.hoversteer) { display: block; }
   .app:has(.terraindock:not(.terraindock--touch)) .terrain-tools > :is(.terrain-act--place, .terrain-tools__slot--smash, .terrain-tools__slot--survey) { visibility: hidden; pointer-events: none; }
   /* A seat's WEAPON stays with a mouse (store/useSeatWeapon.ts): its holds carry their keys (R, F), and nothing else on
      the screen says the seat has them. */

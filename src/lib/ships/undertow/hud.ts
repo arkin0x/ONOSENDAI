@@ -18,6 +18,13 @@ const f1 = (v: number): string => (Number.isFinite(v) ? v : 0).toFixed(1)
  * (`clearBottom`, its share of the screen), and over any control standing in the middle (`keepAbove`, the highest top of
  * one there, px), never on it.
  */
+/** How wide the number and G/S stand across a picture `w` by `h`: [left, right], px (three digits, then G/S on the right). */
+export function speedSpan(w: number, h: number): [number, number] {
+  const phone = w < h
+  const size = (phone ? 40 : 48) * (phone ? Math.min(w / 390, h / 844) : Math.min(w / 1440, h / 900))
+  return [w / 2 - size * 0.95, w / 2 + size * 1.7]
+}
+
 export function speedSvg(o: SpeedInput): string {
   const { w, h } = o
   const phone = w < h

@@ -194,6 +194,12 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name ==
     if (t.index) (await import('/src/lib/track/follow.ts')).stepRider(c, t.index, r, 0, { target: r.v, accel: 1, decel: 1, yawRate: 0, push: 0, laneOn: false, laneStrength: 1, jump: 0 })
     return pl.index
   }, spec)
+  /** The builder's whole-track view, whichever view it is in now. */
+  const whole = async () => {
+    const v = await page.evaluate(async () => (await import('/src/store/trackBuilder.ts')).useTrackBuilder.getState().view)
+    if (v === 'overview') return
+    if (touch) await tap(btn('WHOLE')); else await page.keyboard.press('KeyV')
+  }
   const view = async (outside) => { const out = await page.evaluate(async () => (await import('/src/store/followView.ts')).useFollowView.getState().outside); if (out !== outside) await page.keyboard.press('KeyV'); await page.waitForTimeout(1500) }
 
   // ---- UNDERTOW's preview without the builder (`&course=wrackline`): WRACKLINE laid over THE TIDEWAY, started on WRACKLINE
@@ -331,7 +337,7 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name ==
   await shot('05-close')
   if (touch) await tap(btn('PLACE')); else await page.keyboard.press('Enter')
   await page.waitForTimeout(400)
-  if (touch) await tap(btn('WHOLE')); else await page.keyboard.press('KeyV')
+  await whole()
   await page.waitForTimeout(2500)
   const s6 = await state()
   await shot('06-closed')
@@ -392,7 +398,7 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name ==
   const kitText = '{"track":1,"kit":"hover","name":"NEW KIT TEST","pieces":[["HV-ST-512"],["LEAP"],["HV-HALFPIPE-512"],["HV-HP-128"],["HV-PIPE-512"],["HV-ST-512"],["HV-BOOST"],["HV-WAVE-768"],["HV-ST-256"],["HV-HP-128"],["FIT","",0,0,144]]}'
   const loaded = await page.evaluate(async (t) => (await import('/src/store/trackBuilder.ts')).trackBuilder.load(t), kitText)
   await page.waitForTimeout(500)
-  if (touch) await tap(btn('WHOLE')); else await page.keyboard.press('KeyV')
+  await whole()
   await page.waitForTimeout(3000)
   const s10 = await state()
   await shot('10-newkit')
@@ -446,7 +452,7 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name ==
   await tap(says('tb-saved__row', 'WRACKLINE'))
   await page.waitForTimeout(600)
   const v16 = await page.evaluate(async () => (await import('/src/store/trackBuilder.ts')).useTrackBuilder.getState().view)
-  if (v16 !== 'overview') { if (touch) await tap(btn('WHOLE')); else await page.keyboard.press('KeyV') }
+  await whole()
   await page.waitForTimeout(3000)
   const s16 = await state()
   await shot('16-wrackline')

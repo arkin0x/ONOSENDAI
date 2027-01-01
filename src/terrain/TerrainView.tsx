@@ -107,6 +107,7 @@ import { ShipSpeed } from './ShipSpeed'
 import { ShipScreenHud } from './ShipScreenHud'
 import { TrackLapHud } from './TrackLapHud'
 import { TrackBuilderHud } from './TrackBuilderHud'
+import { useTrackBuilder } from '../store/trackBuilder'
 import { ShipRefuel } from '../hud/ShipRefuel'
 import { aurorasFree, useAuroras } from '../store/useAuroras'
 import { flareSlotOf } from '../lib/flare/flareItem'
@@ -955,7 +956,8 @@ export { canLockMouse, escFreedMouse, mouseLocked } from '../hooks/useMouseLock'
  * the scene's drag. The bag is not here: it keeps the mouse captured, worked by the triangle (terrainMouseLock).
  */
 export function terrainMouseBusy(): boolean {
-  return mainPlacing() || inMainHistory() || voidsirenPlaying()
+  // The track builder open (?trackbuilder=1): its pieces and palette are clicked with the real pointer.
+  return mainPlacing() || inMainHistory() || voidsirenPlaying() || useTrackBuilder.getState().open
 }
 
 export function terrainMouseLock(): () => void {

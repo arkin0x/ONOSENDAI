@@ -88,6 +88,7 @@ import { isWellGuideView } from '../../lib/gravityWell/wellItem'
 import { Chamfer } from '../ui/Chamfer'
 import { GameMark } from './GameMark'
 import { ModalClose } from '../ui/ModalClose'
+import { SizeRail } from './SizeRail'
 import { Stacked, useModalStack } from '../modalStack'
 
 /** What the sheet draws. */
@@ -831,24 +832,7 @@ export function ExamineSheet({ bp: given, maker, onClose, keep, steps }: { bp: E
             {coarse && <span className="bp-ex__next">{hint && <button type="button" className={`bp-ex__hint${still ? ' is-still' : ''}`} onClick={onNext} onAnimationIteration={() => { if (moved) setStill(true) }} aria-label="Move the sheet on to the right"><ChevronRight size={18} strokeWidth={2.25} aria-hidden /></button>}</span>}
             <ModalClose onClose={onClose} />
           </div>
-          {sizes && (
-            <div className="bp-ex__sizes">
-              <div className="bp-ex__sizeshead">
-                <span>{sizes.label}</span>
-                {/* The keys that step through the sizes, printed where a keyboard is the way in. */}
-                {!coarse && <span className="bp-ex__keys" aria-hidden><kbd>[</kbd><kbd>]</kbd></span>}
-              </div>
-              <div className="bp-ex__sizerow" role="radiogroup" aria-label="Size" aria-keyshortcuts="[ ]">
-                {sizes.list.map((x, i) => (
-                  <button key={x.key} type="button" role="radio" aria-checked={i === sizeAt} className={`bp-ex__size chamfered${i === sizeAt ? ' is-on' : ''}${x.public ? ' is-public' : ''}`} onClick={() => chooseSize(i)} title={`${x.name.charAt(0)}${x.name.slice(1).toLowerCase()}: ${x.sub.toLowerCase()}`}>
-                    <img className="bp-ex__sizeart" src={x.icon} alt="" aria-hidden draggable={false} />
-                    <span className="bp-ex__sizename">{x.name}</span>
-                    <span className="bp-ex__sizesub">{x.sub}</span>
-                  </button>
-                ))}
-              </div>
-            </div>
-          )}
+          {sizes && <SizeRail label={sizes.label} list={sizes.list} at={sizeAt} keys={!coarse} onChoose={chooseSize} />}
           {maker && (
             <div className="bp-ex__as" role="radiogroup" aria-label="Whose view the sheet shows">
               <button type="button" role="radio" aria-checked={!asMaker} className={`bp-ex__asbtn${asMaker ? '' : ' is-on'}`} onClick={() => setAs('finder')} title="The sheet exactly as a finder gets it"><Eye size={13} strokeWidth={2.25} aria-hidden /><b>FINDER:</b> what others see</button>

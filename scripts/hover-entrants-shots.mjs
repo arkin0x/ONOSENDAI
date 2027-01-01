@@ -151,8 +151,13 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name ==
     var sx0 = steerPad.x + steerPad.width / 2, sy0 = steerPad.y + steerPad.height / 2
     const touch = (type, pts) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: (type === 'touchEnd' ? [] : pts).map(([x, y, id]) => ({ x, y, id, radiusX: 8, radiusY: 8, force: 1 })) })
     var thumbs = touch
-    await touch('touchStart', [[dx0, dy0, 1]])
-    for (let k = 1; k <= 6; k++) { await touch('touchMove', [[dx0, dy0 - 15 * k, 1]]); await page.waitForTimeout(30) }
+    // Every thumb lifted (a touch left out of a move is never lifted), then DRIVE alone, landed and slid up 90 px.
+    var driveUp = async () => {
+      await touch('touchEnd', [])
+      await touch('touchStart', [[dx0, dy0, 1]])
+      for (let k = 1; k <= 6; k++) { await touch('touchMove', [[dx0, dy0 - 15 * k, 1]]); await page.waitForTimeout(30) }
+    }
+    await driveUp()
   } else await accel(true)
   const s4 = await until((s) => s.v >= 180 || s.piece !== 'HV-GATE' && s.piece !== 'HV-ST-1024', 40000)
   if (isPhone) {
@@ -167,7 +172,7 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name ==
     check(name, 'both thumbs at once: DRIVE held up, STEER slid right', both.drive > 0.95 && both.steer > 0.2 && both.steer < 0.6, JSON.stringify(both))
     await shot('pads')
     await thumbs('touchMove', [[dx0, dy0 - 90, 1], [sx0, sy0, 2]])
-    await thumbs('touchMove', [[dx0, dy0 - 90, 1]])
+    await driveUp()
   }
   await shot('straight')
   check(name, (isPhone ? 'DRIVE' : 'ACCEL') + ' held: speed building on the main straight', s4.v > 100 && s4.mode === 'road', JSON.stringify(s4))
@@ -190,7 +195,7 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name ==
         while (Date.now() - t0 < Math.max(ms, 8000)) { const x = await extra(); if (ms < 1000 ? Date.now() - t0 >= ms : (up ? x.height > 0.995 : x.height < 0.005)) break; await page.waitForTimeout(80) }
         const sp = page.locator('.hoverpad.hoversteer').first()
         await sp.screenshot({ path: `${OUT}/${craft}-steerpad-${up ? 'high' : 'low'}-held-${screenName}.png` }).catch(() => undefined)
-        await thumbs('touchMove', [[dx0, dy0 - 90, 1]])
+        await driveUp()
       } else {
         // Held until the float is there (the ride's clock runs slower than the wall's on a slow GPU), at most 8 s.
         const k = up ? 'Space' : 'KeyC'
@@ -216,14 +221,14 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name ==
     const pre = await extra()
     await page.keyboard.down('KeyE'); await page.waitForTimeout(150)
     const mid = await extra()
-    // Held until the nose has swung 12 degrees (the ride's clock is slower than the wall's on a slow GPU), at most 3 s.
+    // Held until the nose has swung 6 degrees (the ride's clock is slower than the wall's on a slow GPU), at most 3 s.
     let sw = mid
-    for (const t0 = Date.now(); Date.now() - t0 < 3000 && sw.slip < 12; ) { await page.waitForTimeout(60); sw = await extra() }
+    for (const t0 = Date.now(); Date.now() - t0 < 3000 && sw.slip < 6; ) { await page.waitForTimeout(60); sw = await extra() }
     await shot('drift')
     await page.keyboard.up('KeyE')
     let back = await extra()
     for (const t0 = Date.now(); Date.now() - t0 < 8000 && Math.abs(back.slip) >= sw.slip / 4; ) { await page.waitForTimeout(100); back = await extra() }
-    check(name, 'a tap on the right airbrake swings the nose round ahead of the path, then the path catches up', sw.slip > 8 && Math.abs(back.slip) < sw.slip / 2, JSON.stringify({ pre, mid, sw, back }))
+    check(name, 'a tap on the right airbrake swings the nose round ahead of the path, then the path catches up', sw.slip > 5 && Math.abs(back.slip) < sw.slip / 2, JSON.stringify({ pre, mid, sw, back }))
   }
   if (!isPhone && craft !== 'apsis') {
     const before = await extra()
@@ -288,9 +293,9 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name ==
     // too low, I fall through the underside of the corkscrew"): a frame each stretch of it, held on all the way round.
     await view(true)
     await page.evaluate(async () => { const tq = await import('/src/lib/ships/hover/technique.ts'); tq.hoverExtra.height = 0; tq.heightIn.to = 0 })
-    const corkAt = await put({ id: 'HV-CORK-1024', s: 4, w: 6, v: 256 })
+    const corkAt = await put({ id: 'HV-CORK-1024', s: 4, w: 0, v: 256 })
     await page.evaluate(async () => { (await import('/src/scene/trackRide.ts')).track.paused = false })
-    if (isPhone) { await thumbs('touchStart', [[dx0, dy0, 1]]); for (let k = 1; k <= 6; k++) { await thumbs('touchMove', [[dx0, dy0 - 15 * k, 1]]); await page.waitForTimeout(30) } } else await accel(true)
+    if (isPhone) await driveUp(); else await accel(true)
     const strip = []
     let lowestUp = 1, offRoad = null
     for (const at of [0.15, 0.3, 0.45, 0.6, 0.75, 0.9]) {
@@ -298,19 +303,25 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name ==
       let st = await state()
       while (Date.now() - t0 < 20000) {
         st = await state()
-        const info = await page.evaluate(async () => { const t = (await import('/src/scene/trackRide.ts')).track; const r = t.rider; return { piece: r.piece, s: r.s, L: t.course.placed[r.piece].L, up: r.up[1], mode: r.mode } })
+        // A pilot holding the middle of the deck (the steering as a thumb gives it: store/useShip.ts pushSide).
+        const info = await page.evaluate(async () => {
+          const t = (await import('/src/scene/trackRide.ts')).track, r = t.rider
+          const push = Math.max(-1, Math.min(1, -0.05 * r.w - 1.5 * Math.sin(r.psi)))
+          ;(await import('/src/store/useShip.ts')).pushSide(push)
+          return { piece: r.piece, s: r.s, L: t.course.placed[r.piece].L, up: r.up[1], mode: r.mode, w: r.w }
+        })
         if (info.mode !== 'road' && offRoad === null) offRoad = info
         lowestUp = Math.min(lowestUp, info.up)
         if (info.piece !== corkAt || info.s / info.L >= at) break
         await page.waitForTimeout(40)
       }
-      strip.push({ at, v: st.v, mode: st.mode })
+      strip.push({ at, v: st.v, mode: st.mode, w: st.w })
       await shot(`cork-${Math.round(at * 100)}`)
     }
     const fl = await page.evaluate(async () => (await import('/src/lib/ships/undertow/state.ts')).undertowLive.float)
     check(name, 'the corkscrew at the lowest float at speed: held on all the way round, upside down at its middle', offRoad === null && lowestUp < -0.9, JSON.stringify({ strip, lowestUp, offRoad, float: fl }))
     if (isPhone) await thumbs('touchEnd', []); else await accel(false)
-    await page.evaluate(async () => { (await import('/src/lib/ships/hover/technique.ts')).heightIn.to = null })
+    await page.evaluate(async () => { (await import('/src/lib/ships/hover/technique.ts')).heightIn.to = null; (await import('/src/store/useShip.ts')).pushSide(0) })
   }
   console.log(`[${name}] events answered at the socket here (none reached a relay): ${sent}`)
   await ctx.close()

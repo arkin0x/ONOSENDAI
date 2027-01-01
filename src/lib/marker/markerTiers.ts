@@ -42,11 +42,12 @@ export function isPublicTier(t: unknown): t is PublicTier {
 }
 
 /**
- * Who can read the name a size gives, in the words the Region Marker blueprint's READ BY says it (#1709
- * markerSizes.ts readBy): a public name anyone anywhere, a sealed one only those who have been in the region.
+ * Who can read the name a size gives: a public name anyone anywhere, a sealed one only those who have been in the
+ * region. One set of words for the place card's facts and the Region Marker blueprint's READ BY (#1709 markerSizes.ts
+ * readBy), short enough for the card's one line on a phone.
  */
 export const READ_BY_PUBLIC = 'Anyone, from anywhere in cyberspace.'
-export const READ_BY_SEALED = 'Only people who have been inside the region.'
+export const READ_BY_SEALED = 'Only people who have been there.'
 export function readByWords(t: number): string {
   return isPublicTier(t) ? READ_BY_PUBLIC : READ_BY_SEALED
 }

@@ -14,7 +14,7 @@ describe('who reads the name, on the placing card', () => {
     for (const t of MARKER_TIERS) {
       const { reach } = tierFacts(choice(t))
       if (isPublicTier(t)) expect(reach).toBe('PUBLIC · ANYONE, FROM ANYWHERE IN CYBERSPACE')
-      else expect(reach).toBe('SEALED · ONLY PEOPLE WHO HAVE BEEN INSIDE THE REGION')
+      else expect(reach).toBe('SEALED · ONLY PEOPLE WHO HAVE BEEN THERE')
       expect(readByWords(t)).toBe(isPublicTier(t) ? READ_BY_PUBLIC : READ_BY_SEALED)
     }
     expect(MARKER_TIERS.filter(isPublicTier)).toEqual([20, 24, 30])

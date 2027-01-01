@@ -150,7 +150,7 @@ for (const size of SIZES) {
     note(same(m.outline, m.want), `${size.name}: h${t} the outline is the region: ${JSON.stringify(m.outline?.x)}`)
     note(m.roomWalls === 0 && m.otherWalls === 0, `${size.name}: h${t} no other grid glows (nest walls ${m.roomWalls}, other tiers ${m.otherWalls})`)
     const pub = t >= 20
-    note(m.reach === (pub ? 'PUBLIC · ANYONE, FROM ANYWHERE IN CYBERSPACE' : 'SEALED · ONLY PEOPLE WHO HAVE BEEN INSIDE THE REGION') && /lucide-(globe|lock)/.test(m.reachIcon ?? '') && (pub ? /globe/ : /lock/).test(m.reachIcon ?? ''), `${size.name}: h${t} ${NAMES[t]} reads "${m.reach}" (${m.reachIcon}, ${m.reachColor})`)
+    note(m.reach === (pub ? 'PUBLIC · ANYONE, FROM ANYWHERE IN CYBERSPACE' : 'SEALED · ONLY PEOPLE WHO HAVE BEEN THERE') && /lucide-(globe|lock)/.test(m.reachIcon ?? '') && (pub ? /globe/ : /lock/).test(m.reachIcon ?? ''), `${size.name}: h${t} ${NAMES[t]} reads "${m.reach}" (${m.reachIcon}, ${m.reachColor})`)
     note(m.reachOver === false, `${size.name}: h${t} the line fits the card`)
     heights.push(m.cardH)
     await shot(`h${String(t).padStart(2, '0')}-${NAMES[t].toLowerCase()}`)

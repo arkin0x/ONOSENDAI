@@ -10,14 +10,14 @@
  * Pure: runs in the blocks worker.
  */
 
-import { Cells, CHROME, COIL, crafted, GLASS, HULL, isWellCell, isWellItemCell, LENS, MOSS, RUN_REACH, STRUT, THRUSTER, WELL_ITEM_LO, WELL_LO, type CraftField, type Shape } from './cells'
+import { Cells, CHROME, COIL, CONNECT, crafted, GLASS, HULL, isWellCell, isWellItemCell, LENS, MOSS, RUN_REACH, STRUT, THRUSTER, thrusterOpen, WELL_ITEM_LO, WELL_LO, type CraftField, type Shape } from './cells'
 import { CORNERS_HARD, cubeAt, planOf, sealed } from './limit'
 import {
-  add, along, AMBER, AX, axisOf, bead, BLACK, cross, DIRS, DULL, FACETS, FIRE, GLASSM, GUN, H, Kit, LAMP_REACH, light, MIRROR, mul, neg, ngon, norm, PANELS, perp, SMOOTH,
+  add, along, AMBER, AX, axisOf, bead, BLACK, cross, DIRS, DULL, FACETS, FIRE, GLASSM, GUN, H, Kit, LAMP_REACH, type Facing, light, MIRROR, mul, neg, ngon, norm, PANELS, perp, SMOOTH,
   ringXY, spar, spike, STEEL, sub, toward, vary, VELVET, WINDING, type CraftFacets, type Frame, type Lamp, type Mat, type V,
 } from './kit'
 import { VINE_FLOATS, VINE_PAD, VINE_THICK, vinePoint, vinesOf } from './vines'
-import { chromeBlade, coilSpool, glassCube, hullAlone, SKIRT_HOLE, thrusterSkirt } from './forms'
+import { chromeBlade, coilSpool, glassCube, glassReach, hullAlone, SKIRT_HOLE, thrusterSkirt } from './forms'
 
 /** What a field's crafted cells are drawn as, or 'blocks' where there is more than a chunk may ask for even in sealed blocks: draw them as any other block (limit.ts). */
 export interface CraftPiece { solid: CraftFacets; glass: CraftFacets; /** Mossweave's vines, grown from its faces open to the air (vines.ts vinesOf: VINE_FLOATS numbers a vine), worked out here with the build, in the blocks worker, so the page only draws them (terrain/mossVines.ts). */ vines?: Float32Array }
@@ -81,7 +81,7 @@ const LENGTH = 4
 
 /** Half the thickness of a plate, how far its knife edge runs in, and a mass's own wedge and chamfer. */
 export const PLATE_HALF = 0.13
-const KB = 0.2, KN = 0.38, CH = 0.055
+const KB = 0.2, KN = 0.38, CH0 = 0.055
 
 const centre = (p: V): V => [p[0] + 0.5, p[1] + 0.5, p[2] + 0.5]
 
@@ -108,6 +108,8 @@ export function buildCraft(field: CraftField, see: Uint8Array, only?: (p: V) => 
 
 /** Whether a cell of a plain cube stands in a row that runs on into one that is not: a length of a row is its first cell's, so it is made all the same and no gap shows. */
 function runsOut(g: Cells, plan: Uint8Array, p: V): boolean {
+  // A block of the blocks look is all its own cell's.
+  if (!CONNECT.on) return false
   const v = g.id(p), one = (ax: number[]): number => (ax.length === 1 ? ax[0] : -1)
   const a = v === COIL ? g.coilAxis(p) : v === GLASS ? one(g.sameAxes(p, v)) : v === HULL || v === CHROME ? g.clsOf(p).axis : -1
   if (a < 0) return false
@@ -161,7 +163,11 @@ class LampField {
       const p: V = [x, y, z], v = g.id(p), at = g.index(p)
       if (!LIGHTS[v]) continue
       if (GLOW[v]) l.push({ p: centre(p), c: GLOW[v], k: 1.6, at })
-      else if (v === THRUSTER) l.push({ p: add(centre(p), mul(g.fires(p), 0.1)), c: FIRE, k: 0.5, at })
+      else if (!CONNECT.on) {
+        // Blocks look: a Thruster's fire, and a lit Lens from its middle (its six lenses shine every way). A Strut throws none.
+        if (v === THRUSTER) l.push({ p: add(centre(p), mul(g.fires(p), 0.1)), c: FIRE, k: 0.5, at })
+        else if (v === LENS) { const c = lensGlow(g, p); if (c) l.push({ p: centre(p), c, k: 0.5, at }) }
+      } else if (v === THRUSTER) l.push({ p: add(centre(p), mul(g.fires(p), 0.1)), c: FIRE, k: 0.5, at })
       else if (v === LENS) {
         const { ways, thru } = g.shines(p), a = g.longest(p, LENS)
         for (const w of ways) { const c = lensLight(g, p, w); if (c) l.push({ p: add(centre(p), mul(w, thru || g.flush(p, w) ? 0.6 : -0.3)), c, k: a >= 0 && w[a] === 0 ? 0.22 : 0.5, at }) }
@@ -180,6 +186,7 @@ function elbow(arms: V[]): V | null {
 }
 
 function cellOf(g: Cells, p: V, k: Kit, gk: Kit | null, fine: boolean): void {
+  if (!CONNECT.on) { blockCell(g, p, k, gk, fine); return }
   switch (g.id(p)) {
     case HULL: case CHROME: metal(g, p, k, fine); break
     case GLASS: darkglass(g, p, k, gk, fine); break
@@ -209,8 +216,10 @@ function moss(g: Cells, c: V, k: Kit, fine: boolean): void {
     const up = neg(alone), o = add(C, mul(alone, 0.5)), [x, y] = perp(o, add(o, up))
     const hex = (r: number, h: number): V[] => ngon(6, r, 0).map(([a, b]) => add(add(add(o, mul(x, a)), mul(y, b)), mul(up, h)))
     // The lit bevel round its foot, then the pile rising to a low crown.
-    k.loft([hex(0.34, 0), hex(0.3, MOSS_IN)], SEAM, null, null, true)
-    k.loft([hex(0.3, MOSS_IN)], PILE, null, add(o, mul(up, 0.09)), true)
+    k.facing({ at: add(o, mul(up, -0.1)) }, () => {
+      k.loft([hex(0.34, 0), hex(0.3, MOSS_IN)], SEAM, null, null, true)
+      k.loft([hex(0.3, MOSS_IN)], PILE, null, add(o, mul(up, 0.09)), true)
+    })
     // One piece on its own (one.ts): its vines are shapes. In the world: the instanced ones.
     if (g.field.side === 1) padVines(k, add(o, mul(up, 0.05)), Math.floor(H(...g.place(c), 62) * 16777216))
     else vineFace(g, c, up, add(o, mul(up, 0.05)), true)
@@ -237,6 +246,8 @@ function moss(g: Cells, c: V, k: Kit, fine: boolean): void {
       k.fan(q, SEAM)
     }
     vineFace(g, c, n, P(0, 0))
+    // The loose block (one.ts: in the hand, the hotbar, the prize): its loopies are shapes, from the middle of its top (the world's are the instanced ones).
+    if (!CONNECT.on && g.field.side === 1 && n[1] === 1) k.facing(null, () => padVines(k, P(0, 0, -0.005), Math.floor(H(...g.place(c), 62) * 16777216)))
     edge(0, 1, true); edge(1, -1, true); edge(2, 1, false); edge(3, -1, false)
   }
 }
@@ -266,9 +277,11 @@ function metal(g: Cells, c: V, k: Kit, fine: boolean): void {
 
 /** A cell of a thick mass: the faces that show, with a bright chamfer at each corner and a long bevel to a ridge where the mass is one cell thick. */
 function faces(g: Cells, c: V, v: number, k: Kit): void {
-  const C = centre(c), full = (q: V): boolean => g.full(q)
+  // Blocks look: every Hullplate and Chromeblade is a full block, chamfered where it meets no other (Chromeblade deeper).
+  const blocks = !CONNECT.on, C = centre(c), full = (q: V): boolean => (blocks ? g.opaque(q) : g.full(q)), CH = blocks ? (v === HULL ? HULL_CH : CHROME_CH) : CH0
   /** The exposed end of a mass one cell thick has no face: the two beside it run to a ridge. Its thin axis, or -1. */
   const knife = (q: V, e: V): number => {
+    if (blocks) return -1
     if (full(add(q, e)) || !full(sub(q, e))) return -1
     for (let a = 0; a < 3; a++) if (e[a] === 0 && !full(add(q, AX[a])) && !full(sub(q, AX[a]))) return a
     return -1
@@ -276,6 +289,9 @@ function faces(g: Cells, c: V, v: number, k: Kit): void {
   for (const n of DIRS) {
     if (full(add(c, n))) continue
     const na = axisOf(n), end = knife(c, n)
+    // Blocks look: like blocks side by side show one face, so a few cells of it are drawn as one (blockRect).
+    const run = blocks ? blockRect(g, c, n, v, full) : null
+    if (run && run.skip) continue
     if (end >= 0) {
       // The wedge leaves a gap against a neighbour whose own end is square: closed with two triangles.
       const r = [0, 1, 2].find((q) => q !== na && q !== end)!
@@ -287,16 +303,20 @@ function faces(g: Cells, c: V, v: number, k: Kit): void {
       }
       continue
     }
-    const [t1, t2] = [0, 1, 2].filter((q) => q !== na).map((q) => AX[q])
+    let [t1, t2] = [0, 1, 2].filter((q) => q !== na).map((q) => AX[q])
+    // A run is drawn along t1: it reaches L - 1 cells further that way, and its edge that way is its last cell's.
+    if (run && run.axis !== axisOf(t1)) [t1, t2] = [t2, t1]
+    // And it reaches M - 1 cells further along t2: its rows stacked, its edge that way its upper row's.
+    const L = run ? run.length : 1, M = run ? run.rows : 1, last = add(c, mul(t1, L - 1)), upper = add(c, mul(t2, M - 1))
     // Each edge: 0 flat or an inside corner, 1 a chamfer, 2 a knife, 3 the profile of a wedge.
-    const edge = (e: V): number => {
-      if (full(add(add(c, e), n)) || full(add(c, e))) return 0
-      const a = knife(c, e)
+    const edge = (e: V, q = c): number => {
+      if (full(add(add(q, e), n)) || full(add(q, e))) return 0
+      const a = knife(q, e)
       return a < 0 ? 1 : a === na ? 2 : 3
     }
-    const E = [edge(t1), edge(neg(t1)), edge(t2), edge(neg(t2))]
+    const E = [edge(t1, last), edge(neg(t1)), edge(t2, upper), edge(neg(t2))]
     const ins = E.map((q) => (q === 1 ? CH : q === 2 ? KN : 0))
-    const P = (s: number, t: number, h = 0): V => add(add(add(C, mul(n, 0.5 - h)), mul(t1, s)), mul(t2, t))
+    const P = (s: number, t: number, h = 0): V => add(add(add(C, mul(n, 0.5 - h)), mul(t1, s > 0 ? s + L - 1 : s)), mul(t2, t > 0 ? t + M - 1 : t))
     const s1 = 0.5 - ins[0], s0 = -0.5 + ins[1], T1 = 0.5 - ins[2], T0 = -0.5 + ins[3]
     let poly: [number, number][] = [[s0, T0], [s1, T0], [s1, T1], [s0, T1]]
     const clip = (A: number, B: number): void => {
@@ -323,6 +343,19 @@ function faces(g: Cells, c: V, v: number, k: Kit): void {
       const lo = isS ? T0 : s0, hi = isS ? T1 : s1, eLo = isS ? E[3] : E[1], eHi = isS ? E[2] : E[0]
       const inner = sgn * (0.5 - ins[e]), outer = kind === 1 ? sgn * (0.5 - CH / 2) : sgn * 0.5, h = kind === 1 ? CH / 2 : 0.5
       const Q = (a: number, b: number, hh: number): V => (isS ? P(a, b, hh) : P(b, a, hh))
+      if (blocks && kind === 1) {
+        // Blocks look: the face it meets lies in the same chamfer, so one of the two draws the whole of it (the one with the
+        // lower axis), where both end it in the same place; where an inside corner ends them differently, each its half.
+        // Its two ends: the cells at the corners of the face it runs along.
+        const d = mul(isS ? t1 : t2, sgn), u = isS ? t2 : t1, side = sgn > 0 ? (isS ? last : upper) : c
+        const q0 = side, q1 = isS ? add(side, mul(t2, M - 1)) : add(side, mul(t1, L - 1))
+        const agree = (q: V, e: V): boolean => full(add(q, e)) || full(add(add(q, e), d)) === full(add(add(q, e), n))
+        if (agree(q0, neg(u)) && agree(q1, u)) {
+          if (na > axisOf(d)) return
+          k.fan([Q(inner, lo, 0), Q(inner, hi, 0), Q(sgn * 0.5, hi, CH), Q(sgn * 0.5, lo, CH)], v === HULL ? { ...STEEL, c: [0.8, 0.82, 0.86], rough: 0.22 } : MIRROR)
+          return
+        }
+      }
       const q = [Q(inner, lo, 0), Q(inner, hi, 0), Q(outer, eHi === 2 ? 0.5 : hi, h), Q(outer, eLo === 2 ? -0.5 : lo, h)]
       if (kind === 1) k.fan(q, v === HULL ? { ...STEEL, c: [0.8, 0.82, 0.86], rough: 0.22 } : MIRROR)
       else k.fan(q, v === HULL ? top : MIRROR, uvs(q))
@@ -622,6 +655,9 @@ export const THRUSTER_TOP = 0.04
 
 function thruster(g: Cells, p: V, k: Kit, fine: boolean): void {
   const d = g.fires(p), f = toward(centre(p), d), na = axisOf(d)
+  // Blocks look: where nothing closes its back (and the way it fires is open too, as limit.ts prices it), its housing has a
+  // floor, so it is not seen into from behind.
+  const floor = !CONNECT.on && thrusterOpen(g.id(sub(p, d))) && DIRS.filter((e) => thrusterOpen(g.id(add(p, e)))).length >= 2
   const same = (e: V): boolean => { const q = add(p, e); if (g.id(q) !== THRUSTER) return false; const w = g.fires(q); return w[0] === d[0] && w[1] === d[1] && w[2] === d[2] }
   const sx = [same(f.x), same(neg(f.x)), same(f.z), same(neg(f.z))]
   k.in(f, () => {
@@ -630,14 +666,18 @@ function thruster(g: Cells, p: V, k: Kit, fine: boolean): void {
     const sq: V[] = [[-0.5 + i[1], y1, -0.5 + i[3]], [0.5 - i[0], y1, -0.5 + i[3]], [0.5 - i[0], y1, 0.5 - i[2]], [-0.5 + i[1], y1, 0.5 - i[2]]]
     const bot: V[] = [[-0.5, y0, -0.5], [0.5, y0, -0.5], [0.5, y0, 0.5], [-0.5, y0, 0.5]]
     const wpt = (q: V): V => add(add(add(f.o, mul(f.x, q[0])), mul(f.y, q[1])), mul(f.z, q[2]))
+    k.face({ at: [0, (y0 + y1) / 2, 0] })
     const T = (...q: V[]): void => k.fan(q, pm, q.map((e) => uvOf(g, wpt(e), na, p[na])))
     const h = SKIRT_HOLE, hs: V[] = [[-h, y1, -h], [h, y1, -h], [h, y1, h], [-h, y1, h]]
     for (let e = 0; e < 4; e++) T(sq[e], sq[(e + 1) % 4], hs[(e + 1) % 4], hs[e])
     const open = [sx[3], sx[0], sx[2], sx[1]]
     for (let e = 0; e < 4; e++) if (!open[e]) { const q = [bot[e], bot[(e + 1) % 4], sq[(e + 1) % 4], sq[e]], sn = axisOf(e % 2 === 0 ? f.z : f.x); k.quad(q[0], q[1], q[2], q[3], pm, q.map((t) => uvOf(g, wpt(t), sn, p[sn] + e))) }
+    if (floor) k.quad(bot[3], bot[2], bot[1], bot[0], pm, bot.map((t) => uvOf(g, wpt(t), na, p[na])))
+    k.unface()
   })
   thrusterSkirt(k, f, fine)
 }
+
 
 // ---- Lens ----
 
@@ -741,6 +781,297 @@ function chromeRow(g: Cells, c: V, a: number, k: Kit): void {
   })
 }
 
+// ---- The blocks look (owner, 2026-12-31: placed materials read as blocks; the design sheet he approved that day). ----
+// Every material fills its own cell whatever is round it. Neighbours decide only which faces are hidden, where like
+// blocks join without a seam, which way a Coil lies and a Thruster fires, and a Lens's light. The shapes that change with
+// the arrangement are above, kept for CONNECT.on (cells.ts).
+
+/** The chamfer of a Hullplate block's free edges, and the deeper one of a Chromeblade's. */
+const HULL_CH = 0.06, CHROME_CH = 0.1
+
+/** Whether like faces are joined in lines (on in the app; a test turns it off to draw them one by one). A line never crosses a 4-cell group of the chunk (the pieces' drop groups: kit.ts), so it is 4 cells at most. */
+export const BLOCK_RUN = { on: true }
+
+/**
+ * Where like blocks side by side show one face (Hullplate, Chromeblade), a line of up to 4 cells of it is drawn as
+ * one: the same face open, the same edges either side, in one 4-cell group. Along the first of the face's two axes with
+ * such a neighbour (never up a Chromeblade's side: each course keeps its own light). The first cell of the line draws it
+ * (`length`); the others draw nothing of that face (`skip`).
+ */
+function blockRun(g: Cells, c: V, n: V, v: number, full: (q: V) => boolean): { axis: number; length: number; skip: boolean } | null {
+  if (!BLOCK_RUN.on) return null
+  const na = axisOf(n), axes = [0, 1, 2].filter((q) => q !== na && !(v === CHROME && q === 1 && na !== 1))
+  const edges = (q: V, w: number): number => [1, -1].reduce((b, sg, i) => { const e = mul(AX[w], sg); return b | (full(add(add(q, e), n)) || full(add(q, e)) ? 0 : 1 << i) }, 0)
+  const open = (q: V): boolean => g.id(q) === v && !full(add(q, n))
+  const pair = (q: V, r: V, m: number): boolean => {
+    if (!open(q) || !open(r) || q[m] >> 2 !== r[m] >> 2) return false
+    const w = [0, 1, 2].find((x) => x !== na && x !== m)!
+    return edges(q, w) === edges(r, w)
+  }
+  const axisOf2 = (q: V): number => { for (const m of axes) if (pair(q, add(q, AX[m]), m) || pair(q, sub(q, AX[m]), m)) return m; return -1 }
+  const m = axisOf2(c)
+  if (m < 0) return null
+  const prev = sub(c, AX[m])
+  if (pair(prev, c, m) && axisOf2(prev) === m) return { axis: m, length: 0, skip: true }
+  let length = 1
+  while (length < 4) { const q = add(c, mul(AX[m], length)); if (!pair(sub(q, AX[m]), q, m) || axisOf2(q) !== m) break; length++ }
+  return { axis: m, length, skip: false }
+}
+
+/**
+ * The lines of a face (blockRun) stacked into a rectangle where the next one across is the same: the same axis, length and
+ * ends, in the same 4-cell group (never up a Chromeblade's side). The first line draws it (`rows` lines); the others skip.
+ */
+function blockRect(g: Cells, c: V, n: V, v: number, full: (q: V) => boolean): { axis: number; length: number; rows: number; skip: boolean } | null {
+  const r = blockRun(g, c, n, v, full)
+  if (!r || r.skip) return r && { ...r, rows: 1 }
+  const na = axisOf(n), m = r.axis, m2 = [0, 1, 2].find((q) => q !== na && q !== m)!
+  if (v === CHROME && m2 === 1 && na !== 1) return { ...r, rows: 1 }
+  const end = (q: V, e: V): boolean => full(add(add(q, e), n)) || full(add(q, e))
+  const key = (q: V): string | null => {
+    const w = blockRun(g, q, n, v, full)
+    if (!w || w.skip || w.axis !== m) return null
+    return `${w.length} ${end(add(q, mul(AX[m], w.length - 1)), AX[m])} ${end(q, neg(AX[m]))}`
+  }
+  const k0 = key(c)!, stacks = (a: V, b: V): boolean => a[m2] >> 2 === b[m2] >> 2 && key(a) === k0 && key(b) === k0
+  if (stacks(sub(c, AX[m2]), c)) return { ...r, rows: 0, skip: true }
+  let rows = 1
+  while (rows < 4 && stacks(add(c, mul(AX[m2], rows - 1)), add(c, mul(AX[m2], rows)))) rows++
+  return { ...r, rows }
+}
+
+function blockCell(g: Cells, p: V, k: Kit, gk: Kit | null, fine: boolean): void {
+  // Every facet faces out of its piece, so the field draws front faces only (terrain/craftMaterial.ts): away from the
+  // cell's middle unless a piece says otherwise.
+  k.facing({ at: centre(p) }, () => blockSolid(g, p, k, gk, fine))
+}
+function blockSolid(g: Cells, p: V, k: Kit, gk: Kit | null, fine: boolean): void {
+  switch (g.id(p)) {
+    case HULL: faces(g, p, HULL, k); if (fine) hullStuds(g, p, k); break
+    case CHROME: faces(g, p, CHROME, k); break
+    case GLASS: glassBlock(g, p, gk); break
+    case STRUT: strutBlock(g, p, k, fine); break
+    case COIL: coilBlock(g, p, k, fine); break
+    case THRUSTER: thruster(g, p, k, fine); if (fine) thrusterVanes(g, p, k); break
+    case LENS: lensBlock(g, p, k, gk, fine); break
+    case MOSS: moss(g, p, k, fine); break
+    // A Well Core and a Well are pieces alone in either look.
+    default: if (isWellCell(g.id(p))) wellCore(p, g.id(p) - WELL_LO, k, fine); else if (isWellItemCell(g.id(p))) wellItem(p, g.id(p) - WELL_ITEM_LO, k, fine)
+  }
+}
+
+/** Hullplate: a pressed boss of bare steel at each corner of a plate, where its face ends both ways. */
+function hullStuds(g: Cells, c: V, k: Kit): void {
+  const C = centre(c)
+  for (const n of DIRS) {
+    if (g.opaque(add(c, n))) continue
+    const na = axisOf(n), [t1, t2] = [0, 1, 2].filter((q) => q !== na).map((q) => AX[q])
+    const P = (s: number, t: number, h: number): V => add(add(add(C, mul(n, 0.5 + h)), mul(t1, s)), mul(t2, t))
+    for (const s of [1, -1]) for (const t of [1, -1]) {
+      if (g.opaque(add(c, mul(t1, s))) || g.opaque(add(c, mul(t2, t)))) continue
+      const x = s * 0.33, y = t * 0.33, r = 0.045
+      k.facing({ at: P(x, y, -0.05) }, () => k.loft([[P(x - r, y, 0.001), P(x, y - r, 0.001), P(x + r, y, 0.001), P(x, y + r, 0.001)]], (_r, sd) => (sd % 2 ? STEEL : GUN), null, P(x, y, 0.028)))
+    }
+  }
+}
+
+/** Darkglass: the lone cube, joined to the blocks it touches into one body, and every cube keeps its cut corner (owner, 2026-12-31: "all blocks should have the cut edge in the corner, not just the last one"), unless all three faces round it meet blocks and nobody could see it. */
+function glassBlock(g: Cells, p: V, gk: Kit | null): void {
+  if (!gk) return
+  const joins = (q: V): boolean => g.opaque(q) || g.id(q) === GLASS
+  const joinOf = (c: V): boolean[] => DIRS.map((d) => joins(add(c, d)))
+  const cutOf = (j: boolean[]): boolean => !(j[0] && j[2] && j[4])
+  const join = joinOf(p)
+  const glass = DIRS.map((d) => { const q = add(p, d); if (g.id(q) !== GLASS) return null; const j = joinOf(q); return { reach: glassReach(j), cut: cutOf(j) } })
+  // Its dusk lies on the rock only under one alone, where rock is under all of it.
+  const under = sub(p, AX[1])
+  let dusk = g.rock(under) && ![0, 1, 4, 5].some((i) => glass[i])
+  for (let dz = -1; dz <= 1 && dusk; dz++) for (let dx = -1; dx <= 1; dx++) if (!g.rock(add(under, [dx, 0, dz]))) { dusk = false; break }
+  glassCube(gk, p, false, dusk, { join, cut: cutOf(join), glass })
+}
+
+/** Strut: its icon, a block of struts. Six thick arms from a cut hub out to the six faces of its cell, whatever it touches, each ending in steel: a flared foot where it meets a block, a steel face in the open; a bead of amber in each face of the hub. Kept lean (a big truss is hundreds of them): a line of Struts shares one straight beam. */
+function strutBlock(g: Cells, p: V, k: Kit, fine: boolean): void {
+  const C = centre(p), at = g.place(p), s = H(...at, 8)
+  const m = (i: number): Mat => ({ ...BLACK, c: mul(BLACK.c, 0.55 + 0.35 * H(at[0] + i, at[1], at[2], 14)), rough: 0.1 }), cap: Mat = { ...STEEL, rough: 0.14 }
+  const R = STRUT_ARM, HUB = 0.27
+  for (const a of [1, -1]) for (const b of [1, -1]) for (const c of [1, -1]) {
+    const q = (v: V): V => add(C, v)
+    k.tri(q([a * HUB, 0, 0]), q([0, b * HUB, 0]), q([0, 0, c * HUB]), vary(s * 40 + a + 2 * b + 4 * c, GUN))
+    // Its bead of light: a small lit stone set in the hub's face.
+    if (fine) { const m0 = 0.09 + 0.004, r = 0.026, e = (x: number, y: number, z: number): V => q([a * (m0 + x), b * (m0 + y), c * (m0 + z)]); k.tri(e(2 * r, -r, -r), e(-r, 2 * r, -r), e(-r, -r, 2 * r), light(AMBER, 1.3)) }
+  }
+  // Each axis one beam through the hub out to opposite faces. Struts in a line along it (in one 4-cell group, the pieces'
+  // drop group) share one beam, drawn by the first of them. Where a beam meets a block it flares to a foot of bare steel
+  // (and on the loose piece, at every end); in the open it ends in a face of bare steel.
+  const strut = (q: V): boolean => g.id(q) === STRUT, loose = g.field.side === 1
+  const flare = (q: V): boolean => !strut(q) && (loose || g.solid(q))
+  for (let a = 0; a < 3; a++) {
+    const e = AX[a] as V, back = sub(p, e)
+    if (strut(back) && back[a] >> 2 === p[a] >> 2) continue
+    let L = 1
+    while (L < 4) { const q = add(p, mul(e, L)); if (!strut(q) || q[a] >> 2 !== p[a] >> 2) break; L++ }
+    const ends: [V, number, number][] = [[back, -1, -0.498], [add(p, mul(e, L)), 1, L - 1 + 0.498]]
+    k.in(toward(C, e), () => {
+      const ring = (y: number, r: number): V[] => [[r, y, 0], [0, y, r], [-r, y, 0], [0, y, -r]]
+      const rings: V[][] = [], mats: boolean[] = []
+      const [lo, hi] = ends.map(([q]) => flare(q))
+      if (lo) { rings.push(ring(-0.498, R + 0.022)); mats.push(true) }
+      rings.push(ring(lo ? -0.455 : -0.498, R)); mats.push(false)
+      rings.push(ring(hi ? L - 1 + 0.455 : L - 1 + 0.498, R)); if (hi) { mats.push(true); rings.push(ring(L - 1 + 0.498, R + 0.022)) }
+      // Its sides face out from its line, its end faces out from its middle.
+      k.facing({ line: [[0, 0, 0], [0, 1, 0]] }, () => k.loft(rings, (r, sd) => (mats[r] ? cap : sd % 2 ? m(a) : m(a + 9))))
+      k.facing({ at: [0, (L - 1) / 2, 0] }, () => { for (const [q, sg, y] of ends) if (!strut(q) && !g.solid(q)) { const c = ring(y, flare(q) ? R + 0.022 : R); k.fan(sg > 0 ? c : c.reverse(), flare(q) ? GUN : cap) } })
+    })
+  }
+}
+/** Half the thickness of a Strut block's arm (three times the old spar's). */
+export const STRUT_ARM = 0.12
+
+/** Coil: a block. The winding drum in a cradle of four corner rails between two square end plates, its lit core showing in the gap and at both ends; only its axis follows the row (cells.ts coilAxis). */
+function coilBlock(g: Cells, p: V, k: Kit, fine: boolean): void {
+  const a = g.coilAxis(p), lowC = centre(p); lowC[a] = p[a]
+  const { back, on } = g.run(p, a, (q) => g.id(q) === COIL && g.coilAxis(q) === a), tc = threadOf(g, p, a, back, on), u0 = g.field.at[a] + p[a]
+  // At rest its core glows low; along a run the field says is sounding it burns.
+  let sounds = false
+  if (g.field.sounding) for (let z = p[a] - back; z <= p[a] + on && !sounds; z++) { const q: V = [p[0], p[1], p[2]]; q[a] = z; sounds = g.field.sounding.includes(g.index(q)) }
+  const N = fine ? 8 : 6, Rw = 0.37, Rc = 0.15, E = 0.07
+  const wind: Mat = { c: mul(STEEL.c, 0.72), rough: 0.16, mode: WINDING }, dark: Mat = { ...BLACK, c: mul(BLACK.c, 0.4), rough: 0.1 }, rim: Mat = { ...STEEL, rough: 0.12 }
+  const lit = light(tc, sounds ? 1.5 : 0.55), tip = light(tc, sounds ? 1.5 : 0.9)
+  const f = toward(lowC, AX[a] as V)
+  // Its four sides across the axis (+x, +z, -x, -z of its frame): shut where a block is pressed against it. Not by the next Coil:
+  // the slit between two shows into them.
+  const shut = [f.x, f.z, neg(f.x), neg(f.z)].map((d) => g.opaque(add(p, d)))
+  k.in(f, () => {
+    const ring = (y: number, r: number): V[] => Array.from({ length: N }, (_, i): V => { const t = ((i + 0.5) / N) * Math.PI * 2; return [Math.cos(t) * r, y, Math.sin(t) * r] })
+    const plate = (y: number, r: number, ch = 0.1): V[] => { const q = r - ch; return [[r, y, -q], [r, y, q], [q, y, r], [-q, y, r], [-r, y, q], [-r, y, -q], [-q, y, -r], [q, y, -r]] }
+    // The end plates: black armour with a steel edge, the lit core's tip in the middle of each.
+    for (const [ya, yb, yo] of [[0, E, 0.002], [1 - E, 1, 0.998]] as const) {
+      // Its edge, but a side pressed against a block or the next Coil's (shut), and a cut corner both of whose sides are.
+      const A = plate(ya, 0.485), B = plate(yb, 0.485)
+      k.facing(AXIS, () => { for (let i = 0; i < 8; i++) if (i % 2 ? !(shut[(i - 1) / 2] && shut[((i + 1) / 2) % 4]) : !shut[i / 2]) k.quad(A[i], A[(i + 1) % 8], B[(i + 1) % 8], B[i], rim) })
+      // Its faces, the rim and the tip face out of the plate.
+      k.face({ at: [0, (ya + yb) / 2, 0] })
+      k.fan(plate(ya === 0 ? yb : ya, 0.485), dark)
+      // Its outer face, where nothing closes it: against a block or the next Coil's plate it is not seen.
+      const nb = add(p, mul(AX[a] as V, yo < 0.5 ? -1 : 1))
+      if (!(g.opaque(nb) || g.id(nb) === COIL)) {
+        k.fan(plate(yo, 0.485), { ...BLACK, c: mul(BLACK.c, 0.55), rough: 0.08 })
+        // Its steel rim: a disc under the tip, the tip laid over all but its edge.
+        if (fine) { const q = ring(yo < 0.5 ? -0.001 : 1.001, Rc + 0.05); k.fan(yo < 0.5 ? q : q.reverse(), rim) }
+        k.fan(ring(yo < 0.5 ? -0.0015 : 1.0015, Rc), tip)
+      }
+      k.unface()
+    }
+    const sleeve = (ya: number, yb: number): void => {
+      const A = ring(ya, Rw), B = ring(yb, Rw)
+      // Each half of the drum faces out of its own middle: its side away from the axis, its face over the gap into the gap.
+      k.facing({ at: [0, (ya + yb) / 2, 0] }, () => (ya < 0.5 ? k.fan(ring(0.44, Rw).reverse(), dark) : k.fan(ring(0.56, Rw), dark)))
+      k.facing(AXIS, () => { for (let i = 0; i < N; i++) k.quad(A[i], A[(i + 1) % N], B[(i + 1) % N], B[i], wind, [[(ya + u0) * 0.5, i / N], [(ya + u0) * 0.5, (i + 1) / N], [(yb + u0) * 0.5, (i + 1) / N], [(yb + u0) * 0.5, i / N]]) })
+    }
+    // The gap: dark walls (the drum's two faces, drawn with each half) and the lit core between them.
+    sleeve(E, 0.44)
+    k.facing(AXIS, () => k.loft([ring(0.44, Rc), ring(0.56, Rc)], lit))
+    sleeve(0.56, 1 - E)
+    // The cradle: a rail in each corner of the cell, so the block is square to the eye and to the hand.
+    // Its outer sides only where nothing is pressed against them.
+    for (const sx of [1, -1]) for (const sz of [1, -1]) {
+      const sec = (y: number): V[] => [[sx * 0.485, y, sz * 0.43], [sx * 0.485, y, sz * 0.27], [sx * 0.27, y, sz * 0.485], [sx * 0.43, y, sz * 0.485]]
+      const A = sec(E), B = sec(1 - E), out = [shut[sx > 0 ? 0 : 2], false, shut[sz > 0 ? 1 : 3], false]
+      k.face({ line: [[sx * 0.4175, 0, sz * 0.4175], [0, 1, 0]] })
+      for (let sd = 0; sd < 4; sd++) if (!out[sd]) k.quad(A[sd], A[(sd + 1) % 4], B[(sd + 1) % 4], B[sd], sd === 1 ? GUN : sd === 3 ? rim : { ...BLACK, c: mul(BLACK.c, 0.6), rough: 0.07 })
+      k.unface()
+    }
+  })
+}
+/** In a piece's own frame: facing out from its axis (the frame's y through its origin). */
+const AXIS: Facing = { line: [[0, 0, 0], [0, 1, 0]] }
+
+/** Thruster: its housing and bell as they are, and a thin vane at each corner from the housing up to the lip, so the outline is a full block. */
+function thrusterVanes(g: Cells, p: V, k: Kit): void {
+  const d = g.fires(p), f = toward(centre(p), d)
+  const yT = 0.48, r0 = SKIRT_HOLE, r1 = 0.487, pw = 1.9, y1 = THRUSTER_TOP
+  const Rr = (t: number): number => r0 + (r1 - r0) * Math.pow(t, pw), Y = (t: number): number => y1 + (yT - y1) * t
+  const vane: Mat = { ...BLACK, c: mul(BLACK.c, 0.5), rough: 0.08 }, edge: Mat = { ...STEEL, rough: 0.14 }
+  k.in(f, () => {
+    for (const sx of [1, -1]) for (const sz of [1, -1]) {
+      const at = (r: number, y: number): V => [sx * r, y, sz * r]
+      // Flat, so one polygon: from the housing's corner along the bell's curve, in two lengths whose bend sits a little
+      // into the bell's wall so the edge never stands off it (by more than 0.005). Seen from both sides, so drawn both.
+      k.facing({ both: true }, () => k.fan([at(0.43, y1), at(Rr(0) - 0.004, Y(0)), at(Rr(0.48) - 0.012, Y(0.48)), at(Rr(1) - 0.004, Y(1))], vane))
+      // A bright edge of steel along each vane's outer side, facing out.
+      const w: V = [sz * 0.012, 0, -sx * 0.012], a0 = at(0.432, y1 + 0.01), a1 = at(0.485, yT - 0.01)
+      k.facing(AXIS, () => k.quad(add(a0, w), add(a1, w), sub(a1, w), sub(a0, w), edge))
+    }
+  })
+}
+
+/** The colour a Lens block takes: that of a glowing block it touches on any side, else none and it is dark. */
+function lensGlow(g: Cells, p: V): V | null { for (const d of DIRS) { const c = GLOW[g.id(add(p, d))]; if (c) return c } return null }
+
+/** A Lens block's glass reaches this far from its middle, and how deep its eight corners and twelve edges are cut. */
+const LENS_H = 0.465, LENS_CUT = 0.3, LENS_BEVEL = 0.09
+
+/** Lens: a cut glass diamond that fills its cell, a lens of cut glass in a steel bezel set in each of its six faces and, lit, a small cut stone at its heart. Lit by a glowing block it touches: then all six lenses and the heart glow. Nothing is drawn that a block pressed against it hides: a face, an edge or a corner closed in by blocks, a lens against anything. */
+function lensBlock(g: Cells, p: V, k: Kit, gk: Kit | null, fine: boolean): void {
+  const C = centre(p), h = LENS_H, tc = lensGlow(g, p)
+  const tint = (d: number): V => (tc ? [d * (0.28 + 0.3 * tc[0]), d * (0.3 + 0.3 * tc[1]), d * (0.36 + 0.3 * tc[2])] : [0.3 * d, 0.42 * d, 0.7 * d])
+  // The body: six faces, twelve bevelled edges, eight cut corners; each plane cut back by all the others.
+  const planes: { n: V; c: number; d: number }[] = DIRS.map((n) => ({ n, c: h, d: 0.7 }))
+  for (let i = 0; i < 6; i++) for (let j = i + 1; j < 6; j++) if (i >> 1 !== j >> 1) planes.push({ n: norm(add(DIRS[i], DIRS[j])), c: (2 * h - LENS_BEVEL) / Math.SQRT2, d: 1.0 })
+  for (const a of [1, -1]) for (const b of [1, -1]) for (const c of [1, -1]) planes.push({ n: norm([a, b, c]), c: (3 * h - LENS_CUT) / Math.sqrt(3), d: 1.7 })
+  const dot = (u: V, v: V): number => u[0] * v[0] + u[1] * v[1] + u[2] * v[2]
+  // Which sides are closed: 2 by a flat block (rock, Hullplate, Chromeblade, Mossweave, Darkglass), 1 by another Lens. A plane
+  // is hidden when every side it faces is closed; but an edge beside another Lens, whose own edge is cut too, leaves a
+  // channel between them, seen down its length unless both ends of it are closed as well.
+  const shut = DIRS.map((d) => { const q = add(p, d), v = g.id(q); return g.opaque(q) || v === GLASS ? 2 : v === LENS ? 1 : 0 })
+  const hidden = (n: V): boolean => {
+    const faces = DIRS.flatMap((d, j) => (d[0] * n[0] + d[1] * n[1] + d[2] * n[2] > 1e-6 ? [j] : []))
+    if (faces.some((j) => !shut[j])) return false
+    if (faces.length === 3 || faces.every((j) => shut[j] === 2)) return true
+    // Beside another Lens: the slit between two faces, or the channel along two edges, open at either end.
+    return [0, 1, 2].every((t) => faces.some((j) => j >> 1 === t) || (!!shut[2 * t] && !!shut[2 * t + 1]))
+  }
+  planes.forEach((pl, i) => {
+    if (hidden(pl.n)) return
+    const n = pl.n, u = norm(cross(Math.abs(n[1]) < 0.9 ? [0, 1, 0] : [1, 0, 0], n)), v = cross(n, u), c = mul(n, pl.c)
+    let poly: V[] = [[-2, -2], [2, -2], [2, 2], [-2, 2]].map(([x, y]) => add(c, add(mul(u, x), mul(v, y))))
+    planes.forEach((q, j) => {
+      if (j === i || poly.length < 3) return
+      const next: V[] = []
+      for (let e = 0; e < poly.length; e++) {
+        const A = poly[e], B = poly[(e + 1) % poly.length], da = dot(q.n, A) - q.c, db = dot(q.n, B) - q.c
+        if (da <= 1e-9) next.push(A)
+        if ((da < -1e-9 && db > 1e-9) || (da > 1e-9 && db < -1e-9)) { const t = da / (da - db); next.push([A[0] + (B[0] - A[0]) * t, A[1] + (B[1] - A[1]) * t, A[2] + (B[2] - A[2]) * t]) }
+      }
+      poly = next
+    })
+    if (poly.length >= 3) gk?.fan(poly.map((q) => add(C, q)), { ...GLASSM, c: tint(pl.d * (0.9 + 0.2 * H(...g.place(p), 30 + i))) })
+  })
+  // The heart: a small cut stone, lit when the Lens is (dark, the dark glass hides it).
+  if (fine && tc) bead(k, C, [0, 1, 0], 0.16, 0.22, light(tc, 1.5))
+  // A lens in each face, standing out to the cell's own face.
+  for (const n of DIRS) {
+    // Only where it looks out into the open: against anything else it would hardly be seen.
+    if (g.solid(add(p, n))) continue
+    const f = toward(C, n), N = 8
+    const at = (i: number, r: number, y: number): V => { const a = ((i + 0.5) / N) * Math.PI * 2; return add(add(add(C, mul(f.x, Math.cos(a) * r)), mul(n, y)), mul(f.z, Math.sin(a) * r)) }
+    const ring = (r: number, y: number): V[] => Array.from({ length: N }, (_, i) => at(i, r, y))
+    // The bezel: a flat ring of bright steel, the stone's floor laid over all but its rim; lit, rings of light brighter to the middle.
+    const bezel: Mat = { ...STEEL, rough: 0.12 }, B = ring(0.35, h + 0.002)
+    k.fan(B, bezel)
+    // Its back where another face looks out too: from there it is seen through the glass (and hides the stone behind it).
+    // Seen only past the lenses and through the cut glass, so six of its eight corners.
+    if (DIRS.some((m) => m !== n && !g.solid(add(p, m)))) k.facing({ at: add(C, mul(n, 2)) }, () => k.fan([B[0], B[1], B[3], B[4], B[5], B[7]], bezel))
+    const fy = h + 0.004
+    if (tc && fine) [0.305, 0.22, 0.145, 0.07].forEach((r, j) => k.fan(ring(r, fy + 0.001 * j), light(tc, [0.14, 0.38, 0.85, 1.55][j])))
+    else k.fan(ring(0.305, fy), tc ? light(tc, 0.6) : { c: [0.03, 0.035, 0.045], rough: 0.4 })
+    if (!fine) continue
+    // The lens: a low cut dome of glass over the whole stone.
+    gk?.loft([ring(0.305, h + 0.008)], { ...GLASSM, c: tint(0.9) }, null, add(C, mul(n, h + 0.03)))
+  }
+}
+
 // ---- The Well Cores (owner's design, 2026-12-31: onosendai/well-blueprint-2026-12-31/items.png) ----
 // "A dense, glowing singularity seed: a black heart with a bright rim that bends the light round it, in a crown of dark
 // violet shards. It grows in presence with x." Each size its own count of points (2, 4, 6, then 8, 10, 12) and rings (one
@@ -763,19 +1094,21 @@ const pointMat = (ring: number, side: number): Mat => {
 
 /** A ring about c, `R` across, `w` thick, its plane square to `n`. */
 function wellRing(k: Kit, c: V, n: V, R: number, w: number, m: Mat, segs: number): void {
-  const [a, b] = perp([0, 0, 0], n), rings: V[][] = []
+  const [a, b] = perp([0, 0, 0], n), rings: V[][] = [], line: V[] = []
   for (let i = 0; i <= segs; i++) {
     const t = (i / segs) * Math.PI * 2, out = add(mul(a, Math.cos(t)), mul(b, Math.sin(t))), at = add(c, mul(out, R))
+    line.push(at)
     rings.push([0, 1, 2, 3].map((j) => { const q = (j / 4) * Math.PI * 2 + Math.PI / 4; return add(at, add(mul(out, Math.cos(q) * w), mul(n, Math.sin(q) * w))) }))
   }
-  k.loft(rings, m)
+  // Each length of it faces out from the ring's own line there (the field draws front faces only: kit.ts Kit.face).
+  for (let i = 0; i < segs; i++) k.facing({ at: mul(add(line[i], line[i + 1]), 0.5) }, () => k.loft([rings[i], rings[i + 1]], m))
 }
 
 /** One violet point from the heart's skin out along d, `L` from the middle. */
 function wellPoint(k: Kit, c: V, d: V, r: number, L: number, w: number): void {
   const [x, y] = perp([0, 0, 0], d), root = add(c, mul(d, r * 0.9)), mid = add(c, mul(d, r + (L - r) * 0.3))
   const sq4 = (o: V, s: number): V[] => [add(o, mul(x, s)), add(o, mul(y, s)), add(o, mul(x, -s)), add(o, mul(y, -s))]
-  k.loft([sq4(root, w), sq4(mid, w * 0.62)], pointMat, null, add(c, mul(d, L)))
+  k.facing({ line: [c, d] }, () => k.loft([sq4(root, w), sq4(mid, w * 0.62)], pointMat, null, add(c, mul(d, L))))
 }
 
 /** A Well Core alone in its cell. */
@@ -784,7 +1117,7 @@ function wellCore(p: V, s: number, k: Kit, fine: boolean): void {
   // The heart: a ball of rings, closed at the poles.
   const rings: V[][] = []
   for (let i = 1; i < lat; i++) { const v = (i / lat) * Math.PI, y = Math.cos(v) * r, q = Math.sin(v) * r; rings.push(Array.from({ length: lon }, (_, j) => { const u = (j / lon) * Math.PI * 2; return add(c, [Math.cos(u) * q, y, Math.sin(u) * q]) })) }
-  k.loft(rings, HEART, add(c, [0, r, 0]), add(c, [0, -r, 0]))
+  k.facing({ at: c }, () => k.loft(rings, HEART, add(c, [0, r, 0]), add(c, [0, -r, 0])))
   // The rim that bends the light round it, a little tipped; and the ring (two from 8 up) farther out.
   const tip = (deg: number, turn: number): V => { const a = (deg * Math.PI) / 180, t = (turn * Math.PI) / 180; return [Math.sin(a) * Math.cos(t), Math.cos(a), Math.sin(a) * Math.sin(t)] }
   wellRing(k, c, tip(16, 20), r * 1.1, 0.014, RIM_LIGHT, fine ? 24 : 12)
@@ -842,7 +1175,8 @@ function bandOut(k: Kit, a: V[], b: V[], out: V, m: Mat): void {
 function wellBlade(k: Kit, c: V, d: V, root: number, L: number, w: number): void {
   const [x, y] = perp([0, 0, 0], d), base = add(c, mul(d, root)), mid = add(c, mul(d, root + (L - root) * 0.25))
   const diamond = (o: V, s: number): V[] => [add(o, mul(x, s)), add(o, mul(y, s * 0.34)), add(o, mul(x, -s)), add(o, mul(y, -s * 0.34))]
-  k.loft([diamond(base, w), diamond(mid, w * 0.8)], bladeMat, null, add(c, mul(d, L)))
+  // It faces out from its own line (the field draws front faces only: kit.ts Kit.face).
+  k.facing({ line: [c, d] }, () => k.loft([diamond(base, w), diamond(mid, w * 0.8)], bladeMat, null, add(c, mul(d, L))))
 }
 
 /** A Well alone in its cell. */

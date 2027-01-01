@@ -4,6 +4,10 @@
  * polygonal spikes"), one alone a low pad; and a sheet is walked on as whole cells.
  */
 import '../../../../test/materialsOn'
+import { CONNECT } from '../cells'
+
+// The shapes that change with the arrangement, kept behind the switch (cells.ts CONNECT; the app draws blocks: blocks.test.ts).
+CONNECT.on = true
 import { describe, expect, it } from 'vitest'
 import { clearTable } from '../../../terrain/blocks'
 import { buildCraft } from '../build'

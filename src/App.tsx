@@ -236,6 +236,8 @@ export default function App(): JSX.Element {
   useEffect(() => { startSeekTraveller() }, [])
   // PREVIEW ONLY: the Mossweave test course laid where you stand, on a page opened with ?mosscourse=1 (lib/materials/mossCourse.ts). Nothing elsewhere.
   useEffect(() => { void import('./lib/materials/mossCourse').then((m) => m.startMossCourse(), () => { /* no course this visit */ }) }, [])
+  // PREVIEW ONLY: the blocks lab, every material as a block and the Brawler built of them, laid where you stand on a page opened with ?blocklab=1 (lib/materials/blockLab.ts).
+  useEffect(() => { void import('./lib/materials/blockLab').then((m) => m.startBlockLab(), () => { /* no lab this visit */ }) }, [])
   // onosendai.tech/G/<hex>: a cairn's glyphs, looked up in the View panel's
   // GLYPHS (store/useCairns.ts); the address goes back to the root.
   useEffect(() => { startGlyphRoute() }, [])

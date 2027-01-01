@@ -108,8 +108,14 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name ==
   const gravityOn = async () => { await page.keyboard.press('KeyZ') }
   // Shift held past a moment drops DRIVE into its top detent (lib/ships/undertow/pad.ts hoverLock): let go, a tap of S
   // lets the detent go too (a coast only), so the craft is not left driving.
-  const accel = async (on) => { if (on) await page.keyboard.down('ShiftLeft'); else { await page.keyboard.up('ShiftLeft'); await page.keyboard.down('KeyS'); await page.waitForTimeout(120); await page.keyboard.up('KeyS') } }
   const lockNow = () => page.evaluate(async () => { const p = await import('/src/lib/ships/undertow/pad.ts'); return { locked: p.hoverPad.locked, drive: p.hoverDrive() } })
+  // S held until the detent lets go (the ride's frames are slow on the runner's GPU), at most 3 s.
+  const letDetent = async () => {
+    await page.keyboard.down('KeyS')
+    for (const t0 = Date.now(); Date.now() - t0 < 3000; ) { await page.waitForTimeout(60); if (!(await lockNow()).locked) break }
+    await page.keyboard.up('KeyS')
+  }
+  const accel = async (on) => { if (on) await page.keyboard.down('ShiftLeft'); else { await page.keyboard.up('ShiftLeft'); await letDetent() } }
 
   const s0 = await state()
   check(name, 'THE TIDEWAY laid at the start, its walls given to WALK', s0.laid && s0.walls > 100, JSON.stringify(s0))
@@ -264,7 +270,7 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name ==
     const lk = await lockNow()
     await page.locator('.hoverdrive').first().screenshot({ path: `${OUT}/${craft}-drive-locked-${screenName}.png` }).catch(() => undefined)
     const caps = await page.evaluate(() => document.querySelector('.hoverpad__caps--drive')?.textContent ?? '')
-    await page.keyboard.down('KeyS'); await page.waitForTimeout(120); await page.keyboard.up('KeyS')
+    await letDetent()
     await page.waitForTimeout(300)
     const rel = await lockNow()
     check(name, 'Shift held locks DRIVE at full with the key let go; S lets it go; SHIFT printed on its cap', lk.locked && lk.drive === 1 && !rel.locked && rel.drive === 0 && /SHIFT/.test(caps), JSON.stringify({ lk, rel, caps }))
@@ -332,12 +338,15 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name ==
       const t = (await import('/src/scene/trackRide.ts')).track, us = await import('/src/store/useShip.ts')
       const w = window
       const tr = await import('/src/scene/trackRide.ts')
-      w.__cork = { on: true, low: 1, off: null, arm: 1 }
+      w.__cork = { on: true, low: 1, off: null, arm: 1, entered: false, trace: [], n: 0 }
       const loop = () => {
         if (!w.__cork.on) { us.pushSide(0); return }
         const r = t.rider
         us.pushSide(Math.max(-1, Math.min(1, -0.06 * r.w - 2 * Math.sin(r.psi))))
-        if (r.piece === corkAt) { w.__cork.arm = Math.min(w.__cork.arm, tr.trackCamArm()); w.__cork.low = Math.min(w.__cork.low, r.up[1]); if (r.mode !== 'road' && !w.__cork.off) w.__cork.off = { s: r.s, w: r.w, mode: r.mode } }
+        if (r.piece === corkAt) { w.__cork.entered = true; w.__cork.arm = Math.min(w.__cork.arm, tr.trackCamArm()); w.__cork.low = Math.min(w.__cork.low, r.up[1]) }
+        // Off the road anywhere from the corkscrew's start on (in the air the ride may count another piece).
+        if (w.__cork.entered && r.mode !== 'road' && !w.__cork.off) w.__cork.off = { piece: r.piece, s: Math.round(r.s), w: Math.round(r.w), v: Math.round(r.v), mode: r.mode }
+        if (w.__cork.entered && w.__cork.n++ % 6 === 0 && w.__cork.trace.length < 80) w.__cork.trace.push([r.piece, Math.round(r.s), Math.round(r.w), Math.round(r.v), r.mode[0], Math.round(r.up[1] * 100) / 100])
         requestAnimationFrame(loop)
       }
       requestAnimationFrame(loop)
@@ -358,7 +367,8 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name ==
       strip.push({ at, v: st.v, mode: st.mode, w: st.w })
       await shot(`cork-${Math.round(at * 100)}`)
     }
-    const seen = await page.evaluate(() => { const c = window.__cork; c.on = false; return { low: c.low, off: c.off, arm: c.arm } })
+    const seen = await page.evaluate(() => { const c = window.__cork; c.on = false; return { low: c.low, off: c.off, arm: c.arm, trace: c.trace } })
+    console.log(`[${name}] the corkscrew's trace (piece, s, w, v, mode, up): ${JSON.stringify(seen.trace)}`)
     console.log(`[${name}] the corkscrew: the chase arm kept ${seen.arm.toFixed(2)} at its shortest (lib/track/camClear.ts)`)
     lowestUp = seen.low; offRoad = seen.off
     const fl = await page.evaluate(async () => (await import('/src/lib/ships/undertow/state.ts')).undertowLive.float)

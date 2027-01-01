@@ -28,7 +28,7 @@ describe('UNDERTOW', () => {
 
 describe('NOCTURNE: DRIFT', () => {
   it('turns its nose at once and its path only as the cushion grips: the hull slides', () => {
-    pickHoverTune('nocturne'); techniqueReset()
+    pickHoverTune('nocturne'); techniqueReset(); setHoverTouchForTest(false)
     const out = hoverFrame(0.1, 1, steer(50), true)
     // The path turns far less than the nose asked in the first tenth of a second; the nose is drawn ahead.
     expect(out.yaw).toBeLessThan(steer(50) * 0.4)

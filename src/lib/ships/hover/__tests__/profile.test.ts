@@ -3,7 +3,7 @@
  * and feel out their handling"): each a profile of UNDERTOW's knobs, the ride reading the seated craft's live.
  */
 import { afterEach, describe, expect, it } from 'vitest'
-import { HOVER, hoverTuneOf, pickHoverTune, setHoverTuneForTest } from '../profile'
+import { HOVER, hoverTuneOf, pickHoverTune, setHoverTuneForTest, type HoverTune } from '../profile'
 import { hoverFrame, hoverReset, setHoverTouchForTest } from '../../undertow/hover'
 import { padAsk } from '../../undertow/pad'
 import { UNDERTOW_TUNE } from '../../undertow/tune'
@@ -11,12 +11,21 @@ import { APSIS_TUNE } from '../../apsis/tune'
 import { NOCTURNE_TUNE } from '../../nocturne/tune'
 import { APSIS, HOVER_KINDS, NOCTURNE, UNDERTOW } from '../../shipDef'
 import { shipReleased } from '../../released'
+import { heightSteer } from '../technique'
+
+/** The airbrake's turn the seated craft settles at: its bite (APSIS's scaled by its float's steering), NOCTURNE's drift pivot held to its slide. */
+function settledBite(t: HoverTune): number {
+  if (t.drift) return Math.min(t.drift.pivotDeg, t.drift.grip * t.drift.maxSlipDeg)
+  return t.airbrakeBiteDeg * heightSteer(t.height?.start ?? 0.5, t)
+}
+
 
 afterEach(() => { setHoverTuneForTest(null); hoverReset(); setHoverTouchForTest(null) })
 
 /** The path's turn, degrees a second, with the right airbrake held out for two seconds. */
 function brakeTurn(): number {
   setHoverTouchForTest(true)
+  hoverReset()
   let out = hoverFrame(0.016, 1, 0, true)
   for (let i = 0; i < 125; i++) out = hoverFrame(0.016, 1, 0, true)
   hoverReset()
@@ -59,11 +68,11 @@ describe('the profiles', () => {
 
 describe('the ride reads the seated craft live', () => {
   it('turns on the airbrake by the seated craft\'s bite', () => {
-    expect(brakeTurn()).toBeCloseTo(UNDERTOW_TUNE.airbrakeBiteDeg, 0)
+    expect(brakeTurn()).toBeCloseTo(settledBite(UNDERTOW_TUNE), 0)
     pickHoverTune('nocturne')
-    expect(brakeTurn()).toBeCloseTo(NOCTURNE_TUNE.airbrakeBiteDeg, 0)
+    expect(brakeTurn()).toBeCloseTo(settledBite(NOCTURNE_TUNE), 0)
     pickHoverTune('apsis')
-    expect(brakeTurn()).toBeCloseTo(APSIS_TUNE.airbrakeBiteDeg, 0)
+    expect(brakeTurn()).toBeCloseTo(settledBite(APSIS_TUNE), 0)
   })
 
   it('climbs on the drive pad at the seated craft\'s rate', () => {

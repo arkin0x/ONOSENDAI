@@ -15,7 +15,9 @@
  *
  * | wall | one walks into a Mossweave wall and up it; the other draws them live with the wall's up, where their own screen has them |
  *
- * ONLY=takes|refuses|settings|ships|wall|quiet runs one. SMALL=1 flies the ships in small windows, so that software graphics keep up.
+ * | attitude | one flies the Sailfin upside down, rolled, nose straight up and down, through a loop and held in a parking orbit round a well; the other draws its nose and its top as they are, never laid level or flipped |
+ *
+ * ONLY=takes|refuses|settings|ships|attitude|wall|quiet runs one. SMALL=1 flies the ships in small windows, so that software graphics keep up.
  *
  * OLD=<address of an older version's dev server> ONLY=old: that version beside
  * two pages of this one, in one room, each walking in turn. Nobody may be
@@ -630,9 +632,177 @@ async function quiet() {
   for (const d of ds) await d.ctx.close()
 }
 
+/**
+ * A flying ship's whole attitude (store/shipAttitude.ts), as the watcher draws it: upside down, rolled, nose straight up,
+ * through a loop, and held in a parking orbit round a well with its belly to the core; never laid level or flipped.
+ */
+async function attitude() {
+  const r = relay(true), pilot = await device('pilot', r, { width: 390, height: 844 }, true, `${url}/?ship=1`), watcher = await device('watcher', r, { width: 390, height: 844 })
+  if (process.env.SMALL === '1') for (const d of [pilot, watcher]) await d.page.setViewportSize({ width: 130, height: 282 })
+  await pilot.page.evaluate(async () => {
+    ;(await import('/src/store/fluidSwitch.ts')).useFluidWalk.setState({ on: true })
+    const nc = (await import('/src/newcomer/useNewcomer.ts')).useNewcomer; nc.setState({ record: { ...nc.getState().record, stage: 'graduated', choice: undefined } })
+    ;(await import('/src/store/padMode.ts')).enterTerrainMode({ noFall: true })
+  })
+  await until(() => pilot.page.evaluate(async () => !!(await import('/src/store/useTerrain.ts')).terrainSession), 90_000)
+  await pilot.page.evaluate(async () => {
+    window.__walk.getState().setGravity(false)
+    ;(await import('/src/store/useLayers.ts')).useLayers.setState({ walkLimits: false })
+    // Open air: the pilot's own ground cleared, never saved or sent.
+    const t = await import('/src/store/useTerrain.ts'), s = t.terrainSession
+    if (s) { for (const slot of s.world.slots) s.world.setBlocks(slot.key, new Uint8Array(32768), new Uint8Array(32768)); s.version++ }
+  })
+  await pilot.page.keyboard.down('KeyW'); await sleep(1_500); await pilot.page.keyboard.up('KeyW')
+  const p = await until(async () => { const v = await place(pilot); return v.genesis && r.log.some((e) => e.kind === 3333 && e.pubkey === pilot.pk) ? v : null })
+  ok('attitude: the pilot is on the chain', !!p)
+  if (!p) return
+  await inView(watcher)
+  await stand(watcher, p, 4, 6)
+  if (!(await until(async () => (await drawn(watcher, pilot.pk)).known, 40_000))) await introduce(watcher, pilot.pk, p)
+  const seat = await pilot.page.evaluate(async () => {
+    const t = (await import('/src/store/useTerrain.ts')).useTerrain, { SAILFIN } = await import('/src/lib/ships/shipDef.ts'), H = await import('/src/terrain/Hotbar.tsx')
+    let i = t.getState().inventory.hotbar.indexOf(SAILFIN.itemId)
+    if (i < 0) { t.getState().assignSlot(SAILFIN.itemId, 7); i = t.getState().inventory.hotbar.indexOf(SAILFIN.itemId) }
+    H.pressSlot(i)
+    await new Promise((r) => setTimeout(r, 2_500))
+    return (await import('/src/store/useShip.ts')).useShip.getState().seated?.id
+  })
+  ok('attitude: seated in the Sailfin', seat === 'sailfin', String(seat))
+  const near = async () => { const at = await place(pilot); await introduce(pilot, watcher.pk, { ...at, x: String(BigInt(at.x) + 4n) }) }
+  const flownTo = () => pilot.page.evaluate(() => { const s = window.__store.getState(), p = s.walking ? s.cursor : s.standing ?? s.position; return [p.x, p.y, p.z].map(String) })
+  const follow = async (off = [4, 0, 6], far = 24) => {
+    const at = await flownTo(), w = await place(watcher)
+    if (Math.hypot(Number(BigInt(at[0]) - BigInt(w.x)), Number(BigInt(at[1]) - BigInt(w.y)), Number(BigInt(at[2]) - BigInt(w.z))) <= far) return
+    await stand(watcher, { ...w, x: at[0], y: String(BigInt(at[1]) + BigInt(off[1])), z: at[2] }, off[0], off[2])
+  }
+  /** The watcher's drawn turn of the pilot's ship (front and top, cyberspace axes) beside the pilot's own attitude. */
+  const look = async () => {
+    const seen = await watcher.page.evaluate(async (pk) => {
+      const v = (await import('/src/store/liveState.ts')).useLiveDrawn.getState().drawn[pk], T = await import('/src/lib/live/turn.ts')
+      if (!v) return null
+      return { source: v.source, ship: v.ship, front: [...T.frontOf(v.turn, [0, 0, 0])], top: [...T.topOf(v.turn, [0, 0, 0])] }
+    }, pilot.pk)
+    const own = await pilot.page.evaluate(async () => {
+      const a = (await import('/src/store/shipAttitude.ts')).shipAtt, o = await import('/src/store/shipOrbit.ts')
+      return { on: a.on, nose: [...a.nose], up: [...a.up], held: o.orbitHeld() }
+    })
+    return { seen, own }
+  }
+  const dot = (a, b) => a.reduce((n, v, i) => n + v * b[i], 0)
+  const matches = (l, k = 0.97) => l.seen?.source === 'live' && l.seen.ship?.[0] === 'sailfin' && dot(l.seen.front, l.own.nose) > k && dot(l.seen.top, l.own.up) > k
+  const wait = async (what, test, ms = 45_000) => {
+    let last = null
+    const got = await until(async () => { await near(); await follow(); last = await look(); return test(last) ? last : null }, ms)
+    ok(`attitude: ${what}`, !!got, got ? { front: got.seen.front.map((n) => +n.toFixed(2)), top: got.seen.top.map((n) => +n.toFixed(2)), nose: got.own.nose.map((n) => +n.toFixed(2)), up: got.own.up.map((n) => +n.toFixed(2)) } : last)
+    return got
+  }
+  const set = (nose, up) => pilot.page.evaluate(async ([n, u]) => { const S = await import('/src/store/shipAttitude.ts'); S.shipAttSet(n, u); S.face() }, [nose, up])
+  /** The watcher, beside the pilot and looking at the ship: phone and desktop. */
+  const shoot = async (name) => {
+    for (const [on, width, height] of [['phone', 412, 915], ['desktop', 1440, 900]]) {
+      await watcher.page.setViewportSize({ width, height })
+      await follow([3, 0, 3], 0)
+      await watcher.page.evaluate(async (pk) => {
+        ;(await import('/src/store/hudSwitches.ts')).noHud.set(true)
+        ;(await import('/src/store/fluidSwitch.ts')).useFluidWalk.setState({ on: true }); window.__walk.getState().setGravity(false); window.__walk.getState().enter()
+        const t = await import('/src/store/useTerrain.ts')
+        for (let i = 0; i < 40 && !t.terrainSession; i++) await new Promise((r) => setTimeout(r, 250))
+        if (t.terrainSession) { const w = t.terrainSession.world; for (const slot of w.slots) { const b = new Uint8Array(32768); w.setBlocks(slot.key, b.slice(), b); slot.surveyed = true; slot.generated = b.slice(); slot.own = b.slice(); t.terrainSession.surveyedKeys.add(slot.key) } t.terrainSession.version++ }
+        let v = null
+        for (let i = 0; i < 40 && !(v = (await import('/src/store/liveState.ts')).useLiveDrawn.getState().drawn[pk]); i++) await new Promise((r) => setTimeout(r, 250))
+        if (!v) return
+        // Kept on the ship as it is drawn, which goes on moving round an orbit.
+        const L = (await import('/src/store/liveState.ts')).useLiveDrawn, W = await import('/src/lib/walkLook.ts'), M = (await import('/src/store/walkFluid.ts')).fluidMotion
+        for (let i = 0; i < 20; i++) {
+          const v = L.getState().drawn[pk], m = M()
+          if (v && m.anchor) {
+            const e = ['x', 'y', 'z'].map((k) => Number(v.origin[k] - m.anchor[k]) + v[k] - 0.5 - m.offset[k] * m.stepGibsons), n = Math.hypot(...e) || 1
+            W.faceWalkToward({ x: e[0] / n, y: e[1] / n, z: e[2] / n })
+          }
+          await new Promise((r) => setTimeout(r, 200))
+        }
+      }, pilot.pk)
+      await sleep(200); await watcher.page.screenshot({ path: `${out}/attitude-${name}-${on}.png` })
+      await watcher.page.setViewportSize({ width: 390, height: 844 })
+    }
+  }
+  await pilot.page.evaluate(async () => (await import('/src/store/useShip.ts')).setThrottle(0))
+  const s = Math.SQRT1_2
+  // Held still in each: upside down, rolled onto its side, nose straight up, nose straight down and upside down.
+  for (const [name, nose, up] of [['upside down', [0, 0, 1], [0, -1, 0]], ['rolled onto its side', [s, 0, s], [-s, 0, s]], ['nose straight up', [0, 1, 0], [0, 0, -1]], ['nose straight down, its top toward +Z', [0, -1, 0], [0, 0, 1]]]) {
+    await set(nose, up)
+    await wait(name, (l) => l.own.on && matches(l))
+    if (name === 'upside down') await shoot('upside-down')
+    if (name === 'rolled onto its side') await shoot('rolled')
+  }
+  // A loop: nose up through the top, upside down, and on round, at 45 degrees a second, the throttle on. The watcher's
+  // page notes what it draws every 50 ms, so no part of the loop falls between two looks.
+  await set([0, 0, 1], [0, 1, 0])
+  await pilot.page.evaluate(async () => (await import('/src/store/useShip.ts')).setThrottle(1))
+  await watcher.page.evaluate(async (pk) => {
+    const L = (await import('/src/store/liveState.ts')).useLiveDrawn, T = await import('/src/lib/live/turn.ts')
+    window.__seen = []
+    clearInterval(window.__note)
+    window.__note = setInterval(() => { const v = L.getState().drawn[pk]; if (v?.source === 'live') { const f = T.frontOf(v.turn, [0, 0, 0]), u = T.topOf(v.turn, [0, 0, 0]); window.__seen.push([u[1], f[0] * u[0] + f[1] * u[1] + f[2] * u[2]]) } }, 50)
+  }, pilot.pk)
+  await pilot.page.evaluate(async () => {
+    const S = await import('/src/store/shipAttitude.ts')
+    clearInterval(window.__loop)
+    window.__loop = setInterval(() => { S.shipTurn(0, -0.05 * 45 * Math.PI / 180); S.face() }, 50)
+  })
+  const end = Date.now() + 18_000
+  while (Date.now() < end) { await near(); await follow(); await sleep(500) }
+  const seen = await watcher.page.evaluate(() => { clearInterval(window.__note); return window.__seen })
+  const inverted = seen.filter(([y]) => y < -0.9).length
+  const square = seen.every(([, d]) => Math.abs(d) < 0.02)
+  ok('attitude: the loop is drawn upside down over its top, the turn square all the way', seen.length > 50 && inverted > 0 && square, { seen: seen.length, inverted, lowest: Math.min(...seen.map(([y]) => y)).toFixed(2) })
+  // Paused upside down at the top of the loop, for the picture.
+  await pilot.page.evaluate(async () => { clearInterval(window.__loop); (await import('/src/store/useShip.ts')).setThrottle(0) })
+  await set([0, 0, -1], [0, -1, 0])
+  await sleep(6_000)
+  await wait('stopped at the top of the loop, upside down', (l) => matches(l))
+  await shoot('loop-top')
+  await pilot.page.evaluate(async () => (await import('/src/store/useShip.ts')).setThrottle(0))
+  await sleep(5_000)
+  // Docked: a well ahead and a ring's radius below, flown into, held with its belly to the core.
+  await set([0, 0, 1], [0, 1, 0])
+  await pilot.page.evaluate(async () => {
+    const { walkLookDirection } = await import('/src/store/walkFluid.ts'), O = await import('/src/lib/ships/orbit.ts')
+    const { placementKey } = await import('/src/lib/gravityWell/wellRules.ts'), { wellField } = await import('/src/store/wellHold.ts')
+    const G = (await import('/src/store/useGravityWells.ts')).useGravityWells, cs = (await import('/src/store/useCyberspace.ts')).useCyberspace.getState()
+    const CORES = 8, ring = O.ringRadius(CORES), ahead = O.tubeShowAt(CORES) - 4, f = walkLookDirection().forward
+    const at = { x: cs.cursor.x + BigInt(Math.round(f.x * ahead)), y: cs.cursor.y + BigInt(Math.round(f.y * ahead - ring)), z: cs.cursor.z + BigInt(Math.round(f.z * ahead)) }
+    const w = { at, plane: cs.plane, cores: CORES, strength: '1', placed: 1, createdAt: 1, out: false, owner: 'live-attitude', id: 'live-attitude' }
+    const keep = () => {
+      wellField.set([{ key: `${placementKey(w)}|1`, at, plane: cs.plane, cores: CORES, strength: 1, instant: true }], performance.now())
+      if (G.getState().owners[0]?.wells[0] !== w) G.setState((s) => ({ owners: [{ owner: 'live-attitude', wells: [w] }], version: s.version + 1 }))
+    }
+    clearInterval(window.__keep); keep(); window.__keep = setInterval(keep, 50)
+    ;(await import('/src/store/useShip.ts')).setThrottle(1)
+  })
+  const orbit = () => pilot.page.evaluate(async () => {
+    const o = await import('/src/store/shipOrbit.ts'), w = (await import('/src/store/walkFluid.ts')).fluidMotion(), a = window.__wellAt
+    return { held: o.orbitHeld(), fade: +o.orbitTube.fade.toFixed(2), edge: +o.orbitTube.edge.toFixed(1), R: o.orbitTube.R, speed: +(Math.hypot(w.velocity.x, w.velocity.y, w.velocity.z) * w.stepGibsons).toFixed(1), seated: (await import('/src/store/useShip.ts')).useShip.getState().seated?.id ?? null, walking: window.__store.getState().walking }
+  })
+  const trail = []
+  const held = await until(async () => { await near(); await follow(); const o = await orbit(); if (trail.length < 40) trail.push(o); return o.held }, 90_000)
+  ok('attitude: held in a parking orbit', !!held, held ? '' : trail.filter((_, i) => i % 4 === 0))
+  if (held) {
+    await sleep(3_000)
+    await wait('docked: drawn as it is held, belly to the core', (l) => l.own.held && matches(l, 0.95))
+    await shoot('docked')
+  }
+  await pilot.page.evaluate(() => { clearInterval(window.__keep); clearInterval(window.__loop) })
+  const live = r.log.filter((e) => e.kind === LIVE)
+  ok('attitude: no live message names a player', live.length > 0 && live.every((e) => e.pubkey !== pilot.pk && e.pubkey !== watcher.pk), live.length)
+  for (const d of [pilot, watcher]) ok(`attitude: ${d.name}: no errors in the console`, d.errors.length === 0, [...new Set(d.errors)].slice(0, 4))
+  await pilot.ctx.close(); await watcher.ctx.close()
+}
+
 const only = process.env.ONLY
 if (process.env.OLD && (!only || only === 'old')) await beside(process.env.OLD.replace(/\/$/, ''))
 if (!only || only === 'ships') await ships()
+if (!only || only === 'attitude') await attitude()
 if (!only || only === 'wall') await wall()
 if (!only || only === 'quiet') await quiet()
 if (!only || only === 'settings') await settings()

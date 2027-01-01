@@ -10,6 +10,7 @@ import { useShip } from '../../../store/useShip'
 import { forgetOwnBody, ownBody } from '../ownBody'
 import { viewWithUp } from '../../../lib/materials/mossWalls'
 import { wellView } from '../../../store/wellHold'
+import { resetShipAttForTest, shipAtt, shipAttSet } from '../../../store/shipAttitude'
 
 let ms = 1_000
 const { viewing, view } = useCyberspace.getState()
@@ -27,6 +28,7 @@ afterEach(() => {
   walkFacing.valid = false
   walkBody.identity()
   forgetOwnBody()
+  resetShipAttForTest()
 })
 
 describe('your ship, as others are told of it', () => {
@@ -43,6 +45,28 @@ describe('your ship, as others are told of it', () => {
     const { look } = frame()
     expect(look[1]).toBeCloseTo(0.5, 5)
     expect(Math.hypot(...look)).toBeCloseTo(1, 5)
+  })
+  it('a flying ship is told as it flies: upside down, rolled or nose straight up, its nose and its top as they are', () => {
+    useShip.setState({ seated: SAILFIN })
+    shipAtt.on = true
+    const s = Math.SQRT1_2
+    for (const [nose, top] of [[[0, 0, 1], [0, -1, 0]], [[0, 1, 0], [0, 0, -1]], [[s, 0, s], [0, 1, 0]], [[0, 0, -1], [1, 0, 0]]] as Array<[number[], number[]]>) {
+      shipAttSet(nose, top)
+      const f = frame()
+      expect(f.attitude).toBe(true)
+      for (let i = 0; i < 3; i++) { expect(f.look[i]).toBeCloseTo(nose[i], 6); expect(f.up[i]).toBeCloseTo(top[i], 6) }
+    }
+    // Parked when the camera lets go: the attitude it had, still whole.
+    letGo()
+    const parked = frame()
+    expect(parked.attitude).toBe(true)
+    expect(parked.up[0]).toBeCloseTo(1, 6)
+    // Out of it, on foot: upright, and no top told.
+    shipAtt.on = false
+    useShip.setState({ seated: null })
+    useCyberspace.setState({ walking: true })
+    const foot = frame()
+    expect(foot.attitude).toBe(false)
   })
   it('stands parked, its nose where it was, when the camera lets go of you', () => {
     useShip.setState({ seated: SKIFF }); shipFlight.step = 1

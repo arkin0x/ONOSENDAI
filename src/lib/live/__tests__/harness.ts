@@ -19,7 +19,7 @@ export const TRIP = 80
 /** With no spare used up, what is drawn at `now` is this long ago. */
 export const DELAY = 1_000 + 750 + TRIP
 
-export interface Pose { x: number; y: number; z: number; mode?: number; look?: [number, number, number]; up?: [number, number, number]; item?: string; ship?: ShipState | null; jump?: 1 | 2; plane?: 0 | 1 }
+export interface Pose { x: number; y: number; z: number; mode?: number; look?: [number, number, number]; up?: [number, number, number]; attitude?: boolean; item?: string; ship?: ShipState | null; jump?: 1 | 2; plane?: 0 | 1 }
 export interface Stand { ms: number; x: number; y: number; z: number; kind?: string; plane?: 0 | 1 }
 
 export interface Run {
@@ -87,7 +87,7 @@ export function play(run: Run): Played {
     const p = run.path(ms), fast = run.fast && ms < run.fast.at ? run.fast.by : 0
     // As the host does it (host.ts clockSet).
     if (run.fast && ms >= run.fast.at && ms - FRAME < run.fast.at) { writer.stop(); writer.resume() }
-    writer.frame({ t: EPOCH + ms + fast, origin: ORIGIN, x: p.x, y: p.y, z: p.z, mode: p.mode ?? 0, plane: p.plane ?? 0, look: p.look ?? [0, 0, 1], up: p.up ?? [0, 1, 0], item: p.item ?? '', ship: p.ship ?? null, jump: p.jump })
+    writer.frame({ t: EPOCH + ms + fast, origin: ORIGIN, x: p.x, y: p.y, z: p.z, mode: p.mode ?? 0, plane: p.plane ?? 0, look: p.look ?? [0, 0, 1], up: p.up ?? [0, 1, 0], attitude: p.attitude, item: p.item ?? '', ship: p.ship ?? null, jump: p.jump })
     due.sort((a, b) => a.at - b.at)
     while (due.length && due[0].at <= ms) { const d = due.shift()!; d.go(VIEW + d.at) }
     if (run.away && ms > run.away[0] && ms < run.away[1]) continue

@@ -41,6 +41,8 @@ export interface ShipFlight {
   reverse: boolean
   /** Seated, but away from the controls in a free VIEW, the throttle at zero (store/useShip.ts shipParked). */
   parked?: boolean
+  /** Held in a parking orbit (store/shipOrbit.ts): the orbit carries it, the engine falls silent. */
+  docked?: boolean
   /** What is left in the tank, 0 to 1 (store/shipFuel.ts): always 1 in a ship that never runs out. */
   fuel: number
   /** The tank is low: a fifth or less. */

@@ -9,7 +9,8 @@
  * - on: every ship (Skiff, Sailfin, Brawler) is pulled toward a placed well and slung past its throttle's speed, never
  *   below it, and is back at it within SLING_HOLD_S + SLING_EASE_S of the closest pass;
  * - a wild well does the same;
- * - parked, a well does nothing: no drift;
+ * - parked with parking orbits switched off (lib/ships/orbitSwitch.ts, the kill switch), a well does nothing: no drift;
+ *   with them on, as everywhere since 2.71.0, a well draws a parked ship down to its surface (ruling 6: shipOrbit.test.ts);
  * - what says you are pulled (the chip) is on while a well acts on the ship, and goes out with you;
  * - lent speed costs no fuel (it is never asked); a ship nobody touches for 10 minutes stops;
  * - (review of #1686, and onosendai/ships/WELLS-AND-SHIPS.md part 5) frames of 16, 50 and 200 ms; walls; a grid line
@@ -20,6 +21,7 @@
  */
 import '../../test/steadySpawn'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { setOrbitsSwitchForTest } from '../../lib/ships/orbitSwitch'
 
 vi.hoisted(() => {
   const m = new Map<string, string>()
@@ -146,6 +148,7 @@ beforeEach(async () => {
 })
 
 afterEach(() => {
+  setOrbitsSwitchForTest(true)
   resetWalkClock()
   walkKeysReleased()
   exitShip()
@@ -376,8 +379,9 @@ describe('on (as everywhere since 2.67.0)', () => {
     expect(over).toBeGreaterThan(4)
   })
 
-  it('parked in a well\'s field (throttle at zero), nothing moves and nothing says you are pulled', async () => {
+  it('parking orbits switched off: parked in a well\'s field (throttle at zero), nothing moves and nothing says you are pulled', async () => {
     setShipWellsForTest(true)
+    setOrbitsSwitchForTest(false)
     well([10, 0, -20], 8)
     await seatedIn(SAILFIN)
     const at = where()
@@ -573,8 +577,9 @@ describe('the build plan\'s cases', () => {
     expect(lentNow()).toBe(0)
   })
 
-  it('a parked ship is never moved: a wild core going right through where it sits leaves it where it is', async () => {
+  it('parking orbits switched off: a parked ship is never moved, a wild core going right through where it sits leaves it where it is', async () => {
     setShipWellsForTest(true)
+    setOrbitsSwitchForTest(false)
     // A wild well of 8 cores whose middle passes 3 from the ship at 3 gibsons a second.
     const a = 4000
     const P = (2 * Math.PI * a) / 3

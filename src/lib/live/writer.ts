@@ -38,6 +38,8 @@ export interface LiveFrame {
   plane: 0 | 1
   look: readonly [number, number, number]
   up: readonly [number, number, number]
+  /** `look` and `up` are a flying ship's whole attitude (store/shipAttitude.ts): each look point carries its top too. */
+  attitude?: boolean
   /** What the hand holds: `tool:<name>`, `block:<id>` or ''. */
   item: string
   ship: ShipState | null
@@ -57,7 +59,7 @@ export interface LiveOut {
 
 const LOOSEST = PATH_TOLERANCES[PATH_TOLERANCES.length - 1]
 
-interface Sample { t: number; x: number; y: number; z: number; mode: number; lx: number; ly: number; lz: number; item: string }
+interface Sample { t: number; x: number; y: number; z: number; mode: number; lx: number; ly: number; lz: number; item: string; top: boolean; ux: number; uy: number; uz: number }
 
 export class LiveWriter {
   private readonly send: (out: LiveOut) => void
@@ -369,7 +371,7 @@ export class LiveWriter {
     const s = this.rest ?? this.lastSample()!
     const room = this.roomOf(s, undefined)
     const msg = this.shell(t, 0, STILL_MS, [this.pathPoint(s, s.t, room)])
-    msg.l = [direction(0, s.lx, s.ly, s.lz)]
+    msg.l = [lookOf(s, 0)]
     if (s.item) msg.h = [[0, s.item]]
     if (asks) msg.q = 1
     this.out(room, msg, t)
@@ -401,7 +403,7 @@ export class LiveWriter {
 
   /** The way they faced over samples 0 to `end`: the fewest points that say it, never more than MAX_LOOKS. */
   private looks(end: number): LookPoint[] {
-    const at = (i: number): LookPoint => { const s = this.span[i]; return direction(s.t - this.span[0].t, s.lx, s.ly, s.lz) }
+    const at = (i: number): LookPoint => { const s = this.span[i]; return lookOf(s, s.t - this.span[0].t) }
     let picked: number[] = []
     for (const degrees of LOOK_TOLERANCES) {
       picked = [0]
@@ -423,12 +425,28 @@ export class LiveWriter {
 
   private looksStraight(a: number, b: number, degrees: number): boolean {
     const p = this.span[a], q = this.span[b]
+    // A ship's top turns on its own (a roll): straight only when it does too.
+    if ((p.top || q.top) && !this.topsStraight(a, b, degrees)) return false
     const whole = degreesBetween(p.lx, p.ly, p.lz, q.lx, q.ly, q.lz)
     // Half a turn or more has no shorter way: it is said in parts.
     if (whole > 150 && b - a > 1) return false
     for (let i = a + 1; i < b; i++) {
       const s = this.span[i], u = (s.t - p.t) / (q.t - p.t)
       const gone = degreesBetween(p.lx, p.ly, p.lz, s.lx, s.ly, s.lz), left = degreesBetween(s.lx, s.ly, s.lz, q.lx, q.ly, q.lz)
+      if (Math.abs(gone - whole * u) > degrees || Math.abs(left - whole * (1 - u)) > degrees) return false
+    }
+    return true
+  }
+
+  private topsStraight(a: number, b: number, degrees: number): boolean {
+    const p = this.span[a], q = this.span[b]
+    if (p.top !== q.top) return b - a <= 1
+    const whole = degreesBetween(p.ux, p.uy, p.uz, q.ux, q.uy, q.uz)
+    if (whole > 150 && b - a > 1) return false
+    for (let i = a + 1; i < b; i++) {
+      const s = this.span[i], u = (s.t - p.t) / (q.t - p.t)
+      if (s.top !== p.top) return false
+      const gone = degreesBetween(p.ux, p.uy, p.uz, s.ux, s.uy, s.uz), left = degreesBetween(s.ux, s.uy, s.uz, q.ux, q.uy, q.uz)
       if (Math.abs(gone - whole * u) > degrees || Math.abs(left - whole * (1 - u)) > degrees) return false
     }
     return true
@@ -444,7 +462,15 @@ export class LiveWriter {
   }
 }
 
-const same = (a: LookPoint, b: LookPoint): boolean => a[1] === b[1] && a[2] === b[2] && a[3] === b[3]
+const same = (a: LookPoint, b: LookPoint): boolean => a.length === b.length && a.every((v, i) => i === 0 || v === b[i])
+
+/** A sample's look point: its direction, and a flying ship's top after it. */
+function lookOf(s: Sample, dt: number): LookPoint {
+  const l = direction(dt, s.lx, s.ly, s.lz)
+  if (!s.top) return l
+  const u = direction(0, s.ux, s.uy, s.uz)
+  return [l[0], l[1], l[2], l[3], u[1], u[2], u[3]]
+}
 
 function direction(dt: number, x: number, y: number, z: number): LookPoint {
   const n = Math.max(Math.abs(x), Math.abs(y), Math.abs(z))
@@ -455,10 +481,10 @@ function direction(dt: number, x: number, y: number, z: number): LookPoint {
 }
 
 function sampleOf(f: LiveFrame, t: number): Sample {
-  return { t, x: f.x, y: f.y, z: f.z, mode: f.mode, lx: f.look[0], ly: f.look[1], lz: f.look[2], item: f.item }
+  return { t, x: f.x, y: f.y, z: f.z, mode: f.mode, lx: f.look[0], ly: f.look[1], lz: f.look[2], item: f.item, top: !!f.attitude, ux: f.up[0], uy: f.up[1], uz: f.up[2] }
 }
 
 /** A place read in sixteenths is another place. */
 const moved = (a: Sample, b: Sample): boolean => Math.max(Math.abs(a.x - b.x), Math.abs(a.y - b.y), Math.abs(a.z - b.z)) > 0.5 / PER_GIBSON || (b.mode === IN_AIR && a.y !== b.y)
-const turned = (a: Sample, b: Sample): boolean => degreesBetween(a.lx, a.ly, a.lz, b.lx, b.ly, b.lz) > 0.5
+const turned = (a: Sample, b: Sample): boolean => degreesBetween(a.lx, a.ly, a.lz, b.lx, b.ly, b.lz) > 0.5 || a.top !== b.top || (b.top && degreesBetween(a.ux, a.uy, a.uz, b.ux, b.uy, b.uz) > 0.5)
 const shipOf = (f: LiveFrame): string => (f.ship ? `${f.ship[0]}:${f.ship[1]}:${Math.round(f.ship[2] / 10)}:${f.ship[3] ?? ''}` : '')

@@ -69,19 +69,26 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name ==
     const C = (await import('/src/store/useCyberspace.ts')).useCyberspace
     const cs = C.getState()
     const w = await import('/src/store/useGravityWells.ts')
+    const { walkLookDirection } = await import('/src/store/walkFluid.ts')
     const h0 = t.headNow()
-    const far = { x: h0.x + 300n, y: h0.y + 40n, z: h0.z }
+    const far = { x: h0.x + 300n, y: h0.y, z: h0.z }
     C.setState({ position: { ...far }, cursor: { ...far } })
     await new Promise((r) => setTimeout(r, 1500))
-    const h = t.headNow()
-    const at = { x: h.x, y: h.y - 50n, z: h.z }
+    // Placed as a player places one: 12 gibsons ahead, 3 up (scripts/ship-well-shots.mjs).
+    const h = t.headNow(); const f = walkLookDirection().forward
+    const lx = Math.abs(f.x) > Math.abs(f.z) ? Math.sign(f.x) : 0, lz = lx === 0 ? Math.sign(f.z) || -1 : 0
+    const at = { x: h.x + BigInt(lx * 12), y: h.y + 3n, z: h.z + BigInt(lz * 12) }
     let why = w.beginWellPlacing(at, cs.plane, h)
     for (let k = 0; why && k < 20; k++) { await new Promise((r) => setTimeout(r, 500)); why = w.beginWellPlacing(at, cs.plane, h) }
     let cores = 32
     let fail = w.placeWell(cores, '1', h)
     if (fail) { cores = 16; w.beginWellPlacing(at, cs.plane, h); fail = w.placeWell(cores, '1', h) }
     window.__probeWell = { x: String(at.x), y: String(at.y), z: String(at.z) }
-    ;(await import('/src/store/useWalk.ts')).useWalk.getState().setGravity(true)
+    await new Promise((r) => setTimeout(r, 1500))
+    // The walker over its top, GRAVITY on: the well takes it down onto the core.
+    const over = { x: at.x, y: at.y + BigInt(cores + 10), z: at.z }
+    C.setState({ position: { ...over }, cursor: { ...over } })
+    await new Promise((r) => setTimeout(r, 500))
     return { why, fail, cores }
   })
   console.log(`[${name}] well: ${JSON.stringify(placed)}`)

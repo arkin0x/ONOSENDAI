@@ -6,7 +6,7 @@
  */
 import { describe, expect, it } from 'vitest'
 import { GAUNTLET, GLASSWORKS, GLASSWORKS_IN, MERIDIAN, layCourse, type Course, type Placed } from '../course'
-import { CLEAR_G, GATE_ARCH_G, courseBox, stackGate, trackStack } from '../stack'
+import { CLEAR_G, GATE_ARCH_G, HOVER_CLEAR_G, courseBox, hoverStack, stackGate, trackStack } from '../stack'
 import { BR, BRV, RB, RP, kitPiece, strand } from '../showoff'
 import { glassAt, pieceDef } from '../pieces'
 import { pieceLane, pieceLanes, readLane, readLanes, type Lane } from '../laneData'
@@ -62,6 +62,31 @@ describe('the stack', () => {
 
   it('puts each course\'s pieces in the one list under its own name, every joint inside its own course', () => {
     for (const q of st.placed) for (const j of [q.next, q.prev]) if (j !== null) expect(st.placed[j].course).toBe(q.course)
+  })
+})
+
+describe('UNDERTOW\'s stack: WRACKLINE over THE TIDEWAY', () => {
+  const hs = hoverStack()
+  const [wr, tw] = hs.courses
+
+  it('lays WRACKLINE over THE TIDEWAY, both closed, each with its own gate', () => {
+    expect(hs.courses.map((c) => c.def.id)).toEqual(['wrackline', 'tideway'])
+    for (const c of hs.courses) { expect(c.closed).toBe(true); expect(c.placed[c.gate].def.id).toBe('HV-GATE') }
+  })
+
+  it('keeps every part of WRACKLINE (walls, kicker, the fallaway\'s foot) clear over every part of THE TIDEWAY, the gate arch counted', () => {
+    const top = Math.max(courseBox(tw).hi[1], tw.placed[tw.gate].p[1] + GATE_ARCH_G)
+    expect(courseBox(wr).lo[1] - top).toBeGreaterThanOrEqual(HOVER_CLEAR_G)
+  })
+
+  it('stands WRACKLINE\'s gate straight over THE TIDEWAY\'s, on a whole 32 g', () => {
+    const a = hs.placed[stackGate(hs, wr)], b = hs.placed[stackGate(hs, tw)]
+    expect(a.p[0]).toBeCloseTo(b.p[0], 6); expect(a.p[2]).toBeCloseTo(b.p[2], 6)
+    expect(Math.abs(a.p[1] / 32 - Math.round(a.p[1] / 32))).toBeLessThan(1e-9)
+  })
+
+  it('keeps every joint inside its own course', () => {
+    for (const q of hs.placed) for (const j of [q.next, q.prev]) if (j !== null) expect(hs.placed[j].course).toBe(q.course)
   })
 })
 

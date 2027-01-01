@@ -35,9 +35,10 @@ export function trackBraidInside(): boolean {
 /**
  * Which course of the stack starts under you: `&course=glassworks` (the level above THE MERIDIAN) or `&course=gauntlet`
  * (the level below); anything else, THE MERIDIAN. Only where the stack is laid: all three are there either way.
+ * UNDERTOW's preview: `&course=wrackline` (the level over THE TIDEWAY), otherwise THE TIDEWAY.
  */
 export function trackStartCourse(): string {
-  if (undertowOn()) return 'tideway'
+  if (undertowOn()) return startOn === 'wrackline' ? 'wrackline' : 'tideway'
   return startOn === 'glassworks' || startOn === 'gauntlet' ? startOn : 'meridian'
 }
 

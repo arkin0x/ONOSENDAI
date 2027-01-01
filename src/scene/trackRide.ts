@@ -117,7 +117,7 @@ function course(): Stack {
     track.course = trackStack(trackBraidInside())
     track.index = new CourseIndex(track.course.placed)
     for (const c of track.course.courses) track.lapsBy[c.def.id] = freshLaps(loadBest(c.def.id))
-    track.on = (track.course.courses.find((c) => c.def.id === MERIDIAN.id) ?? track.course.courses[0]).def.id
+    track.on = (track.course.courses.find((c) => c.def.id === trackStartCourse()) ?? track.course.courses.find((c) => c.def.id === MERIDIAN.id) ?? track.course.courses[0]).def.id
     track.laps = track.lapsBy[track.on]
   }
   return track.course

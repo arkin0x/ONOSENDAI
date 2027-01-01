@@ -7,7 +7,7 @@
  *   01-new        TRACK, then CYBER HORNET: the start gate at your feet, the first road piece's ghost snapped on
  *   02-ghost      STRAIGHT 512 picked: its ghost on the open end
  *   03-flipped    CURVE 128 picked and FLIP on: the ghost turns the other way
- *   04-loop       eight pieces placed, the open end near the start: CLOSES
+ *   04-loop       nine pieces laid, the open end near the start: CLOSES
  *   05-close      the CLOSE group: the closing pieces lit green
  *   06-closed     placed: CLOSED, the whole loop from above (WHOLE)
  *   07-picked     a placed piece tapped in the scene: lit yellow, REPLACE
@@ -17,6 +17,7 @@
  *   11-leap       RIDE in UNDERTOW: off KICKER 6 at 230, in the air; then landed on LANDING 512
  *   12-halfpipe   up the half-pipe's wall; 13-hairpin round the hairpin; 14-pipe in the pipe; the boost pad's push
  *   16-wrackline  WRACKLINE, the ready-made hard course, from the menu; 17a..g its hardest stretch in UNDERTOW, posed
+ *   18-stack-*    SHOT_FROM=stack: UNDERTOW's preview (`&course=wrackline`), WRACKLINE over THE TIDEWAY: its gate, its fallaway and kicker, THE TIDEWAY under it
  *   15-long       a 120 piece track (loaded from its text): frame times, CPU slowed 4x
  * In LOCAL with a throwaway key; every socket is answered here, so nothing reaches a relay.
  * Usage: node scripts/trackbuilder-shots.mjs [http://localhost:5311/] [out dir]; SHOT_SCREEN=412x915 (or 1440x900).
@@ -52,7 +53,9 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name ==
   const sk = generateSecretKey(); const pk = getPublicKey(sk); const ns = nip19.nsecEncode(sk)
   await page.addInitScript(([pk, ns]) => { try { localStorage.setItem('onosendai:live', '0'); localStorage.setItem('onosendai:nsec', ns); localStorage.setItem('onosendai:signer', JSON.stringify({ kind: 'local', pubkey: pk, nsec: ns })) } catch {} }, [pk, ns])
   if (process.env.SHOT_LT) await page.addInitScript(() => { window.__lt = []; try { new PerformanceObserver((l) => { for (const e of l.getEntries()) window.__lt.push([Math.round(e.startTime), Math.round(e.duration)]) }).observe({ type: 'longtask', buffered: true }) } catch {} })
-  await page.goto(`${URL}?ship=1&undertow=1&trackbuilder=1`)
+  const STACK = process.env.SHOT_FROM === 'stack'
+  const START = process.env.SHOT_COURSE ?? 'wrackline'
+  await page.goto(STACK ? `${URL}?ship=1&undertow=1${START === 'tideway' ? '' : `&course=${START}`}` : `${URL}?ship=1&undertow=1&trackbuilder=1`)
   await page.waitForTimeout(3000)
   // Past the newcomer's first screens and into GO, as a returning player is (setup, not play).
   await page.evaluate(async () => { (await import('/src/store/useTutorial.ts')).useTutorial.getState().end?.('skipped') }).catch(() => undefined)
@@ -106,6 +109,7 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name ==
     for (const e of document.querySelectorAll(cls === 'button' ? 'button' : `.${cls}`)) {
       if (label && e.getAttribute('aria-label') !== label) continue
       if (text && !(e.textContent ?? '').replace(/\s+/g, ' ').includes(text)) continue
+      e.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
       const r = e.getBoundingClientRect()
       if (r.width === 0 || r.height === 0 || e.disabled) continue
       return [r.x + r.width / 2, r.y + r.height / 2]
@@ -130,10 +134,15 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name ==
   /** A piece picked and placed: on a phone two taps on its thumbnail, on a desk its number key and Enter. */
   const lay = async (groupText, label, flip = false) => {
     if (touch) {
+      const before = (await state()).steps
       await tap(group(groupText))
+      await page.waitForTimeout(300)
       await tap(thumb(label))
+      await page.waitForTimeout(400)
       if (flip) await tap(btn('FLIP'))
-      await tap(flip ? btn('PLACE') : thumb(label))
+      await tap(btn('PLACE'))
+      const after = await until((x) => x.steps > before, 3000)
+      if (after.steps !== before + 1) console.log(`[${name}] laying ${label}: ${before} -> ${after.steps} pieces`)
     } else {
       await tap(group(groupText))
       const n = await page.evaluate((l) => [...document.querySelectorAll('.tb-strip .tb-thumb')].findIndex((e) => e.getAttribute('aria-label') === l), label)
@@ -186,6 +195,31 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name ==
     return pl.index
   }, spec)
   const view = async (outside) => { const out = await page.evaluate(async () => (await import('/src/store/followView.ts')).useFollowView.getState().outside); if (out !== outside) await page.keyboard.press('KeyV'); await page.waitForTimeout(1500) }
+
+  // ---- UNDERTOW's preview without the builder (`&course=wrackline`): WRACKLINE laid over THE TIDEWAY, started on WRACKLINE
+  if (STACK) {
+    await gravityOn()
+    const s0 = await until((x) => x.laid, 30000)
+    const ids = await page.evaluate(async () => (await import('/src/scene/trackRide.ts')).track.course?.courses.map((c) => c.def.id))
+    check(name, 'the stack laid: WRACKLINE over THE TIDEWAY', s0.laid && JSON.stringify(ids) === '["wrackline","tideway"]', JSON.stringify({ ids, s0 }))
+    await page.waitForTimeout(2000)
+    await shot('18-stack-gate')
+    await pressSlot(await slotOf('undertow'))
+    const s1 = await until((x) => x.riding, 10000)
+    const on = () => page.evaluate(async () => (await import('/src/scene/trackRide.ts')).track.on)
+    check(name, `UNDERTOW starts on ${START}, its own laps`, s1.riding && (await on()) === START, JSON.stringify({ on: await on(), s1 }))
+    if (START === 'tideway') { await ctx.close(); continue }
+    await dismiss()
+    await view(true)
+    await put({ id: 'HV-FALL-512', s: 120, w: 0, v: 200, hold: true }); await page.waitForTimeout(1500); await shot('18-stack-fallaway')
+    await put({ id: 'HV-KICK-6', s: 100, v: 220, hold: true }); await page.waitForTimeout(1500); await shot('18-stack-kicker')
+    // Down on THE TIDEWAY: its corkscrew, WRACKLINE overhead; then its own laps run.
+    await put({ id: 'HV-CORK-1024', s: 60, v: 180, hold: true }); await page.waitForTimeout(1500); await shot('18-stack-tideway')
+    // Rolled over at the top of THE TIDEWAY's corkscrew: the road above your head is WRACKLINE.
+    for (const [tag, at] of [['a', 420], ['b', 512], ['c', 600]]) { await put({ id: 'HV-CORK-1024', s: at, v: 180, hold: true }); await page.waitForTimeout(1500); await shot(`18-stack-over${tag}`) }
+    await ctx.close()
+    continue
+  }
 
   // ---- a new Hornet track
   let hasEntry = false
@@ -260,10 +294,10 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name ==
   }
   if (process.env.SHOT_DOM) { console.log(await page.evaluate(async () => {
     const cam = await import('/src/scene/trackBuilderCam.ts')
-    const pts = [[237, 735], [237, 790], [74, 885], [206, 458], [120, 33], [335, 100], [60, 128], [90, 85], [300, 33]]
+    const pts = [[30, 885], [74, 885], [118, 885], [295, 885], [360, 885], [392, 130], [30, 740], [380, 740]]
     const name = (e) => `${e.tagName.toLowerCase()}.${String(e.className?.baseVal ?? e.className).split(' ').join('.')}`
     const earth = [...document.querySelectorAll('body *')].filter((e) => e.children.length === 0 && /EARTH|^D$/.test(e.textContent ?? '')).map((e) => { const out = []; for (let x = e; x && out.length < 5; x = x.parentElement) out.push(name(x)); return out.join(' < ') })
-    return JSON.stringify({ earth, camOn: cam.builderCamOn(), at: pts.map(([x, y]) => [x, y, document.elementsFromPoint(x, y).slice(0, 4).map(name)]) })
+    return JSON.stringify({ earth, camOn: cam.builderCamOn(), at: pts.map(([x, y]) => [x, y, document.elementsFromPoint(x, y).slice(0, 3).map(name)]) })
   })); await ctx.close(); continue }
   check(name, 'a new track: the gate laid at your feet, the first road piece ghosted, thumbnails made', s1.open && s1.kit === 'hornet' && s1.steps === 0 && s1.laid && s1.item === 'ST-64' && s1.thumbs > 20, JSON.stringify(s1))
 
@@ -291,7 +325,7 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name ==
   await page.waitForTimeout(1500)
   const s4 = await state()
   await shot('04-loop')
-  check(name, 'eight pieces laid, the open end near the start, and it closes', s4.steps === 7 && s4.near && s4.closes > 0, JSON.stringify(s4))
+  check(name, 'nine pieces laid (the gate and eight), the open end near the start, and it closes', s4.steps === 8 && s4.near && s4.closes > 0, JSON.stringify(s4))
   await tap(group('CLOSE'))
   await page.waitForTimeout(1500)
   await shot('05-close')

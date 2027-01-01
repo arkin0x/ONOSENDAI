@@ -18877,7 +18877,7 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
   .bp-ex__sizerow { gap: 3px; }
   .bp-ex__sizeart { width: 30px; height: 30px; }
   .bp-ex__sizename { font-size: 7px; letter-spacing: 0.02em; }
-  .bp-ex__sizesub { font-size: 6.5px; }
+  .bp-ex__sizesub { font-size: 6px; }
 }
 /* A phone held upright: the row nearly edge to edge. */
 @media (max-width: 520px) {

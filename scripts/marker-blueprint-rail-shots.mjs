@@ -154,9 +154,16 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name ==
   } else {
     check(name, 'where seven cannot fit: a chevron over the edge with more', s.more.includes('right'), JSON.stringify(s.more))
     const box = await page.locator('.bp-ex__sizerow').boundingBox()
-    // A finger's swipe to the left.
+    // A finger's swipe to the left, as a phone's touch screen sends it (a press, moves, a lift).
     const cdp = await ctx.newCDPSession(page)
-    await cdp.send('Input.synthesizeScrollGesture', { x: Math.round(box.x + box.width * 0.7), y: Math.round(box.y + box.height / 2), xDistance: -160, yDistance: 0, gestureSourceType: opts.hasTouch ? 'touch' : 'mouse', speed: 800 })
+    const y = Math.round(box.y + box.height / 2), x0 = Math.round(box.x + box.width * 0.75)
+    if (opts.hasTouch) {
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: x0, y }] })
+      for (let k = 1; k <= 12; k++) { await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: x0 - k * 14, y }] }); await page.waitForTimeout(16) }
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
+    } else {
+      await cdp.send('Input.synthesizeScrollGesture', { x: x0, y, xDistance: -160, yDistance: 0, gestureSourceType: 'mouse', speed: 800 })
+    }
     await page.waitForTimeout(700)
     const swiped = (await rail()).scroll
     check(name, 'a swipe scrolls the row', swiped > 0, String(swiped))

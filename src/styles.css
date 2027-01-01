@@ -12783,6 +12783,9 @@ a.feed__act { text-decoration: none; }
 .audio-compose .ui-field { margin: 4px 0 2px; }
 .audio-compose__file { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; }
 .lootd__item--chest { align-items: flex-start; }
+/* A Region Marker standing in the bag: read only, its tier where an item's buttons stand, the row as tall as theirs. */
+.lootd__item--placed { min-height: 38px; }
+.lootd__tier { flex: 0 0 auto; color: #fff; border-color: rgba(255, 255, 255, 0.35); }
 /* The composers: a row of controls, the contents list, and the size meter. */
 .compose__row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .compose__row .avatars__input { flex: 1 1 auto; min-width: 0; }
@@ -25136,6 +25139,166 @@ body:has(.terrainview.is-behind) :is(.terrain-held, .terrain-compiler, .terrain-
 /* The Hammer's slot, whichever slot it is in: a worn yellow line, its head drawn in it as the Compiler's is. */
 .terrain-slot--hammer { --terrain-line: rgba(226, 186, 64, 0.7); color: #e8c25a; }
 .terrain-slot--hammer.is-on { --terrain-line: #e8c25a; }
+
+/* ---------- The Region Marker (hud/MarkerChip.tsx; DECK-0010 §8.19, owner 2026-12-28) ----------
+ * Its own line above the status row, kept while the Marker is on so nothing under it moves as a name comes and goes.
+ * The chip: the status row's plate and height, a Signpost and the name in the HUD's capitals, cut with "..." when long;
+ * one glow as you cross into a named room. The sheet opens under it as the Aurora's list does. */
+.markerline {
+  position: relative;
+  display: flex;
+  align-items: flex-start;
+  min-height: var(--row-h);
+  pointer-events: none;
+  max-width: calc(100vw - var(--instruments-x) - var(--compass-reserve) - var(--hud-shift-l, 0px) - var(--hud-shift-r, 0px));
+}
+.statchip--marker {
+  gap: 7px;
+  max-width: 100%;
+  padding: 0 12px 0 10px;
+  font-size: 10px;
+  letter-spacing: 0.16em;
+}
+.statchip--marker svg { color: #fff; flex: none; filter: drop-shadow(0 0 2px rgba(220, 236, 255, 0.6)); }
+.statchip__marker { overflow: hidden; text-overflow: clip; min-width: 0; }
+.statchip--marker.is-crossed { animation: marker-crossed 2.4s ease-out 1; }
+@keyframes marker-crossed {
+  0% { --border-c: rgba(255, 255, 255, 0.95); filter: drop-shadow(0 0 8px rgba(220, 236, 255, 0.85)); }
+  100% { --border-c: var(--hudplate-line); filter: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .statchip--marker.is-crossed { animation: none; --border-c: rgba(255, 255, 255, 0.9); }
+}
+/* Every tier (hud/MarkerChip.tsx): the stack mark, a public tier's amber, the proof's progress, the address. */
+.statchip__stack { opacity: 0.75; }
+.statchip--marker.is-public svg { color: #ffc56b; filter: drop-shadow(0 0 2px rgba(255, 181, 71, 0.55)); }
+.statchip--proving { position: relative; overflow: hidden; }
+.statchip--proving svg { color: #ffc56b; }
+.statchip__pct { flex: none; font-variant-numeric: tabular-nums; color: #ffc56b; }
+.statchip__bar { position: absolute; left: 10px; right: 10px; bottom: 3px; height: 2px; background: rgba(255, 255, 255, 0.12); }
+.statchip__bar > span { display: block; height: 100%; background: #ffb547; transition: width 0.25s linear; }
+.markersheet__proof { display: flex; flex-direction: column; gap: 6px; padding: 4px 12px 10px; }
+.markersheet__prooftop { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 26px; }
+.markersheet__proofname { font-size: 10px; letter-spacing: 0.16em; color: #ffc56b; white-space: nowrap; overflow: hidden; }
+.markersheet__proofbar { display: block; height: 3px; background: rgba(255, 255, 255, 0.12); }
+.markersheet__proofbar > span { display: block; height: 100%; background: #ffb547; transition: width 0.25s linear; }
+.markersheet__proofwords { font-size: 11px; color: #fff; }
+.markersheet__unsent { display: flex; align-items: flex-start; gap: 7px; margin: 0; padding: 0 12px 10px; font-size: 11px; line-height: 1.4; color: #fff; }
+.markersheet__unsent svg { flex: none; margin-top: 1px; color: #ffc56b; }
+.markeraddress { list-style: none; margin: 0; padding: 0 8px 8px; display: flex; flex-direction: column; gap: 2px; }
+.markeraddress__row {
+  display: grid; grid-template-columns: 64px minmax(0, 1fr) auto; align-items: center; gap: 8px; width: 100%;
+  min-height: 28px; padding: 0 6px; background: none; border: 0; border-left: 2px solid transparent; color: #fff;
+  font: inherit; font-size: 10px; letter-spacing: 0.14em; text-align: left; cursor: pointer;
+}
+.markeraddress__row.is-on { border-left-color: rgba(220, 236, 255, 0.85); background: rgba(220, 236, 255, 0.06); }
+.markeraddress__row.is-public.is-on { border-left-color: #ffb547; }
+.markeraddress__tier { color: var(--dim); font-size: 8.5px; letter-spacing: 0.18em; }
+.markeraddress__row.is-public .markeraddress__tier { color: #ffc56b; }
+.markeraddress__title { overflow: hidden; white-space: nowrap; }
+.markeraddress__more { color: var(--dim); font-variant-numeric: tabular-nums; }
+.markersheet { --auroralist-max: 320px; width: min(320px, calc(100vw - var(--instruments-x) - var(--compass-reserve) - var(--hud-shift-l, 0px) - var(--hud-shift-r, 0px))); }
+.markersheet__head { display: flex; flex-direction: column; gap: 8px; padding: 6px 12px 10px; }
+.markersheet__title {
+  margin: 0;
+  font-family: var(--mono);
+  font-size: 17px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  line-height: 1.25;
+  color: #fff;
+  overflow-wrap: anywhere;
+  text-shadow: 0 0 8px rgba(220, 236, 255, 0.35);
+}
+.markersheet__desc {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--fg);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.markersheet__by { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.markersheet__name { font-size: 11px; color: #fff; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.markersheet__dates { display: flex; flex-wrap: wrap; gap: 4px 16px; margin: 0; font-size: 10px; }
+.markersheet__dates > div { display: flex; gap: 6px; }
+.markersheet__dates dt { color: var(--dim); letter-spacing: 0.14em; text-transform: uppercase; }
+.markersheet__dates dd { margin: 0; color: #fff; font-variant-numeric: tabular-nums; }
+.markersheet__acts { display: flex; gap: 6px; padding: 0 12px 10px; }
+.markersheet__acts .auroralist__choice { flex: 1 1 0; justify-content: center; }
+.markerlist { border-top: 1px solid rgba(255, 255, 255, 0.1); padding: 0 12px; }
+.markerlist__name { display: flex; flex-direction: column; gap: 2px; }
+.markerlist__title { font-size: 10.5px; letter-spacing: 0.12em; color: #fff; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.markerlist__by { font-size: 10px; color: var(--dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.markerlist__row.is-off .markerlist__title { color: var(--dim); }
+/* The fields, in the sheet and on the placing card. */
+.markerform { display: flex; flex-direction: column; gap: 8px; padding: 4px 12px 12px; }
+.markerplace .markerform { padding: 0; }
+.markerform__field { display: grid; grid-template-columns: 1fr auto; gap: 4px; align-items: baseline; }
+.markerform__label { font-size: 9.5px; letter-spacing: 0.14em; color: var(--dim); }
+.markerform__count { font-size: 9.5px; color: var(--dim); font-variant-numeric: tabular-nums; }
+.markerform__title, .markerform__desc {
+  grid-column: 1 / -1;
+  box-sizing: border-box;
+  width: 100%;
+  border: 0;
+  outline: none;
+  --chamfer: 6px; --border-c: var(--hudplate-line); --fill: rgba(4, 10, 16, 0.72);
+  color: #fff;
+  font-family: var(--mono);
+  font-size: 13px;
+  padding: 8px 10px;
+  pointer-events: auto;
+}
+.markerform__title { height: 36px; letter-spacing: 0.06em; }
+.markerform__desc { resize: none; line-height: 1.4; min-height: 64px; }
+.markerform__title:focus, .markerform__desc:focus { --border-c: var(--accent, #00e5ff); }
+.markerform__title[aria-invalid='true'], .markerform__desc[aria-invalid='true'] { --border-c: rgba(255, 181, 71, 0.8); }
+.markerform__go {
+  height: 34px;
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  --chamfer: 8px; --border-c: var(--ok); --fill: var(--ok);
+  border: 0; color: #05070d; font: inherit; font-size: 11px; font-weight: 800; letter-spacing: 0.14em; cursor: pointer;
+  pointer-events: auto;
+}
+.markerform__go:disabled { --border-c: rgba(82, 227, 159, 0.4); --fill: rgba(82, 227, 159, 0.16); color: rgba(200, 245, 255, 0.5); cursor: default; }
+.markerform__wait { font-variant-numeric: tabular-nums; }
+.markerform__refusal { font-size: 10.5px; color: #ffb547; }
+.markerplace { width: min(360px, calc(100vw - 24px)); }
+/* The sizes on the placing card (hud/MarkerTierPicker.tsx): seven equal cells, each its marker's picture, its name and its
+   side; the chosen one outlined white, a locked one dimmed with a lock; the public sizes (Lattice and up) in the
+   approved sheet's amber. The facts under the row are always two lines tall, so nothing moves as sizes are tried. */
+.markertiers { display: flex; flex-direction: column; gap: 6px; }
+.markertiers__row { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 3px; }
+.markertier {
+  position: relative;
+  display: flex; flex-direction: column; align-items: center; justify-content: flex-end; gap: 1px;
+  height: 62px; min-width: 0; padding: 3px 0 4px;
+  --chamfer: 6px; --border-c: var(--hudplate-line); --fill: rgba(4, 10, 16, 0.72);
+  border: 0; color: #fff; font: inherit; cursor: pointer; pointer-events: auto;
+}
+.markertier__art { width: 30px; height: 30px; object-fit: contain; flex: none; margin-bottom: 1px; filter: drop-shadow(0 0 2px rgba(0, 0, 0, 0.6)); }
+.markertier__name { font-size: 7.5px; font-weight: 700; letter-spacing: 0.08em; line-height: 1.1; max-width: 100%; overflow: hidden; text-overflow: clip; white-space: nowrap; }
+.markertier__side { font-size: 7.5px; letter-spacing: 0.02em; color: var(--dim); line-height: 1.1; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.markertier__lock { position: absolute; top: 4px; right: 4px; color: rgba(255, 255, 255, 0.75); }
+.markertier.is-on { --border-c: rgba(255, 255, 255, 0.95); --fill: rgba(20, 34, 46, 0.86); }
+.markertier.is-on .markertier__side { color: #fff; }
+.markertier.is-public .markertier__name { color: #ffc56b; }
+.markertier.is-public.is-on { --border-c: #ffb547; }
+.markertier.is-locked .markertier__art { opacity: 0.38; filter: grayscale(0.6) drop-shadow(0 0 2px rgba(0, 0, 0, 0.6)); }
+.markertier.is-locked .markertier__name, .markertier.is-locked .markertier__side { opacity: 0.55; }
+.markertiers__facts { display: flex; flex-direction: column; gap: 2px; min-height: 28px; font-size: 9.5px; letter-spacing: 0.1em; }
+.markertiers__line { color: #fff; }
+.markertiers__note { display: inline-flex; align-items: center; gap: 5px; color: var(--fg); min-height: 12px; }
+.markertiers__note svg { flex: none; }
+.markertiers__facts.is-public .markertiers__note { color: #ffc56b; }
+.markertiers__note.is-locked { color: var(--dim); }
+@media (max-width: 380px) { .markertier__name { font-size: 6.5px; letter-spacing: 0.04em; } .markertier__art { width: 26px; height: 26px; } }
+/* A phone held upright: the card is taller than the well's, so it stands over JUMP and DOWN (which are drawn over
+   TERRAIN), 8px clear of their top, never under them. */
+@media (max-width: 899px) and (min-height: 521px) {
+  .app:has(.terrainview .terraindock--touch) .markerplace { bottom: calc(var(--walkside-bottom) + var(--walkside-lift) + var(--air-raise, 0px) + var(--walkside-h) + 8px); }
+}
 
 /* A ship's own display on the screen from the seat (terrain/ShipScreenHud.tsx): over the scene, under the controls, never touched. */
 .ship-screen-hud { position: fixed; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 1; }

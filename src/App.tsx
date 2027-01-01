@@ -146,6 +146,7 @@ import { PlaneChip } from './hud/PlaneChip'
 import { PresenceChip } from './hud/PresenceChip'
 import { FlareChip, useFlaresLoop } from './hud/FlareChip'
 import { AuroraChip, useAurorasLoop } from './hud/AuroraChip'
+import { MarkerLine, useMarkersLoop } from './hud/MarkerChip'
 import { useGravityWells } from './store/useGravityWells'
 import { startPresence } from './store/usePresence'
 import { startLiveState } from './store/liveState'
@@ -214,6 +215,8 @@ export default function App(): JSX.Element {
   useFlaresLoop()
   // Auroras over the room you stand in (hud/AuroraChip.tsx, store/useAuroras.ts).
   useAurorasLoop()
+  // The Region Markers of the room you stand in, and yours synced (hud/MarkerChip.tsx): nothing while the Marker is off.
+  useMarkersLoop()
   // New private messages from your agents, for the dot on AGENTS and the
   // toast; only while you have an agent (arkinox, 2026-10-11).
   useAgentDmWatch()
@@ -676,6 +679,8 @@ export default function App(): JSX.Element {
             row: tutorialActive
               ? (keepsChip('chain') ? <ChainExplorer quiet beside={<>{keepsChip('nearby') ? <NearbyChip /> : null}<MutedChip /></>} /> : <div className="statusrow"><LiveChip />{keepsChip('nearby') ? <NearbyChip /> : null}<MutedChip /></div>)
               : <>
+                {/* The Region Marker's own line, above the row, kept while the Marker is on so nothing under it moves (hud/MarkerChip.tsx). */}
+                <MarkerLine />
                 {/* NOW PLAYING after the counts, so its coming and going moves no chip before it (owner, 2026-12-06: one row,
                     one size); a flare's chip after it, so a flare coming and going never moves NOW PLAYING (review of #1250). */}
                 {/* Unpublished work is not said in the /demo tour or on TV (quiet; owner item 24), nor in the tutorial above. */}

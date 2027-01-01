@@ -85,6 +85,43 @@ export function readsFlipped(was: number, dot: number): 0 | 1 {
   return was > 0.5 ? (dot < FLIP_HYSTERESIS ? 1 : 0) : (dot < -FLIP_HYSTERESIS ? 1 : 0)
 }
 
+type V3 = { x: number; y: number; z: number }
+/** How far toward the view the patch's centre is nudged before asking which way up it reads (see wallFlips). */
+const VIEW_NUDGE = 0.25
+
+/**
+ * Which way a patch of words reads, both axes at once, into `flip` (its x and y, 0 or 1, the last answer coming in):
+ * `u` and `v` the wall's along and up axes in the world (unit), `toPatch` from the eye to the patch's centre, `right`
+ * and `up` the camera's (unit).
+ *
+ * Up is which way `v` runs on screen at the patch, not against the camera's up: a floor under a level eye, whose axes
+ * are both square to the camera's up, still reads with its far side up. The centre is nudged a little along the view
+ * first, so a patch at your side (its centre out of sight) reads as its part in front of you does.
+ *
+ * Along follows from up and the side of the wall the eye is on, so the words are never mirrored. Against the camera's
+ * right alone, a wall you look along (its along axis square to the right: the walls to your sides as you walk straight
+ * down an axis) answered neither way, and the hysteresis kept whatever an earlier view (the size survey's orbit, or
+ * another face in the same slot) had left, mirrored as often as not. Held as it was with the eye in the wall's plane.
+ */
+export function wallFlips(flip: { x: number; y: number }, u: V3, v: V3, toPatch: V3, right: V3, up: V3): void {
+  const dl = Math.hypot(toPatch.x, toPatch.y, toPatch.z)
+  if (dl < 1e-9) return
+  const dx = toPatch.x / dl, dy = toPatch.y / dl, dz = toPatch.z / dl
+  // Which way is up on screen at the patch: right x (toward the patch), plus the nudge along the view (right x forward = up).
+  let ax = right.y * dz - right.z * dy + VIEW_NUDGE * up.x
+  let ay = right.z * dx - right.x * dz + VIEW_NUDGE * up.y
+  let az = right.x * dy - right.y * dx + VIEW_NUDGE * up.z
+  const al = Math.hypot(ax, ay, az) || 1
+  ax /= al; ay /= al; az /= al
+  // The wall's face (u x v) toward the eye, or away.
+  const nx = u.y * v.z - u.z * v.y, ny = u.z * v.x - u.x * v.z, nz = u.x * v.y - u.y * v.x
+  const side = -(nx * dx + ny * dy + nz * dz)
+  if (Math.abs(side) < 1e-4) return
+  const fy = readsFlipped(flip.y, v.x * ax + v.y * ay + v.z * az)
+  flip.y = fy
+  flip.x = (side < 0) !== (fy === 1) ? 1 : 0
+}
+
 /**
  * The grid and the atlas in a fragment shader (needs fwidth and textureGrad).
  *

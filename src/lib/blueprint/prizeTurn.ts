@@ -11,7 +11,7 @@
 
 import { useEffect, useState } from 'react'
 import type { ShardModel } from 'sno-core/shards'
-import { isAuroraPrize, isBatteryPrize, isBlockPrize, isCompilerPrize, isFlarePrize, isPodPrize, isQuarryPlusPrize, isQuarryPrize } from './gameCard'
+import { isAuroraPrize, isMarkerPrize, isBatteryPrize, isBlockPrize, isCompilerPrize, isFlarePrize, isPodPrize, isQuarryPlusPrize, isQuarryPrize } from './gameCard'
 import { SKIFF, shipOfPrize } from '../ships/shipDef'
 import { toyGeometryFor, toyGeometryLater } from './toyModel'
 import { shardOfGeometry } from './geometryShard'
@@ -21,7 +21,7 @@ type Prize = { type: string; tool?: string; count?: number; tier?: number; ship?
 /** Whether a prize's turning model comes from here. */
 export function turnsFromHere(prize: Prize): boolean {
   if (prize.type !== 'tool') return false
-  if (isQuarryPrize(prize) || isQuarryPlusPrize(prize) || isPodPrize(prize) || isAuroraPrize(prize) || isFlarePrize(prize) || isBlockPrize(prize)) return false
+  if (isQuarryPrize(prize) || isQuarryPlusPrize(prize) || isPodPrize(prize) || isAuroraPrize(prize) || isMarkerPrize(prize) || isFlarePrize(prize) || isBlockPrize(prize)) return false
   return shipOfPrize(prize)?.id !== SKIFF.id
 }
 

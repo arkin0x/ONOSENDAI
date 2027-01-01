@@ -62,7 +62,7 @@ import { formatAgo, formatStamp } from '../../lib/time'
 import { blueprintSeenAs, isNewBlueprint } from '../../lib/itemsSeen'
 import type { BlueprintCard, ToyRow } from '../../lib/blueprint/blueprintDb'
 import { takeToy } from '../../lib/blueprint/smashRun'
-import { GAME_MAKER, gameNoDeploy, gamePrizeName, gameRequires, isGameCard, makesOf, isAmmoCanPrize, isAuroraPrize, isBlockPrize, isFlarePrize, isMissilePrize, isPodPrize, isQuarryPlusPrize, isQuarryPrize, isSalvagePrize, isVoidsirenPrize, toolWhat, toolsFirst } from '../../lib/blueprint/gameCard'
+import { GAME_MAKER, gameNoDeploy, gamePrizeName, gameRequires, isGameCard, makesOf, isAmmoCanPrize, isAuroraPrize, isMarkerPrize, isBlockPrize, isFlarePrize, isMissilePrize, isPodPrize, isQuarryPlusPrize, isQuarryPrize, isSalvagePrize, isVoidsirenPrize, toolWhat, toolsFirst } from '../../lib/blueprint/gameCard'
 import { flareModel } from '../../lib/flare/flareModel'
 import { quarryModelNow, useQuarryModel } from '../../lib/blueprint/quarryModel'
 import { podModelNow, usePodModel } from '../../lib/blueprint/podModel'
@@ -70,6 +70,7 @@ import { usePrizeTurn } from '../../lib/blueprint/prizeTurn'
 import { salvageArt } from '../../terrain/salvageArt'
 import voidsirenIcon from '../../assets/voidsiren.png'
 import { auroraModelNow, useAuroraModel } from '../../lib/aurora/auroraModel'
+import { markerModelNow, markerModelTier, useMarkerModel } from '../../lib/marker/markerModel'
 import { BLUEPRINT_MARKS, blueprintMark, type BlueprintMark } from '../../lib/blueprint/itemMark'
 import type { HeldEntry } from '../../lib/terrain/hotbarSlots'
 import { useBagOpen, type BlueprintsList } from '../../terrain/bagOpen'
@@ -351,6 +352,7 @@ function prizeModel(toy: ToyRow): ReturnType<typeof fromPayload> | null {
   if (isQuarryPlusPrize(toy.prize)) return quarryModelNow('rest', 'plus')
   if (isPodPrize(toy.prize)) return podModelNow()
   if (isAuroraPrize(toy.prize)) return auroraModelNow()
+  if (isMarkerPrize(toy.prize)) return markerModelNow(markerModelTier((toy.prize as { tier?: number }).tier))
   if (isFlarePrize(toy.prize)) return flareModel(toy.prize.block)
   if (toy.prize.type !== 'sno') return null
   const s = fromPayload(toy.prize.payload, toy.rowKey)
@@ -366,7 +368,9 @@ export function PrizeRow({ toy }: { toy: ToyRow }): JSX.Element {
   const pod = usePodModel(isPodPrize(toy.prize))
   // And the Aurora's Sky Projector (lib/aurora/auroraModel.ts).
   const aurora = useAuroraModel(isAuroraPrize(toy.prize))
-  const own = useMemo(() => prizeModel(toy), [toy, quarry, quarryPlus, pod, aurora])
+  // And the Region Marker's Tablet Disc (lib/marker/markerModel.ts).
+  const marker = useMarkerModel(isMarkerPrize(toy.prize), markerModelTier((toy.prize as { tier?: number }).tier))
+  const own = useMemo(() => prizeModel(toy), [toy, quarry, quarryPlus, pod, aurora, marker])
   // The prizes made in code, and the Missile Battery's and the Compiler's own models (lib/blueprint/prizeTurn.ts).
   const turned = usePrizeTurn(toy.prize)
   const shard = own ?? turned

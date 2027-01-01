@@ -47,6 +47,8 @@ import { BLUEPRINT_SHIPS, shipBuildsOf, shipKind } from '../ships/shipDef'
 import { shipOpen } from '../ships/released'
 import { AURORA_NAME, BATTERY_LOOKUP, BATTERY_NAME, MISSILE_LOOKUP, MISSILE_NAME, POD_LOOKUP, POD_NAME, QUARRY_LOOKUP, QUARRY_NAME } from './gameCard'
 import { CARD_BUILDS } from './knownBuilds'
+import { MARKER_CARD_ID } from './gameCard'
+import { markerOn } from '../marker/markerFlag'
 import { salvagePick } from '../salvage/salvage'
 import { AURORA_LOOKUP, AURORA_RECIPE } from '../aurora/auroraRecipe'
 import { MISSILE_BATTERY_COUNT, MISSILE_COUNT } from '../swarm/swarmRules'
@@ -209,7 +211,8 @@ export async function compile(a: Arrangement, deps: SmashDeps): Promise<{ lookup
   for (const k of BLUEPRINT_SHIPS) if (shipOpen(k.id)) for (const b of shipBuildsOf(k)) if (sameArrangement(a, b.arrangement)) return { lookup: k.lookup, found: [{ prize: { type: 'tool', tool: 'ship', ship: b.ship }, name: shipKind(b.ship)?.name ?? k.name, maker: 'game', lookup: k.lookup, record: null }], offline: false, unknown: 0, more: false }
   // A Salvage's three (lib/salvage/salvage.ts), the Voidsiren's (lib/voidsiren/recipe.ts) and the Quarry Charge+'s, each its own prize from the
   // client's own copy, whether or not its blueprint has come yet; records under their lookups are never read.
-  for (const b of CARD_BUILDS) if (sameArrangement(a, b.arrangement)) return { lookup: b.lookup, found: [{ prize: b.prize, name: b.name, maker: 'game', lookup: b.lookup, record: null }], offline: false, unknown: 0, more: false }
+  // The Region Marker's only while the Marker is on: off, its build is a build like any other.
+  for (const b of CARD_BUILDS) if ((b.cardId !== MARKER_CARD_ID || markerOn()) && sameArrangement(a, b.arrangement)) return { lookup: b.lookup, found: [{ prize: b.prize, name: b.name, maker: 'game', lookup: b.lookup, record: null }], offline: false, unknown: 0, more: false }
   // A box of Singularity cores standing upright, turned about +Y any way, yields its Well Core (lib/gravityWell/wellCore.ts), from the client's own
   // copy, under its blueprint's lookup; records under it are never read.
   const well = materialsOn() && wellCoresOpen() ? wellCoreOf(a) : null

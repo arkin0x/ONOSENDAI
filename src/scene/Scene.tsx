@@ -51,7 +51,7 @@ import { AVATAR_LERP_MS, lerpRemaining } from '../lib/avatarLerp'
 import { takeCameraSnap } from '../lib/cameraSnap'
 import { setWalkFacing, walkBody, walkEye, walkFacing, walkFall, walkFallUp, walkGlide, walkRide, walkRise } from '../lib/walkEye'
 import { WalkEyeRig } from './walkEyeRig'
-import { followCam, FreeGlide } from './followCam'
+import { eyePoint, followCam, FreeGlide } from './followCam'
 import { trackFrame, trackRestore } from './trackRide'
 import { TrackCourse } from './TrackCourse'
 import { trackOn } from '../lib/track/switch'
@@ -156,6 +156,12 @@ import { shipDrive } from '../lib/ships/drive'
 import { FarTerrain } from './FarTerrain'
 import { BlockStars } from './BlockStars'
 import { HxWall } from './HxWall'
+import { MarkerWall } from './MarkerWall'
+import { RegionMarkers } from './RegionMarkers'
+import { MarkerSurveyBox } from './MarkerSurveyBox'
+import { surveyCam, surveyCamApply, surveyCamRestore, surveyZoomedAt } from './surveyCam'
+import { useMarkerSurvey } from '../store/markerSurvey'
+import { markerOn } from '../lib/marker/markerFlag'
 import { PrizeToys } from './PrizeToys'
 import { Flares } from './Flares'
 import { WorldSeeds } from './WorldSeeds'
@@ -314,7 +320,10 @@ export function World(): JSX.Element {
   // Sprites: off with the terrain in an Earth or hyperspace view, and under Cyberspace TV, whose tape is another time.
   const spritesOn = useLayers((s) => s.sprites) && !hyperView
   const boxesOn = useLayers((s) => s.boxes)
-  const fieldIdle = hyperView || !terrainVolumeWanted({ dots: dotsOn, nebulas: nebulasOn })
+  // The Region Marker's size survey out past the scale it began at (scene/surveyCam.ts): the field is not read at a zoom
+  // nobody walks at, so nothing is loaded for it (store/markerSurvey.ts).
+  const surveying = useMarkerSurvey((s) => s.active)
+  const fieldIdle = hyperView || !terrainVolumeWanted({ dots: dotsOn, nebulas: nebulasOn }) || (surveying && surveyZoomedAt(scaleExp))
   // Cyberspace TV draws the tape, not today: the space itself stays, and
   // everything that is about now (you, your cursor, the people here, what
   // you have found) steps aside for the avatars on tape (TvLayer).
@@ -402,11 +411,17 @@ export function World(): JSX.Element {
       <FarTerrain axes={axes} />
       {/* In first person, a wall at each nearby 2^X line above h12, in its hX box's colour and named by its height (Settings > hX boundaries). */}
       <MirrorOut name="mirror-out-hx-walls"><HxWall axes={axes} /></MirrorOut>
+      {/* The Region Marker's walk-through sign on the faces of your h12 room, NOW ENTERING and NOW LEAVING (MarkerWall.tsx), only while it is on. */}
+      {markerOn() && <MirrorOut name="mirror-out-marker-walls"><MarkerWall axes={axes} /></MirrorOut>}
       {/* What a smash compiled, waiting where the build stood (PrizeToys). */}
       <PrizeToys axes={axes} />
       {/* Beacon flares: the fuse while one is lit, then its plume (Flares.tsx). */}
       {/* Each Aurora's stone at its coordinate (AuroraSky.tsx). */}
       <AuroraStones axes={axes} />
+      {/* Each Region Marker standing here, at its coordinate (RegionMarkers.tsx), only while it is on. */}
+      {markerOn() && <RegionMarkers axes={axes} />}
+      {/* The size survey's outline: the chosen tier's region round you and the smaller tiers inside it (MarkerSurveyBox.tsx; store/markerSurvey.ts). */}
+      {markerOn() && <MirrorOut name="mirror-out-marker-survey"><MarkerSurveyBox axes={axes} /></MirrorOut>}
       {/* Each gravity well's dark core and faint ring, and the placing card's ghost (GravityWells.tsx; DECK-0010 §8.12). */}
       <GravityWells axes={axes} />
       {/* The test course, on a preview's ?track=1 only, drawn on this device and never published (TrackCourse.tsx). */}
@@ -629,7 +644,7 @@ function HeadlampRig(): null {
   const controls = useThree((s) => s.controls) as unknown as { target: Vector3; maxDistance: number } | null
   useFrame((state) => {
     // Lines fade out right at the eye, except in WALK, where the eye is on the avatar and that is how far anything is (scene/nearFade.ts).
-    lineFade.on.value = useCyberspace.getState().walking && !followCam.applied ? 0 : 1
+    lineFade.on.value = useCyberspace.getState().walking && !followCam.applied && !surveyCam.applied ? 0 : 1
     if (!controls) return
     // A stopped VIEW fly brings the target in close; the reach fades in after it rather than stepping (ViewFly.ts reachOwed).
     headlampUniforms.uHeadlampReach.value = headlampReach(state.camera.position.distanceTo(controls.target) + viewRig.reachOwed, controls.maxDistance)
@@ -752,6 +767,8 @@ function LensShift(): null {
     }
     // The Voidsiren raised at a chest or a door: that is seen beside it, or in its arch (lockFrame.ts).
     if (!tv) target = lockShift(cam, state.size) ?? target
+    // The Region Marker's size survey: the region framed in what the place card leaves uncovered (scene/surveyCam.ts).
+    if (!tv && surveyCam.band) target = lensShift(width, height, surveyCam.band)
     const s = shift.current
     if (tv) { s.x = 0; s.y = 0 } else stepShift(s, target, dt, LENS_TAU, dragging.current.size > 0)
     applyLensShift(cam, width, height, s)
@@ -1239,6 +1256,8 @@ export function Rig(): JSX.Element {
   useFrame((state, dt) => {
     // LOOK's turn round a ground vehicle undone first, as it was applied last (lib/ships/rideLook.ts); then the test
     // course's camera (scene/trackRide.ts, ?track=1 on a preview): the rig's frame is its own.
+    // The size survey's picture, taken last in the frame, given back first (scene/surveyCam.ts).
+    surveyCamRestore(state.camera)
     rideLookRestore(state.camera)
     trackRestore(state.camera)
     const c = controls.current
@@ -1314,12 +1333,17 @@ export function Rig(): JSX.Element {
     // the same reading, kept for the frame): the walls and the drawn never
     // stand at two moments.
     const viewWas = useCyberspace.getState().view
-    tickRide(readClock(state.clock, state.clock.elapsedTime).t)
-    tickFluid()
-    tickFall()
-    groundFluid()
-    // A footstep, if one is due: WALK under GRAVITY, on the ground, moving (store/footsteps.ts).
-    footstepFrame()
+    // Held while the Region Marker's size survey holds the camera (scene/surveyCam.ts): the walk steps in render cells,
+    // and out at the survey's 2^x scales a step, a fall or a well's pull would go that many gibsons. Nothing moves you
+    // under the card; the walk takes up again where it was once the camera is home.
+    if (!surveyCam.engaged) {
+      tickRide(readClock(state.clock, state.clock.elapsedTime).t)
+      tickFluid()
+      tickFall()
+      groundFluid()
+      // A footstep, if one is due: WALK under GRAVITY, on the ground, moving (store/footsteps.ts).
+      footstepFrame()
+    }
     // The view turned in this frame (a Mossweave face took you, a corner rolled you: store/mossCaught.ts). The camera
     // below is the new view's, so the scene must be too, in this very frame: left to React's own time it is drawn once
     // more as the old view had it, and for one frame the whole world is seen a quarter turn off, from far away (the
@@ -1710,13 +1734,15 @@ export function Rig(): JSX.Element {
           if (flying) shipTurn(yaw, pitch)
           else along.copy(orbitOffset(along, dx, dy, k))
         }
-        if (lx !== 0 || ly !== 0) { const k = lookRadPerPx(state.size.width); turnBy(lx * k, ly * k, lx, ly, k) }
+        // Under the size survey's card the look is taken and dropped: you face home as you faced (scene/surveyCam.ts).
+        const surveyHeld = surveyCam.engaged
+        if (!surveyHeld && (lx !== 0 || ly !== 0)) { const k = lookRadPerPx(state.size.width); turnBy(lx * k, ly * k, lx, ly, k) }
         // The stick pushed sideways behind you in VIEW, only were it to turn you (lib/followSettings.ts FOLLOW_STICK).
         const st = steerNow()
-        if (st !== 0) walkSteerBy(st * Math.abs(st) * ((FOLLOW_STEER_DEG_S * Math.PI) / 180) * handDt)
+        if (st !== 0 && !surveyHeld) walkSteerBy(st * Math.abs(st) * ((FOLLOW_STEER_DEG_S * Math.PI) / 180) * handDt)
         // LOOK's drags (hud/WalkLookSphere.tsx), already in radians.
         const [rx, ry] = takeWalkLookRad(handDt)
-        if (rx !== 0 || ry !== 0) turnBy(rx, ry, rx, ry, 1)
+        if (!surveyHeld && (rx !== 0 || ry !== 0)) turnBy(rx, ry, rx, ry, 1)
         // Flying, the line the rig looks down is the ship's nose, always (its camera is the ship's: scene/orbitRoll.ts).
         if (flying) {
           const ax = s.axes(), n = shipAtt.nose
@@ -1989,9 +2015,11 @@ export function Rig(): JSX.Element {
     // A ground vehicle that glides between the seat and behind (lib/ships/ground/ride.ts chase.glide): seen from outside
     // from where the camera leaves the canopy (`cross`), so the parts only the seat hides switch where the glass is.
     const cross = ship?.ground?.chase?.glide?.cross
-    const outside = followCam.applied && (cross !== undefined ? followCam.offset > cross : followCam.distance > (was2 ? reach * 0.85 : reach))
+    // The size survey's camera out of you too (scene/surveyCam.ts): you are seen whole, and the tools rest till it is home.
+    const outside = (followCam.applied && (cross !== undefined ? followCam.offset > cross : followCam.distance > (was2 ? reach * 0.85 : reach))) || (surveyCam.engaged && surveyCam.gibsons > (was2 ? reach * 0.85 : reach))
+    const away = followCam.applied || surveyCam.engaged
     // Away from your eye as drawn: the tools, which aim through the camera, rest till it is home (store/followView.ts toolsRest).
-    if (outside !== was2 || followCam.applied !== useFollowView.getState().away) useFollowView.setState({ outside, away: followCam.applied })
+    if (outside !== was2 || away !== useFollowView.getState().away) useFollowView.setState({ outside, away })
     const nearNow = followCam.applied ? followCam.near : near
     if (rigCamera.isPerspectiveCamera && rigCamera.near !== nearNow && (nearNow === CAMERA_NEAR || Math.abs(rigCamera.near - nearNow) > nearNow * 0.02)) {
       rigCamera.near = nearNow
@@ -2008,6 +2036,8 @@ export function Rig(): JSX.Element {
     trackFrame(state.camera, handDt)
     // LOOK on a ground vehicle (lib/ships/rideLook.ts): the view turned round the bike, last of the frame's camera.
     rideLookFrame(state.camera, handDt, !!useShip.getState().seated?.ground, useShip.getState().seated?.ground?.seat)
+    // The Region Marker's size survey, last of all (scene/surveyCam.ts): a picture over the rig, given back first next frame.
+    surveyCamApply(state.camera as PerspectiveCamera, state.size, eyePoint(state.camera))
   })
 
   return (

@@ -29,12 +29,13 @@ import { create } from 'zustand'
 import { ArrowLeftRight, Eraser, LogOut } from 'lucide-react'
 import { useTerrain } from '../store/useTerrain'
 import { QUARRY_NAME, QUARRY_PLUS_NAME } from '../lib/blueprint/gameCard'
-import { HAMMER_ID, QUARRY_PLUS_ID, aurorasHeld, chargesOf, isAurora, isCompiler, isHammer, isPod, isQuarry, isShip, missilesHeld, shipsHeld, voidsirensHeld } from '../lib/terrain/terrainDb'
+import { HAMMER_ID, QUARRY_PLUS_ID, aurorasHeld, markersHeld, isMarker, chargesOf, isAurora, isCompiler, isHammer, isPod, isQuarry, isShip, missilesHeld, shipsHeld, voidsirensHeld } from '../lib/terrain/terrainDb'
 import { shipByItem } from '../lib/ships/shipDef'
 import { toggleShip, useShip } from '../store/useShip'
 import { playVoidsiren } from '../store/useVoidsiren'
 import { following } from '../store/followView'
 import { aurorasFree, useAuroras } from '../store/useAuroras'
+import { markersFree, useMarkers } from '../store/useMarkers'
 import { flareBlockOfSlot, isFlareSlot } from '../lib/flare/flareItem'
 import { VOIDSIREN_NAME, isVoidsiren } from '../lib/voidsiren/item'
 import { flaresHeld } from '../lib/flare/flareGrant'
@@ -162,7 +163,10 @@ function Slot({ i, view }: { i: number; view: boolean }): JSX.Element {
   // An Aurora's slot: how many are in the bag, those standing in a room not counted (store/useAuroras.ts).
   useAuroras((s) => (isAurora(id) ? s.version : 0))
   const aurora = isAurora(id)
-  const left = isQuarry(id) ? chargesOf(inv, id) : isPod(id) ? missilesHeld(inv) : aurora ? aurorasFree(aurorasHeld(inv), useCyberspace.getState().identity.pubkey) : flareBlock !== null ? Math.max(0, flaresHeld(inv, flareBlock) - (burningNow === flareBlock ? 1 : 0)) : null
+  // A Region Marker's the same (store/useMarkers.ts).
+  useMarkers((s) => (isMarker(id) ? s.version : 0))
+  const marker = isMarker(id)
+  const left = isQuarry(id) ? chargesOf(inv, id) : isPod(id) ? missilesHeld(inv) : aurora ? aurorasFree(aurorasHeld(inv), useCyberspace.getState().identity.pubkey) : marker ? markersFree(markersHeld(inv), useCyberspace.getState().identity.pubkey) : flareBlock !== null ? Math.max(0, flaresHeld(inv, flareBlock) - (burningNow === flareBlock ? 1 : 0)) : null
   const thing = e ? resolveHeld(e) : null
   const plus = id === QUARRY_PLUS_ID
   const charges = plus ? QUARRY_PLUS_NAME : QUARRY_NAME
@@ -186,17 +190,19 @@ function Slot({ i, view }: { i: number; view: boolean }): JSX.Element {
     : isQuarry(id) ? `${charges}, ${left} left, slot ${i + 1}`
     : isPod(id) ? `The Swarm Pod, ${left} missiles, slot ${i + 1}`
     : aurora ? `The Aurora, ${left} free, slot ${i + 1}`
+    : marker ? `The Region Marker, ${left} free, slot ${i + 1}`
     : isVoidsiren(id) ? `${VOIDSIREN_NAME}${fleet > 1 ? `, ${fleet} of them` : ''}, slot ${i + 1}`
     : flareBlock !== null ? `${flareName}, ${left === 0 ? 'lit' : `${left} free`}, slot ${i + 1}`
       : id ? `${blockName(id)}, ${n} carried, slot ${i + 1}`
         : thing ? `${thing.name}, slot ${i + 1}` : `Empty slot ${i + 1}: open the bag to equip something`
   const title = ship && !offInView ? `${ship.name}: ${seated ? 'tap to get out' : 'tap to get in'} (${i + 1}). Hold for EMPTY SLOT or MOVE`
-    : offInView && tool ? `${ship ? ship.name : isCompiler(id) ? 'The Compiler' : isHammer(id) ? 'The Hammer' : isPod(id) ? 'The Swarm Pod' : aurora ? 'The Aurora' : isVoidsiren(id) ? VOIDSIREN_NAME : flareBlock !== null ? flareName : charges}: works in MAIN, VIEW takes you back there (${i + 1})`
+    : offInView && tool ? `${ship ? ship.name : isCompiler(id) ? 'The Compiler' : isHammer(id) ? 'The Hammer' : isPod(id) ? 'The Swarm Pod' : aurora ? 'The Aurora' : marker ? 'The Region Marker' : isVoidsiren(id) ? VOIDSIREN_NAME : flareBlock !== null ? flareName : charges}: works in MAIN, VIEW takes you back there (${i + 1})`
     : flareBlock !== null ? `${flareName} (${i + 1}). Hold for EMPTY SLOT or MOVE`
     : isCompiler(id) ? `The Compiler: hold SMASH (${i + 1}). Hold for EMPTY SLOT or MOVE`
     : isHammer(id) ? `The Hammer: hold SMASH (${i + 1}). Hold for EMPTY SLOT or MOVE`
     : isPod(id) ? `The Swarm Pod: ${left} missiles (${i + 1}). Hold for EMPTY SLOT or MOVE`
     : aurora ? `The Aurora: ${left} free (${i + 1}). Hold for EMPTY SLOT or MOVE`
+    : marker ? `The Region Marker: ${left} free (${i + 1}). Hold for EMPTY SLOT or MOVE`
     : isVoidsiren(id) ? `${VOIDSIREN_NAME}: play it with E (${i + 1}). Hold for EMPTY SLOT or MOVE`
     : isQuarry(id) ? (left ? `${charges}: ${left}. PLACE one to loosen a ${plus ? '15x15x15' : '7x7x7'} area (${i + 1}). Hold for EMPTY SLOT or MOVE` : `No ${charges} left: compile more (${i + 1}). Hold for EMPTY SLOT or MOVE`)
       : offInView ? `${blockName(id)}: places in MAIN, VIEW takes you back there (${i + 1})`
@@ -217,7 +223,7 @@ function Slot({ i, view }: { i: number; view: boolean }): JSX.Element {
   if (e) cls.push('terrain-slot--held')
   if (i === inv.slot) cls.push('is-on')
   if (seated) cls.push('is-seated')
-  if ((id && !tool && n === 0) || ((isQuarry(id) || isPod(id) || aurora || flareBlock !== null) && left === 0) || thing?.missing) cls.push('is-out')
+  if ((id && !tool && n === 0) || ((isQuarry(id) || isPod(id) || aurora || marker || flareBlock !== null) && left === 0) || thing?.missing) cls.push('is-out')
   if (crossed) cls.push('is-view-off')
   if (menuOpen) cls.push('is-menu')
   if (moving !== null) cls.push(moving === i ? 'is-moving' : 'is-move-target')

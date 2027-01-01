@@ -20,6 +20,7 @@
 import { Quaternion, Vector3, type Camera } from 'three'
 import { CAMERA_NEAR } from './camera'
 import { followLook } from '../lib/followLook'
+import { surveyCam } from './surveyCamState'
 import {
   FOLLOW_DISTANCE, FOLLOW_DISTANCE_PER_CELL, FOLLOW_DUCK_S, FOLLOW_MOVE_LAG_MAX, FOLLOW_MOVE_LAG_S, FOLLOW_NEAREST, FOLLOW_OPEN_MS, FOLLOW_OUT_S,
   FOLLOW_RISE, FOLLOW_ROOM, FOLLOW_TILT_DEG, FOLLOW_TURN_LAG_MAX_DEG, FOLLOW_TURN_LAG_S,
@@ -377,7 +378,8 @@ export class FreeGlide {
 /** The one there is. */
 export const followCam = new FollowCam()
 
-/** Your eye, render space: the camera's own place unless VIEW is behind you. */
+/** Your eye, render space: the camera's own place unless VIEW is behind you, or the Region Marker's size survey has it (surveyCam.ts). */
 export function eyePoint(camera: Camera): Vector3 {
+  if (surveyCam.applied) return surveyCam.eye
   return followCam.applied ? followCam.eye : camera.position
 }

@@ -1,0 +1,40 @@
+/* APSIS's FLOAT rocker (hud/HoverHeightPad.tsx): in JUMP's place inboard of DRIVE, a chamfered plate in the seat's
+   own color (lib/ships/padKeys.ts, --ship-key-ring on .walkside), the upper half raises, the lower sinks, the float's
+   place a fill up its spine. */
+.hoverheight {
+  position: relative;
+  width: var(--jump-size, 56px);
+  height: calc(var(--jump-size, 56px) * 1.7);
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 0 18px;
+  background: rgba(6, 14, 22, 0.55);
+  border: 1.5px solid var(--ship-key-ring, rgba(226, 59, 255, 0.75));
+  clip-path: polygon(12px 0, 100% 0, 100% calc(100% - 12px), calc(100% - 12px) 100%, 0 100%, 0 12px);
+  color: #fff;
+  pointer-events: auto;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+.hoverheight__half { display: grid; place-items: center; width: 100%; height: 30%; color: rgba(255, 255, 255, 0.78); filter: drop-shadow(0 1px 2px #000); }
+.hoverheight.is-up .hoverheight__half--up,
+.hoverheight.is-down .hoverheight__half--down { color: #fff; background: rgba(226, 59, 255, 0.28); }
+.hoverheight__spine { position: relative; flex: 1 1 auto; width: 4px; margin: 2px 0; background: rgba(255, 255, 255, 0.16); }
+.hoverheight__fill { position: absolute; left: 0; right: 0; bottom: 0; background: var(--ship-key-ring, #e23bff); box-shadow: 0 0 3px rgba(226, 59, 255, 0.5); }
+.hoverheight__word {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 4px;
+  text-align: center;
+  font-size: 8px;
+  font-weight: 700;
+  letter-spacing: 0.18em;
+  padding-left: 0.18em;
+  text-shadow: 0 0 3px #000, 0 1px 3px #000;
+}

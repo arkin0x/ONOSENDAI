@@ -35,6 +35,17 @@ export const NOCTURNE_TUNE: HoverTune = {
   float: { height: 1.2, squat: 0.25, landDip: 0.15, landS: 0.45, bob: 0.07, bobHz: 0.25 },
   wallRide: { gravity: 0, lipBand: 0, lipCost: 0.9 },
   floatControl: { min: 0.6, max: 1.8, start: 1.2 },
+  /**
+   * DRIFT, NOCTURNE's technique (owner, 2027-01-01: the floaty one): the nose turns at once, the path follows it at 2.2
+   * of the slip a second (4.2 with both airbrakes out), so the hull slides on along its old way; at a full turn at 256
+   * it runs about 25 degrees sideways. One airbrake out pivots the nose 95 degrees a second: a tap swings the tail.
+   * The slide is held to 40 degrees and costs up to 25% of the speed a second fully sideways.
+   */
+  drift: { grip: 2.2, brakeGrip: 2, pivotDeg: 95, maxSlipDeg: 40, slipCost: 0.25 },
+  /** SOFT FLOAT: a soft, slow spring: it sinks in a dip, lifts over a crest and bobs after. */
+  spring: { hz: 0.9, zeta: 0.3, give: 0.006, most: 0.5 },
+  jump: false,
+  airCost: 0.05,
   /** WELL FLING: slow to take, long to keep (weaker at once). */
   wellFling: 0.9,
   /** WELL CORE: an 8 at its heart (the design's proposal, not ruled). */

@@ -101,10 +101,12 @@ describe('the kinds', () => {
       expect(g.lean.maxDeg).toBe(t.bank.maxDeg)
       expect(k.decel).toBe(t.coast.decel)
       expect(k.name).toBe(k.id.toUpperCase())
-      // UNDERTOW's controls and rails, unchanged.
-      expect(k.keys).toEqual(UNDERTOW.keys)
+      // UNDERTOW's rails; no JUMP among its controls (air only off the track's shape).
       expect(g.lane).toEqual(UNDERTOW.ground!.lane)
+      expect(k.keys!.map((x) => x.label)).not.toContain('JUMP')
     }
     expect(APSIS.name).not.toMatch(/PERIGEE/)
+    expect(APSIS.keys!.find((x) => x.label === 'FLOAT')?.keys).toEqual(['R', 'F'])
+    expect(UNDERTOW.keys!.map((x) => x.label)).toContain('JUMP')
   })
 })

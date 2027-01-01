@@ -4,7 +4,14 @@
  */
 
 import { useShip } from '../../../store/useShip'
-import { pickHoverTune } from './profile'
+import { hoverTuneOf, pickHoverTune } from './profile'
+import { techniqueReset } from './technique'
 
 pickHoverTune(useShip.getState().seated?.id)
-useShip.subscribe((s, was) => { if (s.seated !== was.seated) pickHoverTune(s.seated?.id) })
+// A new seat starts its technique fresh (APSIS at its starting float height, no drift).
+useShip.subscribe((s, was) => {
+  if (s.seated === was.seated) return
+  pickHoverTune(s.seated?.id)
+  const t = hoverTuneOf(s.seated?.id)
+  if (t) techniqueReset(t)
+})

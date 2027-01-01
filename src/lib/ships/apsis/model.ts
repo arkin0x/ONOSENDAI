@@ -331,7 +331,7 @@ const LIVERY = {
 export const DASH = { phi: 40 * D, at: [0, 2.5, 0.68], X0: -0.6, X1: 0.6, Y0: -0.11, Y1: 0.13, brow: span(-0.6, 0.6, 12).map((x) => [x, 0.1 * (1 - (x / 0.6) ** 2)]) }
 const GRAY = 'rgba(190,196,206,', VIO = '#b47aff', HOT = '#ffe9ff'
 /** The dash's picture (no speed on it: the screen's display has the number), drawn onto `c` again whenever an airbrake on it changes. */
-export function dashArt(c, brake) {
+export function dashArt(c, brake, height = -1) {
   const S = DASH, p = dashPen(c, S), A = ACCENT
   p.rect(S.X0, S.Y0, S.X1 - S.X0, S.Y1 - S.Y0, '#050608')
   p.line(S.brow, GRAY + '0.5)', 0.008); p.line(S.brow.map(([a, b]) => [a, b - 0.009]), A, 0.002, 0.55)
@@ -350,7 +350,14 @@ export function dashArt(c, brake) {
       const on = v > 0.05 && v * 3 > i - 0.001, a0 = s > 0 ? 0.62 * Math.PI : -0.38 * Math.PI, a1 = a0 + 0.76 * Math.PI
       p.oval(s * 0.41, 0.012, 0.07 + i * 0.05, 0.022 + i * 0.016, a0, a1, on ? HOT : A, on ? 0.007 : 0.0032, on ? 1 : 0.6)
     }
-    p.line([[s * 0.135, 0.012], [s * 0.2, 0.012]], A, 0.0016, 0.5)
+    p.line([[s * 0.135, 0.012], [s * 0.17, 0.012]], A, 0.0016, 0.5)
+    // FLOAT HEIGHT (hover/technique.ts): a fine upright scale each side of the core, lit from its foot to the float set
+    if (height >= 0) {
+      const y0 = -0.05, y1 = 0.075, hy = y0 + (y1 - y0) * Math.min(1, Math.max(0, height))
+      p.line([[s * 0.2, y0], [s * 0.2, y1]], GRAY + '1)', 0.002, 0.45)
+      p.line([[s * 0.2, y0], [s * 0.2, hy]], A, 0.005, 0.95)
+      p.line([[s * 0.185, hy], [s * 0.215, hy]], HOT, 0.004)
+    }
     for (let k = 0; k < 5; k++) p.rect(s * (0.5 + k * 0.018) - 0.005, -0.082, 0.01, 0.005, GRAY + '1)', k < 3 ? 0.75 : 0.25)
   }
 }

@@ -14,8 +14,39 @@ import { NOCTURNE_TUNE } from '../nocturne/tune'
 type Widen<T> = T extends number ? number : T extends string ? string : T extends boolean ? boolean
   : T extends readonly (infer U)[] ? readonly Widen<U>[] : T extends object ? { readonly [K in keyof T]: Widen<T[K]> } : T
 
-/** Every knob UNDERTOW has (a knob added there is one here too: a profile that leaves it out takes UNDERTOW's). */
-export type HoverTune = Widen<typeof UNDERTOW_TUNE>
+/**
+ * The techniques a craft after UNDERTOW adds (hover/technique.ts; owner, 2027-01-01: "a different feel and a different
+ * technique to master with the next ships"). Left out, none: UNDERTOW rides as it always has.
+ */
+export interface HoverExtras {
+  /** JUMP: false, none (air only off the track's shape). Left out: the walk's jump, as UNDERTOW has. */
+  readonly jump?: boolean
+  /**
+   * DRIFT: the path turns toward the nose at `grip` of the slip a second (more by `brakeGrip` with both airbrakes out);
+   * one airbrake fully out pivots the nose `pivotDeg` a second; the slip is held to `maxSlipDeg`; sliding fully sideways
+   * costs `slipCost` of the speed a second.
+   */
+  readonly drift?: { readonly grip: number; readonly brakeGrip: number; readonly pivotDeg: number; readonly maxSlipDeg: number; readonly slipCost: number }
+  /**
+   * FLOAT HEIGHT, set in flight between floatControl's min and max (0 to 1 of the way): `rateS` seconds bottom to top,
+   * `start` where it begins. The steering is `steerLow` of its own at the lowest, `steerHigh` at the highest; the top
+   * speed all of it at the lowest, `topHigh` at the highest. A dip's squeeze (gibsons a second per second) sinks the
+   * cushion by itself over `stiff`: past the float it bottoms out, costing `bottomCost` of the speed a second. A crest's
+   * lift past the hold (`holdLow` at the lowest, `holdHigh` at the highest) launches it at `launchK` of the excess, at
+   * most `launchMost` gibsons a second.
+   */
+  readonly height?: {
+    readonly rateS: number; readonly start: number; readonly steerLow: number; readonly steerHigh: number; readonly topHigh: number
+    readonly stiff: number; readonly bottomCost: number; readonly holdLow: number; readonly holdHigh: number; readonly launchK: number; readonly launchMost: number
+  }
+  /** SOFT FLOAT: the hull on a spring of `hz`, damped `zeta`, giving `give` gibsons per gibson a second per second of the curve's squeeze, at most `most`. */
+  readonly spring?: { readonly hz: number; readonly zeta: number; readonly give: number; readonly most: number }
+  /** AIR: the share of the speed the air costs a second. Left out, none. */
+  readonly airCost?: number
+}
+
+/** Every knob UNDERTOW has (a knob added there is one here too: a profile that leaves it out takes UNDERTOW's), and the techniques. */
+export type HoverTune = Widen<typeof UNDERTOW_TUNE> & HoverExtras
 
 /** The seated craft's knobs (UNDERTOW's until a hovercraft is sat in). */
 export let HOVER: HoverTune = UNDERTOW_TUNE

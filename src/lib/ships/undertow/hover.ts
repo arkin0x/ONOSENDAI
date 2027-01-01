@@ -13,6 +13,7 @@
 // The seated craft's knobs (UNDERTOW's, APSIS's or NOCTURNE's: hover/profile.ts), read live each frame.
 import { HOVER as T } from '../hover/profile'
 import { undertowLive } from './state'
+import { hoverTechnique, techniqueReset } from '../hover/technique'
 
 /** Q and E held (hooks/useKeyboard.ts, only while seated in a hovercraft). */
 export const hoverKeys = { left: false, right: false }
@@ -79,7 +80,8 @@ export function hoverFrame(dt: number, push: number, steerYaw: number, open: boo
   const most = (T.noseLeadDeg * Math.PI) / 180
   undertowLive.noseYaw = clamp((asked - hover.lagYaw) * T.arcLag * 2, -most, most)
   const scrub = clamp(T.airbrakeCost * Math.max(L, R) * (1 - full) * Math.max(0, dt), 0, 1)
-  return { yaw: hover.lagYaw, full, scrub }
+  // The seated craft's technique last (hover/technique.ts: APSIS's float height, NOCTURNE's drift; UNDERTOW none).
+  return hoverTechnique(dt, { yaw: hover.lagYaw, full, scrub }, steerYaw, R - L, open)
 }
 
 /**
@@ -106,4 +108,5 @@ export function hoverReset(): void {
   hoverKeys.left = false; hoverKeys.right = false
   undertowLive.brakeL = 0; undertowLive.brakeR = 0; undertowLive.noseYaw = 0; undertowLive.turn = 0; undertowLive.slide = 0; undertowLive.lip = 0; undertowLive.wall = 0
   undertowLive.squeeze = 0; undertowLive.float = T.float.height; undertowLive.air = false
+  techniqueReset()
 }

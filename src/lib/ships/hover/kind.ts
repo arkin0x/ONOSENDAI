@@ -22,6 +22,8 @@ export interface HoverKindOf {
   padKeys: () => PadKeyTheme
   /** The camera behind it: how far back and up against UNDERTOW's (1 the same). */
   chaseScale?: number
+  /** Its printed controls. Left out, UNDERTOW's. */
+  keys?: ShipKind['keys']
 }
 
 /** A hovercraft's kind, on UNDERTOW's (`base`). */
@@ -42,6 +44,7 @@ export function hoverKind(base: ShipKind, o: HoverKindOf): ShipKind {
     decel: t.coast.decel,
     seatButtons: { ...(base.seatButtons ?? { bg: 'rgba(5, 6, 8, 0.88)' }), main: o.colors.main, sub: o.colors.sub },
     padKeys: o.padKeys,
+    keys: o.keys ?? base.keys,
     ground: {
       ...g,
       accel: { from: t.climb.from, to: t.climb.to, rampS: t.climb.rampS },

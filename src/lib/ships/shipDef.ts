@@ -492,6 +492,14 @@ export const APSIS: ShipKind = hoverKind(UNDERTOW, {
   colors: { main: '#f08cff', sub: '#e23bff' },
   padKeys: () => padKeysFrom('#e23bff'),
   chaseScale: 0.95,
+  // No JUMP (air only off the track's shape); FLOAT, its height, on R and F.
+  keys: [
+    { label: 'THROTTLE', keys: ['W', 'S'] },
+    { label: 'STEER', keys: ['A', 'D'] },
+    { label: 'AIRBRAKE', keys: ['Q', 'E'] },
+    { label: 'FLOAT', keys: ['R', 'F'] },
+    { label: 'ACCEL', keys: ['SHIFT'] },
+  ],
 })
 
 /**
@@ -509,6 +517,13 @@ export const NOCTURNE: ShipKind = hoverKind(UNDERTOW, {
   colors: { main: '#e6ebf2', sub: '#a9b1c0' },
   padKeys: () => padKeysFrom('#a9b1c0'),
   chaseScale: 1.08,
+  // No JUMP (air only off the track's shape).
+  keys: [
+    { label: 'THROTTLE', keys: ['W', 'S'] },
+    { label: 'STEER', keys: ['A', 'D'] },
+    { label: 'AIRBRAKE', keys: ['Q', 'E'] },
+    { label: 'ACCEL', keys: ['SHIFT'] },
+  ],
 })
 
 /** The 256 class hovercraft, in their hotbar order: UNDERTOW, APSIS, NOCTURNE (only on the preview page). */

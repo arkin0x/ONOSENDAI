@@ -29,6 +29,7 @@ import { undertowLive } from '../lib/ships/undertow/state'
 // The seated hovercraft's knobs (UNDERTOW's, APSIS's or NOCTURNE's: lib/ships/hover/profile.ts, set by hover/sync.ts), read live.
 import { HOVER } from '../lib/ships/hover/profile'
 import '../lib/ships/hover/sync'
+import { hoverAfter, hoverJumps, hoverLaunch } from '../lib/ships/hover/technique'
 import { UNDERTOW_SCALE, UNDERTOW_SPAN } from '../lib/ships/undertow/look'
 import { edgeL, edgeR } from '../lib/track/pieces'
 import { surfAt, freshSurf } from '../lib/track/surface'
@@ -311,7 +312,8 @@ function stepRide(dt: number): void {
     laneStrength: g.lane?.strength ?? 1,
     top: k?.burn,
     rail: g.lane?.rail,
-    jump: jumped && open ? JUMP_SPEED : 0,
+    // No JUMP on APSIS or NOCTURNE (their air is the track's shape: a crest's lift, lib/ships/hover/technique.ts).
+    jump: (jumped && open && (!g.hover || hoverJumps()) ? JUMP_SPEED : 0) + (g.hover ? hoverLaunch.next : 0),
     airRight: g.airRight,
   }, track.clock)
   track.clock += Math.max(0, Math.min(0.25, dt))
@@ -350,6 +352,12 @@ function stepRide(dt: number): void {
   }
   trackHold.speed = track.rider.v
   if (g.hover) hoverLook()
+  // The seated craft's technique after the step (lib/ships/hover/technique.ts): the curve, bottoming out, a crest's launch, the soft float, the air's cost.
+  if (g.hover) {
+    const after = hoverAfter(dt, track.rider)
+    track.rider.v *= after.keep
+    hoverLaunch.next = after.launch
+  }
   followWalker()
 }
 

@@ -34,7 +34,17 @@ export const APSIS_TUNE: HoverTune = {
   /** FLOAT: the lowest, a quicker bob; squats more at speed. */
   float: { height: 0.6, squat: 0.35, landDip: 0.42, landS: 0.28, bob: 0.04, bobHz: 0.45 },
   wallRide: { gravity: 0, lipBand: 0, lipCost: 0.9 },
-  floatControl: { min: 0.3, max: 1.2, start: 0.6 },
+  /** FLOAT HEIGHT's range, gibsons at scale 1 (the pilot sets it in flight: `height` below). */
+  floatControl: { min: 0.3, max: 1.3, start: 0.7 },
+  /**
+   * FLOAT HEIGHT, APSIS's technique (owner, 2027-01-01): R raises, F lowers (the HEIGHT rocker on a phone), bottom to top
+   * in 0.9 s. Low: 15% more steering and the full 256, but a dip at speed bottoms it out (a 1024 dip at 256 does, at the
+   * lowest). High: 15% less steering and 230 at most, rides every dip, but crests lift it off (a 1024 crest at 256 does,
+   * from the middle up). Air costs 6% of the speed a second.
+   */
+  height: { rateS: 0.9, start: 0.4, steerLow: 1.15, steerHigh: 0.85, topHigh: 0.9, stiff: 120, bottomCost: 0.6, holdLow: 90, holdHigh: 25, launchK: 0.12, launchMost: 24 },
+  jump: false,
+  airCost: 0.06,
   /** WELL FLING: the strongest. */
   wellFling: 1.2,
   wellCore: 4,

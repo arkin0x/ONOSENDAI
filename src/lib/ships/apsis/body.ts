@@ -19,6 +19,7 @@ import { ACCENT, CORE_Z, FLAP_DEG, LAMP, LIFT, LIP, LOW, ORBIT, VIOLET, apsis, d
 import { buildRipples, type ApsisField } from './field'
 import { APSIS_EYE } from './look'
 import { APSIS_TUNE } from './tune'
+import { hoverExtra } from '../hover/technique'
 
 /** The game's light against the study's (as UNDERTOW's: undertow/body.ts): reflections and glows taken down. */
 const GAME_ENV = 0.4
@@ -138,10 +139,11 @@ export function buildBody(opts: { lite?: boolean; seat?: boolean } = {}): HoverB
     }
     // the dash's picture (the core and the airbrakes; the speed's number is the HUD's), drawn again when an airbrake on it changes (never more than twelve times a second)
     if (built.dash) {
-      const key = `${Math.round(brake[0] * 10)} ${Math.round(brake[1] * 10)}`
+      const height = hoverExtra.height
+      const key = `${Math.round(brake[0] * 10)} ${Math.round(brake[1] * 10)} ${Math.round(height * 20)}`
       if (key !== dashKey && Math.abs(t - dashAt) > 0.08) {
         dashKey = key; dashAt = t
-        ;(dashArt as unknown as (c: HTMLCanvasElement, b: number[]) => void)(built.dash.canvas, brake)
+        ;(dashArt as unknown as (c: HTMLCanvasElement, b: number[], h: number) => void)(built.dash.canvas, brake, height)
         built.dash.tex.needsUpdate = true
       }
     }
@@ -168,7 +170,8 @@ export function buildBody(opts: { lite?: boolean; seat?: boolean } = {}): HoverB
     // the lip's sparks, at that side's haunch
     const lip = unit(s.lip)
     built.sparks.forEach((sp, k) => {
-      const on = lip > 0.05 && (k === 0 ? s.lipSide < 0 : s.lipSide > 0)
+      // Bottomed out (FLOAT HEIGHT too low in a dip, hover/technique.ts): both sides at once (lipSide 0).
+      const on = lip > 0.05 && (s.lipSide === 0 || (k === 0 ? s.lipSide < 0 : s.lipSide > 0))
       sp.visible = on
       if (!on) return
       const j = Math.sin(t * 91.7 + k) * 0.5 + 0.5, j2 = Math.sin(t * 57.3 + k * 2) * 0.5 + 0.5

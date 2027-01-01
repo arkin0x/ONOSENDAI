@@ -30,7 +30,9 @@ describe.each([['APSIS', apsisSvg], ['NOCTURNE', nocturneSvg]] as const)('%s dis
     for (const s of screens) {
       const out = svg({ ...s, speed: 200, top: 256 })
       const ys = [...out.matchAll(/ (?:y|cy|y1|y2)="([\d.]+)"/g)].map((m) => Number(m[1]))
-      for (const y of ys) expect(y).toBeGreaterThan(s.h * 0.6)
+      // Under the horizon: on a phone over LOOK (from about 62% down, as UNDERTOW's number), on a wide screen low.
+      for (const y of ys) expect(y).toBeGreaterThan(s.h * (s.w < s.h ? 0.5 : 0.6))
+      if (s.w < s.h) for (const y of ys) expect(y).toBeLessThan(s.h * 0.62)
     }
   })
 })

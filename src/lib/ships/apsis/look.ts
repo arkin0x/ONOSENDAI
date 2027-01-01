@@ -23,7 +23,7 @@ export const APSIS_LOOK: HoverLook = {
   span: 6.8,
   tips: 2.9,
   /** The highest edge of its front seen from the seat: the dash's brow (model.ts DASH), 0.68 ahead and 0.36 under the eye. */
-  front: { ahead: 0.68, under: 0.36, most: 1.2 },
+  front: { ahead: 0.68, under: 0.36, most: 0.2 },
   /** No engines: the Well Core in its orbit ring on the rear deck. */
   engine: [0, -0.9, 3.55],
   /** The Singularity violet under the hull, on the deck round it: under the core and under the prow. */

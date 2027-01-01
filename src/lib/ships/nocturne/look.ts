@@ -23,7 +23,7 @@ export const NOCTURNE_LOOK: HoverLook = {
   span: 7.7,
   tips: 6.2,
   /** The highest edge of its front seen from the seat: the dash's brow (model.ts DASH), 0.68 ahead and 0.36 under the eye. */
-  front: { ahead: 0.68, under: 0.36, most: 1.2 },
+  front: { ahead: 0.68, under: 0.36, most: 0.2 },
   /** No engines: the Well Core's lozenge in the deck behind the cab. */
   engine: [0, -0.8, 4.4],
   /** The Singularity violet under the hull, on the deck round it: under the core and under the hood. */

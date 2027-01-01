@@ -28,7 +28,8 @@ export function nocturneSvg(o: SpeedInput): string {
   // The staff: on a phone low in the middle over the pads, on a wide screen low and right of the middle.
   const x0 = phone ? w * 0.2 : w * 0.58
   const x1 = phone ? w * 0.8 : w * 0.78
-  const low = phone ? Math.min(h * 0.72, bottom - size * 0.9) : Math.min(h * 0.86, bottom - size * 0.6)
+  // On a phone over the thumbs' controls (LOOK stands from about 62% down), on a wide screen low and right.
+  const low = phone ? Math.min(h * 0.6, bottom - size * 0.9) : Math.min(h * 0.86, bottom - size * 0.6)
   const lw = Math.max(0.8, 1.1 * s)
   let out = `<defs><filter id="nc-sh" x="-20%" y="-40%" width="140%" height="180%"><feDropShadow dx="0" dy="1" stdDeviation="2.5" flood-color="#000" flood-opacity="0.85"/></filter></defs>`
   out += `<g filter="url(#nc-sh)">`

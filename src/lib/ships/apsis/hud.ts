@@ -25,7 +25,8 @@ export function apsisSvg(o: SpeedInput): string {
   const bottom = h * (1 - Math.min(0.6, Math.max(0, o.clearBottom ?? 0)))
   const size = (phone ? 38 : 46) * s
   const cx = w / 2
-  const y = phone ? Math.min(h * 0.7, bottom - size * 1.6) : Math.min(h * 0.83, bottom - size * 1.3)
+  // On a phone over the thumbs' controls (LOOK stands from about 62% down, as UNDERTOW's number sits), on a wide screen low in the middle.
+  const y = phone ? Math.min(h * 0.55, bottom - size * 1.6) : Math.min(h * 0.83, bottom - size * 1.3)
   // The arc: a shallow bow under the number, its ends higher than its middle, as an orbit seen nearly edge on.
   const half = (phone ? 0.36 : 0.13) * w
   const ay = y + size * 0.55, sag = size * 0.32

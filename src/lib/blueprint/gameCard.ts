@@ -14,6 +14,7 @@ import { blockName } from '../terrain/blocks'
 import { VOIDSIREN_NAME } from '../voidsiren/recipe'
 import { AMMO_CAN_CARD_ID, AMMO_CAN_NAME, AMMO_CAN_WHAT } from '../ships/ammoCan'
 import { markerItemName } from '../marker/markerRecipe'
+import { MARKER_TIERS, tierName } from '../marker/markerTiers'
 
 /** The game as a blueprint's maker: never a key, shown as ONOSENDAI. */
 export const GAME_MAKER = 'onosendai'
@@ -72,6 +73,11 @@ export const MARKER_PRIZE_NAME = 'The Region Marker'
 /** What the Region Marker's blueprint says where DEPLOY would be, and what it does where it waits (its designer's words, 2026-12-28). */
 export const MARKER_WHAT = 'Plant it and the region you are in takes the name you give it. Everyone who comes here sees that name on a chip and on the walls as they enter and leave. Pick it up whenever you like.'
 export const MARKER_NO_DEPLOY = `Everyone gets this one. ${MARKER_WHAT}`
+/**
+ * The sizes a game blueprint's builds come in, in its row's words, or undefined for one of one size: the Region
+ * Marker's seven share its blueprint (lib/marker/markerRecipe.ts MARKER_TIER_RECIPES), "7, Chunk to Sector".
+ */
+export const gameSizes = (cardId?: string): string | undefined => (cardId === MARKER_CARD_ID ? `${MARKER_TIERS.length}, ${tierName(MARKER_TIERS[0])} to ${tierName(MARKER_TIERS[MARKER_TIERS.length - 1])}` : undefined)
 /** The Voidsiren's card id in BLUEPRINTS: one per identity. Its recipe, key and lookup: lib/voidsiren/recipe.ts. */
 export const VOIDSIREN_CARD_ID = 'game:voidsiren'
 /** What the Voidsiren's blueprint says where DEPLOY would be. */

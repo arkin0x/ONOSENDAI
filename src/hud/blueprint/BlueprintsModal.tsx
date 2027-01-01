@@ -62,7 +62,7 @@ import { formatAgo, formatStamp } from '../../lib/time'
 import { blueprintSeenAs, isNewBlueprint } from '../../lib/itemsSeen'
 import type { BlueprintCard, ToyRow } from '../../lib/blueprint/blueprintDb'
 import { takeToy } from '../../lib/blueprint/smashRun'
-import { GAME_MAKER, gameNoDeploy, gamePrizeName, gameRequires, isGameCard, makesOf, isAmmoCanPrize, isAuroraPrize, isMarkerPrize, isBlockPrize, isFlarePrize, isMissilePrize, isPodPrize, isQuarryPlusPrize, isQuarryPrize, isSalvagePrize, isVoidsirenPrize, toolWhat, toolsFirst } from '../../lib/blueprint/gameCard'
+import { GAME_MAKER, gameNoDeploy, gamePrizeName, gameRequires, gameSizes, isGameCard, makesOf, isAmmoCanPrize, isAuroraPrize, isMarkerPrize, isBlockPrize, isFlarePrize, isMissilePrize, isPodPrize, isQuarryPlusPrize, isQuarryPrize, isSalvagePrize, isVoidsirenPrize, toolWhat, toolsFirst } from '../../lib/blueprint/gameCard'
 import { flareModel } from '../../lib/flare/flareModel'
 import { quarryModelNow, useQuarryModel } from '../../lib/blueprint/quarryModel'
 import { podModelNow, usePodModel } from '../../lib/blueprint/podModel'
@@ -115,7 +115,7 @@ export type BlueprintsTab = BlueprintsList
  * A card's summary as a finder sees it, in the sheet's words and order:
  * MATERIALS, CONSTRUCTION, PRIZE.
  */
-export function settingsParts(v: Pick<CardViews, 'record' | 'finder'>, game = false, gamePrize?: string, requires?: string): Array<[string, string]> {
+export function settingsParts(v: Pick<CardViews, 'record' | 'finder'>, game = false, gamePrize?: string, requires?: string, sizes?: string): Array<[string, string]> {
   const total = v.finder.occupied.reduce((n, o) => n + (o ? 1 : 0), 0)
   const known = v.finder.revealed.size
   return [
@@ -124,6 +124,8 @@ export function settingsParts(v: Pick<CardViews, 'record' | 'finder'>, game = fa
     ['PRIZE', prizeShort(v.record.sheet.prize.reveal, !!v.record.prizeName, gamePrize)],
     // What the prize needs to work (the missile's: the Swarm Pod; gameCard.ts gameRequires).
     ...(requires ? [['REQUIRES', requires] as [string, string]] : []),
+    // The sizes its builds come in, one blueprint for them all (the Region Marker's seven; gameCard.ts gameSizes).
+    ...(sizes ? [['SIZES', sizes] as [string, string]] : []),
   ]
 }
 
@@ -325,7 +327,7 @@ export function BlueprintRow({ card, views, fresh = false, focused = false, onAr
         {/* On a line of its own, so neither name is cut to make room for the other. */}
         {card.leftBy && <span className="item__meta held__meta"><span className="held__src">left here by <Who pubkey={card.leftBy} /></span></span>}
         <span className="bp-items__settings">
-          {settingsParts(views, game, game ? gamePrizeName(card.record.id) : undefined, game ? gameRequires(card.record.id) : undefined).map(([k, w], i) => (
+          {settingsParts(views, game, game ? gamePrizeName(card.record.id) : undefined, game ? gameRequires(card.record.id) : undefined, game ? gameSizes(card.record.id) : undefined).map(([k, w], i) => (
             <span className="bp-items__set" key={k}>{i > 0 && ' · '}<b>{k}</b> {w}</span>
           ))}
         </span>

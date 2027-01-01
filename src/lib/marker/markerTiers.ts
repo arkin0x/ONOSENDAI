@@ -41,6 +41,17 @@ export function isPublicTier(t: unknown): t is PublicTier {
   return typeof t === 'number' && (PUBLIC_TIERS as readonly number[]).includes(t)
 }
 
+/**
+ * Who can read the name a size gives: a public name anyone anywhere, a sealed one only those who have been in the
+ * region. One set of words for the place card's facts and the Region Marker blueprint's READ BY (#1709 markerSizes.ts
+ * readBy), short enough for the card's one line on a phone.
+ */
+export const READ_BY_PUBLIC = 'Anyone, from anywhere in cyberspace.'
+export const READ_BY_SEALED = 'Only people who have been there.'
+export function readByWords(t: number): string {
+  return isPublicTier(t) ? READ_BY_PUBLIC : READ_BY_SEALED
+}
+
 /** A tier's name, or hN for a height that is not a tier (a reserved height still has a way to be shown). */
 export function tierName(t: number): string {
   return isMarkerTier(t) ? TIER_NAMES[t] : `h${t}`

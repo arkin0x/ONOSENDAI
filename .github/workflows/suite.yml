@@ -2,8 +2,8 @@
 # Runs on every pull request into v2 that is not a draft, when a draft is marked ready, and by hand on any branch
 # that has this file:
 #   gh workflow run suite.yml --ref <branch>
-# A draft gets only a typecheck (draft.yml). GitHub runs 20 of our jobs at once (measured 2026-12-22): this is five,
-# so four runs fit at a time.
+# A draft gets only a typecheck (draft.yml). GitHub runs 20 of our jobs at once (measured 2026-12-22): this is six,
+# so three runs fit at a time.
 # It deploys nothing (Vercel does that by itself) and uses no secrets: the logs are public.
 name: suite
 # Said in the list of runs too, where a run by hand is green whatever its tests did (see continue-on-error below).
@@ -25,7 +25,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  SHARDS: 4
+  SHARDS: 5
 
 jobs:
   typecheck:
@@ -92,11 +92,11 @@ jobs:
     if: ${{ !github.event.pull_request.draft }}
     continue-on-error: ${{ github.event_name == 'workflow_dispatch' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4]
+        shard: [1, 2, 3, 4, 5]
     steps:
       # The whole history without its files: one browser test compares with the stylesheet where the branch left v2.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

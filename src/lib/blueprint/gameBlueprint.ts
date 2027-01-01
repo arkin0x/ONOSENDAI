@@ -51,6 +51,9 @@ import { BATTERY_CARD_ID, BATTERY_KEY_HEX, BATTERY_LOOKUP, BATTERY_NAME, COMPILE
 import { MISSILE_BATTERY_COUNT, MISSILE_COUNT } from '../swarm/swarmRules'
 import { CANOPY_GLASS, COBALTINE, FLARE_RECIPE, LUMENWOOD, GLOWCORE as FLARE_GLOWCORE } from '../flare/flareRecipe'
 import { AURORA_KEY_HEX, AURORA_LOOKUP, AURORA_RECIPE, AURORA_TYPES } from '../aurora/auroraRecipe'
+import { MARKER_KEY_HEX, MARKER_LOOKUP, MARKER_RECIPE, MARKER_TYPES } from '../marker/markerRecipe'
+import { markerOn, markersGranted } from '../marker/markerFlag'
+import { MARKER_CARD_ID, MARKER_PRIZE_NAME, MARKER_WHAT } from './gameCard'
 import { AURORA_CARD_ID, AURORA_NAME, SALVAGE_CARD_IDS, SALVAGE_KEYS, VOIDSIREN_CARD_ID, salvageWhat } from './gameCard'
 import { VOIDPEARL, VOIDSIREN_KEY_HEX, VOIDSIREN_LOOKUP, VOIDSIREN_NAME, VOIDSIREN_RECIPE } from '../voidsiren/recipe'
 import { CELLS_NEEDED, ROOMS_NEEDED, salvageName, salvageProgress, type SalvageTier } from '../salvage/salvage'
@@ -60,8 +63,9 @@ import { ownsShip } from '../terrain/terrainDb'
 import { shipOpen } from '../ships/released'
 import { craftAny, unlocked, type UnlockRule } from './unlockRules'
 import type { ShardModel } from 'sno-core/shards'
-import { MATERIAL_GIFTS, WELL_CORE_GIFTS } from '../materials/materialGifts'
+import { MATERIAL_GIFTS, WELL_CORE_GIFTS, WELL_GIFT } from '../materials/materialGifts'
 import { wellCoresOpen } from '../gravityWell/wellCore'
+import { wellItemsOpen } from '../gravityWell/wellItem'
 import { materialsOn } from '../materials/released'
 
 export { COMPILER_CARD_ID, GAME_MAKER, GAME_NO_DEPLOY, QUARRY_CARD_ID, QUARRY_KEY_HEX, QUARRY_LOOKUP, QUARRY_NO_DEPLOY, gameNoDeploy, isGameCard } from './gameCard'
@@ -335,6 +339,25 @@ export const VOIDSIREN_GIFT: GameGift = {
   draw: async () => { try { return await (await import('../voidsiren/pictures')).voidsirenPictures() } catch { return {} } },
 }
 
+/** What a screen reader hears when the Region Marker's blueprint arrives. */
+export const MARKER_FOUND = 'You found the Region Marker blueprint'
+
+/**
+ * The Region Marker's (DECK-0010 §8.19; owner, 2026-12-27; lib/marker/markerRecipe.ts): shown once you hold any one of
+ * its four blocks, as every blueprint is (on a preview opened with `?marker=<n>`, at once), and only while the Marker is on (lib/marker/markerFlag.ts). Not among
+ * GAME_GIFTS while it is behind its switch: a build of it is named only for somebody who has its card (knownBuilds.ts
+ * CARD_BUILDS). Its pictures are the Tablet Disc itself (lib/marker/markerModel.ts).
+ */
+export const MARKER_GIFT: GameGift = {
+  cardId: MARKER_CARD_ID, title: MARKER_PRIZE_NAME, text: `${MARKER_PRIZE_NAME}: ${MARKER_WHAT}`,
+  recipe: MARKER_RECIPE, keyHex: MARKER_KEY_HEX, lookup: MARKER_LOOKUP, prize: { type: 'tool', tool: 'region-marker' },
+  types: MARKER_TYPES, found: MARKER_FOUND, lookAt: 1_798_300_000,
+  // Due once you hold any of its four blocks, or at once on a preview opened with `?marker=<n>`, which grants Markers to
+  // test with (lib/marker/markerFlag.ts markersGranted: never on the production host), so the blueprint is there to examine.
+  due: (_owner, counts) => markersGranted() > 0 || MARKER_TYPES.some((id) => (counts[id] ?? 0) > 0),
+  draw: () => drawModel(async () => (await import('../marker/markerModel')).markerModel()),
+}
+
 /** What a screen reader hears when the Ammo Can's blueprint arrives. */
 export const AMMO_CAN_FOUND = 'You found the Ammo Can blueprint'
 
@@ -367,8 +390,8 @@ export const AMMO_CAN_GIFT: GameGift = {
 /** Given where its materials can be made and a ship with a gatling is out (lib/ships/released.ts). */
 const ammoGifts = (): GameGift[] => (materialsOn() && GUN_SHIPS.some((k) => shipOpen(k.id)) ? [AMMO_CAN_GIFT] : [])
 
-/** Every gift given on this page, in the order they are checked: the game's, a ship's once it is out, the materials' where they can be made, the Ammo Can's once a ship with a gatling is out, the Voidsiren's, the Quarry Charge+'s, and Salvage's. */
-export const gameGifts = (): readonly GameGift[] => [...GAME_GIFTS, ...shipGifts(), ...(materialsOn() ? MATERIAL_GIFTS : []), ...(materialsOn() && wellCoresOpen() ? WELL_CORE_GIFTS : []), ...ammoGifts(), VOIDSIREN_GIFT, QUARRY_PLUS_GIFT, ...SALVAGE_GIFTS]
+/** Every gift given on this page, in the order they are checked: the game's, a ship's once it is out, the materials' where they can be made, a Well's where Wells are open, the Ammo Can's once a ship with a gatling is out, the Voidsiren's, the Region Marker's while it is on, the Quarry Charge+'s, and Salvage's. */
+export const gameGifts = (): readonly GameGift[] => [...GAME_GIFTS, ...shipGifts(), ...(materialsOn() ? MATERIAL_GIFTS : []), ...(materialsOn() && wellCoresOpen() ? WELL_CORE_GIFTS : []), ...(materialsOn() && wellItemsOpen() ? [WELL_GIFT] : []), ...ammoGifts(), VOIDSIREN_GIFT, ...(markerOn() ? [MARKER_GIFT] : []), QUARRY_PLUS_GIFT, ...SALVAGE_GIFTS]
 
 /**
  * A game blueprint's record: every block shown, the prize public with its pictures (or described, with none). A record

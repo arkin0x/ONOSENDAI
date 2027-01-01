@@ -73,5 +73,13 @@ export function openOfferedByKey(repeat: boolean): boolean {
   const portal = (): boolean => portalOpener?.(repeat) ?? false
   // A sprite's offer stands where a shard's would (one or the other is on the OPEN line: hud/spriteOffer.ts).
   const others = (): boolean => openOfferByKey(repeat) || openSpriteOfferByKey(repeat) || (unlockOpener?.(repeat) ?? false)
-  return portalFirst() ? portal() || others() : others() || portal()
+  // With none of those, the Region Marker of the room you stand in (hud/MarkerChip.tsx): the last thing the key opens.
+  return (portalFirst() ? portal() || others() : others() || portal()) || (!repeat && (markerOpener?.() ?? false))
+}
+
+let markerOpener: (() => boolean) | null = null
+
+/** The Region Marker chip's answer to the key (store/useMarkers.ts openMarkerByKey), lent as that chip loads. */
+export function lendMarkerOpener(open: () => boolean): void {
+  markerOpener = open
 }

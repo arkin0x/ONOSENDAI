@@ -140,13 +140,16 @@ import { CursorReadout } from './hud/CursorReadout'
 import { ViewMenu } from './hud/ViewMenu'
 import { MenuButton } from './hud/MenuButton'
 import { Compass3D } from './scene/Compass3D'
+import { RightShipButton } from './hud/RightShipButton'
 import { RecentreButton } from './hud/RecentreButton'
 import { PlaneChip } from './hud/PlaneChip'
 import { PresenceChip } from './hud/PresenceChip'
 import { FlareChip, useFlaresLoop } from './hud/FlareChip'
 import { AuroraChip, useAurorasLoop } from './hud/AuroraChip'
+import { MarkerLine, useMarkersLoop } from './hud/MarkerChip'
 import { useGravityWells } from './store/useGravityWells'
 import { startPresence } from './store/usePresence'
+import { startLiveState } from './store/liveState'
 import { hydrateRoster } from './store/useRoster'
 import { ChatDock } from './hud/ChatDock'
 import { useChatFeed } from './hooks/useChatFeed'
@@ -212,6 +215,8 @@ export default function App(): JSX.Element {
   useFlaresLoop()
   // Auroras over the room you stand in (hud/AuroraChip.tsx, store/useAuroras.ts).
   useAurorasLoop()
+  // The Region Markers of the room you stand in, and yours synced (hud/MarkerChip.tsx): nothing while the Marker is off.
+  useMarkersLoop()
   // New private messages from your agents, for the dot on AGENTS and the
   // toast; only while you have an agent (arkinox, 2026-10-11).
   useAgentDmWatch()
@@ -222,7 +227,7 @@ export default function App(): JSX.Element {
   useProofListener()
   // The chain drains to the relay from here on, whenever Live is on, and the
   // targets' positions are kept current.
-  useEffect(() => { startVersionGate(); startPublisher(); startTracker(); startPresence(); startSelfSync(); startMutes(); startHidesSync(); startMiningStats(); startStarredChunks(); startSavedMelodies(); startInventorySync(); startFeats(); watchBlockedSpectation(); startCalibration(); void useCyberspace.getState().initSigner(); useHyperspace.getState().startSync(); watchMyAvatar(); void useSecrets.getState().load(); void useInventory.getState().load(); void useBlueprints.getState().load(); void import('./lib/blueprint/smashRun').then((m) => m.startSmashes(), () => { /* asked again when the app next opens */ }); startCompilerGrant(); startLadder(); startSpriteWatch(); startCodexFinds(); startPlayerSync(); void useShardFolders.getState().load(); void useFound.getState().load(); watchComeBack(); startPersonalLists(); watchFocus(); watchNearbyReturn(); watchDoorReturn(); watchNearbyOpen() }, [])
+  useEffect(() => { startVersionGate(); startPublisher(); startTracker(); startPresence(); startLiveState(); startSelfSync(); startMutes(); startHidesSync(); startMiningStats(); startStarredChunks(); startSavedMelodies(); startInventorySync(); startFeats(); watchBlockedSpectation(); startCalibration(); void useCyberspace.getState().initSigner(); useHyperspace.getState().startSync(); watchMyAvatar(); void useSecrets.getState().load(); void useInventory.getState().load(); void useBlueprints.getState().load(); void import('./lib/blueprint/smashRun').then((m) => m.startSmashes(), () => { /* asked again when the app next opens */ }); startCompilerGrant(); startLadder(); startSpriteWatch(); startCodexFinds(); startPlayerSync(); void useShardFolders.getState().load(); void useFound.getState().load(); watchComeBack(); startPersonalLists(); watchFocus(); watchNearbyReturn(); watchDoorReturn(); watchNearbyOpen() }, [])
   // onosendai.tech/C/<hex>: a place or a region to open on, and Back and
   // Forward over the ones the View box opens (store/useCoordRoute.ts).
   useEffect(() => {
@@ -234,6 +239,8 @@ export default function App(): JSX.Element {
   useEffect(() => { startSeekTraveller() }, [])
   // PREVIEW ONLY: the Mossweave test course laid where you stand, on a page opened with ?mosscourse=1 (lib/materials/mossCourse.ts). Nothing elsewhere.
   useEffect(() => { void import('./lib/materials/mossCourse').then((m) => m.startMossCourse(), () => { /* no course this visit */ }) }, [])
+  // PREVIEW ONLY: the blocks lab, every material as a block and the Brawler built of them, laid where you stand on a page opened with ?blocklab=1 (lib/materials/blockLab.ts).
+  useEffect(() => { void import('./lib/materials/blockLab').then((m) => m.startBlockLab(), () => { /* no lab this visit */ }) }, [])
   // onosendai.tech/G/<hex>: a cairn's glyphs, looked up in the View panel's
   // GLYPHS (store/useCairns.ts); the address goes back to the root.
   useEffect(() => { startGlyphRoute() }, [])
@@ -672,6 +679,8 @@ export default function App(): JSX.Element {
             row: tutorialActive
               ? (keepsChip('chain') ? <ChainExplorer quiet beside={<>{keepsChip('nearby') ? <NearbyChip /> : null}<MutedChip /></>} /> : <div className="statusrow"><LiveChip />{keepsChip('nearby') ? <NearbyChip /> : null}<MutedChip /></div>)
               : <>
+                {/* The Region Marker's own line, above the row, only while a name shows: otherwise nothing, and the row keeps its place at the top (hud/MarkerChip.tsx). */}
+                <MarkerLine />
                 {/* NOW PLAYING after the counts, so its coming and going moves no chip before it (owner, 2026-12-06: one row,
                     one size); a flare's chip after it, so a flare coming and going never moves NOW PLAYING (review of #1250). */}
                 {/* Unpublished work is not said in the /demo tour or on TV (quiet; owner item 24), nor in the tutorial above. */}
@@ -794,6 +803,8 @@ export default function App(): JSX.Element {
       </div>
       {/* Back to the default view while a pan holds it off the cursor: under the compass, in the view menu's place (hud/RecentreButton). */}
       {!crowded && !offerUp && !modalUp && !viewMenuOpen && <RecentreButton high={compassHidden} />}
+      {/* RIGHT SHIP: in a ship tipped off upright, under the compass, faded in and out in place (hud/RightShipButton). */}
+      <RightShipButton hidden={crowded || offerUp || modalUp || viewMenuOpen || compassHidden || noHudHides} />
       {/* Not while spectating: the spectate bar owns the bottom of the screen,
           and on a foldable's wide screen the folded CHAT chip sat on top of
           it. You cannot speak from someone else's head anyway. */}

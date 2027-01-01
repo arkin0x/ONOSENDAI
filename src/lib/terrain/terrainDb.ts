@@ -50,6 +50,7 @@ import { joinDrops, tidyDrops, type Drop, type DropJoin, type KeptCharge } from 
 import { flareBlockOfSlot, isFlareSlot, tidyFlares } from '../flare/flareItem'
 import { flaresHeld } from '../flare/flareGrant'
 import { aurorasGranted } from '../aurora/auroraGrant'
+import { markerOn, markersGranted } from '../marker/markerFlag'
 import { previewHost } from '../blueprint/devGrant'
 import { CORE_BLOCK } from '../gravityWell/wellRules'
 import { shipOpen } from '../ships/released'
@@ -224,6 +225,19 @@ export interface Inventory {
    */
   auroras?: number
   /**
+   * Region Markers held (DECK-0010 §8.19): one a compile, never spent by placing. A placed Marker stands in its room and
+   * is back in the bag when picked up, so its slot shows one fewer while it stands (store/useMarkers.ts markersFree).
+   * Synced as `marker`. On the bar as MARKER_ID, only while the Marker is on (lib/marker/markerFlag.ts): off, the
+   * count is kept and carried, and the slot is not shown. These are the Grid's (the recipe of three Voidpearl).
+   */
+  markers?: number
+  /**
+   * Region Markers of the other sizes held, by tier ("5", "8", "16", "20", "24", "30"; lib/marker/markerRecipe.ts: one more
+   * Voidpearl each rank, owner 2026-12-31), as `markers` is for the Grid: one a compile, never spent by placing. Synced as
+   * `marker_<tier>`. All of them share the one slot, MARKER_ID; the placing card picks the size (hud/MarkerChip.tsx).
+   */
+  markerTiers?: Record<string, number>
+  /**
    * Salvages made and fitted, by their names in the synced record, each with its date (lib/salvage/salvage.ts): what is
    * on which tool is worked out from them (salvageState). Absent until the first one.
    */
@@ -297,6 +311,8 @@ export const POD_ID = 1002
 export const AURORA_ID = 1003
 /** The Hammer's place in the hotbar: never a block id. */
 export const HAMMER_ID = 1005
+/** The Region Marker's place in the hotbar (DECK-0010 §8.19): never a block id. */
+export const MARKER_ID = 1006
 
 /**
  * `n` more blocks of kind `id` carried: a kind newly carried takes the first
@@ -460,6 +476,21 @@ export function withoutGrantedShips(inv: Inventory): Inventory {
 export const isAurora = (id: number): boolean => id === AURORA_ID
 /** Auroras an inventory holds, placed ones included: its own, and on a preview build those granted to test with. */
 export const aurorasHeld = (inv: Pick<Inventory, 'auroras'>): number => Math.max(0, inv.auroras ?? 0) + aurorasGranted()
+/** Whether a hotbar entry is the Region Marker. */
+export const isMarker = (id: number): boolean => id === MARKER_ID
+/** The sizes of Region Marker, by the height of the region each names, smallest first (the Grid's is 12). */
+export const MARKER_ITEM_TIERS: readonly number[] = [5, 8, 12, 16, 20, 24, 30]
+/**
+ * Region Markers of one size an inventory holds, placed ones included, while the Marker is on: its own, and on a preview
+ * build those granted to test with (as many of every size, so each can be felt).
+ */
+export const markersOfTier = (inv: Pick<Inventory, 'markers' | 'markerTiers'>, tier: number): number => {
+  if (!markerOn()) return 0
+  const own = tier === 12 ? inv.markers ?? 0 : inv.markerTiers?.[String(tier)] ?? 0
+  return Math.max(0, own) + markersGranted()
+}
+/** Region Markers of every size an inventory holds, placed ones included, while the Marker is on. */
+export const markersHeld = (inv: Pick<Inventory, 'markers' | 'markerTiers'>): number => MARKER_ITEM_TIERS.reduce((n, t) => n + markersOfTier(inv, t), 0)
 
 /** How many Singularity cores a preview build tops you up to on each load, the most one well takes (DECK-0010 §8.12.3). */
 export const CORE_GRANT = 32
@@ -592,6 +623,7 @@ export function placeable(inv: Inventory): number | null {
   if (isQuarry(id)) return chargesOf(inv, id) > 0 ? id : null
   if (isFlareSlot(id)) return flaresHeld(inv, flareBlockOfSlot(id)) > 0 ? id : null
   if (isAurora(id)) return aurorasHeld(inv) > 0 ? id : null
+  if (isMarker(id)) return markersHeld(inv) > 0 ? id : null
   return (inv.counts[id] ?? 0) > 0 ? id : null
 }
 
@@ -793,6 +825,57 @@ export function withAuroras(inv: Inventory, n: number): Inventory {
   return { ...inv, auroras: a, hotbar, slot: slotEmpty(inv, inv.slot) ? free : inv.slot }
 }
 
+/**
+ * The Region Markers, `n` of them (0 or more), as withAuroras: the first time any are held they join the bar in the
+ * first empty slot (with the bar full they wait in the bag), after that only the count changes; none held, the count
+ * goes and so does the slot. While the Marker is off the count is kept and the bar left alone.
+ */
+export function withMarkers(inv: Inventory, n: number): Inventory {
+  const a = Math.max(0, Math.floor(n))
+  if (a === 0) {
+    if (inv.markers === undefined && !inv.hotbar.includes(MARKER_ID)) return inv
+    const { markers: _m, ...rest } = inv
+    void _m
+    // The one slot stays while a Marker of another size is held.
+    if (inv.markerTiers && Object.keys(inv.markerTiers).length) return rest
+    return { ...rest, hotbar: inv.hotbar.map((h) => (h === MARKER_ID ? 0 : h)) }
+  }
+  if (inv.markers !== undefined) return inv.markers === a ? inv : { ...inv, markers: a }
+  if (!markerOn() || inv.hotbar.includes(MARKER_ID)) return { ...inv, markers: a }
+  const free = freeSlot(inv)
+  if (free < 0) return { ...inv, markers: a }
+  const hotbar = [...inv.hotbar]
+  hotbar[free] = MARKER_ID
+  return { ...inv, markers: a, hotbar, slot: slotEmpty(inv, inv.slot) ? free : inv.slot }
+}
+
+/**
+ * The Region Markers of size `tier`, `n` of them, as withMarkers is for the Grid's: the Grid's go there; any other size
+ * is kept in markerTiers, and the one slot joins the bar the first time any size is held and leaves it once none is.
+ */
+export function withMarkerTier(inv: Inventory, tier: number, n: number): Inventory {
+  if (tier === 12) return withMarkers(inv, n)
+  const a = Math.max(0, Math.floor(n))
+  const k = String(tier)
+  const had = inv.markerTiers?.[k]
+  if ((had ?? 0) === a && (a > 0 || had === undefined)) return inv
+  const tiers = { ...inv.markerTiers }
+  if (a > 0) tiers[k] = a
+  else delete tiers[k]
+  const { markerTiers: _t, ...rest } = inv
+  void _t
+  let next: Inventory = Object.keys(tiers).length ? { ...rest, markerTiers: tiers } : rest
+  const any = (next.markers ?? 0) > 0 || Object.keys(tiers).length > 0
+  if (!any) return { ...next, hotbar: next.hotbar.map((h) => (h === MARKER_ID ? 0 : h)) }
+  if (!markerOn() || next.hotbar.includes(MARKER_ID) || had !== undefined) return next
+  const free = freeSlot(next)
+  if (free < 0) return next
+  const hotbar = [...next.hotbar]
+  hotbar[free] = MARKER_ID
+  next = { ...next, hotbar, slot: slotEmpty(next, next.slot) ? free : next.slot }
+  return next
+}
+
 /** The missiles, `n` of them (0 or more): only the count; the pod's slot shows it. */
 export function withMissiles(inv: Inventory, n: number): Inventory {
   const m = Math.max(0, Math.floor(n))
@@ -885,6 +968,10 @@ export function tidyInventory(v: unknown): Inventory {
     else delete counts[CORE_BLOCK]
   }
   const auroras = Number.isInteger(v.auroras) && (v.auroras as number) > 0 ? v.auroras as number : null
+  const markers = Number.isInteger(v.markers) && (v.markers as number) > 0 ? v.markers as number : null
+  const markerTiers: Record<string, number> = {}
+  if (v.markerTiers && typeof v.markerTiers === 'object') for (const [k, n] of Object.entries(v.markerTiers as Record<string, unknown>)) if (['5', '8', '16', '20', '24', '30'].includes(k) && Number.isInteger(n) && (n as number) > 0) markerTiers[k] = n as number
+  const anyMarkerTier = Object.keys(markerTiers).length > 0
   // The ships: a kind this build knows, made or (on a preview build only) granted. One made whose kind is not open on
   // this page is kept aside, off the bar, and stays there until shipsOpened finds its kind open.
   const ships: Record<string, 'made' | 'granted'> = {}
@@ -897,7 +984,7 @@ export function tidyInventory(v: unknown): Inventory {
     else if (how === 'granted' && previewHost()) ships[k.id] = how
   }
   const shipNames = shipNamesOf(v.shipNames && typeof v.shipNames === 'object' ? v.shipNames as Record<string, number> : undefined)
-  const hotbar = keptTools(v.hotbar.slice(0, HOTBAR_SLOTS), { compiler: compiler !== null, hammer: hammer !== null && compiler === null, charges: charges !== null, chargesPlus: chargesPlus !== null, flare: (b) => flaresHeld({ flares }, b) > 0, pod: pod !== null, aurora: auroras !== null || aurorasGranted() > 0, ship: (id) => ownsShipItem({ ships, shipNames }, id), voidsiren: v.voidsiren === 'made' })
+  const hotbar = keptTools(v.hotbar.slice(0, HOTBAR_SLOTS), { compiler: compiler !== null, hammer: hammer !== null && compiler === null, charges: charges !== null, chargesPlus: chargesPlus !== null, flare: (b) => flaresHeld({ flares }, b) > 0, pod: pod !== null, aurora: auroras !== null || aurorasGranted() > 0, marker: markerOn() && (markers !== null || anyMarkerTier || markersGranted() > 0), ship: (id) => ownsShipItem({ ships, shipNames }, id), voidsiren: v.voidsiren === 'made' })
   const slot = Number.isInteger(v.slot) && v.slot >= 0 && v.slot < HOTBAR_SLOTS ? v.slot : 0
   const out: Inventory = { counts, hotbar, slot }
   if (flares) out.flares = flares
@@ -913,6 +1000,8 @@ export function tidyInventory(v: unknown): Inventory {
   if (ammoCans !== null) out.ammoCans = ammoCans
   if (testCores !== null) out.testCores = testCores
   if (auroras !== null) out.auroras = auroras
+  if (markers !== null) out.markers = markers
+  if (anyMarkerTier) out.markerTiers = markerTiers
   if (v.voidsiren === 'made') out.voidsiren = 'made'
   if (Object.keys(ships).length) out.ships = ships
   if (Object.keys(shipsShut).length) out.shipsShut = shipsShut

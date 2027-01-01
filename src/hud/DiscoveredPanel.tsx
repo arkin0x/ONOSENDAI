@@ -28,7 +28,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { refreshLoot, sectorFirst, useLoot } from '../hooks/useLoot'
 import { BackupTrouble, RelayTrouble } from './RelayTrouble'
-import { bagReading, messagePreview } from '../lib/hidden'
+import { bagReading, messagePreview, type PlacedEntry } from '../lib/hidden'
 import { NFT_WORDS, replaceNftLinks } from '../lib/nftLink'
 import { useBagReadingsVersion } from '../hooks/useBagReadings'
 import { formatBytes, regionLabel, type LootItem } from '../lib/loot'
@@ -38,7 +38,7 @@ import { useCyberspace } from '../store/useCyberspace'
 import { useLootView } from '../store/useLootView'
 import { findHidden, useShards } from '../store/useShards'
 import { useMutes } from '../store/useMutes'
-import { hidesThing, NOTHING_MUTED, type Muted } from '../lib/muteList'
+import { auroraMuteKey, hidesThing, NOTHING_MUTED, type Muted } from '../lib/muteList'
 import { ProfileBadge } from './ProfileBadge'
 import { Explanation } from './Explanation'
 import { ItemIcon, distinctKinds, type ItemKind } from './ItemIcon'
@@ -78,12 +78,26 @@ export function unreadableTitle(bagId: string): string {
 
 /**
  * An opened bag with items: how many, how many in each plane when it holds
- * both (one bag holds a region and its twin, spec §7.6 Planes), and what the
- * reading says beyond them (beyondRead).
+ * both (one bag holds a region and its twin, spec §7.6 Planes), what stands
+ * placed in it (a Region Marker), and what the reading says beyond them
+ * (beyondRead).
  */
-export function openedTitle(bagId: string, count: number, planes?: { data: number; idea: number }): string {
+export function openedTitle(bagId: string, count: number, planes?: { data: number; idea: number }, placed: readonly PlacedEntry[] = []): string {
   const split = planes && planes.data > 0 && planes.idea > 0 ? ` (${planes.data} in dataspace, ${planes.idea} in ideaspace)` : ''
-  return `Opened: ${count} items${split}${beyondRead(bagReading(bagId))}`
+  const held = count > 0 ? [`${count} items${split}`] : []
+  const marker = placed.find((p) => p.kind === 'marker')
+  const what = [...held, ...(marker ? [`a Region Marker, ${marker.title}`] : [])]
+  return `Opened: ${what.join(' and ')}${beyondRead(bagReading(bagId))}`
+}
+
+/**
+ * What stands placed in a bag (lib/hidden PlacedEntry), as its row and record
+ * list it: a Region Marker, unless you muted that Marker in its room
+ * (DECK-0010 §8.19.8, `marker` tags: owner and the room's lookup id, which is
+ * the bag's own) or its owner. Your own is never muted.
+ */
+export function placedIn(it: Pick<LootItem, 'bagId' | 'lookupId'>, muted: Muted = NOTHING_MUTED, me = ''): PlacedEntry[] {
+  return (bagReading(it.bagId)?.placed ?? []).filter((p) => p.owner === me || (!muted.pubkeys.has(p.owner) && !(p.kind === 'marker' && muted.markers?.has(auroraMuteKey(p.owner, it.lookupId)))))
 }
 
 type Mode = 'hidden' | 'discovered'
@@ -170,6 +184,11 @@ function BagList({ mode }: { mode: Mode }): JSX.Element {
     ? 'Bags on the relay your keys have opened'
     : 'Bags on the relay your keys have not opened yet'
 
+  // The kinds a row shows: its items', then what stands placed in it (a Region Marker); null for none.
+  const held = (it: LootItem): ItemKind[] | null => {
+    const shown = [...(kinds.get(it.bagId)?.kinds ?? []), ...distinctKinds(placedIn(it, muted, me).map((p) => ({ type: p.kind, coin: false })))]
+    return shown.length > 0 ? shown : null
+  }
   const open = (it: LootItem): void => { setMore(false); useLootView.getState().select(it) }
   const row = (it: LootItem): JSX.Element => (
     <li key={it.key} className="loot__row">
@@ -177,8 +196,8 @@ function BagList({ mode }: { mode: Mode }): JSX.Element {
         <div className="loot__top">
           <ProfileBadge pubkey={it.author} tappable nested />
           {it.author === me && <span className="avatars__you">YOURS</span>}
-          {kinds.has(it.bagId)
-            ? <span className="tag tag--live loot__kinds" title={openedTitle(it.bagId, kinds.get(it.bagId)?.count ?? 0, kinds.get(it.bagId)?.planes)}>{kinds.get(it.bagId)?.kinds.map((k) => <ItemIcon key={`${k.type}:${k.coin}`} type={k.type} coin={k.coin} size={10} />)}</span>
+          {held(it) !== null
+            ? <span className="tag tag--live loot__kinds" title={openedTitle(it.bagId, kinds.get(it.bagId)?.count ?? 0, kinds.get(it.bagId)?.planes, placedIn(it, muted, me))}>{!kinds.has(it.bagId) && bagReading(it.bagId)?.auroras ? <Sparkles size={10} strokeWidth={2.25} aria-hidden /> : null}{held(it)?.map((k) => <ItemIcon key={`${k.type}:${k.coin}`} type={k.type} coin={k.coin} size={10} />)}</span>
             : opened.has(it.bagId) && (bagReading(it.bagId)?.auroras
               // A standing Aurora: never the empty mark, the sky's own.
               ? <span className="tag tag--live loot__kinds" title={unreadableTitle(it.bagId)}><Sparkles size={10} strokeWidth={2.25} aria-hidden /></span>

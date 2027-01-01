@@ -27,6 +27,7 @@ import { useMutes } from '../store/useMutes'
 import { useDrawReach } from './buildZoom'
 import { hiddenIn, useHideChoice } from '../store/avatarHide'
 import { AVATAR_SCALE_LIMIT, useViewPresence } from '../store/viewPresence'
+import { useLiveOf } from '../store/liveState'
 import { useVerdictFade } from './verdictFade'
 
 const REACH = GRID_RADIUS * 8
@@ -47,9 +48,11 @@ interface PersonProps {
 
 function Person({ pubkey, center, position, movedAt, movedKind, place, spawned, verdictAt }: PersonProps): JSX.Element {
   const profile = useProfile(pubkey)
+  // As they move now, while they are live (store/liveState.ts); else from their chain alone.
+  const live = useLiveOf(pubkey)
   const text = (profile?.name ?? `${pubkey.slice(0, 8)}…`).toUpperCase()
   const fade = useVerdictFade('in', verdictAt)
-  return <OtherAvatar pubkey={pubkey} color={targetColor(pubkey)} center={center} position={position} movedAt={movedAt} movedKind={movedKind} place={place} spawned={spawned || verdictAt !== undefined} label={text} labelOpacity={0.6} fade={fade} />
+  return <OtherAvatar pubkey={pubkey} color={targetColor(pubkey)} center={center} position={position} movedAt={movedAt} movedKind={movedKind} place={place} spawned={spawned || verdictAt !== undefined} label={text} labelOpacity={0.6} fade={fade} live={live} />
 }
 
 /** Someone a proven break just moved, fading out where they were drawn (store/usePresence.ts `fading`). */

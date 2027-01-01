@@ -117,6 +117,12 @@ export interface WellStepEnv {
   decel: number
   airAccel: number
   airDecel: number
+  /**
+   * A ground vehicle's ride (store/groundWell.ts): walking on round a core, its speed along the surface is turned with
+   * it whole, as a wheel's is, not cut by the part that pointed off the curve (at 128 on an 8-core well that cut held
+   * it to 73). Left out, a walker's step, as ever.
+   */
+  carry?: boolean
 }
 
 /** Scratch, written by each step: the gravity there (g), the normal of the core that held the point, the world's up. */
@@ -241,7 +247,12 @@ export function wellStep(b: WellBody, env: WellStepEnv): void {
     const at = out < LEAVE_SPEED ? env.field.snapToCore(p, env.plane, n) : -1
     if (at >= 0 && G[0] * n[0] + G[1] * n[1] + G[2] * n[2] < 0) {
       const radial = v[0] * n[0] + v[1] * n[1] + v[2] * n[2]
+      const whole = env.carry ? Math.sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]) : 0
       v[0] -= radial * n[0]; v[1] -= radial * n[1]; v[2] -= radial * n[2]
+      if (whole > 0) {
+        const along = Math.sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2])
+        if (along > 0.5 * whole) { const k = whole / along; v[0] *= k; v[1] *= k; v[2] *= k }
+      }
       b.grounded = true
       if (b.core >= 0) lockCore(b, env.field, at)
       return

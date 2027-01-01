@@ -20,6 +20,7 @@
  * | MUTE THIS ITEM | `["e", <item event id>]` | private | the item sits sealed in a bag; a public id shows you found it |
  * | MUTE (an Aurora) | `["aurora", <owner pubkey>, <room lookup id>]` | private | DECK-0010 §8.8.8: a public tag would say where the owner's Aurora is |
  * | MUTE (an owner's gravity wells in a room) | `["gravity-well", <owner pubkey>, <room lookup id>]` | private | DECK-0010 §8.12.8: as an Aurora's |
+ * | MUTE (a Region Marker) | `["marker", <owner pubkey>, <room lookup id>]` | private | DECK-0010 §8.19.8: as an Aurora's |
  *
  * Unblocking removes the entry from whichever half holds it, public too, so
  * a block made in another client can be undone here.
@@ -146,6 +147,8 @@ export interface Muted {
   auroras?: ReadonlySet<string>
   /** An owner's gravity wells in one room and its twin (DECK-0010 §8.12.8), as auroraMuteKey writes it. Absent: none. */
   wells?: ReadonlySet<string>
+  /** An owner's Region Marker in one room and its twin (DECK-0010 §8.19.8), as auroraMuteKey writes it. Absent: none. */
+  markers?: ReadonlySet<string>
 }
 
 /** The key an Aurora mute goes by in `Muted.auroras`. */
@@ -165,6 +168,7 @@ export function mutedBy(tags: readonly Tag[], self: string | null): Muted {
   const items = new Set<string>()
   const auroras = new Set<string>()
   const wells = new Set<string>()
+  const markers = new Set<string>()
   for (const t of tags) {
     const e = entryOf(t)
     if (!e || !HEX64.test(e.value)) continue
@@ -176,9 +180,12 @@ export function mutedBy(tags: readonly Tag[], self: string | null): Muted {
     } else if (e.name === 'gravity-well' && e.value !== self) {
       const lookup = typeof t[2] === 'string' ? t[2].trim().toLowerCase() : ''
       if (HEX64.test(lookup)) wells.add(auroraMuteKey(e.value, lookup))
+    } else if (e.name === 'marker' && e.value !== self) {
+      const lookup = typeof t[2] === 'string' ? t[2].trim().toLowerCase() : ''
+      if (HEX64.test(lookup)) markers.add(auroraMuteKey(e.value, lookup))
     }
   }
-  return { pubkeys, items, ...(auroras.size > 0 ? { auroras } : {}), ...(wells.size > 0 ? { wells } : {}) }
+  return { pubkeys, items, ...(auroras.size > 0 ? { auroras } : {}), ...(wells.size > 0 ? { wells } : {}), ...(markers.size > 0 ? { markers } : {}) }
 }
 
 /** One edit to the list. */
@@ -191,6 +198,9 @@ export type MuteEdit =
   /** An owner's gravity wells in one room (DECK-0010 §8.12.8): always private. */
   | { op: 'add'; tag: ['gravity-well', string, string]; private: true }
   | { op: 'remove'; tag: ['gravity-well', string, string] }
+  /** An owner's Region Marker in one room (DECK-0010 §8.19.8): always private. */
+  | { op: 'add'; tag: ['marker', string, string]; private: true }
+  | { op: 'remove'; tag: ['marker', string, string] }
 
 function same(t: unknown, name: string, value: string, third?: string): boolean {
   const e = entryOf(t)
@@ -208,7 +218,7 @@ export function applyEdit(list: Pick<ReadList, 'publicTags' | 'privateTags'>, ed
   const [name, raw] = edit.tag
   const value = raw.trim().toLowerCase()
   // An Aurora's tag names its room too: the same owner muted in two rooms is two entries.
-  const third = edit.tag[0] === 'aurora' || edit.tag[0] === 'gravity-well' ? (edit.tag as string[])[2].trim().toLowerCase() : undefined
+  const third = edit.tag[0] === 'aurora' || edit.tag[0] === 'gravity-well' || edit.tag[0] === 'marker' ? (edit.tag as string[])[2].trim().toLowerCase() : undefined
   const publicTags = copyOf(list.publicTags)
   const privateTags = copyOf(list.privateTags)
   if (edit.op === 'add') {

@@ -11,7 +11,8 @@
  * button better. Use that everywhere for keys."). Now a kind has one lucide
  * icon, named here and nowhere else: Pyramid, ScrollText, Bitcoin, KeyRound,
  * Vault and Music (hidden audio, 2026-10-23) are imported from lucide-react
- * only by this file, and
+ * only by this file, and Signpost, a placed Region Marker, is shared with the
+ * Marker's own chip (MarkerChip), and
  * __tests__/itemIcon.test.ts reads the sources under src/hud to keep it so.
  *
  * The scene is not the HUD: WorldMessages and ShardGhost draw their labels
@@ -25,18 +26,26 @@
  * at 2.5) passes that instead.
  */
 
-import { Bitcoin, Dna, DraftingCompass, KeyRound, Music, Pyramid, ScrollText, Sprout, Vault, type LucideIcon } from 'lucide-react'
-import type { HiddenType } from '../lib/hidden'
+import { Bitcoin, Dna, DraftingCompass, KeyRound, Music, Pyramid, ScrollText, Signpost, Sprout, Vault, type LucideIcon } from 'lucide-react'
+import type { HiddenType, PlacedKind } from '../lib/hidden'
 import { isPictureUri } from '../lib/itemPicture'
+
+/**
+ * What a bag row can show: a hidden thing that is taken, or a placed one that is read where it stands (a Region
+ * Marker, lib/hidden PlacedKind).
+ */
+export type ShownKind = HiddenType | PlacedKind
 
 /** A kind as a row shows it: a message that carries a Cashu token is a coin, apart from a message. */
 export interface ItemKind {
-  type: HiddenType
+  type: ShownKind
   coin: boolean
 }
 
 /** The lucide icon for a kind of hidden thing. A message with a Cashu token in it is the coin. */
-export function itemIconOf(type: HiddenType, coin = false): LucideIcon {
+export function itemIconOf(type: ShownKind, coin = false): LucideIcon {
+  // A placed Region Marker (DECK-0010 §8.19): the Signpost its chip and sheet wear (MarkerChip).
+  if (type === 'marker') return Signpost
   if (type === 'message') return coin ? Bitcoin : ScrollText
   if (type === 'key') return KeyRound
   if (type === 'chest') return Vault
@@ -66,7 +75,7 @@ export function distinctKinds(items: readonly ItemKind[]): ItemKind[] {
 }
 
 interface Props {
-  type: HiddenType
+  type: ShownKind
   /** For a message: whether it carries a Cashu token, which draws the coin instead. */
   coin?: boolean
   /** Width and height, in CSS pixels. */

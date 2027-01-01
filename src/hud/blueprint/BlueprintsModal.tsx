@@ -54,6 +54,7 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from 'react'
 import { Archive, ArchiveRestore, Hammer, PackageCheck, PackagePlus, Pin, PinOff, Rocket, DraftingCompass, ScanSearch, Sparkles, Trash2, Undo2 } from 'lucide-react'
 import { isShipPrize } from '../../lib/ships/shipDef'
+import { isRetiredWellCard } from '../../lib/gravityWell/wellItem'
 import { fromPayload } from 'sno-core/shards'
 import { useProfile } from '../../hooks/useProfile'
 import { keepOwnTable } from '../../lib/carried'
@@ -61,7 +62,7 @@ import { formatAgo, formatStamp } from '../../lib/time'
 import { blueprintSeenAs, isNewBlueprint } from '../../lib/itemsSeen'
 import type { BlueprintCard, ToyRow } from '../../lib/blueprint/blueprintDb'
 import { takeToy } from '../../lib/blueprint/smashRun'
-import { GAME_MAKER, gameNoDeploy, gamePrizeName, gameRequires, isGameCard, makesOf, isAmmoCanPrize, isAuroraPrize, isBlockPrize, isFlarePrize, isMissilePrize, isPodPrize, isQuarryPlusPrize, isQuarryPrize, isSalvagePrize, isVoidsirenPrize, toolWhat, toolsFirst } from '../../lib/blueprint/gameCard'
+import { GAME_MAKER, gameNoDeploy, gamePrizeName, gameRequires, gameSizes, isGameCard, makesOf, isAmmoCanPrize, isAuroraPrize, isMarkerPrize, isBlockPrize, isFlarePrize, isMissilePrize, isPodPrize, isQuarryPlusPrize, isQuarryPrize, isSalvagePrize, isVoidsirenPrize, toolWhat, toolsFirst } from '../../lib/blueprint/gameCard'
 import { flareModel } from '../../lib/flare/flareModel'
 import { quarryModelNow, useQuarryModel } from '../../lib/blueprint/quarryModel'
 import { podModelNow, usePodModel } from '../../lib/blueprint/podModel'
@@ -69,6 +70,7 @@ import { usePrizeTurn } from '../../lib/blueprint/prizeTurn'
 import { salvageArt } from '../../terrain/salvageArt'
 import voidsirenIcon from '../../assets/voidsiren.png'
 import { auroraModelNow, useAuroraModel } from '../../lib/aurora/auroraModel'
+import { markerModelNow, markerModelTier, useMarkerModel } from '../../lib/marker/markerModel'
 import { BLUEPRINT_MARKS, blueprintMark, type BlueprintMark } from '../../lib/blueprint/itemMark'
 import type { HeldEntry } from '../../lib/terrain/hotbarSlots'
 import { useBagOpen, type BlueprintsList } from '../../terrain/bagOpen'
@@ -113,7 +115,7 @@ export type BlueprintsTab = BlueprintsList
  * A card's summary as a finder sees it, in the sheet's words and order:
  * MATERIALS, CONSTRUCTION, PRIZE.
  */
-export function settingsParts(v: Pick<CardViews, 'record' | 'finder'>, game = false, gamePrize?: string, requires?: string): Array<[string, string]> {
+export function settingsParts(v: Pick<CardViews, 'record' | 'finder'>, game = false, gamePrize?: string, requires?: string, sizes?: string): Array<[string, string]> {
   const total = v.finder.occupied.reduce((n, o) => n + (o ? 1 : 0), 0)
   const known = v.finder.revealed.size
   return [
@@ -122,6 +124,8 @@ export function settingsParts(v: Pick<CardViews, 'record' | 'finder'>, game = fa
     ['PRIZE', prizeShort(v.record.sheet.prize.reveal, !!v.record.prizeName, gamePrize)],
     // What the prize needs to work (the missile's: the Swarm Pod; gameCard.ts gameRequires).
     ...(requires ? [['REQUIRES', requires] as [string, string]] : []),
+    // The sizes its builds come in, one blueprint for them all (the Region Marker's seven; gameCard.ts gameSizes).
+    ...(sizes ? [['SIZES', sizes] as [string, string]] : []),
   ]
 }
 
@@ -323,7 +327,7 @@ export function BlueprintRow({ card, views, fresh = false, focused = false, onAr
         {/* On a line of its own, so neither name is cut to make room for the other. */}
         {card.leftBy && <span className="item__meta held__meta"><span className="held__src">left here by <Who pubkey={card.leftBy} /></span></span>}
         <span className="bp-items__settings">
-          {settingsParts(views, game, game ? gamePrizeName(card.record.id) : undefined, game ? gameRequires(card.record.id) : undefined).map(([k, w], i) => (
+          {settingsParts(views, game, game ? gamePrizeName(card.record.id) : undefined, game ? gameRequires(card.record.id) : undefined, game ? gameSizes(card.record.id) : undefined).map(([k, w], i) => (
             <span className="bp-items__set" key={k}>{i > 0 && ' · '}<b>{k}</b> {w}</span>
           ))}
         </span>
@@ -350,6 +354,7 @@ function prizeModel(toy: ToyRow): ReturnType<typeof fromPayload> | null {
   if (isQuarryPlusPrize(toy.prize)) return quarryModelNow('rest', 'plus')
   if (isPodPrize(toy.prize)) return podModelNow()
   if (isAuroraPrize(toy.prize)) return auroraModelNow()
+  if (isMarkerPrize(toy.prize)) return markerModelNow(markerModelTier((toy.prize as { tier?: number }).tier))
   if (isFlarePrize(toy.prize)) return flareModel(toy.prize.block)
   if (toy.prize.type !== 'sno') return null
   const s = fromPayload(toy.prize.payload, toy.rowKey)
@@ -365,7 +370,9 @@ export function PrizeRow({ toy }: { toy: ToyRow }): JSX.Element {
   const pod = usePodModel(isPodPrize(toy.prize))
   // And the Aurora's Sky Projector (lib/aurora/auroraModel.ts).
   const aurora = useAuroraModel(isAuroraPrize(toy.prize))
-  const own = useMemo(() => prizeModel(toy), [toy, quarry, quarryPlus, pod, aurora])
+  // And the Region Marker's Tablet Disc (lib/marker/markerModel.ts).
+  const marker = useMarkerModel(isMarkerPrize(toy.prize), markerModelTier((toy.prize as { tier?: number }).tier))
+  const own = useMemo(() => prizeModel(toy), [toy, quarry, quarryPlus, pod, aurora, marker])
   // The prizes made in code, and the Missile Battery's and the Compiler's own models (lib/blueprint/prizeTurn.ts).
   const turned = usePrizeTurn(toy.prize)
   const shard = own ?? turned
@@ -427,6 +434,8 @@ export function useListedCards(order: 'tools' | 'newest' = 'tools'): Listed[] {
   return useMemo(() => {
     const out: Listed[] = []
     for (const card of [...cards].sort((a, b) => (order === 'tools' ? toolsFirst(a, b) : 0) || b.at - a.at)) {
+      // The six Well cards a preview gave before the Gravity Well was one blueprint (lib/gravityWell/wellItem.ts).
+      if (card.source === 'game' && isRetiredWellCard(card.record.id)) continue
       const views = cardViews(card)
       if (views) out.push({ card, views })
     }

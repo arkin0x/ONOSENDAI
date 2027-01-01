@@ -8,7 +8,7 @@
  * Pure: runs in the blocks worker, and on the page for WALK.
  */
 
-import { CHROME, COIL, crafted, fieldSide, GLASS, HULL, isWellCell, LENS, MOSS, PAD, STRUT, THRUSTER, WELL_LO, type CraftField } from './cells'
+import { CHROME, COIL, CONNECT, crafted, fieldSide, GLASS, HULL, isWellCell, isWellItemCell, LENS, MOSS, PAD, STRUT, THRUSTER, thrusterOpen, WELL_ITEM_HI, WELL_ITEM_LO, WELL_LO, type CraftField } from './cells'
 import type { Kit, Mat, V } from './kit'
 import { BLACK, GUN, MIRROR, PANELS, STEEL, VELVET, mul } from './kit'
 
@@ -29,6 +29,11 @@ export const cubeAt = (x: number, y: number, z: number): number => (x >> 3) + 4 
 
 /** About how many corners the cell at index `i` of a field asks for, from its own block and the six beside it. */
 function price(b: Uint8Array, i: number, n: number): number {
+  // A Well Core: its heart, its rings and its points (build.ts wellCore), more of each as it grows; in either look.
+  if (isWellCell(b[i])) return 760 + 110 * (b[i] - WELL_LO)
+  // A Well: its housing, six vents, its rings and its blades (build.ts wellItem), more of them as it grows; in either look.
+  if (isWellItemCell(b[i])) return 1100 + 160 * (b[i] - WELL_ITEM_LO)
+  if (!CONNECT.on) return blockPrice(b, i, n)
   const v = b[i], x0 = b[i - 1], x1 = b[i + 1], z0 = b[i - n], z1 = b[i + n], y0 = b[i - n * n], y1 = b[i + n * n]
   const sx = x0 === v || x1 === v ? 1 : 0, sy = y0 === v || y1 === v ? 1 : 0, sz = z0 === v || z1 === v ? 1 : 0, same = sx + sy + sz
   switch (v) {
@@ -60,8 +65,62 @@ function price(b: Uint8Array, i: number, n: number): number {
       return n
     }
   }
-  // A Well Core: its heart, its rings and its points (build.ts wellCore), more of each as it grows.
-  if (isWellCell(v)) return 760 + 110 * (v - WELL_LO)
+  return 0
+}
+
+/** Whether an id glows (build.ts GLOW): a Lens beside one is lit, and its lenses draw more. */
+const glows = (q: number): boolean => q === 8 || q === 12 || q === 13 || q === 42 || q === 43 || (q >= 192 && q <= 197) || (q >= WELL_LO && q <= WELL_ITEM_HI)
+/** A neighbour a block of the blocks look draws no face against: rock (any block not crafted, near enough), Hullplate, Chromeblade, Mossweave. */
+const closes = (q: number): boolean => q !== 0 && (!crafted(q) || q === HULL || q === CHROME || q === MOSS)
+
+/** About how many corners a cell of the blocks look asks for (build.ts blockCell), never less than it makes: from its open faces. */
+function blockPrice(b: Uint8Array, i: number, n: number): number {
+  const v = b[i], side = [b[i + 1], b[i - 1], b[i + n * n], b[i - n * n], b[i + n], b[i - n]]
+  let air = 0, lit = false, ends = 0
+  for (const q of side) { if (q === 0) air++; if (glows(q)) lit = true; if (q === COIL || closes(q)) ends++ }
+  switch (v) {
+    case HULL: case CHROME: {
+      // Each face that shows: its panel, a chamfer at each edge where the next cell does not close it, and at a corner
+      // where two meet, a cut point (and on Hullplate a boss).
+      let c = 0
+      for (let f = 0; f < 6; f++) {
+        if (closes(side[f])) continue
+        const free = [0, 1, 2, 3, 4, 5].filter((e) => e >> 1 !== f >> 1).map((e) => !closes(side[e]))
+        c += 4 + 4 * free.filter(Boolean).length
+        // The four corners of the face, each two edges across from each other's axis.
+        for (const [p0, q0] of [[0, 2], [0, 3], [1, 2], [1, 3]]) if (free[p0] && free[q0]) c += v === HULL ? 18 : 6
+      }
+      return c
+    }
+    // The cube's faces, its bevels between free faces and its cut corner, and the faces it shows where a joined block does not cover it.
+    case GLASS: return 24 + 14 * side.filter((q) => !closes(q) && q !== GLASS).length
+    // Its hub and beads; along each axis the beam, drawn by the first Strut of a line in its 4-cell group (the field's
+    // padding is 8, so a cell's place in its group is its index's); at each end against a block a flared foot, in the open a steel face.
+    case STRUT: {
+      const at = [i % n, Math.floor(i / n) % n, Math.floor(i / (n * n))]
+      let c = 48
+      for (let a = 0; a < 3; a++) if (side[2 * a + 1] !== STRUT || at[a === 0 ? 0 : a === 1 ? 2 : 1] % 4 === 0) c += 16
+      for (const q of side) if (q !== STRUT) c += q ? 16 : 4
+      return c
+    }
+    // Its plates, drum and rails; a side or end against a block draws less (an end 24 corners, a side 16), and so may one
+    // against the next Coil, which way it lies being its row's.
+    case COIL: return 304 - 16 * side.filter((q) => closes(q)).length
+    // Open at the back (cells.ts thrusterOpen), its housing has a floor: then its back and the way it fires are both open.
+    case THRUSTER: return 268 + (side.filter(thrusterOpen).length >= 2 ? 4 : 0)
+    // The cut stone (144 corners whole), lit its heart, and a lens in each face open to the air: bezel, floor and dome; lit, the floor is rings of light.
+    case LENS: return 144 + (lit ? 24 : 0) + air * (lit ? 72 : 48)
+    // A panel for each face that shows, and a narrow lit bevel at each of its edges where the sheet ends.
+    case MOSS: {
+      let c = 0
+      for (let f = 0; f < 6; f++) {
+        if (closes(side[f])) continue
+        c += 4
+        for (let e = 0; e < 6; e++) if (e >> 1 !== f >> 1 && side[e] !== MOSS) c += 4
+      }
+      return c
+    }
+  }
   return 0
 }
 
@@ -107,6 +166,8 @@ const SEALED: Readonly<Record<number, Mat>> = {
   [STRUT]: { ...BLACK, c: mul(BLACK.c, 0.75), rough: 0.2 }, [COIL]: { ...STEEL, c: mul(STEEL.c, 0.55) }, [THRUSTER]: GUN, [LENS]: { c: [0.05, 0.08, 0.15], rough: 0.06, sat: 0.6 },
   [MOSS]: { c: [0.02, 0.3, 0.17], rough: 0.92, mode: VELVET, sat: 1 },
   ...Object.fromEntries([72, 73, 74, 75, 76, 77].map((id) => [id, { c: [0.04, 0.03, 0.07], rough: 0.06, sat: 0.6 }])),
+  // The Wells: their steel housing.
+  ...Object.fromEntries([78, 79, 80, 81, 82, 83].map((id) => [id, { c: [0.86, 0.88, 0.92], rough: 0.24 }])),
 }
 
 /**

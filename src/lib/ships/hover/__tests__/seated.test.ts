@@ -13,7 +13,7 @@ import { APSIS, NOCTURNE, SAILFIN, UNDERTOW } from '../../shipDef'
 import { APSIS_TUNE } from '../../apsis/tune'
 import { NOCTURNE_TUNE } from '../../nocturne/tune'
 import { UNDERTOW_TUNE } from '../../undertow/tune'
-import { hoverFrame, hoverReset, setHoverTouchForTest } from '../../undertow/hover'
+import { hoverFrame, hoverReset } from '../../undertow/hover'
 import { padAsk } from '../../undertow/pad'
 import { undertowLive } from '../../undertow/state'
 import { heightSteer } from '../technique'
@@ -25,7 +25,7 @@ function settledBite(t: HoverTune): number {
 }
 
 
-afterEach(() => { useShip.setState({ seated: null }); setHoverTuneForTest(null); hoverReset(); setHoverTouchForTest(null) })
+afterEach(() => { useShip.setState({ seated: null }); setHoverTuneForTest(null); hoverReset() })
 
 const ROOT = join(__dirname, '../../../../..')
 const SHARED = ['src/lib/ships/undertow/hover.ts', 'src/lib/ships/undertow/pad.ts', 'src/hud/HoverPads.tsx', 'src/scene/trackRide.ts', 'src/store/useShip.ts']
@@ -45,7 +45,6 @@ describe('the seated craft\'s knobs', () => {
 
   it('ride APSIS and NOCTURNE with their own numbers: the airbrake\'s bite and the DRIVE pad\'s climb', () => {
     const ride = (): { bite: number; climb: number } => {
-      setHoverTouchForTest(true)
       hoverReset()
       undertowLive.speed = 200
       let out = hoverFrame(0.016, 1, 0, true)

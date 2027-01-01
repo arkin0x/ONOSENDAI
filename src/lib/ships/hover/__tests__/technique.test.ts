@@ -6,12 +6,12 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { pickHoverTune, setHoverTuneForTest } from '../profile'
 import { heightIn, hoverAfter, hoverExtra, hoverJumps, hoverTechnique, techniqueReset } from '../technique'
-import { hoverFrame, hoverKeys, hoverReset, setHoverTouchForTest } from '../../undertow/hover'
+import { hoverFrame, hoverKeys, hoverReset } from '../../undertow/hover'
 import { undertowLive } from '../../undertow/state'
 import { APSIS_TUNE } from '../../apsis/tune'
 import { NOCTURNE_TUNE } from '../../nocturne/tune'
 
-afterEach(() => { setHoverTuneForTest(null); hoverReset(); setHoverTouchForTest(null); undertowLive.speed = 0 })
+afterEach(() => { setHoverTuneForTest(null); hoverReset(); undertowLive.speed = 0 })
 
 const D = Math.PI / 180
 const steer = (deg: number): number => deg * D
@@ -26,14 +26,14 @@ describe('UNDERTOW', () => {
 
 describe('NOCTURNE: DRIFT', () => {
   it('turns its nose at once and its path only as the cushion grips: the hull slides', () => {
-    pickHoverTune('nocturne'); techniqueReset(); setHoverTouchForTest(false); undertowLive.speed = 200
-    const out = hoverFrame(0.1, 1, steer(50), true)
+    pickHoverTune('nocturne'); techniqueReset(); undertowLive.speed = 200
+    const out = hoverFrame(0.1, 0.5, steer(50), true)
     // The path turns far less than the nose asked in the first tenth of a second; the nose is drawn ahead.
     expect(out.yaw).toBeLessThan(steer(50) * 0.4)
     expect(undertowLive.noseYaw).toBeGreaterThan(0)
     // Held, the path catches up with the nose's turn, the slip settling at the turn over the grip.
     let o = out
-    for (let i = 0; i < 60; i++) o = hoverFrame(0.05, 1, steer(50), true)
+    for (let i = 0; i < 60; i++) o = hoverFrame(0.05, 0.5, steer(50), true)
     expect(o.yaw).toBeCloseTo(steer(50), 2)
     expect(hoverExtra.slip).toBeCloseTo(steer(50) / NOCTURNE_TUNE.drift!.grip, 2)
     // Sliding costs speed.
@@ -41,7 +41,7 @@ describe('NOCTURNE: DRIFT', () => {
   })
 
   it('never turns at rest: a slide left over settles back onto the path', () => {
-    pickHoverTune('nocturne'); techniqueReset(); setHoverTouchForTest(false); undertowLive.speed = 0
+    pickHoverTune('nocturne'); techniqueReset(); undertowLive.speed = 0
     hoverExtra.slip = 0.2
     let turned = 0
     for (let i = 0; i < 60; i++) turned += hoverFrame(0.05, 0, 0, true).yaw * 0.05
@@ -51,7 +51,6 @@ describe('NOCTURNE: DRIFT', () => {
 
   it('pivots its nose on one airbrake: a tap swings the tail', () => {
     pickHoverTune('nocturne'); techniqueReset(); undertowLive.speed = 200
-    setHoverTouchForTest(false)
     hoverKeys.right = true
     for (let i = 0; i < 20; i++) hoverFrame(0.016, 0, 0, true)
     hoverKeys.right = false

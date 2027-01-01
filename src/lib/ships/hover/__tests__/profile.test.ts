@@ -4,7 +4,7 @@
  */
 import { afterEach, describe, expect, it } from 'vitest'
 import { HOVER, hoverTuneOf, pickHoverTune, setHoverTuneForTest, type HoverTune } from '../profile'
-import { hoverFrame, hoverReset, setHoverTouchForTest } from '../../undertow/hover'
+import { hoverFrame, hoverReset } from '../../undertow/hover'
 import { padAsk } from '../../undertow/pad'
 import { undertowLive } from '../../undertow/state'
 import { UNDERTOW_TUNE } from '../../undertow/tune'
@@ -21,11 +21,10 @@ function settledBite(t: HoverTune): number {
 }
 
 
-afterEach(() => { setHoverTuneForTest(null); hoverReset(); setHoverTouchForTest(null) })
+afterEach(() => { setHoverTuneForTest(null); hoverReset() })
 
 /** The path's turn, degrees a second, with the right airbrake held out for two seconds. */
 function brakeTurn(): number {
-  setHoverTouchForTest(true)
   hoverReset()
   undertowLive.speed = 200
   let out = hoverFrame(0.016, 1, 0, true)

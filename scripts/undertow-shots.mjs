@@ -141,7 +141,15 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name ==
   await shot('grid')
   await cluster('behind')
   const caps = await visible('.hoverpad__caps')
-  check(name, isPhone ? 'a phone prints no keys on the pads' : 'a mouse and keys: the keys printed on the pads, no key strip, no desk lever', isPhone ? !caps : caps && !(await visible('.terrain-shipkeys')) && !(await visible('.ship-throttle-desk')), JSON.stringify({ caps }))
+  if (hybrid) {
+    // Whatever the pads show before any press, W drives a touch laptop: the keys ask whenever no pointer holds DRIVE.
+    await page.keyboard.down('KeyW')
+    const kwNow = () => page.evaluate(async () => ({ drive: (await import('/src/lib/ships/undertow/pad.ts')).hoverDrive(), accel: (await import('/src/lib/ships/flight.ts')).shipFlight.accel ?? 0 }))
+    let kw = await kwNow()
+    for (const t0 = Date.now(); Date.now() - t0 < 6000 && !(kw.drive === 1 && kw.accel > 0.5);) { await page.waitForTimeout(80); kw = await kwNow() }
+    await page.keyboard.up('KeyW')
+    check(name, 'a touch laptop: W drives before any press, the pads up or not', kw.drive === 1 && kw.accel > 0.5, JSON.stringify({ ...kw, caps }))
+  } else check(name, isPhone ? 'a phone prints no keys on the pads' : 'a mouse and keys: the keys printed on the pads, no key strip, no desk lever', isPhone ? !caps : caps && !(await visible('.terrain-shipkeys')) && !(await visible('.ship-throttle-desk')), JSON.stringify({ caps }))
   const drive = await padBox('.hoverdrive'), steerPad = await padBox('.hoverpad.hoversteer')
   let cdp, dx0, dy0, sx0, sy0, thumbs
   if (isPhone || hybrid) {
@@ -199,6 +207,8 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name ==
   } else {
     // W held is DRIVE all the way up, no stages: the thrusters burn full tilt; let go, it coasts and they dim (owner, 2027-01-01).
     const fl = async () => page.evaluate(async () => { const f = (await import('/src/lib/ships/flight.ts')).shipFlight; const u = (await import('/src/lib/ships/undertow/state.ts')).undertowLive; const p = await import('/src/lib/ships/undertow/pad.ts'); return { accel: Math.round((f.accel ?? 0) * 100) / 100, asked: Math.round(f.asked), speed: Math.round(f.speed), drive: p.hoverDrive(), strafe: Math.round(f.strafe * 100) / 100, l: Math.round(u.brakeL * 100) / 100, r: Math.round(u.brakeR * 100) / 100 } })
+    // A slow runner draws few frames after a picture: wait for the frames, not the clock.
+    const flUntil = async (test, ms) => { const t0 = Date.now(); let v = await fl(); while (Date.now() - t0 < ms && !test(v)) { await page.waitForTimeout(80); v = await fl() } return v }
     const full = await fl()
     check(name, 'W held: DRIVE all the way up, the thrusters full tilt, the speed asked climbing smoothly', full.accel > 0.9 && full.drive === 1, JSON.stringify(full))
     await shot('desk-throttle')
@@ -209,18 +219,23 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name ==
     check(name, 'W let go: it coasts, and the thrusters dim', coast.accel < 0.2 && coast.drive === 0, JSON.stringify(coast))
     // A held: a full stick within about a quarter second, and the left airbrake eased out past 90%.
     await page.keyboard.down('KeyA')
-    await page.waitForTimeout(600)
-    const a = await fl()
+    const a = await flUntil((v) => v.strafe < -0.97 && v.l > 0.6, 6000)
     check(name, 'A held is a full stick, and the left airbrake comes out', a.strafe < -0.97 && a.l > 0.6 && a.r < 0.05, JSON.stringify(a))
     await shot('desk-steer')
     await page.keyboard.up('KeyA')
-    await page.waitForTimeout(500)
+    const let0 = await flUntil((v) => Math.abs(v.strafe) < 0.05 && v.l < 0.2, 6000)
+    check(name, 'A let go: the stick back to the middle, the airbrake in', Math.abs(let0.strafe) < 0.05 && let0.l < 0.2, JSON.stringify(let0))
     await page.keyboard.down('KeyS')
-    await page.waitForTimeout(500)
-    const b = await fl()
+    const b = await flUntil((v) => v.l > 0.8 && v.r > 0.8, 6000)
     check(name, 'S held: both airbrakes out, the full brake, and the thrusters dim', b.l > 0.8 && b.r > 0.8 && b.accel < 0.2, JSON.stringify(b))
     await shot('desk-brake')
     await page.keyboard.up('KeyS')
+    // Q held in TERRAIN reaches the ride: the left airbrake alone (the tools' key handler leaves Q, E and F to a hovercraft).
+    await flUntil((v) => v.l < 0.2 && v.r < 0.2, 6000)
+    await page.keyboard.down('KeyQ')
+    const q = await flUntil((v) => v.l > 0.8, 6000)
+    await page.keyboard.up('KeyQ')
+    check(name, 'Q held: the left airbrake out, the right in', q.l > 0.8 && q.r < 0.2, JSON.stringify(q))
     // Space does nothing in a hovercraft: no JUMP.
     await page.waitForTimeout(600)
     const before = await state()
@@ -266,6 +281,11 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name ==
   for (const [what, spec] of [...posed, ['cork', { id: 'HV-CORK-1024', s: 512, w: 0, v: 256 }]]) { await put(spec); await page.waitForTimeout(what === 'impact' ? 90 : 2500); await shot(what) }
   await view(false)
   await cluster('seat')
+  // The seat's number sits with the dash: over the hotbar, lifted only over a control right under it (a narrow phone's LOOK).
+  await page.waitForFunction(() => !!document.querySelector('.ship-screen-hud text'), null, { timeout: 8000 }).catch(() => {})
+  const num = await page.evaluate(() => { const t = document.querySelector('.ship-screen-hud text'); const r = t?.getBoundingClientRect(); const look = document.querySelector('.hoverpad.hoverlook')?.getBoundingClientRect(); const bar = document.querySelector('.terrain-hotbar')?.getBoundingClientRect(); return { bottom: r ? Math.round(r.bottom) : null, lookTop: look ? Math.round(look.top) : null, barTop: bar ? Math.round(bar.top) : null, h: innerHeight } })
+  const lowEnough = num.bottom !== null && num.bottom > num.h * 0.62 && num.bottom <= (isPhone ? num.lookTop : num.barTop) + 1
+  check(name, 'seat: the number down with the dash, over the controls under it, never on them', lowEnough, JSON.stringify(num))
   for (const [what, spec] of posed) { await put(spec); await page.waitForTimeout(what === 'impact' ? 90 : 2000); await shot('seat-' + what) }
   // The black sun behind the deck: the sun's ring is drawn before the seat's depth clear, so the deck hides it.
   const sunOrder = await page.evaluate(() => {

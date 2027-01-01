@@ -11,16 +11,21 @@ import { useCyberspace } from '../store/useCyberspace'
 import { useFollowView } from '../store/followView'
 import { useShip } from '../store/useShip'
 import { seatHudRoll } from '../lib/ships/rideLook'
+import { speedSpan } from '../lib/ships/undertow/hud'
 
 /** How often it is drawn, ms. */
 const EVERY_MS = 50
 
-/** The highest top of a control standing in the middle of the screen (a narrow phone's LOOK: hud/HoverPads.tsx), px. */
-function middleControlTop(w: number): number | undefined {
+/**
+ * The highest top of a control standing under the number (a narrow phone's LOOK: hud/HoverPads.tsx), px: only one the
+ * number's own width crosses, so DRIVE beside it never lifts it off the dash.
+ */
+function middleControlTop(w: number, h: number): number | undefined {
+  const [left, right] = speedSpan(w, h)
   let top: number | undefined
   for (const el of document.querySelectorAll('.hoverpad')) {
     const r = el.getBoundingClientRect()
-    if (r.width > 0 && r.left < w / 2 + 80 && r.right > w / 2 - 80) top = Math.min(top ?? Infinity, r.top)
+    if (r.width > 0 && r.left < right && r.right > left) top = Math.min(top ?? Infinity, r.top)
   }
   return top
 }
@@ -48,7 +53,7 @@ export function ShipScreenHud(): JSX.Element | null {
       if (!el) return
       const w = window.innerWidth, h = window.innerHeight
       const speed = Math.round(Math.abs(shipFlight.speed) * 2) / 2
-      const keepAbove = middleControlTop(w)
+      const keepAbove = middleControlTop(w, h)
       const key = `${w}x${h}:${speed}:${shipFlight.top}:${keepAbove ?? ''}`
       if (key === was) return
       was = key

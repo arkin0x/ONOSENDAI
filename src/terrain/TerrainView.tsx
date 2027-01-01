@@ -1523,6 +1523,8 @@ export function terrainKeys(on: EventTarget): () => void {
       // A card or the report up: ULTRASURVEY's key closes it, as G closes the card on foot, and charges nothing.
       if (surveyCardUp() && seatHoldOfKey(seated, e.code) === 'ultrasurvey') { take(); if (!e.repeat) closeAndRecapture(closeSurveyCard); return }
       if (pressSeatKey(e.code, e.repeat)) { take(); return }
+      // A hovercraft's airbrakes are Q and E, and APSIS's float sinks on F (hooks/useKeyboard.ts walkKeyDown): left to it.
+      if (seated.ground?.hover && (e.code === 'KeyQ' || e.code === 'KeyE' || e.code === 'KeyF')) return
       if (e.code === 'KeyF' || e.code === 'KeyQ' || e.code === 'KeyG' || e.code === 'KeyE') { take(); return }
     }
     // Behind you in VIEW the tools' keys rest; the arrows and Q are VIEW's own, on a cursor and a zoom that leave you.

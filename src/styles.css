@@ -22250,8 +22250,18 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 .hoverpad__caps--drive .hoverpad__cap { left: 50%; translate: -50% 0; }
 .hoverpad__cap--top { top: 8px; }
 .hoverpad__caps--drive .hoverpad__cap--bottom { left: auto; right: 18px; bottom: 30px; translate: none; }
+/* A racer's own middle control (hud/HoverPads.tsx RACER_MIDDLE: APSIS's FLOAT rocker) stands over LOOK, as wide. */
+.racer-middle {
+  position: fixed;
+  right: calc(var(--controls-right) + 122px);
+  bottom: calc(var(--walkside-bottom) + var(--walkside-lift) + clamp(64px, calc(100vw - 305px), 104px) + 10px);
+  z-index: 103;
+  width: clamp(64px, calc(100vw - 305px), 104px);
+  pointer-events: auto;
+}
 /* The speed from behind at the hotbar's right end lifts the cluster, LOOK and DRIVE together (ShipSpeed liftPad). */
 .app:has(.ship-speed--edge) .hoverdrive,
+.app:has(.ship-speed--edge) .racer-middle,
 .app:has(.ship-speed--edge) .hoverpad.hoverlook { translate: 0 calc(-1 * var(--speed-lift, 0px)); }
 
 /* ---- MAIN's bottom, decluttered (owner, 2026-12-03: "build it as mocked"; terrain/TerrainDock.tsx) ----
@@ -22580,6 +22590,8 @@ body:has(.terrainview.is-behind) :is(.terrain-held, .terrain-compiler, .terrain-
   /* Not on a laptop with a touch screen as well (TerrainDock.tsx touchCapable): its fingers keep the thumb buttons. */
   /* The cards' NUDGE pad is no thumb button: a mouse opens it from NUDGE over the cards, in GO as in VIEW (hud/PlaceNudge.tsx). */
   .app:has(.terraindock:not(.terraindock--touch)) :is(.touchpad:not(.touchpad--place), .walkside) { display: none; }
+  /* A racer's STEER stays with a mouse too (hud/HoverPads.tsx): live under A and D, its keys printed on it (owner, 2027-01-01). */
+  .app:has(.terraindock:not(.terraindock--touch)) .touchpad:has(.hoversteer) { display: block; }
   .app:has(.terraindock:not(.terraindock--touch)) .terrain-tools > :is(.terrain-act--place, .terrain-tools__slot--smash, .terrain-tools__slot--survey) { visibility: hidden; pointer-events: none; }
   /* A seat's WEAPON stays with a mouse (store/useSeatWeapon.ts): its holds carry their keys (R, F), and nothing else on
      the screen says the seat has them. */

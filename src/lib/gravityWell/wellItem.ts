@@ -24,9 +24,10 @@
  * the one of the core in the middle. Compiling any Well Core teaches it: its card is due once any Well Core was ever
  * collected, on any device (lib/blueprint/unlockRules.ts 'crafted').
  *
- * Off until WELL_ITEM_RELEASED: until then only a preview's `?wells=1` (wellGrant.ts) compiles them or shows their
- * blueprints, and nothing else on the page says they exist. The block kinds themselves are always known, so one made on
- * a preview is never an unknown block.
+ * Out for everyone since 2.72.0 (owner, 2027-01-01: "all pass. ship it."). WELL_ITEM_RELEASED, one word, closes them
+ * again: then only a preview's `?wells=1` (wellGrant.ts) compiles them or shows their blueprints, and nothing else on
+ * the page says they exist. The block kinds themselves are always known, so one made on a preview is never an unknown
+ * block. The grant's test kit stays on previews only.
  */
 
 import { arrangementFrom } from '../blueprint/arrangement'
@@ -35,8 +36,8 @@ import { WELL_CORES, type WellCoreDef } from './wellCore'
 import { radiusOf } from './wellRules'
 import { wellsGranted } from './wellGrant'
 
-/** The Wells: off for everyone until the owner has felt them on a preview. */
-export const WELL_ITEM_RELEASED: boolean = false
+/** The Wells: out for everyone (owner, 2027-01-01, after his preview test). */
+export const WELL_ITEM_RELEASED: boolean = true
 let releasedForTest: boolean | null = null
 /** Whether the Wells' recipes, blueprints and placing work on this page: released, or a preview's grant. */
 export const wellItemsOpen = (): boolean => (releasedForTest ?? WELL_ITEM_RELEASED) || wellsGranted()

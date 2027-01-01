@@ -3,7 +3,7 @@
  * each a Well Core in a Coil on every face, Cobaltine in the other 20 inner cells and a Chromeblade shell without its
  * corners, the same from every side, compiling into one block-sized Well of its own, its own stack; a sculpted piece
  * with a picture, never a cube; ONE Gravity Well blueprint for the six, its middle any Well Core, taught by compiling any
- * Well Core; behind the preview's grant until released, and nothing of it anywhere while closed.
+ * Well Core; out for everyone (the preview's grant opens them where they are closed), and nothing of it anywhere while closed.
  */
 
 import '../../../test/materialsOn'
@@ -159,12 +159,14 @@ describe('the entry says it was placed from a Well (§8.12.4)', () => {
 })
 
 describe('compiling one, and its blueprint', () => {
-  it('is off for everyone until released', () => {
-    expect(WELL_ITEM_RELEASED).toBe(false)
-    expect(wellItemsOpen()).toBe(false)
+  it('is out for everyone: open with no grant, on the production host too', () => {
+    expect(WELL_ITEM_RELEASED).toBe(true)
+    vi.stubGlobal('location', { hostname: 'www.onosendai.tech', search: '' })
+    try { expect(wellItemsOpen()).toBe(true) } finally { vi.unstubAllGlobals() }
   })
 
   it('closed, nothing of it: the smash yields nothing of it, no blueprint, no name, no card, no codex row, no flare', async () => {
+    setWellItemsReleasedForTest(false)
     for (const w of WELL_ITEMS) {
       const { found } = await compile(WELL_RECIPES.get(w.x)!, deps())
       expect(found.some((f) => f.prize.type === 'block' && f.prize.block === w.id), w.name).toBe(false)
@@ -177,7 +179,8 @@ describe('compiling one, and its blueprint', () => {
     expect(grantAsked('all')!.some(isWellItem)).toBe(false)
   }, 60_000)
 
-  it('the preview\'s grant opens them on a preview host, never on the production host', () => {
+  it('closed, the preview\'s grant opens them on a preview host, never on the production host', () => {
+    setWellItemsReleasedForTest(false)
     setWellsGrantForTest(true)
     vi.stubGlobal('location', { hostname: 'www.onosendai.tech', search: '' })
     try { expect(wellItemsOpen()).toBe(false) } finally { vi.unstubAllGlobals() }

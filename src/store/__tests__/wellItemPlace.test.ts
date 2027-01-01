@@ -16,6 +16,9 @@ import { setWellsGrantForTest } from '../../lib/gravityWell/wellGrant'
 import type { RoomBags } from '../useAuroras'
 import { ownWellEntries, ownWellRooms, resetOwnWellsForTest } from '../wellOwn'
 import { testWellsIn } from '../wellTest'
+import { wellField } from '../wellHold'
+import { coreRadiusOf } from '../../lib/gravityWell/wellRules'
+import { ringRadius, tubeShowAt } from '../../lib/ships/orbit'
 import {
   NO_CORES, NO_WELL, beginWellPlacing, ownWellStandingAt, pickUpWell, placeWell, resetGravityWellsForTest, runHeldWritesForTest, setWellDeps, setWellSay, setWellStrength, takeRoom,
   useGravityWells, type WellDeps,
@@ -75,7 +78,7 @@ beforeEach(() => {
   setWellDeps(DEPS())
 })
 
-afterEach(() => { resetGravityWellsForTest(); setWellDeps(null); setWellSay(null); setWellsGrantForTest(false); vi.unstubAllGlobals() })
+afterEach(() => { resetGravityWellsForTest(); setWellDeps(null); setWellSay(null); setWellsGrantForTest(false); wellField.clear(); vi.unstubAllGlobals() })
 
 describe('placing a well from a Well', () => {
   it('opens only with that Well held, and the card is its size alone', () => {
@@ -186,6 +189,49 @@ describe('placing a well from a Well', () => {
     expect([tag(entries[0], 'status'), tag(entries[0], 'from')]).toEqual([undefined, 'well'])
     expect(cores).toBe(2)
     expect(items[2]).toBe(0)
+  })
+
+  // Orbits (store/shipOrbit.ts), the pull on a seated ship (store/shipWells.ts) and the wall round a core read only the
+  // field (store/wellHold.ts wellField): a well placed from a Well must stand in it exactly as one placed from cores, so
+  // it gets the tube, pulls a parked ship to its surface and keeps ships off its core (store/__tests__/shipOrbit.test.ts).
+  it('stands in the field as a well of its cores, the same as one placed from cores: its core, its ring and its tube', async () => {
+    const seen = (): number[] => {
+      expect(wellField.n).toBe(1)
+      expect(wellField.going(0)).toBe(false)
+      const out = new Float64Array(4)
+      expect(wellField.coreFrom(0, HEAD, 0, out)).toBe(true)
+      return [...out]
+    }
+    const at = { ...HEAD, z: HEAD.z + 3n }
+    takeRoom(room())
+    await flush()
+    items = { 8: 1 }
+    beginWellPlacing(at, 0, HEAD, 8)
+    expect(placeWell(8, '1', HEAD)).toBeNull()
+    await flush()
+    expect(tag(ownWellEntries(ME, LOOKUP)[0], 'from')).toBe('well')
+    const fromWell = seen()
+    expect(fromWell).toEqual([0, 0, 3, coreRadiusOf(8)])
+    expect(wellField.rampOf(wellField.keyOf(0), 50_000 + 2_000)).toBe(1)
+    // Its tube shows from the orbit's own distance for that core, round its ring.
+    expect(tubeShowAt(fromWell[3])).toBeGreaterThan(ringRadius(fromWell[3]))
+    // Picked up and placed again from cores, at the same spot: the field is the same.
+    now += 5_000
+    expect(await pickUpWell(LOOKUP, ownWellEntries(ME, LOOKUP)[0].id)).toBe(true)
+    now += 60_000
+    await runHeldWritesForTest()
+    resetGravityWellsForTest()
+    resetOwnWellsForTest([ME])
+    wellField.clear()
+    setWellDeps(DEPS())
+    takeRoom(room())
+    await flush()
+    cores = 8
+    beginWellPlacing(at, 0, HEAD)
+    expect(placeWell(8, '1', HEAD)).toBeNull()
+    await flush()
+    expect(tag(ownWellEntries(ME, LOOKUP)[0], 'from')).toBeUndefined()
+    expect(seen()).toEqual(fromWell)
   })
 
   it('cores in hand no longer open the card on their own after the Wells (PLACE sets them down as blocks), but the old way still pays in cores', () => {

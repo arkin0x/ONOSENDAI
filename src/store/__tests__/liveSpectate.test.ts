@@ -33,7 +33,7 @@ vi.mock('../../lib/worldClock', async (real) => ({ ...(await real<typeof import(
 import { regionKeyAt } from '../../lib/shardCrypto'
 import { bytesToHex } from '../../lib/events'
 import { sealLive, voucherTemplate } from '../../lib/live/envelope'
-import { roomBase, writeLive } from '../../lib/live/message'
+import { roomBase, writeLive, type LiveMessage } from '../../lib/live/message'
 import type { LiveFrame } from '../../lib/live/writer'
 import { signLive } from '../../lib/signers'
 import type { Position } from '../../lib/space'
@@ -74,11 +74,11 @@ function watch(on: boolean): void {
   } as never)
 }
 
-/** A live message of theirs, sealed to the room they stand in: `x` gibsons along from FAR, their up `u`. */
+/** A live message of theirs, sealed to the room they stand in: `x` gibsons along from FAR; with `u`, their up, and a look along +x (the track carries an up on its turns). */
 const from = async (x: number, u?: [number, number, number]): Promise<NostrEvent> => {
   const now = Date.now(), b = roomBase(FAR)
   const g = (p: bigint, c: bigint): number => Number(p - c) * 16
-  const text = writeLive({ v: 1, t: now, g: 0, w: 15_000, p: 0, m: [[0, g(FAR.x, b.x) + x * 16, g(FAR.y, b.y), g(FAR.z, b.z), 0]], ...(u ? { u } : {}), k: finalizeEvent(voucherTemplate(getPublicKey(session), now / 1_000) as never, walker) as never }).text
+  const text = writeLive({ v: 1, t: now, g: 0, w: 15_000, p: 0, m: [[0, g(FAR.x, b.x) + x * 16, g(FAR.y, b.y), g(FAR.z, b.z), 0]], ...(u ? { u, l: [[0, 127, 0, 0]] as LiveMessage['l'] } : {}), k: finalizeEvent(voucherTemplate(getPublicKey(session), now / 1_000) as never, walker) as never }).text
   return sealLive(theirs, text, session, now / 1_000, signLive)
 }
 const body = (): LiveFrame => ({ t: Date.now(), origin: AT, x: 0, y: 0, z: 0, mode: 0, plane: 0, look: [0, 0, 1], up: [0, 1, 0], item: '', ship: null })

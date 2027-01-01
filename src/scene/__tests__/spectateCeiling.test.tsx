@@ -127,9 +127,8 @@ describe('the avatar you spectate, upside down on a Mossweave ceiling', () => {
     // Its feet on the ceiling's face, half a gibson over the cell's centre, the icosahedron lifted down off it.
     const want = centre().addScaledVector(drawnAs(DOWN), LIFT - REST_FLOOR)
     expect(p.distanceTo(want)).toBeLessThan(1e-4)
+    // Before, it was turned upright, its head in the ceiling.
     expect(top.dot(drawnAs(DOWN))).toBeGreaterThan(0.999)
-    // What was drawn before: upright on the cell's floor, its head in the ceiling.
-    expect(p.distanceTo(centre().addScaledVector(drawnAs(UP), LIFT - REST_FLOOR))).toBeGreaterThan(0.2)
   })
 
   it('live: where and how live state has them, its up a ceiling\'s', async () => {

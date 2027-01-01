@@ -25,7 +25,7 @@ export const GAME_GLOW = 0.5
 /** The speed light's own share: it is read from the seat, so it stays bright. */
 const LAMP_GLOW = 0.75
 /** The cab's color line from the seat: dim at rest, this at full ACCEL (it is close to the eye). */
-const CAB_LINE = 0.5
+const CAB_LINE = 0.26
 
 /** What the craft shows this frame. Every number is checked: a NaN never reaches a color or a matrix. */
 export interface UndertowShow {
@@ -211,7 +211,7 @@ export function buildUndertowBody(opts: { lite?: boolean; seat?: boolean } = {})
     // from the seat: the cab's color line comes up with ACCEL, and each side of the front hoop lights amber with its airbrake
     if (built.cab) {
       built.cab.line.color.copy(accentC).multiplyScalar(CAB_LINE * (0.4 + 0.6 * accel))
-      built.cab.lamps.forEach((m, k) => m.color.copy(lampC.on).multiplyScalar(0.04 + 1.1 * brake[k]))
+      built.cab.lamps.forEach((m, k) => m.color.copy(lampC.on).multiplyScalar(0.012 + 0.85 * brake[k]))
     }
     // speed as light on the craft: one smooth fill along the hood, white-hot and gently pulsing at the top
     if (speedM) {

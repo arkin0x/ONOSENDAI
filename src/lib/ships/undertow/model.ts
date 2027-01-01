@@ -247,7 +247,7 @@ function dash(b, col) {
  * the front hoop is a pointed arch that stands clear of the road and the eye has its headroom.
  * Stations [z, half width, shoulder, ridge], the heights from the eye. Flat facets, hard edges.
  */
-const CAB = [[-0.35, 0.5, -0.12, 0.27], [0.9, 0.62, 0, 0.44], [2.3, 0.5, -0.04, 0.18]]
+const CAB = [[-0.35, 0.5, -0.12, 0.4], [0.9, 0.62, 0, 0.5], [2.3, 0.5, -0.04, 0.2]]
 const CAB_TAIL = [3.7, -0.1], CAB_FOOT = -1.3
 /** The coaming's line along the hull, right side: from a point at the dash's wing, round the cab's foot, to the tail's point. */
 const COAMING = [[0.8, 1.42, -1.04], [0.7, 1.47, -0.8], [0.55, 1.505, -0.35], [0.575, 1.61, 0.2], [0.635, 1.715, 0.9], [0.58, 1.8, 1.6], [0.51, 1.795, 2.3], [0.26, 1.765, 3.0], [0, 1.74, 3.7]]
@@ -308,12 +308,12 @@ function cabGlass(accent) {
         float zt = vP.z * 50.0;
         float five = 1.0 - step(0.5, mod(floor(zt), 5.0));
         float up = vUv.y - 0.5;
-        float tick = step(0.84, fract(zt)) * step(0.004, up) * (1.0 - step(mix(0.016, 0.032, five), up));
-        float hair = step(0.04, up) * (1.0 - step(0.043, up));
+        float tick = step(0.88, fract(zt)) * step(0.004, up) * (1.0 - step(mix(0.008, 0.016, five), up));
+        float hair = step(0.02, up) * (1.0 - step(0.0215, up));
         float e = max(tick, hair) * (1.0 - 0.75 * aft);
         a += e * 0.1;
         vec3 cold = vec3(0.62, 0.8, 1.0);
-        vec3 add = cold * (fr * 0.12 + band * 0.035 * (0.4 + 0.6 * aft)) + mix(cold, edge, 0.6) * e * 0.3;
+        vec3 add = cold * (fr * 0.12 + band * 0.035 * (0.4 + 0.6 * aft)) + mix(cold, edge, 0.6) * e * 0.2;
         // premultiplied: all of it scaled by fade fades it (scene/ships/ShipCockpit.tsx)
         gl_FragColor = vec4(tint * a + add, clamp(a, 0.0, 0.9)) * fade;
       }`,
@@ -346,7 +346,7 @@ function cab(b, m, col, eye) {
   const two = (on, key, g) => on.add(key, g, mir(g))
   // ---- the hoops: a leg up from the hull to the shoulder, then the pitch of the roof to the ridge. The front one faces the pilot; the two behind face forward.
   const hoop = (i, d, w, face) => two(c, 'black', bar([ft(i), sh(i), rg(i)], HOOP(d, w), [0, 0, face], (t) => 1 - 0.28 * Math.max(0, t * 2 - 1)))
-  hoop(0, 0.034, 0.02, 1); hoop(1, 0.04, 0.034, -1); hoop(2, 0.03, 0.024, -1)
+  hoop(0, 0.024, 0.013, 1); hoop(1, 0.04, 0.03, -1); hoop(2, 0.03, 0.022, -1)
   // ---- the rails: down each shoulder and down the ridge, drawn to a point at the tail
   const toTail = (t) => Math.min(1, (1 - t) * 3)
   two(c, 'black', bar([sh(0), sh(1), sh(2), tail], DIA(0.008, 0.006), [0, 1, 0], toTail))
@@ -356,22 +356,22 @@ function cab(b, m, col, eye) {
   two(c, 'black', fang(sh(1), sh(0), 0.24, 0.02)); two(c, 'black', fang(sh(1), sh(2), 0.3, 0.02)); c.add('black', fang(rg(1), rg(0), 0.26, 0.022), fang(rg(1), rg(2), 0.3, 0.022))
   two(c, 'black', fang(sh(2), sh(1), 0.22, 0.015)); two(c, 'black', fang(sh(2), tail, 0.3, 0.015)); c.add('black', fang(rg(2), rg(1), 0.2, 0.016), fang(rg(2), tail, 0.3, 0.016))
   // ---- the color: one fine line under the ridge, from the front hoop to the last
-  const under = (p) => [p[0], p[1] - 0.017, p[2]]
-  c.add('cabLine', lineBar([under(rg(0)), under(rg(1)), under(rg(2))], 0.0035, [0, 1, 0]))
+  const under = (p) => [p[0], p[1] - 0.015, p[2]]
+  c.add('cabLine', lineBar([under(rg(0)), under(rg(1)), under(rg(2))], 0.002, [0, 1, 0]))
   // ---- the seat's headrest behind the eye: a pointed blade between two shoulders, the color down its edges
   const hT = [0, E - 0.17, ze + 0.36], hN = [0.085, E - 0.25, ze + 0.33], hS = [0.27, E - 0.4, ze + 0.36], hB = [0.22, E - 1.0, ze + 0.4], hK = [0, E - 0.3, ze + 0.47], hF = [0, E - 0.45, ze + 0.325], hKb = [0, E - 1.0, ze + 0.52]
   const L = (p) => [-p[0], p[1], p[2]]
   c.add('black', shard([0, E - 0.5, ze + 0.41], [[hF, hT, hN], [hF, hN, hS], [hF, hS, hB], [hF, hB, L(hB)], [hF, L(hT), L(hN)], [hF, L(hN), L(hS)], [hF, L(hS), L(hB)], [hK, hT, hN], [hK, hN, hS], [hK, hS, hB], [hK, hB, hKb], [hK, hT, L(hN)], [hK, L(hN), L(hS)], [hK, L(hS), L(hB)], [hK, L(hB), hKb]]))
   const fwd = (p) => [p[0], p[1] + 0.004, p[2] - 0.005]
-  two(c, 'cabLine', lineBar([fwd(hT), fwd(hN), fwd(hS)], 0.003, [0, 0, 1]))
+  two(c, 'cabLine', lineBar([fwd(hT), fwd(hN), fwd(hS)], 0.0018, [0, 0, 1]))
   c.mat('cabLine', m.hot(col.main, 0.5))
   const group = c.done(); group.name = 'cab'
   // ---- the airbrakes' lamps: a slim bar on the pilot's side of the front hoop's pitch, each side its own
   const lamps = [null, null]
   for (const s of [1, -1]) {
-    const at = (t) => { const p = lerp3(sh(0), rg(0), t); return [p[0], p[1], p[2] + 0.021] }
-    const g = bar([at(0.5), at(0.54), at(0.86), at(0.9)], DIA(0.005, 0.007), [0, 0, 1], (t) => (t < 0.01 || t > 0.99 ? 0 : 1))
-    const lamp = new THREE.Mesh(s > 0 ? g : mir(g), m.hot(AMBER, 0.05)); lamp.name = 'cabLamp'
+    const at = (t) => { const p = lerp3(sh(0), rg(0), t); return [p[0], p[1], p[2] + 0.0135] }
+    const g = bar([at(0.42), at(0.46), at(0.78), at(0.82)], DIA(0.0025, 0.0035), [0, 0, 1], (t) => (t < 0.01 || t > 0.99 ? 0 : 1))
+    const lamp = new THREE.Mesh(s > 0 ? g : mir(g), m.hot(AMBER, 0.015)); lamp.name = 'cabLamp'
     group.add(lamp); lamps[s > 0 ? 1 : 0] = lamp.material
   }
   // ---- the glass, drawn last of the cab
@@ -531,7 +531,7 @@ export function undertow(m, col, o = {}) {
     dashOf = dash(b, col)
     // from the seat the canopy is the cab from within (above); ahead of the dash the screen's foot is a chrome rail each side running to its point on the hood
     for (const j of [2, 5]) b.add('chrome', rod(cr[0][j], lerp3(cr[0][j], cr[1][j], 0.5), 0.009, 6))
-    cabOf = cab(b, m, col, o.eye ?? [0, 1.9, -0.05])
+    cabOf = cab(b, m, col, o.eye ?? [0, 1.9, -0.02])
   }
   b.add('paint', prism([[2.7, 1.8], [3.5, 2.06], [5.5, 1.78], [5.75, 1.46], [3.0, 1.6]], -0.11, 0.11, 0.03))
   // ---- the heat blades on the engine deck (the family tie to the Hornet's fans), and the tail light, a decal on the rear panel

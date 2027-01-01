@@ -113,11 +113,11 @@ export const UNDERTOW_TUNE = {
   pads: { steerPx: 56, drivePx: 70, dead: 3, lockPx: 16, lockS: 0.6 },
   /**
    * SEAT VIEW: the horizon this far down the screen; the eye moved back and down from the model's (craft units). Back
-   * 0.3 (owner, 2027-01-01: the Cyber Hornet's seat as the model): the eye sits inside the cab, behind its front hoop,
+   * 0.33 (owner, 2027-01-01: the Cyber Hornet's seat as the model): the eye sits inside the cab, behind its front hoop,
    * so the hoop's arch frames the view's top corners and the dash's brow comes into a wide screen's foot (0 was: the eye
    * in the front hoop's own plane, with nothing of the cab round it).
    */
-  seat: { horizon: 1 / 3, crown: 0.62, back: 0.3, down: 0 },
+  seat: { horizon: 1 / 3, crown: 0.62, back: 0.33, down: 0 },
 } as const
 
 export type UndertowTune = typeof UNDERTOW_TUNE

@@ -72,7 +72,7 @@ describe('UNDERTOW from the seat: the cab from within', () => {
       const at = m.geometry.getAttribute('position')
       for (let i = 0; i < at.count; i++) {
         p.fromBufferAttribute(at, i).applyMatrix4(m.matrixWorld).sub(EYE)
-        if (Math.abs(p.x) < 0.05 && p.y > 0.2 && p.y < 0.5 && Math.abs(p.z) < 1) over = true
+        if (Math.abs(p.x) < 0.05 && p.y > 0.2 && p.y < 0.6 && Math.abs(p.z) < 1) over = true
         if (p.x < -0.4 && p.x > -0.7 && Math.abs(p.y) < 0.2) left = true
         if (p.x > 0.4 && p.x < 0.7 && Math.abs(p.y) < 0.2) right = true
         if (p.z > 0.25 && p.z < 0.6 && p.y < -0.1 && p.y > -0.5 && Math.abs(p.x) < 0.3) behind = true

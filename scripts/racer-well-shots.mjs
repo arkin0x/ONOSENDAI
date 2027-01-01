@@ -118,6 +118,8 @@ async function installLog(page) {
     const { walkEye } = await import('/src/lib/walkEye.ts')
     const { renderDirection } = await import('/src/lib/space.ts')
     const cs = (await import('/src/store/useCyberspace.ts')).useCyberspace
+    const { followCam } = await import('/src/scene/followCam.ts')
+    const { useFollowView } = await import('/src/store/followView.ts')
     const dot = (a, q) => a[0] * q[0] + a[1] * q[1] + a[2] * q[2]
     const deg = (x) => Math.round((Math.acos(Math.max(-1, Math.min(1, x))) * 180) / Math.PI * 10) / 10
     window.__wsample = () => {
@@ -147,6 +149,8 @@ async function installLog(page) {
       const cc = [0, 0, 0]
       ;['x', 'y', 'z'].forEach((a, k) => { cc[k] = rel[k] + dot(renderDirection(axes, a), co) })
       out.camShare = +(Math.hypot(...cc) / f.rc[i]).toFixed(3)
+      out.camArm = +followCam.distance.toFixed(2)
+      out.outside = useFollowView.getState().outside
       return out
     }
   })
@@ -203,17 +207,28 @@ async function setWell(page) {
 }
 const throttle = (page, step) => page.evaluate(async (step) => { (await import('/src/store/useShip.ts')).setThrottle(step) }, step)
 
-const accel = (page, on) => (SHIP === 'hornet' ? throttle(page, on ? 1 : 0) : on ? page.keyboard.down('KeyW') : page.keyboard.up('KeyW'))
+/** ACCEL: the Hornet's top stage; UNDERTOW's W held (DRIVE all the way up, locked at its top detent past 1.5 s). */
+const TOPSTAGE = 4
+async function accel(page, on) {
+  if (SHIP === 'hornet') return throttle(page, on ? TOPSTAGE : 0)
+  if (on) return page.keyboard.down('KeyW')
+  // Let go, then S: it lets the top detent go and brakes, held till it stands.
+  await page.keyboard.up('KeyW')
+  await page.keyboard.down('KeyS')
+  await page.clock.runFor(3000)
+  await page.keyboard.up('KeyS')
+}
 /** `ms` of game time in 16 ms steps: the least camera share, the most ride height off and up off, and the last sample. */
 async function sweep(page, ms) {
-  let least = Infinity, hi = -Infinity, lo = Infinity, upOff = 0, s = null
+  let least = Infinity, hi = -Infinity, lo = Infinity, upOff = 0, s = null, gone = 0, shortest = Infinity, behindAll = true
   for (let t = 0; t < ms; t += 16) {
     await page.clock.runFor(16)
     s = await sample(page)
-    if (!s.active) continue
+    if (s.active === false) { gone++; continue }
     least = Math.min(least, s.camShare); hi = Math.max(hi, s.walkH); lo = Math.min(lo, s.walkH); upOff = Math.max(upOff, s.walkUpOff)
+    shortest = Math.min(shortest, s.camArm); behindAll &&= s.outside
   }
-  return { least: +least.toFixed(3), walkHlo: lo, walkHhi: hi, upOff, last: s }
+  return { least: +least.toFixed(3), walkHlo: lo, walkHhi: hi, upOff, gone, shortestArm: shortest, behindAll, last: s }
 }
 
 for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name === process.env.SHOT_SCREEN)) {
@@ -230,11 +245,13 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name ==
       await page.clock.pauseAt((await now(page)) + 500)
       await page.clock.runFor(1000)
       await accel(page, true)
-      const w = await sweep(page, 3000)
+      const w = await sweep(page, 2500)
       await accel(page, false)
       console.log(`[${name}] fast ${view} ${JSON.stringify(w)}`)
+      check(name, `${view}: held by the well all the way`, w.gone === 0, `${w.gone} steps off it`)
       check(name, `${view}: the camera stays out of the core at speed`, w.least > 1, `least ${w.least} of the radius`)
-      check(name, `${view}: ride height kept all the way round`, w.walkHhi - w.walkHlo < 0.5, `${w.walkHlo}..${w.walkHhi}`)
+      if (view === '3p') check(name, '3p: the camera stays behind at speed', w.behindAll, `shortest arm ${w.shortestArm}`)
+      check(name, `${view}: ride height kept all the way round`, w.walkHhi - w.walkHlo < 0.1, `${w.walkHlo}..${w.walkHhi}`)
       check(name, `${view}: up is the surface's normal`, w.upOff < 3, `${w.upOff} deg`)
       await page.clock.runFor(3000)
       await page.clock.resume()
@@ -246,24 +263,24 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name ==
       await page.clock.pauseAt((await now(page)) + 500)
       let s = await sample(page)
       let least = Infinity
-      if (Math.abs(s.lat - L) >= 7) {
+      if (Math.abs(s.lat - L) >= 10) {
         await accel(page, true)
-        for (let t = 0; t < 20000 && !(Math.abs(s.lat - L) < 7); t += 16) { await page.clock.runFor(16); s = await sample(page); if (s.active) least = Math.min(least, s.camShare) }
+        for (let t = 0; t < 20000 && !(Math.abs(s.lat - L) < 10); t += 16) { await page.clock.runFor(16); s = await sample(page); if (s.active) least = Math.min(least, s.camShare) }
         await accel(page, false)
       }
-      await page.clock.runFor(2500)
+      await page.clock.runFor(1200)
       const s3 = await sample(page)
       console.log(`[${name}] at ${L} 3p (least camera on the way ${least}) ${JSON.stringify(s3)}`)
       check(name, `at ${L}: camera behind out of the core`, s3.camShare > 1 && !(least <= 1), `${s3.camShare}, least ${least}`)
       await shot(page, name, `well-${String(L).padStart(3, '0')}-3p`)
       await saddle(page)
-      await page.clock.runFor(2500)
+      await page.clock.runFor(1200)
       const s1 = await sample(page)
       console.log(`[${name}] at ${L} 1p ${JSON.stringify(s1)}`)
       check(name, `at ${L}: seat camera out of the core`, s1.camShare > 1, String(s1.camShare))
       await shot(page, name, `well-${String(L).padStart(3, '0')}-1p`)
       await behind(page)
-      await page.clock.runFor(2500)
+      await page.clock.runFor(1200)
       await page.clock.resume()
     }
   }

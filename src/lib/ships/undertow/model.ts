@@ -238,7 +238,7 @@ function dash(b, col) {
 /**
  * The canopy seen from inside it (owner, 2027-01-01: the Cyber Hornet's seat as the model, in UNDERTOW's own design):
  * the outside canopy's own plan and facets from its front hoop to its tail point, as dark glass that is darkest behind
- * and overhead and clears toward the front (ahead of the front hoop the windscreen is open, so the road is as it was);
+ * and overhead and clears toward the front (ahead of the front hoop the windscreen is open, and looking forward the panes ahead of the eye are not drawn at all: they come in as the head turns up or aside, so the road and all over it is as it was);
  * a black faceted hoop at each station, a fine rail down each shoulder and down the roof's ridge, pointed collars
  * where they meet, the color as one line under the ridge, an amber lamp on each side of the front hoop for that
  * side's airbrake, the seat's headrest behind the eye, and a black coaming low along each side from the dash's wing
@@ -283,18 +283,22 @@ const fang = (a, b, len, r, up = [0, 1, 0]) => { const d = Math.hypot(b[0] - a[0
  * pale sheen down each roof pane, a bright edge where a pane turns away from the eye, and a fine scale etched along
  * the shoulder. One draw, nothing read from the world. No pow, no normalize (field.ts's rule).
  */
-function cabGlass(accent) {
+function cabGlass(accent, eyeZ) {
   return new THREE.ShaderMaterial({
     transparent: true, depthWrite: false, side: THREE.DoubleSide,
     blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor,
-    uniforms: { edge: { value: new THREE.Color(accent) }, tint: { value: new THREE.Color('#04060b') }, fade: { value: 1 }, zs: { value: new THREE.Vector2(CAB[0][0], 1.7) } },
+    uniforms: { edge: { value: new THREE.Color(accent) }, tint: { value: new THREE.Color('#04060b') }, fade: { value: 1 }, zs: { value: new THREE.Vector2(CAB[0][0], 1.7) }, look: { value: 0 }, ahead: { value: eyeZ } },
     vertexShader: /* glsl */ `
       varying vec3 vP; varying vec3 vN; varying vec3 vV; varying vec2 vUv;
       void main() { vUv = uv; vP = position; vec4 mv = modelViewMatrix * vec4(position, 1.0); vN = normalMatrix * normal; vV = -mv.xyz; gl_Position = projectionMatrix * mv; }`,
     fragmentShader: /* glsl */ `
-      uniform vec3 edge; uniform vec3 tint; uniform float fade; uniform vec2 zs;
+      uniform vec3 edge; uniform vec3 tint; uniform float fade; uniform vec2 zs; uniform float look; uniform float ahead;
       varying vec3 vP; varying vec3 vN; varying vec3 vV; varying vec2 vUv;
       void main() {
+        // Looking forward there is no glass over the road at all (the model, the Cyber Hornet: nothing overhead ahead):
+        // the panes ahead of the eye come in only as the head turns up or aside (look, 0 to 1); behind the eye they are always there.
+        float seen = max(clamp(look, 0.0, 1.0), smoothstep(ahead + 0.1, ahead + 0.6, vP.z));
+        if (seen < 0.004) discard;
         vec3 V = vV * inversesqrt(max(dot(vV, vV), 0.000001));
         vec3 N = vN * inversesqrt(max(dot(vN, vN), 0.000001));
         float g = 1.0 - abs(dot(N, V));
@@ -315,7 +319,7 @@ function cabGlass(accent) {
         vec3 cold = vec3(0.62, 0.8, 1.0);
         vec3 add = cold * (fr * 0.12 + band * 0.035 * (0.4 + 0.6 * aft)) + mix(cold, edge, 0.6) * e * 0.2;
         // premultiplied: all of it scaled by fade fades it (scene/ships/ShipCockpit.tsx)
-        gl_FragColor = vec4(tint * a + add, clamp(a, 0.0, 0.9)) * fade;
+        gl_FragColor = vec4(tint * a + add, clamp(a, 0.0, 0.9)) * (fade * seen);
       }`,
   })
 }
@@ -346,7 +350,7 @@ function cab(b, m, col, eye) {
   const two = (on, key, g) => on.add(key, g, mir(g))
   // ---- the hoops: a leg up from the hull to the shoulder, then the pitch of the roof to the ridge. The front one faces the pilot; the two behind face forward.
   const hoop = (i, d, w, face) => two(c, 'black', bar([ft(i), sh(i), rg(i)], HOOP(d, w), [0, 0, face], (t) => 1 - 0.28 * Math.max(0, t * 2 - 1)))
-  hoop(0, 0.024, 0.013, 1); hoop(1, 0.04, 0.03, -1); hoop(2, 0.03, 0.022, -1)
+  hoop(0, 0.024, 0.008, 1); hoop(1, 0.04, 0.03, -1); hoop(2, 0.03, 0.022, -1)
   // ---- the rails: down each shoulder and down the ridge, drawn to a point at the tail
   const toTail = (t) => Math.min(1, (1 - t) * 3)
   two(c, 'black', bar([sh(0), sh(1), sh(2), tail], DIA(0.008, 0.006), [0, 1, 0], toTail))
@@ -375,13 +379,13 @@ function cab(b, m, col, eye) {
     group.add(lamp); lamps[s > 0 ? 1 : 0] = lamp.material
   }
   // ---- the glass, drawn last of the cab
-  const glass = new THREE.Mesh(cabPanes(E), cabGlass(col.main)); glass.name = 'cabGlass'; group.add(glass)
+  const glass = new THREE.Mesh(cabPanes(E), cabGlass(col.main, ze)); glass.name = 'cabGlass'; group.add(glass)
   // ---- the coaming, on the hull: a black wall with a ridge, the color inlaid on its inner face, claws up the glass
   two(b, 'black', bar(COAMING, [[0.035, 0], [0, 0.02], [-0.3, 0.026], [-0.3, -0.026], [0, -0.02]], [0, 1, 0], (t) => COAMING_K[Math.round(t * (COAMING.length - 1))]))
   two(b, 'glowSoft', lineBar(COAMING.slice(1, 8).map(([x, y, z]) => [x - 0.014, y + 0.014, z]), 0.003, [0, 1, 0]))
   const foot = (z) => { let i = 0; while (i < COAMING.length - 2 && z > COAMING[i + 1][2]) i++; return lerp3(COAMING[i], COAMING[i + 1], (z - COAMING[i][2]) / (COAMING[i + 1][2] - COAMING[i][2])) }
   for (const z of [0.05, 0.5, 1.3, 1.9]) { const p = foot(z); two(b, 'black', fang([p[0], p[1] + 0.02, p[2]], [p[0] - 0.02, p[1] + 0.16, p[2] - 0.05], 0.14, 0.012, [0, 0, 1])) }
-  return { group, line: group.children.find((x) => x.name === 'cabLine').material, lamps }
+  return { group, line: group.children.find((x) => x.name === 'cabLine').material, lamps, glass: glass.material, eyeY: E }
 }
 
 // ---------------------------------------------------------------- livery: bold blocks, a race number, crisp panel cuts

@@ -35,11 +35,13 @@ const check = (screen, what, ok, extra = '') => { if (!ok) bad++; console.log(`[
 const SCREENS = [
   { name: '412x915', viewport: { width: 412, height: 915 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 },
   { name: '1440x900', viewport: { width: 1440, height: 900 }, hasTouch: false, isMobile: false, deviceScaleFactor: 1 },
+  // A narrower phone, only when asked for by name (SHOT_SCREEN=390x844).
+  { name: '390x844', viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, deviceScaleFactor: 3, asked: true },
   // A touch screen laptop: a fine main pointer (a trackpad) and a touch screen as well (owner, 2027-01-01).
   { name: '1280x800-hybrid', viewport: { width: 1280, height: 800 }, hasTouch: true, isMobile: false, deviceScaleFactor: 1 },
 ]
-for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name === process.env.SHOT_SCREEN)) {
-  const { name, ...opts } = screen
+for (const screen of SCREENS.filter((x) => (process.env.SHOT_SCREEN ? x.name === process.env.SHOT_SCREEN : !x.asked))) {
+  const { name, asked: _asked, ...opts } = screen
   const touch = opts.hasTouch
   const ctx = await browser.newContext(opts)
   await ctx.route((u) => !/^(https?:\/\/(localhost|127\.0\.0\.1)|data:|blob:)/.test(u.toString()), (r) => r.abort())
@@ -168,7 +170,7 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name ==
     check(name, 'the seat is built: its parts counted', cost.draws > 0 && cost.triangles > 0, JSON.stringify(cost))
     const looks = [
       ['seat-fwd', { v: 128 }], ['seat-up', { v: 128, pitch: 0.8 }], ['seat-left', { v: 128, yaw: -1.4 }], ['seat-right', { v: 128, yaw: 1.4 }],
-      ['seat-back', { v: 128, yaw: 2.9 }], ['seat-down', { v: 128, pitch: -0.6 }], ['seat-park', { v: 0 }], ['seat-brake', { v: 200, bl: 1 }], ['seat-v256', { v: 256 }],
+      ['seat-back', { v: 128, yaw: 2.9 }], ['seat-down', { v: 128, pitch: -0.6 }], ['seat-park', { v: 0 }], ['seat-brake', { v: 200, bl: 1, br: 1 }], ['seat-brake-left', { v: 200, bl: 1 }], ['seat-v256', { v: 256 }],
     ]
     for (const [what, spec] of looks) {
       // set twice with frames between: the look is held where it is put, and a slow runner has drawn it before the picture

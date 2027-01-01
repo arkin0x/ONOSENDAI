@@ -12,7 +12,7 @@
  * | `cab` | from the seat only: the cab from within (model.ts cab: its glass, hoops, rails and headrest), a part of its own so the seat can lift it with the eye; its color line brightens with ACCEL and the front hoop's lamps light amber with the airbrakes |
  */
 
-import { CanvasTexture, Color, CubeTexture, Mesh, SRGBColorSpace, type Group, type Material, type MeshBasicMaterial, type MeshStandardMaterial, type Object3D, type Texture } from 'three'
+import { CanvasTexture, Color, CubeTexture, Mesh, SRGBColorSpace, type Group, type Material, type MeshBasicMaterial, type MeshStandardMaterial, type Object3D, type ShaderMaterial, type Texture } from 'three'
 import { ACCENT, FLAP_DEG, LAMP, LIFT, PADS, VIOLET, dashArt, undertow, undertowMats } from './model'
 import { buildField, speedMaterial, type FieldPad, type UndertowField } from './field'
 import { buildSparks, type UndertowSparks } from './sparks'
@@ -26,6 +26,13 @@ export const GAME_GLOW = 0.5
 const LAMP_GLOW = 0.75
 /** The cab's color line from the seat: dim at rest, this at full ACCEL (it is close to the eye). */
 const CAB_LINE = 0.26
+/** The cab on an upright screen: taller by the screen's tall view over a wide screen's (`wide` its tangent), to this power, never more than `most`. */
+export const CAB_TALL = { wide: 0.5206, power: 1.3, most: 3.2 } as const
+/** How tall the cab is drawn for a screen of this vertical half angle's tangent: 1 on a wide screen. */
+export function cabTall(tanHalfFov: number): number {
+  const r = Number.isFinite(tanHalfFov) ? tanHalfFov / CAB_TALL.wide : 1
+  return r > 1 ? Math.min(CAB_TALL.most, Math.pow(r, CAB_TALL.power)) : 1
+}
 
 /** What the craft shows this frame. Every number is checked: a NaN never reaches a color or a matrix. */
 export interface UndertowShow {
@@ -80,6 +87,14 @@ export interface UndertowBody {
   glass: Mesh[]
   /** From the seat only: the cab from within, a part of its own (the seat lifts it with the eye on a tall screen). */
   cab: Object3D | null
+  /**
+   * From the seat: the cab set round the eye for a screen (`tanHalfFov` its vertical half angle's tangent, `drop` what the
+   * craft is lowered under the eye, model units): lifted by the drop, and drawn taller on an upright screen by that
+   * screen's own tall view, so the front hoop stays in the view's top corners as thin lines.
+   */
+  fitCab(tanHalfFov: number, drop: number): void
+  /** From the seat: how far the head is turned up or aside, 0 (forward: no glass ahead of the eye) to 1. */
+  lookCab(turned: number): void
   materials: Material[]
   dispose(): void
 }
@@ -87,7 +102,7 @@ export interface UndertowBody {
 interface Built {
   group: Group; body: Group; flaps: Object3D[]; struts: Mesh[]; tells: Array<Mesh | null>; speed: Material
   dash: { canvas: HTMLCanvasElement; tex: CanvasTexture } | null
-  cab: { group: Group; line: MeshBasicMaterial; lamps: MeshBasicMaterial[] } | null
+  cab: { group: Group; line: MeshBasicMaterial; lamps: MeshBasicMaterial[]; glass: ShaderMaterial; eyeY: number } | null
   plumes: Group | null; under: Mesh | null
   sole: MeshBasicMaterial; core: MeshBasicMaterial; tail: MeshBasicMaterial; engine: MeshBasicMaterial[]
 }
@@ -270,6 +285,15 @@ export function buildUndertowBody(opts: { lite?: boolean; seat?: boolean } = {})
     live,
     glass,
     cab: built.cab ? built.cab.group : null,
+    fitCab(tanHalfFov: number, drop: number) {
+      const c = built.cab
+      if (!c) return
+      const tall = cabTall(tanHalfFov), lift = Number.isFinite(drop) ? Math.max(0, drop) : 0
+      // taller about the eye's own height, then lifted with the eye
+      c.group.scale.y = tall
+      c.group.position.y = c.eyeY * (1 - tall) + lift
+    },
+    lookCab(turned: number) { if (built.cab) built.cab.glass.uniforms.look.value = turned > 0 ? (turned < 1 ? turned : 1) : 0 },
     get materials() { return [...materials] },
     dispose() {
       aura?.dispose()

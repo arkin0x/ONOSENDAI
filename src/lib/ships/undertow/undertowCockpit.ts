@@ -8,8 +8,10 @@
  * You sit inside the cab (model.ts cab; owner, 2027-01-01: the Cyber Hornet's seat as the model): its front hoop's
  * pointed arch in the view's top corners, dark faceted glass overhead and behind that clears toward the front, the
  * headrest and the two hoops behind you, a coaming low along each side. Looking round with LOOK turns the head inside
- * it: the pods and the engine deck are seen through its framed glass. The cab is lifted with the eye by what the craft
- * is lowered under it on a tall screen (layout), so it stands round the eye the same on every screen.
+ * it: the pods and the engine deck are seen through its framed glass. Looking forward nothing of it is over the road:
+ * no glass ahead of the eye (it comes in as the head turns), only the front hoop's thin lines in the top corners. The
+ * cab is lifted with the eye by what the craft is lowered under it and drawn taller on an upright screen (body.ts
+ * fitCab), so the hoop keeps to the top corners on every screen.
  *
  * Drawn in the eye's own space after the world (as every cockpit is: look/cockpit.ts), kept level on the surface you
  * ride whatever way you look (shipFlight.pitch, or the camera against the craft's own up on a course), and banked by
@@ -33,6 +35,8 @@ import { undertowLive } from './state'
 export const SEAT_ENV = 0.35
 /** The seat's share of the hull's own lit lines (the glow along the hood, the pods and the pads): close to the eye, they are fine lines on black, never a wash. */
 export const SEAT_GLOW = 0.6
+/** LOOK's turn, radians, over which the cab's glass ahead of the eye comes in: none looking forward, all of it from the second on. */
+export const LOOK_GLASS = [0.12, 0.5] as const
 
 const ease = (now: number, to: number, dt: number, tau: number): number => now + (to - now) * (1 - Math.exp(-dt / tau))
 const num = (v: number | undefined): number => (typeof v === 'number' && Number.isFinite(v) ? v : 0)
@@ -123,6 +127,10 @@ export function buildUndertowCockpit(): Cockpit {
   // The front as seen from the seat's own eye (ride.seat): farther ahead and less under it.
   const seatFront = { ...UNDERTOW_FRONT, ahead: UNDERTOW_FRONT.ahead + (ride.seat?.back ?? 0), under: UNDERTOW_FRONT.under - (ride.seat?.down ?? 0) }
   const set = (): void => {
+    // The cab's glass ahead of the eye comes in as the head turns up or aside; looking forward there is none of it.
+    const turned = Math.max(Math.abs(num(rideLook.yaw)), Math.max(0, num(rideLook.pitch)))
+    const k = Math.min(1, Math.max(0, (turned - LOOK_GLASS[0]) / (LOOK_GLASS[1] - LOOK_GLASS[0])))
+    body.lookCab(k * k * (3 - 2 * k))
     pose.identity()
     pose.multiply(turn.makeRotationX(-pitch))
     // LOOK's turn undone on the craft (owner, 2026-12-31: "when you're in first person and you use the look sphere, it
@@ -143,8 +151,8 @@ export function buildUndertowCockpit(): Cockpit {
       if (!(tan > 0) || Math.abs(tan - tanWas) < 1e-4 || !ride.view) return
       tanWas = tan
       drop = saddleDrop(tan, ride.view, seatFront)
-      // The cab stays round the eye: lifted by what the craft is lowered (its legs and its glass run down into the hull).
-      if (body.cab) body.cab.position.y = drop
+      // The cab stays round the eye: lifted by what the craft is lowered, taller on an upright screen (its legs and its glass run down into the hull).
+      body.fitCab(tan, drop)
       set()
     },
     update(state: ShipFlightState, dt: number, still: boolean) {

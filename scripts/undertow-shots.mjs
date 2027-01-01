@@ -345,6 +345,27 @@ for (const screen of SCREENS.filter((x) => (process.env.SHOT_SCREEN ? x.name ===
       await shot(what)
     }
     await page.evaluate(async () => { (await import('/src/lib/ships/rideLook.ts')).rideLookLet(); (await import('/src/scene/trackRide.ts')).track.paused = false })
+    // The airbrakes' chevrons by the seat's speed (hud.ts airbrakeChevrons): the left out, the right half out, then both in.
+    await view(false)
+    const chev = []
+    for (const [what, l, r] of [['seat-chevrons', 1, 0.5], ['seat-chevrons-in', 0, 0]]) {
+      for (let i = 0; i < 6; i++) {
+        await page.evaluate(async ([l, r]) => {
+          const tr = await import('/src/scene/trackRide.ts'), t = tr.track, c = t.course, rd = t.rider
+          const pl = c.placed.find((q) => q.def.id === 'HV-ST-1024')
+          rd.mode = 'road'; rd.face = 'top'; rd.piece = pl.index; rd.s = 300; rd.w = 0; rd.psi = 0; rd.v = 200
+          t.paused = true
+          const u = (await import('/src/lib/ships/undertow/state.ts')).undertowLive; u.brakeL = l; u.brakeR = r
+        }, [l, r])
+        await frames(4)
+      }
+      await page.waitForTimeout(200)
+      chev.push(await page.evaluate(() => { const p = [...document.querySelectorAll('.ship-screen-hud polygon')]; return p.map((e) => e.getAttribute('fill')) }))
+      await shot(what)
+    }
+    check(name, 'the seat\'s airbrake chevrons: the left lit amber, the right half, then both faint when in', chev[0].length === 2 && /255,176,0,1/.test(chev[0][0]) && /255,176,0/.test(chev[0][1]) && chev[1].every((f) => f === 'none'), JSON.stringify(chev))
+    await view(true)
+    await page.evaluate(async () => { (await import('/src/scene/trackRide.ts')).track.paused = false })
     console.log(`[${name}] events answered at the socket here (none reached a relay): ${sent}`)
     await ctx.close()
     continue

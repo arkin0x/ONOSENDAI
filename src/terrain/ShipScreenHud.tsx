@@ -12,6 +12,7 @@ import { useFollowView } from '../store/followView'
 import { useShip } from '../store/useShip'
 import { seatHudRoll } from '../lib/ships/rideLook'
 import { speedSpan } from '../lib/ships/undertow/hud'
+import { undertowLive } from '../lib/ships/undertow/state'
 
 /** How often it is drawn, ms. */
 const EVERY_MS = 50
@@ -54,11 +55,14 @@ export function ShipScreenHud(): JSX.Element | null {
       const w = window.innerWidth, h = window.innerHeight
       const speed = Math.round(Math.abs(shipFlight.speed) * 2) / 2
       const keepAbove = middleControlTop(w, h)
-      const key = `${w}x${h}:${speed}:${shipFlight.top}:${keepAbove ?? ''}`
+      // A hovercraft's airbrakes, each side's share out (lib/ships/undertow/state.ts; 0 on any other ship), in tenths.
+      const hover = !!useShip.getState().seated?.ground?.hover
+      const airL = hover ? Math.round(undertowLive.brakeL * 10) / 10 : 0, airR = hover ? Math.round(undertowLive.brakeR * 10) / 10 : 0
+      const key = `${w}x${h}:${speed}:${shipFlight.top}:${keepAbove ?? ''}:${airL}:${airR}`
       if (key === was) return
       was = key
       el.setAttribute('viewBox', `0 0 ${w} ${h}`)
-      el.innerHTML = draw({ w, h, speed, top: shipFlight.top, clearBottom: bottomShare(), keepAbove })
+      el.innerHTML = draw({ w, h, speed, top: shipFlight.top, clearBottom: bottomShare(), keepAbove, airL, airR })
       // It turns about its own middle (what it draws), as if mounted there.
       try { const b = el.getBBox(); if (b.width > 0) el.style.transformOrigin = `${Math.round(b.x + b.width / 2)}px ${Math.round(b.y + b.height / 2)}px` } catch { /* upright */ }
     }

@@ -25370,8 +25370,12 @@ body:has(.terrainview.is-behind) :is(.terrain-held, .terrain-compiler, .terrain-
 .markertier.is-public.is-on { --border-c: #ffb547; }
 .markertier.is-locked .markertier__art { opacity: 0.38; filter: grayscale(0.6) drop-shadow(0 0 2px rgba(0, 0, 0, 0.6)); }
 .markertier.is-locked .markertier__name, .markertier.is-locked .markertier__side { opacity: 0.55; }
-.markertiers__facts { display: flex; flex-direction: column; gap: 2px; min-height: 28px; font-size: 9.5px; letter-spacing: 0.1em; }
+.markertiers__facts { display: flex; flex-direction: column; gap: 2px; min-height: 42px; font-size: 9.5px; letter-spacing: 0.1em; }
 .markertiers__line { color: #fff; }
+/* Who reads the name: one line always, so no size moves the card (public amber with a globe, sealed as the facts). */
+.markertiers__reach { display: inline-flex; align-items: center; gap: 5px; color: var(--fg); min-height: 12px; white-space: nowrap; }
+.markertiers__reach svg { flex: none; }
+.markertiers__facts.is-public .markertiers__reach { color: #ffc56b; }
 .markertiers__note { display: inline-flex; align-items: center; gap: 5px; color: var(--fg); min-height: 12px; }
 .markertiers__note svg { flex: none; }
 .markertiers__facts.is-public .markertiers__note { color: #ffc56b; }

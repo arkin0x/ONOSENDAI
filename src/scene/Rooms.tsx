@@ -62,6 +62,7 @@ import { WorldLabel } from './WorldLabel'
 import { NEAR_FADE_LINES } from './nearFade'
 import { NO_BLOOM_BLEND } from './shardFaces'
 import { alignedOrigin, useCyberspace } from '../store/useCyberspace'
+import { useMarkerSurvey } from '../store/markerSurvey'
 
 /**
  * The heights drawn, as an excess above the current scale floor, and how many
@@ -441,6 +442,14 @@ export function Rooms({ axes }: Props): JSX.Element {
   const shownWall = useRef<number | null>(null)
   useFrame(() => {
     if (materials.length === 0) { shownWall.current = null; return }
+    // The Region Marker's size survey walls the chosen tier's region itself (MarkerSurveyBox.tsx): the nest's walls,
+    // which follow the 2^x zoom and not the tier, stand down under it, or a box twice or four times the region's
+    // size glowed round the outline.
+    if (useMarkerSurvey.getState().active) {
+      shownWall.current = null
+      for (const m of wallMeshes.current) if (m) m.visible = false
+      return
+    }
     tickWallClock()
     const pick = pickWall(levels.map((l) => ({ height: l.height, ...l.walls })), [walkEye.x, walkEye.y, walkEye.z], shownWall.current)
     shownWall.current = pick

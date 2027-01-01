@@ -13,7 +13,7 @@
 import { markerItemName, markerVoidpearls } from './markerRecipe'
 import { markerStandOf } from './markerStand'
 import { estimateNameProofSeconds } from './nameProof'
-import { MARKER_TIERS, isPublicTier, tierName, tierSide } from './markerTiers'
+import { MARKER_TIERS, isPublicTier, readByWords, tierName, tierSide } from './markerTiers'
 
 /** Digits with commas every three places ("1,048,576"). */
 function grouped(n: bigint): string {
@@ -92,7 +92,8 @@ export function markerSizeFacts(tier: number): MarkerSizeFacts {
     region: `A ${name}, ${grouped(tierSide(tier))} gibsons on a side.`,
     names: smaller ? `The ${name} you stand in, or ${smaller} inside it.` : `The ${name} you stand in.`,
     public: pub,
-    readBy: pub ? 'Anyone, from anywhere in cyberspace.' : 'Only people who have been inside the region.',
+    // The place card's facts say it in the same words (hud/MarkerTierPicker.tsx).
+    readBy: readByWords(tier),
     placing: proof ? `A proof of work, ${aboutTime(proof.seconds)} on a desktop.` : 'Instant. No proof of work.',
     desktopOnly: !!proof && !proof.browserCan,
     look: LOOKS[tier] ?? LOOKS[12],

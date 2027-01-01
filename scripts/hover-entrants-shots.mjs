@@ -138,11 +138,11 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name ==
   if (isPhone) {
     const lever = await page.evaluate(() => [...document.querySelectorAll('.ship-throttle')].some((e) => e.getBoundingClientRect().width > 0))
     check(name, 'the pads are up: STEER on the left, DRIVE on the right, no throttle lever', !!drive && !!steerPad && drive.x > steerPad.x && !lever, JSON.stringify({ drive, steerPad, lever }))
-    const look = await padBox('.orbsquare.walklook:not(.walklook--picture)'), jump = await padBox('.walkside .touchpad__key--jump')
+    const look = await padBox('.hoverpad.hoverlook'), jump = await padBox('.walkside .touchpad__key--jump')
     var rocker = await padBox('.hoverheight')
-    // No JUMP on APSIS or NOCTURNE (air only off the track's shape); APSIS's FLOAT rocker in its place, inboard of DRIVE, under LOOK.
-    check(name, 'LOOK inboard of DRIVE; no JUMP', !!look && look.x + look.width <= drive.x && !jump, JSON.stringify({ look, jump }))
-    if (craft === 'apsis') check(name, 'the FLOAT rocker inboard of DRIVE, clear of LOOK', !!rocker && rocker.x + rocker.width <= drive.x && rocker.y >= look.y + look.height - 1, JSON.stringify({ rocker, look }))
+    // No JUMP (air only off the track's shape); APSIS's FLOAT rocker is its middle control, over LOOK (hud/HoverPads.tsx RACER_MIDDLE).
+    check(name, 'LOOK inboard of DRIVE; no JUMP', !!look && look.x + look.width <= drive.x + 1 && !jump, JSON.stringify({ look, jump }))
+    if (craft === 'apsis') check(name, 'the FLOAT rocker over LOOK, clear of it and of DRIVE', !!rocker && rocker.y + rocker.height <= look.y + 1 && rocker.x + rocker.width <= drive.x + 1 && Math.abs(rocker.x + rocker.width / 2 - (look.x + look.width / 2)) < 20, JSON.stringify({ rocker, look }))
     else check(name, 'no FLOAT rocker', !rocker, JSON.stringify(rocker))
     // Real touches (the phone's own pointers, two thumbs at once), never the mouse: DRIVE slid up 90 px and held.
     var cdp = await ctx.newCDPSession(page)

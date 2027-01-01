@@ -9,9 +9,10 @@
  * | the antigrav field | `float`, `squeeze`, `air`: the violet from the pads' soles down to the track, its foot staying on the surface while the hull rises and squats, a pool where it lands, dipping under the surface when the hull is low |
  * | the turn's waves | `turn`: violet half rings streaming out over the track on the OUTSIDE of the turn |
  * | the engines | `accel` and the speed: their light, longer and brighter |
- * | the speed | one smooth fill along the hood's edges and up each fin's trailing edge, white-hot at the top |
+ * | the speed | one smooth fill along the thin lamp on each of the hood's edges, dark glass unlit, white-hot at the top |
  * | the tail light | a glowing decal on the rear panel, brighter with an airbrake out |
- * | sparks | `lip`, `lipSide`: at that side's rear pad while it scrapes a wall's lip |
+ * | a landing | `impact`, `landedAt`, `clock`: a spray of sparks from under the pads, thrown out and back, bouncing and skidding on the course; the field squashed flat and a hard flash where it meets the course, all by how hard it hit |
+ * | a wall's scrape | `scrape`, `scrapeSide` (and `lip`, `lipSide`, a small one): a stream of sparks off that side's outer edge while it scrapes |
  *
  * The model must have come (data.ts loadUndertow): until then it is empty.
  */
@@ -40,7 +41,7 @@ export function buildUndertowOutside(opts: { lite?: boolean } = {}): { object: O
         if (now !== frame) {
           frame = now
           const u = undertowLive
-          body.live({ brakeL: u.brakeL, brakeR: u.brakeR, squeeze: u.squeeze, accel: u.accel, speed: Math.abs(u.speed), top: u.top, lip: u.lip, lipSide: u.lipSide, clock: performance.now() / 1000, float: u.float, turn: u.turn, slide: u.slide, air: u.air })
+          body.live({ brakeL: u.brakeL, brakeR: u.brakeR, squeeze: u.squeeze, accel: u.accel, speed: Math.abs(u.speed), top: u.top, lip: u.lip, lipSide: u.lipSide, clock: performance.now() / 1000, float: u.float, turn: u.turn, slide: u.slide, air: u.air, impact: u.impact, landedAt: u.landedAt, rideClock: u.clock, scrape: u.scrape, scrapeSide: u.scrapeSide })
         }
         was.apply(first, a)
       }

@@ -5,13 +5,15 @@
  *
  * | Layer | What | How it answers |
  * |---|---|---|
- * | the hum | the cushion, always on: power transformers, a root and its fifth | a fifth higher from rest to top speed; louder and brighter when the cushion is squeezed, thinner when it is light |
- * | the rough hum | the same transformers' buzz | comes in as the cushion is squeezed (a landing, a compression, high on a wall) |
- * | the thrust | a rocket's roar and a gas furnace, low-passed | its gain and its brightness follow ACCEL's spool at once; no click on ACCEL |
- * | the rush | wind | silent under RUSH_FROM gibsons a second, full at the top speed |
+ * | the hum | the cushion, always on: power transformers, a root and its fifth, low-passed (HUM_CUT, 850 Hz at rest to 3400 Hz at the top speed) | a fifth higher from rest to top speed; louder and brighter when the cushion is squeezed, thinner when it is light |
+ * | the rough hum | the same transformers' buzz, low-passed (ROUGH_CUT, 2400 Hz to 3800 Hz: it is the brightest layer) | comes in as the cushion is squeezed (a landing, a compression, high on a wall) |
+ * | the thrust | a rocket's roar and a gas furnace, low-passed (up to THRUST_CUT_TOP, 4800 Hz) | its gain and its brightness follow ACCEL's spool at once; no click on ACCEL |
+ * | the rush | wind, low-passed (up to RUSH_CUT_TOP, 6500 Hz) | silent under RUSH_FROM gibsons a second, full at the top speed |
+ * | the engine's trim | one gain over the four layers above (ENGINE_TRIM_DB) | 8.5 dB down at rest, easing to 3.5 dB down at the top speed: quiet to sit in, its full character only when fast |
  * | the airbrakes | a pneumatic release as a panel opens, wind buffet while it is out | each panel in its own ear |
- * | the lip | metal ground on concrete | while the hull scrapes a wall's lip, on that side |
- * | one-shots | the start (a breaker thrown, the hum rising out of it), a landing (the hum sagging under it), a jump | once each |
+ * | the scrape | metal ground on concrete, low-passed (SCRAPE_CUT, 2200 Hz opening to 4200 Hz with how hard) | while the hull touches a curled wall or its lip (the stronger of the two), on that side; light contact is heard, louder and higher the harder and the faster |
+ * | a landing | the landing's hit, the same hit an octave down under a low-pass (the thump), and a short burst of the scrape on a hard one (landThud) | by how hard it hit (state.ts impact): next to nothing under 0.1, all of it at 1, the scrape burst over LAND_SCRAPE_FROM; the hum sags under it by as much |
+ * | one-shots | the start (a breaker thrown, the hum rising out of it), a jump | once each |
  *
  * It is a sound of its own behind the same ShipSound the flight side calls, as the Cyber Hornet's is
  * (hornet/hornetVoice.ts), and behind the same gates (shipSoundAllowed: MUTE ALL, Sound effects off, TV, a hidden
@@ -45,7 +47,7 @@ export const UNDERTOW_CHOIR: ChoirDef = {
     thrust: { file: '/audio/undertow/thrust-loop.mp3', loopStart: 3, loopEnd: 9, level: 0.6 },
     rush: { file: '/audio/undertow/rush-loop.mp3', loopStart: 3, loopEnd: 9, level: 0.5 },
     buffet: { file: '/audio/undertow/brake-buffet-loop.mp3', loopStart: 3, loopEnd: 9, level: 0.6 },
-    scrape: { file: '/audio/undertow/lip-scrape-loop.mp3', loopStart: 2, loopEnd: 6, level: 0.45 },
+    scrape: { file: '/audio/undertow/lip-scrape-loop.mp3', loopStart: 2, loopEnd: 6, level: 0.6 },
   },
   shots: {
     start: { file: '/audio/undertow/start.mp3', level: 0.7 },
@@ -58,6 +60,17 @@ export const UNDERTOW_CHOIR: ChoirDef = {
 
 /** The rush is silent under this speed, gibsons a second. */
 export const RUSH_FROM = 96
+/**
+ * The engine's trim, dB, at rest and at the top speed, straight in dB between them: the owner found the engine "a bit
+ * harsh and a bit loud", less so when going fast. It is over the hum, the rough hum, the thrust and the rush; the
+ * airbrakes, the lip and the one-shots are as they were.
+ */
+export const ENGINE_TRIM_DB = { rest: -8.5, top: -3.5 }
+/** Each layer's low-pass, Hz. The hum's and the rough hum's open from `rest` to `top` with speed; the thrust's and the rush's top out here. */
+export const HUM_CUT = { rest: 850, top: 3400 }
+export const ROUGH_CUT = { rest: 2400, top: 3800 }
+export const THRUST_CUT_TOP = 4800
+export const RUSH_CUT_TOP = 6500
 /** How far to its side each airbrake sits, and the lip's scrape, -1 to 1 (StereoPannerNode). */
 export const BRAKE_PAN = 0.85
 export const LIP_PAN = 0.8
@@ -69,6 +82,13 @@ export const BRAKE_OPEN_AT = 0.12
 export const BRAKE_REARM_AT = 0.04
 /** One landing, one thump: no second one within this long, seconds. */
 export const LAND_GAP_S = 0.4
+/** How hard a landing is taken to be when only the flight's own air ended (no impact from the ride). */
+export const LAND_PLAIN = 0.35
+/** A landing under this is next to silent; one over LAND_SCRAPE_FROM has the hull's scrape burst on top. */
+export const LAND_SOFT = 0.1
+export const LAND_SCRAPE_FROM = 0.4
+/** The scrape's low-pass, Hz, from the lightest contact to the hardest: it opens a little, and is never bright. */
+export const SCRAPE_CUT = { light: 2200, hard: 4200 }
 
 const clamp01 = (n: number): number => (Number.isFinite(n) ? Math.min(1, Math.max(0, n)) : 0)
 const clamp11 = (n: number): number => (Number.isFinite(n) ? Math.min(1, Math.max(-1, n)) : 0)
@@ -87,6 +107,9 @@ export interface ChoirInput {
   /** Scraping the lip, 0 to 1, and which side (-1 left, 1 right). */
   lip: number
   lipSide: number
+  /** Scraping a curled wall, 0 to 1, and which side (state.ts scrape). None given is none. */
+  scrape?: number
+  scrapeSide?: number
   /** A landing's sag, 1 as it lands, falling to 0. */
   sag: number
   /** The start's rise, 0 to 1. */
@@ -95,14 +118,16 @@ export interface ChoirInput {
 
 export interface ChoirMix {
   humRate: number; humGain: number; humCutoff: number
-  roughGain: number
+  roughGain: number; roughCutoff: number
   thrustRate: number; thrustGain: number; thrustCutoff: number
   rushRate: number; rushGain: number; rushCutoff: number
   buffetRate: number; brakeLGain: number; brakeRGain: number
-  scrapeRate: number; scrapeGain: number; scrapePan: number
+  scrapeRate: number; scrapeGain: number; scrapePan: number; scrapeCutoff: number
+  /** The engine's trim, a gain (under 1) over the hum, the rough hum, the thrust and the rush, on top of their own gains. */
+  engineTrim: number
 }
 
-/** Every layer's pitch, gain and brightness for a frame of the craft. Gains are 0 to about 1, before each loop's level. Plain, for tests. */
+/** Every layer's pitch, gain and brightness for a frame of the craft. Gains are 0 to about 1, before each loop's level and the engine's trim. Plain, for tests. */
 export function choirMix(i: ChoirInput): ChoirMix {
   const top = i.top > 0 ? i.top : 256
   const x = clamp01(Math.abs(i.speed) / top)
@@ -111,25 +136,58 @@ export function choirMix(i: ChoirInput): ChoirMix {
   // The hum: a fifth higher (1.5 times) from rest to the top speed; a landing sags it; the start brings it up from 55%.
   const humRate = Math.pow(1.5, Math.pow(x, 0.9)) * (1 - SAG_DROP * sag) * (0.55 + 0.45 * life)
   const humGain = (0.6 + 0.18 * x) * (1 + 0.5 * up - 0.3 * light) * life
-  const humCutoff = 1100 * Math.pow(6000 / 1100, x) * (1 + 0.8 * up) * (1 - 0.35 * light)
+  const humCutoff = HUM_CUT.rest * Math.pow(HUM_CUT.top / HUM_CUT.rest, x) * (1 + 0.5 * up) * (1 - 0.35 * light)
+  // The rough hum is the brightest layer (most of it is above 4 kHz): it is never heard unfiltered.
+  const roughCutoff = ROUGH_CUT.rest * Math.pow(ROUGH_CUT.top / ROUGH_CUT.rest, x) * (1 + 0.25 * up)
   const roughGain = Math.min(1, 0.04 + 0.1 * x + 0.86 * Math.pow(up, 0.8)) * life
   // The thrust: ACCEL at once, a little kept at speed so a coast is not an engine cut dead.
   const drive = Math.min(1, Math.pow(a, 0.8) + 0.12 * x)
   const thrustGain = (0.05 + 0.95 * drive) * life
-  const thrustCutoff = 240 * Math.pow(7500 / 240, Math.min(1, 0.85 * Math.pow(a, 0.7) + 0.15 * x))
+  const thrustCutoff = 240 * Math.pow(THRUST_CUT_TOP / 240, Math.min(1, 0.85 * Math.pow(a, 0.7) + 0.15 * x))
   const thrustRate = 0.8 + 0.2 * x + 0.1 * a
   // The rush: nothing under RUSH_FROM, all of it at the top speed.
   const r = clamp01((Math.abs(i.speed) - RUSH_FROM) / Math.max(1, top - RUSH_FROM))
   const rushGain = Math.pow(r, 1.4) * life
   // The airbrakes: a panel out in still air is silent; at speed it buffets.
   const wind = 0.1 + 0.9 * Math.pow(x, 1.2)
-  const lip = clamp01(i.lip)
+  // The scrape: the stronger of the lip and the wall, on that one's side. Light contact is well up (the root), so a
+  // hull running along a wall is heard; speed and strength raise it and open its low-pass a little.
+  const lip = clamp01(i.lip), wall = clamp01(i.scrape ?? 0)
+  const rub = Math.max(lip, wall), rubSide = wall > lip ? clamp11(i.scrapeSide ?? 0) : clamp11(i.lipSide)
   return {
-    humRate, humGain, humCutoff, roughGain,
+    humRate, humGain, humCutoff, roughGain, roughCutoff,
     thrustRate, thrustGain, thrustCutoff,
-    rushRate: 0.85 + 0.3 * r, rushGain, rushCutoff: 1600 * Math.pow(10000 / 1600, r),
+    rushRate: 0.85 + 0.3 * r, rushGain, rushCutoff: 1600 * Math.pow(RUSH_CUT_TOP / 1600, r),
     buffetRate: 0.85 + 0.3 * x, brakeLGain: Math.pow(clamp01(i.brakeL), 0.8) * wind * life, brakeRGain: Math.pow(clamp01(i.brakeR), 0.8) * wind * life,
-    scrapeRate: 0.85 + 0.35 * x, scrapeGain: lip * (0.35 + 0.65 * x) * life, scrapePan: LIP_PAN * Math.sign(clamp11(i.lipSide)),
+    scrapeRate: 0.8 + 0.25 * x + 0.15 * rub, scrapeGain: Math.sqrt(rub) * (0.35 + 0.65 * x) * life, scrapePan: LIP_PAN * Math.sign(rubSide),
+    scrapeCutoff: SCRAPE_CUT.light * Math.pow(SCRAPE_CUT.hard / SCRAPE_CUT.light, rub),
+    engineTrim: Math.pow(10, (ENGINE_TRIM_DB.rest + (ENGINE_TRIM_DB.top - ENGINE_TRIM_DB.rest) * x) / 20),
+  }
+}
+
+export interface LandThud {
+  /** The landing's hit: its gain (before the one-shot's level). */
+  hit: number
+  /** The thump under it, the same hit slowed and low-passed: its gain, its playback rate, its low-pass, Hz. */
+  thump: number; thumpRate: number; thumpCutoff: number
+  /** The hull's scrape burst on a hard one: its gain (before the scrape loop's level; 0 is none), how long, seconds, its rate and its low-pass, Hz. */
+  scrape: number; scrapeS: number; scrapeRate: number; scrapeCutoff: number
+  /** How far the hum sags, 0 to 1. */
+  sag: number
+}
+
+/** A landing's sound by how hard it hit, 0 (a gentle touchdown) to 1 (a long, crooked fall). Plain, for tests. */
+export function landThud(impact: number): LandThud {
+  const i = clamp01(impact)
+  // Under LAND_SOFT it is next to nothing; from there it climbs quickly, so a middling landing is already a hit.
+  const hard = clamp01((i - LAND_SOFT) / (1 - LAND_SOFT))
+  const hit = i < LAND_SOFT ? 0.05 * (i / LAND_SOFT) : 0.05 + 0.75 * Math.pow(hard, 0.8)
+  const grind = clamp01((i - LAND_SCRAPE_FROM) / (1 - LAND_SCRAPE_FROM))
+  return {
+    hit,
+    thump: 0.7 * Math.pow(hard, 1.4), thumpRate: 0.62 - 0.12 * hard, thumpCutoff: 110 + 70 * hard,
+    scrape: i > LAND_SCRAPE_FROM ? 0.25 + 0.55 * grind : 0, scrapeS: 0.16 + 0.22 * grind, scrapeRate: 0.72 + 0.1 * grind, scrapeCutoff: 2400 + 1400 * grind,
+    sag: i < LAND_SOFT ? 0 : 0.3 + 0.7 * hard,
   }
 }
 
@@ -158,8 +216,8 @@ interface Voice { src: AudioBufferSourceNode | null; gain: GainNode }
 interface Live {
   ac: AudioContext; gate: GainNode; bus: AudioNode
   hum: Voice; rough: Voice; thrust: Voice; rush: Voice; brakeL: Voice; brakeR: Voice; scrape: Voice
-  humLp: BiquadFilterNode; thrustLp1: BiquadFilterNode; thrustLp2: BiquadFilterNode; rushLp: BiquadFilterNode
-  scrapePan: StereoPannerNode | null
+  humLp: BiquadFilterNode; roughLp: BiquadFilterNode; thrustLp1: BiquadFilterNode; thrustLp2: BiquadFilterNode; rushLp: BiquadFilterNode
+  scrapePan: StereoPannerNode | null; scrapeLp: BiquadFilterNode
   nodes: number; open: boolean; timer: ReturnType<typeof setTimeout> | null; gone: boolean
 }
 
@@ -220,6 +278,48 @@ export function makeChoirSound(def: ChoirDef = UNDERTOW_CHOIR): ShipSound & { up
     })
     return true
   }
+  /** A landing, by how hard: the hit, the thump under it, and on a hard one a burst of the hull's scrape. */
+  const thud = (impact: number): boolean => {
+    const l = live, s = def.shots.land, sc = def.loops.scrape
+    if (!l || !s || !l.open || l.ac.state !== 'running') return false
+    const m = landThud(impact)
+    void Promise.all([bufferOf(l.ac, s.file), m.scrape > 0 ? bufferOf(l.ac, sc.file) : null]).then(([buf, grind]) => {
+      if (live !== l || l.gone) return
+      try {
+        const ac = l.ac, t = ac.currentTime
+        if (buf) {
+          const src = ac.createBufferSource(), g = ac.createGain()
+          src.buffer = buf
+          g.gain.value = s.level * m.hit
+          src.connect(g); g.connect(l.bus)
+          src.start(t)
+          if (m.thump > 0) {
+            const low = ac.createBufferSource(), lg = ac.createGain(), lp = ac.createBiquadFilter()
+            low.buffer = buf
+            low.playbackRate.value = m.thumpRate
+            lp.type = 'lowpass'; lp.Q.value = 0.707; lp.frequency.value = m.thumpCutoff
+            lg.gain.value = s.level * m.thump
+            low.connect(lp); lp.connect(lg); lg.connect(l.bus)
+            low.start(t)
+          }
+        }
+        if (grind && m.scrape > 0) {
+          const src = ac.createBufferSource(), g = ac.createGain(), lp = ac.createBiquadFilter()
+          src.buffer = grind
+          src.playbackRate.value = m.scrapeRate
+          lp.type = 'lowpass'; lp.Q.value = 0.707; lp.frequency.value = m.scrapeCutoff
+          // In at once behind the hit, then dying away: a skid, not a loop.
+          g.gain.setValueAtTime(0, t)
+          g.gain.linearRampToValueAtTime(sc.level * m.scrape, t + 0.012)
+          g.gain.setTargetAtTime(0, t + 0.03, m.scrapeS / 3)
+          src.connect(lp); lp.connect(g); g.connect(l.bus)
+          src.start(t, sc.loopStart)
+          src.stop(t + m.scrapeS * 2.5)
+        }
+      } catch { /* silent */ }
+    })
+    return true
+  }
   const input = (state: ShipFlightState | undefined, t: number): ChoirInput => {
     const r = def.startRise
     return {
@@ -227,7 +327,7 @@ export function makeChoirSound(def: ChoirDef = UNDERTOW_CHOIR): ShipSound & { up
       top: state && state.topSpeed > 0 ? state.topSpeed : undertowLive.top,
       accel: shipFlight.accel ?? undertowLive.accel ?? 0,
       squeeze: undertowLive.squeeze, brakeL: undertowLive.brakeL, brakeR: undertowLive.brakeR,
-      lip: undertowLive.lip, lipSide: undertowLive.lipSide,
+      lip: undertowLive.lip, lipSide: undertowLive.lipSide, scrape: undertowLive.scrape, scrapeSide: undertowLive.scrapeSide,
       sag, life: clamp01((t - startAt - r.from) / r.s),
     }
   }
@@ -235,17 +335,20 @@ export function makeChoirSound(def: ChoirDef = UNDERTOW_CHOIR): ShipSound & { up
     const t = l.ac.currentTime, L = def.loops, nyq = l.ac.sampleRate / 2 - 100
     const to = (p: AudioParam | undefined, v: number, tau = at): void => { p?.setTargetAtTime(v, t, tau) }
     to(l.hum.src?.playbackRate, m.humRate); to(l.rough.src?.playbackRate, m.humRate)
-    to(l.hum.gain.gain, m.humGain * L.hum.level, 0.05); to(l.rough.gain.gain, m.roughGain * L.rough.level, 0.05)
-    to(l.humLp.frequency, Math.min(m.humCutoff, nyq), 0.05)
+    // The engine's trim is over the four engine layers only, so the airbrakes, the lip and the one-shots keep their level.
+    const k = m.engineTrim
+    to(l.hum.gain.gain, m.humGain * L.hum.level * k, 0.05); to(l.rough.gain.gain, m.roughGain * L.rough.level * k, 0.05)
+    to(l.humLp.frequency, Math.min(m.humCutoff, nyq), 0.05); to(l.roughLp.frequency, Math.min(m.roughCutoff, nyq), 0.05)
     // ACCEL is answered at once: the thrust never waits on the speed's own easing.
     to(l.thrust.src?.playbackRate, m.thrustRate, 0.08)
-    to(l.thrust.gain.gain, m.thrustGain * L.thrust.level, 0.04)
+    to(l.thrust.gain.gain, m.thrustGain * L.thrust.level * k, 0.04)
     to(l.thrustLp1.frequency, Math.min(m.thrustCutoff, nyq), 0.04); to(l.thrustLp2.frequency, Math.min(m.thrustCutoff, nyq), 0.04)
-    to(l.rush.src?.playbackRate, m.rushRate, 0.15); to(l.rush.gain.gain, m.rushGain * L.rush.level, 0.12)
+    to(l.rush.src?.playbackRate, m.rushRate, 0.15); to(l.rush.gain.gain, m.rushGain * L.rush.level * k, 0.12)
     to(l.rushLp.frequency, Math.min(m.rushCutoff, nyq), 0.12)
     to(l.brakeL.src?.playbackRate, m.buffetRate, 0.15); to(l.brakeR.src?.playbackRate, m.buffetRate, 0.15)
     to(l.brakeL.gain.gain, m.brakeLGain * L.buffet.level, 0.05); to(l.brakeR.gain.gain, m.brakeRGain * L.buffet.level, 0.05)
     to(l.scrape.src?.playbackRate, m.scrapeRate, 0.1); to(l.scrape.gain.gain, m.scrapeGain * L.scrape.level, 0.03)
+    to(l.scrapeLp.frequency, Math.min(m.scrapeCutoff, nyq), 0.05)
     if (m.scrapeGain > 0) to(l.scrapePan?.pan, m.scrapePan, 0.03)
   }
 
@@ -267,15 +370,17 @@ export function makeChoirSound(def: ChoirDef = UNDERTOW_CHOIR): ShipSound & { up
         let nodes = 2
         const lowpass = (q: number): BiquadFilterNode => { const f = ac.createBiquadFilter(); f.type = 'lowpass'; f.Q.value = q; nodes++; return f }
         const voice = (into: AudioNode): Voice => { const g = ac.createGain(); g.gain.value = 0; g.connect(into); nodes++; return { src: null, gain: g } }
-        const humLp = lowpass(0.707), thrustLp1 = lowpass(1.0), thrustLp2 = lowpass(0.707), rushLp = lowpass(0.707)
-        humLp.connect(bus); thrustLp1.connect(thrustLp2); thrustLp2.connect(bus); rushLp.connect(bus)
+        const humLp = lowpass(0.707), roughLp = lowpass(0.707), thrustLp1 = lowpass(1.0), thrustLp2 = lowpass(0.707), rushLp = lowpass(0.707)
+        humLp.connect(bus); roughLp.connect(bus); thrustLp1.connect(thrustLp2); thrustLp2.connect(bus); rushLp.connect(bus)
         const panL = panner(ac, bus, -BRAKE_PAN), panR = panner(ac, bus, BRAKE_PAN), scrapePan = panner(ac, bus, 0)
         nodes += (panL ? 1 : 0) + (panR ? 1 : 0) + (scrapePan ? 1 : 0)
+        const scrapeLp = lowpass(0.707)
+        scrapeLp.connect(scrapePan ?? bus)
         const l: Live = {
           ac, gate: gateNode, bus,
-          hum: voice(humLp), rough: voice(bus), thrust: voice(thrustLp1), rush: voice(rushLp),
-          brakeL: voice(panL ?? bus), brakeR: voice(panR ?? bus), scrape: voice(scrapePan ?? bus),
-          humLp, thrustLp1, thrustLp2, rushLp, scrapePan, nodes, open: false, timer: null, gone: false,
+          hum: voice(humLp), rough: voice(roughLp), thrust: voice(thrustLp1), rush: voice(rushLp),
+          brakeL: voice(panL ?? bus), brakeR: voice(panR ?? bus), scrape: voice(scrapeLp),
+          humLp, roughLp, thrustLp1, thrustLp2, rushLp, scrapePan, scrapeLp, nodes, open: false, timer: null, gone: false,
         }
         live = l
         gate(l)
@@ -321,17 +426,18 @@ export function makeChoirSound(def: ChoirDef = UNDERTOW_CHOIR): ShipSound & { up
         // The frame's length: what the caller gives, else the clock's (the look's wiring passes none).
         const n = nowS(), step = dt > 0 ? dt : Math.min(0.1, Math.max(0, n - frameAt))
         frameAt = n
-        // A landing: the ride's (state.ts landedAt), or the flight's own air ending; one thump, and the hum sags.
+        // A landing: the ride's (state.ts landedAt, as hard as its impact), or the flight's own air ending (LAND_PLAIN);
+        // one thud, and the hum sags by as much.
         const air = shipFlight.air === true || undertowLive.air === true
         const r = shotsFor(was, { accel: 0, fans: 0, air, leapt: shipFlight.leapt === true }, step)
         was = r.next
-        let land = r.shots.includes('land')
+        let land = r.shots.includes('land'), impact = LAND_PLAIN
         if (undertowLive.landedAt !== landed) {
           landed = undertowLive.landedAt
-          if (Number.isFinite(landed) && undertowLive.clock - landed < 0.3) land = true
+          if (Number.isFinite(landed) && undertowLive.clock - landed < 0.3) { land = true; impact = clamp01(undertowLive.impact) }
         }
         sag *= Math.exp(-step / SAG_S)
-        if (land && n - thumpAt >= LAND_GAP_S) { thumpAt = n; sag = 1; shot('land') }
+        if (land && n - thumpAt >= LAND_GAP_S) { thumpAt = n; sag = Math.max(sag, landThud(impact).sag); thud(impact) }
         if (r.shots.includes('jump')) shot('jump')
         // Each airbrake's opening, in its own ear.
         const bl = brakeOpens(armedL, undertowLive.brakeL), br = brakeOpens(armedR, undertowLive.brakeR)

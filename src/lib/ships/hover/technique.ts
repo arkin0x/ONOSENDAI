@@ -111,7 +111,7 @@ let had = false
 
 /**
  * After the ride's step and the float (scene/trackRide.ts, after hoverLook): the surface's curve, FLOAT HEIGHT's
- * bottoming out, its top speed and the float it gives, SOFT FLOAT's spring, and the air's cost. Writes the float the
+ * bottoming out, its top speed and the float it gives, and SOFT FLOAT's spring (the air's cost and the landing's are the ride's own, undertow/tune.ts air and land). Writes the float the
  * look reads (undertow/state.ts). Returns the speed the craft keeps this frame (a share of `r.v`, 1 none lost) and the
  * lift off a crest to launch with next frame (gibsons a second along the up, 0 none).
  */
@@ -160,8 +160,6 @@ export function hoverAfter(dt: number, r: RiderNow): { keep: number; launch: num
     hoverExtra.give = clamp(hoverExtra.give + hoverExtra.giveV * d, -sp.most, sp.most)
     live.float = Math.max(0.05, live.float + hoverExtra.give)
   }
-  // Air costs speed.
-  if (!road && t.airCost) keep *= 1 - clamp(t.airCost * d, 0, 1)
   return { keep, launch }
 }
 

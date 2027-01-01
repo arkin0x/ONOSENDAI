@@ -7,12 +7,12 @@
  * share of the bank the camera does not take. The model must have come (its data.ts): until then it is empty.
  */
 
-import { BufferGeometry, Float32BufferAttribute, Group, Matrix4, Mesh, MeshBasicMaterial, Vector3, type Camera, type MeshStandardMaterial, type WebGLRenderer } from 'three'
+import { BufferGeometry, Float32BufferAttribute, Group, Matrix4, Mesh, MeshBasicMaterial, NoBlending, Vector3, type Camera, type Material, type MeshStandardMaterial, type WebGLRenderer } from 'three'
 import { COCKPIT_ORDER, type Cockpit } from '../look/cockpit'
 import type { ShipFlightState } from '../look/shipFlightState'
 import { shipFlight } from '../flight'
 import { rideLook, rideLookAbout } from '../rideLook'
-import { saddleDrop } from '../ground/ride'
+import { ridePitch } from '../ground/ride'
 import { undertowLive as hoverLive } from '../undertow/state'
 import type { HoverCraft } from './craft'
 
@@ -39,12 +39,27 @@ export function buildHoverCockpit(craft: HoverCraft): Cockpit {
   const camFwd = new Vector3()
   let drawnFrame = -1, pitchStep = 0, pitchFresh = true
   let order = 0
+  // A solid material moved into the see-through list: no blending, so it paints exactly as a solid one, in one pass
+  // (as undertow/undertowCockpit.ts: the world's see-through things, the black sun, never show through the craft).
+  const moved = new Set<Material>()
+  const seeList = (mat: Material): void => {
+    if (moved.has(mat)) return
+    moved.add(mat)
+    mat.transparent = true
+    mat.blending = NoBlending
+    mat.forceSinglePass = true
+    mat.needsUpdate = true
+  }
   let lean = 0, pitch = 0, drop = 0, tanWas = -1, seenAt = Number.NEGATIVE_INFINITY
   const wire = (m: Mesh): void => {
     if (eyeOf.has(m)) return
     eyeOf.set(m, new Matrix4())
     m.frustumCulled = false
-    m.renderOrder = COCKPIT_ORDER + (m.material && (m.material as { transparent?: boolean }).transparent ? 50 : 0) + order++
+    // Every part in the see-through list, after the world's see-through things, the depth cleared just before the first.
+    const mat = m.material as Material | Material[] | undefined
+    const solid = !!mat && !Array.isArray(mat) && !mat.transparent
+    if (solid) seeList(mat as Material)
+    m.renderOrder = COCKPIT_ORDER + (solid ? 0 : 10000) + order++
     m.onBeforeRender = (r: WebGLRenderer, _s, camera: Camera) => {
       if (r.info.render.frame !== drawnFrame) { drawnFrame = r.info.render.frame; ownPitch(camera) }
       m.matrixWorld.multiplyMatrices(camera.matrixWorld, eyeOf.get(m)!)
@@ -76,7 +91,7 @@ export function buildHoverCockpit(craft: HoverCraft): Cockpit {
   // Drawn over the world whatever is near the eye: the depth so far is forgotten before the first part.
   const clearG = new BufferGeometry()
   clearG.setAttribute('position', new Float32BufferAttribute([0, 0, 0, 0, 0, 0, 0, 0, 0], 3))
-  const clearM = new MeshBasicMaterial({ colorWrite: false, depthWrite: false, depthTest: false })
+  const clearM = new MeshBasicMaterial({ colorWrite: false, depthWrite: false, depthTest: false, transparent: true })
   const clear = new Mesh(clearG, clearM)
   clear.frustumCulled = false
   clear.renderOrder = COCKPIT_ORDER - 1
@@ -94,7 +109,7 @@ export function buildHoverCockpit(craft: HoverCraft): Cockpit {
     // LOOK's turn undone on the craft (owner, 2026-12-31: "when you're in first person and you use the look sphere, it
     // actually turns the whole craft instead of just turning where you're looking"): the head turns, the craft stays.
     if (Number.isFinite(rideLook.yaw) && rideLook.yaw !== 0) pose.multiply(turn.makeRotationY(rideLook.yaw))
-    if (drop > 0) pose.multiply(turn.makeTranslation(0, -drop * SCALE, 0))
+    if (drop !== 0) pose.multiply(turn.makeTranslation(0, -drop * SCALE, 0))
     pose.multiply(turn.makeRotationZ(-lean * (1 - (ride.seat?.roll ?? 0))))
     pose.multiply(size)
     pose.multiply(at)
@@ -103,12 +118,12 @@ export function buildHoverCockpit(craft: HoverCraft): Cockpit {
   set()
   return {
     group,
-    // Only how far the craft sits under the eye, by the screen's angle: its dash's brow never over the crown line (never raised).
+    // Where the craft sits under the eye, by the screen's angle: its dash's brow on the crown line (hoverSeatDrop).
     layout(_aspect, view) {
       const tan = view?.tanHalfFov ?? 0
       if (!(tan > 0) || Math.abs(tan - tanWas) < 1e-4 || !ride.view) return
       tanWas = tan
-      drop = saddleDrop(tan, ride.view, seatFront)
+      drop = hoverSeatDrop(tan, ride.view, seatFront)
       set()
     },
     update(state: ShipFlightState, dt: number, still: boolean) {
@@ -119,7 +134,7 @@ export function buildHoverCockpit(craft: HoverCraft): Cockpit {
       seenAt = now
       const u = hoverLive
       const top = num(u.top) > 0 ? u.top : num(state.topSpeed) > 0 ? state.topSpeed : 256
-      body.live({ brakeL: u.brakeL, brakeR: u.brakeR, squeeze: u.squeeze, accel: u.accel, speed: Math.max(Math.abs(num(u.speed)), Math.abs(num(state.speed))), top, lip: u.lip, lipSide: u.lipSide, clock: now / 1000, float: u.float, turn: u.turn, air: u.air })
+      body.live({ brakeL: u.brakeL, brakeR: u.brakeR, squeeze: u.squeeze, accel: u.accel, speed: Math.max(Math.abs(num(u.speed)), Math.abs(num(state.speed))), top, lip: u.lip, lipSide: u.lipSide, clock: now / 1000, float: u.float, turn: u.turn, air: u.air, impact: u.impact, landedAt: u.landedAt, rideClock: u.clock, scrape: u.scrape, scrapeSide: u.scrapeSide })
       pitchStep = step; pitchFresh = fresh
       if (!(rideLookAbout.valid && rideLookAbout.own)) pitch = fresh ? num(shipFlight.pitch) : ease(pitch, num(shipFlight.pitch), step, 0.04)
       lean = still ? 0 : fresh ? num(shipFlight.lean) : ease(lean, num(shipFlight.lean), step, 0.06)
@@ -132,4 +147,22 @@ export function buildHoverCockpit(craft: HoverCraft): Cockpit {
     },
     dispose() { body.dispose(); clearG.dispose(); clearM.dispose(); group.clear() },
   }
+}
+
+/** How far a hovercraft's seat raises its dash at the most, craft units (a wide screen's narrow view: hoverSeatDrop). */
+export const SEAT_RISE_MOST = 0.3
+
+/**
+ * How far the craft is lowered under the eye (negative: raised), craft units, so its dash's brow (`ahead` in front of
+ * the eye, `under` below it) lands `crown` of the way down the screen under a look tipped for `horizon`: ground/ride.ts
+ * saddleDrop, which only lowers, and here also raises, up to SEAT_RISE_MOST, on a wide screen whose narrow view would
+ * put the dash under the hotbar. Never lowered more than `most`.
+ */
+export function hoverSeatDrop(tanHalfFov: number, view: { horizon: number; crown: number }, front: { ahead: number; under: number; most?: number }): number {
+  const t = Number.isFinite(tanHalfFov) ? tanHalfFov : 0
+  if (!(t > 0)) return 0
+  const crown = Number.isFinite(view.crown) ? view.crown : 0.5
+  const a = ridePitch(t, view.horizon) + Math.atan(Math.max(0, 2 * crown - 1) * t)
+  const want = front.ahead * Math.tan(Math.min(a, 1.2)) - front.under
+  return Math.min(front.most ?? Infinity, Math.max(-SEAT_RISE_MOST, Number.isFinite(want) ? want : 0))
 }

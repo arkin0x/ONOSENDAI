@@ -41,8 +41,6 @@ export interface HoverExtras {
   }
   /** SOFT FLOAT: the hull on a spring of `hz`, damped `zeta`, giving `give` gibsons per gibson a second per second of the curve's squeeze, at most `most`. */
   readonly spring?: { readonly hz: number; readonly zeta: number; readonly give: number; readonly most: number }
-  /** AIR: the share of the speed the air costs a second. Left out, none. */
-  readonly airCost?: number
 }
 
 /** Every knob UNDERTOW has (a knob added there is one here too: a profile that leaves it out takes UNDERTOW's), and the techniques. */

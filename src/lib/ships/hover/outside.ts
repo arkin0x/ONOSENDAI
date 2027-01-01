@@ -29,7 +29,7 @@ export function buildHoverOutside(craft: HoverCraft, opts: { lite?: boolean } = 
         if (now !== frame) {
           frame = now
           const u = hoverLive
-          body.live({ brakeL: u.brakeL, brakeR: u.brakeR, squeeze: u.squeeze, accel: u.accel, speed: Math.abs(u.speed), top: u.top, lip: u.lip, lipSide: u.lipSide, clock: performance.now() / 1000, float: u.float, turn: u.turn, slide: u.slide, air: u.air })
+          body.live({ brakeL: u.brakeL, brakeR: u.brakeR, squeeze: u.squeeze, accel: u.accel, speed: Math.abs(u.speed), top: u.top, lip: u.lip, lipSide: u.lipSide, clock: performance.now() / 1000, float: u.float, turn: u.turn, slide: u.slide, air: u.air, impact: u.impact, landedAt: u.landedAt, rideClock: u.clock, scrape: u.scrape, scrapeSide: u.scrapeSide })
         }
         was.apply(first, a)
       }

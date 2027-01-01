@@ -8,9 +8,19 @@
 
 // The seated craft's knobs (UNDERTOW's, APSIS's or NOCTURNE's: hover/profile.ts), read live.
 import { HOVER as T } from '../hover/profile'
+import { hoverKeys } from './hover'
 
-/** The pads as the thumbs hold them. `drive`: -1 (full brake) to 1 (full drive). `on`: the pads are drawn (a touch screen, UNDERTOW's seat). */
+/**
+ * The pads as the thumbs hold them. `drive`: -1 (full brake) to 1 (full drive). `on`: fingers drive the page (the pads
+ * are the controls; with a mouse and keys they stand too, moved by the keys: hud/HoverPads.tsx).
+ */
 export const hoverPad = { on: false, drive: 0, steer: 0, driving: false, steering: false }
+
+/**
+ * Whether the drive pad asks the speed now: a pointer (a thumb, a pen or a mouse) holds DRIVE. Let go, the keys ask
+ * (nothing held is a coast either way), so W drives on a touch laptop whose pads are the finger's too.
+ */
+export const padDrives = (): boolean => hoverPad.driving
 
 const clamp = (x: number, a: number, b: number): number => Math.min(b, Math.max(a, Number.isFinite(x) ? x : 0))
 
@@ -22,7 +32,17 @@ export function padShare(px: number, full: number, dead: number = T.pads.dead): 
 }
 
 /** The brake the drive pad asks, 0 to 1 (pulled down). */
-export const padBrake = (): number => (hoverPad.on ? Math.max(0, -hoverPad.drive) : 0)
+export const padBrake = (): number => Math.max(0, -hoverDrive())
+
+/**
+ * The drive asked now, -1 (full brake) to 1 (full drive): the pad's slide while it drives, else the keys', W all the way
+ * up, S all the way down, neither let go (owner, 2027-01-01: "I guess the undertow does have stages on desktop... maybe
+ * it shouldn't though"). One drive for every input, so the keys ride exactly as DRIVE does.
+ */
+export function hoverDrive(): number {
+  if (padDrives()) return clamp(hoverPad.drive, -1, 1)
+  return hoverKeys.both ? -1 : hoverKeys.up ? 1 : 0
+}
 
 /**
  * The speed asked after `dt` seconds of the drive pad at `drive`, from `asked` (null: none yet, start from `speed`),

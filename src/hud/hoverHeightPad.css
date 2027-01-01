@@ -1,12 +1,12 @@
-/* APSIS's FLOAT rocker (hud/HoverHeightPad.tsx): in JUMP's place inboard of DRIVE, a chamfered plate (drawn in SVG,
-   as UNDERTOW's pads: its line runs along the cuts) in the seat's own color (lib/ships/padKeys.ts, --ship-key-ring on .walkside), the upper half raises, the lower sinks, the float's
+/* APSIS's FLOAT rocker (hud/HoverHeightPad.tsx): the racer's middle control over LOOK (hud/HoverPads.tsx RACER_MIDDLE), a chamfered plate (drawn in SVG,
+   as UNDERTOW's pads: its line runs along the cuts) in the seat's own color (--stick-rgb, the pads' tone), the upper half raises, the lower sinks, the float's
    place a fill up its spine. */
 .hoverheight {
   position: absolute;
   left: 0;
   bottom: 0;
-  width: var(--jump-size, 64px);
-  height: var(--walkside-h, 128px);
+  width: 100%;
+  height: 112px;
   box-sizing: border-box;
   display: flex;
   flex-direction: column;
@@ -22,9 +22,9 @@
 }
 .hoverheight__half { display: grid; place-items: center; width: 100%; height: 30%; color: rgba(255, 255, 255, 0.78); filter: drop-shadow(0 1px 2px #000); }
 .hoverheight.is-up .hoverheight__half--up,
-.hoverheight.is-down .hoverheight__half--down { color: #fff; background: rgba(226, 59, 255, 0.28); }
+.hoverheight.is-down .hoverheight__half--down { color: #fff; background: rgba(var(--stick-rgb, 226, 59, 255), 0.28); }
 .hoverheight__spine { position: relative; flex: 1 1 auto; width: 4px; margin: 2px 0; background: rgba(255, 255, 255, 0.16); }
-.hoverheight__fill { position: absolute; left: 0; right: 0; bottom: 0; background: var(--ship-key-ring, #e23bff); box-shadow: 0 0 3px rgba(226, 59, 255, 0.5); }
+.hoverheight__fill { position: absolute; left: 0; right: 0; bottom: 0; background: rgb(var(--stick-rgb, 226, 59, 255)); box-shadow: 0 0 3px rgba(var(--stick-rgb, 226, 59, 255), 0.5); }
 .hoverheight__word {
   position: absolute;
   left: 0;
@@ -38,7 +38,7 @@
   text-shadow: 0 0 3px #000, 0 1px 3px #000;
 }
 .hoverheight__plate { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
-.hoverheight__plate polygon { fill: rgba(6, 14, 22, 0.55); stroke: var(--ship-key-ring, rgba(226, 59, 255, 0.75)); stroke-width: 1.5; }
+.hoverheight__plate polygon { fill: rgba(6, 14, 22, 0.55); stroke: rgba(var(--stick-rgb, 226, 59, 255), 0.75); stroke-width: 1.5; }
 .hoverheight.is-up .hoverheight__plate polygon,
 .hoverheight.is-down .hoverheight__plate polygon { fill: rgba(6, 14, 22, 0.68); }
 .hoverheight > span { position: relative; }

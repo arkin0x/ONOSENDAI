@@ -45,7 +45,12 @@ export const NOCTURNE_TUNE: HoverTune = {
   /** SOFT FLOAT: a soft, slow spring: it sinks in a dip, lifts over a crest and bobs after. */
   spring: { hz: 0.9, zeta: 0.3, give: 0.006, most: 0.5 },
   jump: false,
-  airCost: 0.05,
+  /** AIR: the shared rule (undertow/tune.ts air), a little kinder for the heavy craft's momentum. */
+  air: { drag: 0.05, decel: 10 },
+  /** LANDING IMPACT: the shared rule; the heavy hull soaks a little more before a full hit, and jolts less. */
+  land: { perS: 0.07, freeDeg: 5, perDeg: 0.011, most: 0.4, hardAt: 0.28, joltG: 0.18 },
+  /** WALL SCRAPE: the shared rule, a little kinder: a drift that brushes a wall is caught, one slammed into it is not. */
+  scrape: { base: 0.26, decel: 18, angle: 1.1, high: 0.45 },
   /** WELL FLING: slow to take, long to keep (weaker at once). */
   wellFling: 0.9,
   /** WELL CORE: an 8 at its heart (the design's proposal, not ruled). */

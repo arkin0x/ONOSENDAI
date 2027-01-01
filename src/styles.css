@@ -22209,18 +22209,60 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
   color: #fff;
   text-shadow: 0 0 3px #000, 0 1px 3px #000;
 }
-/* With DRIVE up: JUMP alone, inboard of it (ACCEL is DRIVE now), and the LOOK ball smaller over JUMP. */
-.app:has(.hoverdrive) .walkside { right: calc(var(--controls-right) + 122px + var(--routeov-gap)); width: var(--jump-size); }
-.app:has(.hoverdrive) .walkside .touchpad__key--down { display: none; }
-.app:has(.hoverdrive) .orbsquare.walklook {
-  right: calc(var(--controls-right) + 122px + var(--routeov-gap));
-  bottom: calc(var(--walkside-bottom) + var(--walkside-lift) + var(--air-raise, 0px) + var(--walkside-h) + var(--routeov-gap));
-  width: 76px;
-  height: 76px;
+/* The right-hand cluster (owner, 2027-01-01: "look sphere and jump button are in awkward places. they look like
+   accidents"): LOOK's plate inboard of DRIVE, the two boxes touching and their feet on one line, so the plates stand 16
+   px apart (DRIVE's plate is inset 14 from its box, LOOK's 2) and their bottom edges align. LOOK is a square, as wide
+   as the room between STEER and DRIVE allows (104 at the most, 64 on the narrowest phones). No JUMP in a hovercraft;
+   were it back (tune.ts jump), it stands inboard of LOOK. */
+.hoverlook-slot { display: contents; }
+.hoverpad.hoverlook {
+  --hoverlook-size: clamp(64px, calc(100vw - 305px), 104px);
+  position: fixed;
+  left: auto;
+  right: calc(var(--controls-right) + 122px);
+  bottom: calc(var(--walkside-bottom) + var(--walkside-lift));
+  z-index: 103;
+  width: var(--hoverlook-size);
+  height: var(--hoverlook-size);
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  cursor: grab;
 }
-.app:has(.hoverdrive) .orbsquare.walklook .benchorb--inside { padding-bottom: 5px; }
-/* The speed from behind at the hotbar's right end lifts JUMP (the .walkside rule under MAIN's bottom); DRIVE, over it, rises by the same. */
-.app:has(.ship-speed--edge) .hoverdrive { translate: 0 calc(-1 * var(--speed-lift, 0px)); }
+.hoverpad.hoverlook:active { cursor: grabbing; }
+.hoverlook__globe { fill: rgba(var(--stick-rgb), 0.16); stroke: none; }
+.hoverlook__line { fill: none; stroke: rgba(var(--stick-rgb), 0.55); stroke-width: 1.25; }
+.hoverlook__rim { fill: none; stroke: rgba(var(--stick-rgb), 0.85); stroke-width: 1.5; }
+.hoverlook.is-held .hoverlook__globe { fill: rgba(var(--stick-rgb), 0.3); }
+.hoverlook.is-held .hoverlook__rim { stroke: rgb(var(--stick-rgb)); filter: drop-shadow(0 0 4px rgba(var(--stick-rgb), 0.8)); }
+.hoverlook.is-held .hoverpad__plate { fill: rgba(6, 14, 22, 0.62); stroke: rgb(var(--stick-rgb)); }
+.app:has(.hoverdrive) .walkside { right: calc(var(--controls-right) + 122px + var(--hoverlook-size, 104px) + var(--routeov-gap)); width: var(--jump-size); }
+.app:has(.hoverdrive) .walkside .touchpad__key--down { display: none; }
+/* The keys printed on the pads with a mouse and keys (hud/HoverPads.tsx): A and D at STEER's ends, Q and E over them,
+   W and S at DRIVE's top and foot, in the key strip's own caps. */
+.hoverpad__caps { position: absolute; inset: 0; pointer-events: none; }
+.hoverpad__cap { position: absolute; display: flex; gap: 3px; }
+.hoverpad__cap .terrain-key { display: inline-block; min-width: 9px; padding: 0 3px; border: 1px solid rgba(255, 255, 255, 0.45); border-radius: 3px; background: rgba(0, 0, 0, 0.72); color: #fff; font: inherit; font-size: 8px; font-weight: 700; letter-spacing: 0.06em; line-height: 1.4; text-align: center; }
+.hoverpad__caps--steer .hoverpad__cap { top: 50%; flex-direction: column; translate: 0 -62%; }
+.hoverpad__cap--l { left: 19px; }
+.hoverpad__cap--r { right: 19px; flex-direction: column-reverse !important; }
+.hoverpad__caps--drive .hoverpad__cap { left: 50%; translate: -50% 0; }
+.hoverpad__cap--top { top: 8px; }
+.hoverpad__caps--drive .hoverpad__cap--bottom { left: auto; right: 18px; bottom: 30px; translate: none; }
+/* A racer's own middle control (hud/HoverPads.tsx RACER_MIDDLE: APSIS's FLOAT rocker) stands over LOOK, as wide. */
+.racer-middle {
+  position: fixed;
+  right: calc(var(--controls-right) + 122px);
+  bottom: calc(var(--walkside-bottom) + var(--walkside-lift) + clamp(64px, calc(100vw - 305px), 104px) + 10px);
+  z-index: 103;
+  width: clamp(64px, calc(100vw - 305px), 104px);
+  pointer-events: auto;
+}
+/* The speed from behind at the hotbar's right end lifts the cluster, LOOK and DRIVE together (ShipSpeed liftPad). */
+.app:has(.ship-speed--edge) .hoverdrive,
+.app:has(.ship-speed--edge) .racer-middle,
+.app:has(.ship-speed--edge) .hoverpad.hoverlook { translate: 0 calc(-1 * var(--speed-lift, 0px)); }
 
 /* ---- MAIN's bottom, decluttered (owner, 2026-12-03: "build it as mocked"; terrain/TerrainDock.tsx) ----
    From the bottom: the bottom row (MENU, CHAT and the star on the left, BAG and VIEW on the right, STOP between while a
@@ -22548,6 +22590,8 @@ body:has(.terrainview.is-behind) :is(.terrain-held, .terrain-compiler, .terrain-
   /* Not on a laptop with a touch screen as well (TerrainDock.tsx touchCapable): its fingers keep the thumb buttons. */
   /* The cards' NUDGE pad is no thumb button: a mouse opens it from NUDGE over the cards, in GO as in VIEW (hud/PlaceNudge.tsx). */
   .app:has(.terraindock:not(.terraindock--touch)) :is(.touchpad:not(.touchpad--place), .walkside) { display: none; }
+  /* A racer's STEER stays with a mouse too (hud/HoverPads.tsx): live under A and D, its keys printed on it (owner, 2027-01-01). */
+  .app:has(.terraindock:not(.terraindock--touch)) .touchpad:has(.hoversteer) { display: block; }
   .app:has(.terraindock:not(.terraindock--touch)) .terrain-tools > :is(.terrain-act--place, .terrain-tools__slot--smash, .terrain-tools__slot--survey) { visibility: hidden; pointer-events: none; }
   /* A seat's WEAPON stays with a mouse (store/useSeatWeapon.ts): its holds carry their keys (R, F), and nothing else on
      the screen says the seat has them. */

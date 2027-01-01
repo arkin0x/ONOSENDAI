@@ -148,14 +148,17 @@ export function buildBody(opts: { lite?: boolean; seat?: boolean } = {}): HoverB
       }
     }
     // the antigrav light in the hollow: brighter squeezed, dimmer light, breathing a little
-    const field = Math.min(1.5, Math.max(0.15, 0.62 + 0.5 * sq + 0.05 * Math.sin(t * 2.2)))
+    // a landing's hit (undertow/state.ts impact, landedAt): the hollow flashes and the hull squats, gone in a fifth of a second
+    const since = num(s.rideClock ?? NaN, NaN) - num(s.landedAt ?? NaN, NaN)
+    const hit = Number.isFinite(since) && since >= 0 && since < 0.6 ? unit(s.impact ?? 0) * Math.exp(-since / 0.12) : 0
+    const field = Math.min(2.2, Math.max(0.15, 0.62 + 0.5 * sq + 0.05 * Math.sin(t * 2.2) + 0.9 * hit))
     if (built.under) built.under.emissiveIntensity = 0.12 + 0.34 * field
     if (built.lane) built.lane.color.copy(violet).multiplyScalar(0.25 + 0.75 * field)
     // the hull over the track: up and down by the float, sideways by the slide. From the seat the eye rides the hull, so the track's space moves the other way.
     const lift = Math.min(FLOAT_MOST, Math.max(-FLOAT_MOST, num(s.float ?? FLOAT_REST, FLOAT_REST) - FLOAT_REST))
     const drawn = Math.max(FLOOR, lift)
     const slide = Math.min(SLIDE_MOST, Math.max(-SLIDE_MOST, num(s.slide ?? 0)))
-    if (!lite && !seat) built.body.position.set(slide, hullRest + drawn, 0)
+    if (!lite && !seat) built.body.position.set(slide, hullRest + drawn - 0.3 * hit, 0)
     if (aura) {
       if (seat) track.position.y = -drawn
       else track.position.x = slide
@@ -168,10 +171,12 @@ export function buildBody(opts: { lite?: boolean; seat?: boolean } = {}): HoverB
     // the tail light: brighter with an airbrake out
     built.tail.emissiveIntensity = 1.5 + 1.5 * Math.max(brake[0], brake[1])
     // the lip's sparks, at that side's haunch
-    const lip = unit(s.lip)
+    // a wall's scrape (undertow/state.ts scrape, scrapeSide) reads as the lip's, whichever is harder
+    const lipOnly = unit(s.lip), scrape = unit(s.scrape ?? 0)
+    const lip = Math.max(lipOnly, scrape), lipSide = scrape > lipOnly ? num(s.scrapeSide ?? 0) || 1 : s.lipSide
     built.sparks.forEach((sp, k) => {
       // Bottomed out (FLOAT HEIGHT too low in a dip, hover/technique.ts): both sides at once (lipSide 0).
-      const on = lip > 0.05 && (s.lipSide === 0 || (k === 0 ? s.lipSide < 0 : s.lipSide > 0))
+      const on = lip > 0.05 && (lipSide === 0 || (k === 0 ? lipSide < 0 : lipSide > 0))
       sp.visible = on
       if (!on) return
       const j = Math.sin(t * 91.7 + k) * 0.5 + 0.5, j2 = Math.sin(t * 57.3 + k * 2) * 0.5 + 0.5

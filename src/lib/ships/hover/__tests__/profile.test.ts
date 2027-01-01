@@ -118,6 +118,6 @@ describe('the kinds', () => {
     }
     expect(APSIS.name).not.toMatch(/PERIGEE/)
     expect(APSIS.keys!.find((x) => x.label === 'FLOAT')?.keys).toEqual(['R', 'F'])
-    expect(UNDERTOW.keys!.map((x) => x.label)).toContain('JUMP')
+    expect(UNDERTOW.keys!.map((x) => x.label)).not.toContain('JUMP')
   })
 })

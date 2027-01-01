@@ -1,7 +1,7 @@
 /**
- * HoverHeightPad.tsx - APSIS's FLOAT rocker on a touch screen (owner, 2027-01-01: the pilot adjusts the hover height in
- * flight, "a thumb control that fits the cluster"). It stands in JUMP's place between STEER and DRIVE (APSIS has no
- * JUMP): held on its upper half the float rises, on its lower half it sinks, slid across it follows the thumb; let go it
+ * HoverHeightPad.tsx - APSIS's FLOAT rocker (owner, 2027-01-01: the pilot adjusts the hover height in flight, "a thumb
+ * control that fits the cluster"). It is APSIS's middle control, over LOOK in the racer cluster (hud/HoverPads.tsx
+ * RACER_MIDDLE), in the pads' color: held on its upper half the float rises, on its lower half it sinks, slid across it follows the thumb; let go it
  * stays. The float's place shows as a fill up the rocker's spine (lib/ships/hover/technique.ts hoverExtra.height),
  * the same as on APSIS's dash. R and F on a keyboard. Chamfered, in the seat's own color; no hint text.
  */
@@ -57,7 +57,7 @@ export function HoverHeightPad() {
       }}
       onPointerMove={(e) => { if (held.current === e.pointerId) at(e) }}
     >
-      <svg className="hoverheight__plate" viewBox="0 0 64 128" preserveAspectRatio="none" aria-hidden><polygon points="12,1 63,1 63,116 52,127 1,127 1,12" vectorEffect="non-scaling-stroke" /></svg>
+      <svg className="hoverheight__plate" viewBox="0 0 100 112" preserveAspectRatio="none" aria-hidden><polygon points="14,1 99,1 99,98 86,111 1,111 1,14" vectorEffect="non-scaling-stroke" /></svg>
       <span className="hoverheight__half hoverheight__half--up" aria-hidden><ChevronUp size={22} strokeWidth={2} /></span>
       <span className="hoverheight__spine" aria-hidden><span className="hoverheight__fill" style={{ height: `${Math.round(x * 100)}%` }} /></span>
       <span className="hoverheight__half hoverheight__half--down" aria-hidden><ChevronDown size={22} strokeWidth={2} /></span>

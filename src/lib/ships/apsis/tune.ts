@@ -44,7 +44,12 @@ export const APSIS_TUNE: HoverTune = {
    */
   height: { rateS: 0.9, start: 0.4, steerLow: 1.15, steerHigh: 0.85, topHigh: 0.9, stiff: 120, bottomCost: 0.6, holdLow: 90, holdHigh: 25, launchK: 0.12, launchMost: 24 },
   jump: false,
-  airCost: 0.06,
+  /** AIR: the shared rule (undertow/tune.ts air), a little harsher for the light craft: a high float that launches pays. */
+  air: { drag: 0.07, decel: 14 },
+  /** LANDING IMPACT: the shared rule; the light hull jolts harder and a smaller cost is a full hit. */
+  land: { perS: 0.09, freeDeg: 4, perDeg: 0.013, most: 0.45, hardAt: 0.22, joltG: 0.26 },
+  /** WALL SCRAPE: the shared rule, a touch harsher: the quick craft belongs on the line, off the walls. */
+  scrape: { base: 0.34, decel: 22, angle: 1.3, high: 0.55 },
   /** WELL FLING: the strongest. */
   wellFling: 1.2,
   wellCore: 4,

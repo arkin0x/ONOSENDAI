@@ -200,7 +200,8 @@ export function makeHoverVoice<K extends string>(def: HoverVoiceDef<K>): ShipSou
       top: state && state.topSpeed > 0 ? state.topSpeed : undertowLive.top,
       accel: shipFlight.accel ?? undertowLive.accel ?? 0,
       squeeze: undertowLive.squeeze, brakeL: undertowLive.brakeL, brakeR: undertowLive.brakeR,
-      lip: undertowLive.lip, lipSide: undertowLive.lipSide,
+      // A wall's scrape (the ride's, undertow/state.ts) grinds on the lip's loop, whichever is harder.
+      lip: Math.max(undertowLive.lip, undertowLive.scrape), lipSide: undertowLive.scrape > undertowLive.lip ? undertowLive.scrapeSide : undertowLive.lipSide,
       sag, life: clamp01((t - startAt - r.from) / r.s),
     }
   }

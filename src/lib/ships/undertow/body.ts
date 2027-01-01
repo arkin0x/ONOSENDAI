@@ -7,13 +7,14 @@
  * |---|---|
  * | `group` | the craft in its own space: nose -Z, up +Y, the track surface y = 0, a unit a gibson at scale 1 |
  * | `eye` | where the pilot's eye is in it |
- * | `live(s)` | the airbrake flaps and their struts (from the seat, an amber bar on each pod's knife edge), the speed as one smooth fill along the hood (and up each fin's trailing edge), the dash, the engines' light, the violet light under the hull, the antigrav field from the pads down to the track with its pools and the turn's waves (field.ts), the hull's float and slide, the tail light, the lip's sparks: moved and relit, never built again |
+ * | `live(s)` | the airbrake flaps and their struts (from the seat, an amber bar on each pod's knife edge), the speed as one smooth fill along the hood's two lamps (dark glass unlit), the dash, the engines' light, the violet light under the hull, the antigrav field from the pads down to the track with its pools and the turn's waves (field.ts), the hull's float and slide, the tail light, a landing's hit (sparks.ts: a spray of sparks from under the pads; the field squashed flat and a hard flash in its pools, field.ts; a flash in the hollow) and a wall's scrape (a stream of sparks off that side's outer edge, the lip's skim a small one): moved and relit, never built again |
  * | `glass` | its see-through parts |
  */
 
 import { CanvasTexture, Color, CubeTexture, Mesh, SRGBColorSpace, type Group, type Material, type MeshBasicMaterial, type MeshStandardMaterial, type Object3D, type Texture } from 'three'
 import { ACCENT, FLAP_DEG, LAMP, LIFT, PADS, VIOLET, dashArt, undertow, undertowMats } from './model'
 import { buildField, speedMaterial, type FieldPad, type UndertowField } from './field'
+import { buildSparks, type UndertowSparks } from './sparks'
 import { UNDERTOW_EYE } from './look'
 import { UNDERTOW_TUNE } from './tune'
 
@@ -45,7 +46,18 @@ export interface UndertowShow {
   slide?: number
   /** In the air: the field lets go of the track. */
   air?: boolean
+  /** How hard the last landing hit, 0 to 1 (state.ts undertowLive.impact). Left out: none. */
+  impact?: number
+  /** The ride's clock at that landing, and the ride's clock now, seconds (undertowLive.landedAt, .clock): a landing is a change of `landedAt` (or of `impact`), still fresh by `rideClock`. The hit itself plays on `clock`, so it plays while the ride is held. */
+  landedAt?: number
+  rideClock?: number
+  /** Scraping a wall now, 0 to 1, and its side, -1 left, 1 right (undertowLive.scrape, .scrapeSide). Left out: none. */
+  scrape?: number
+  scrapeSide?: number
 }
+
+/** A landing's hit as it is drawn: how long a landing stays fresh (ride seconds), how fast its flash and the field's squash fade (seconds), and how much of the lip's skim is a scrape. */
+export const HIT = { freshS: 0.5, flashS: 0.13, squashS: 0.28, lipShare: 0.4 } as const
 
 /** The float at rest, and the pads' soles under the hull's own origin: the soles' gap over the track is the float less this. */
 const FLOAT_REST = UNDERTOW_TUNE.float.height
@@ -70,7 +82,7 @@ export interface UndertowBody {
 interface Built {
   group: Group; body: Group; flaps: Object3D[]; struts: Mesh[]; tells: Array<Mesh | null>; speed: Material
   dash: { canvas: HTMLCanvasElement; tex: CanvasTexture } | null
-  plumes: Group | null; under: Mesh | null; sparks: Mesh[]
+  plumes: Group | null; under: Mesh | null
   sole: MeshBasicMaterial; core: MeshBasicMaterial; tail: MeshBasicMaterial; engine: MeshBasicMaterial[]
 }
 
@@ -130,6 +142,9 @@ export function buildUndertowBody(opts: { lite?: boolean; seat?: boolean } = {})
   // The antigrav field, in the track's space beside the hull (never on the light craft). From the seat: the nose pads' and the waves.
   const aura: UndertowField | null = opts.lite ? null : buildField(opts.seat ? FIELD_PADS.filter((p) => p[1] < 0) : FIELD_PADS, VIOLET, { seat: !!opts.seat })
   if (aura) group.add(aura.group)
+  // The sparks, in the track's space with the field (never on the light craft).
+  const sparks: UndertowSparks | null = opts.lite ? null : buildSparks(FIELD_PADS, { seat: !!opts.seat })
+  if (sparks) group.add(sparks.mesh)
   const hullRest = built.body.position.y
   const glass = meshesOf(group).filter((m) => m.name === 'glass' || m.name === 'slot')
   // Toned for the game's light, once a material. The lights this file drives are set by `live`, from their own colors.
@@ -150,10 +165,29 @@ export function buildUndertowBody(opts: { lite?: boolean; seat?: boolean } = {})
   const plumeO = plumeM.map((m) => m.opacity)
   const underM = built.under ? (built.under.material as MeshBasicMaterial) : null
   let dashKey = '', dashAt = -1, airK = 0, was = NaN
+  let seenLanded = NaN, seenImpact = NaN, seeded = false, flashK = 0, squashK = 0
+  const hot = new Color(1.7, 0.95, 0.45), heat = new Color()
   const live = (s: UndertowShow): void => {
     const t = num(s.clock), sq = Math.min(1, Math.max(-1, num(s.squeeze))), accel = unit(s.accel)
     const speed = Math.max(0, num(s.speed)), top = num(s.top, 256) > 0 ? num(s.top, 256) : 256
     const brake = [unit(s.brakeL), unit(s.brakeR)]
+    const share = Math.min(1, speed / top)
+    const dt = Number.isFinite(was) ? Math.min(0.1, Math.max(0, t - was)) : 0
+    was = t
+    // a landing: a new `landedAt` (or a new `impact`), still fresh on the ride's clock. The first frame only notes what it finds, unless that is fresh.
+    const landed = s.landedAt ?? NaN, impact = unit(s.impact ?? 0), ride = s.rideClock ?? NaN
+    if (s.landedAt !== undefined && !(Object.is(landed, seenLanded) && impact === seenImpact)) {
+      const since = Number.isFinite(ride) && Number.isFinite(landed) ? ride - landed : Number.isFinite(landed) ? 0 : Infinity
+      const grew = Object.is(landed, seenLanded) ? impact > seenImpact : true
+      if (grew && impact > 0 && since >= -0.05 && since < HIT.freshS && (seeded || since < 0.1)) {
+        flashK = Math.max(flashK, impact); squashK = Math.max(squashK, impact)
+        sparks?.burst(impact, share)
+      }
+      seenLanded = landed; seenImpact = impact; seeded = true
+    }
+    flashK *= Math.exp(-dt / HIT.flashS); squashK *= Math.exp(-dt / HIT.squashS)
+    if (flashK < 0.004) flashK = 0
+    if (squashK < 0.004) squashK = 0
     // the airbrake flaps stand up off the pods on their hinges; each strut follows its flap
     for (let k = 0; k < 2; k++) built.flaps[k].rotation.x = -(FLAP_DEG[0] + (FLAP_DEG[1] - FLAP_DEG[0]) * brake[k]) * D
     for (const st of built.struts) {
@@ -183,7 +217,6 @@ export function buildUndertowBody(opts: { lite?: boolean; seat?: boolean } = {})
       }
     }
     // the engines: brighter and longer with the spool, a little with the speed
-    const share = Math.min(1, speed / top)
     const fire = 0.45 + 0.55 * accel
     built.engine.forEach((m, i) => m.color.copy(engineC[i]).multiplyScalar(0.5 + 0.5 * accel + 0.25 * share))
     if (built.plumes) {
@@ -192,8 +225,9 @@ export function buildUndertowBody(opts: { lite?: boolean; seat?: boolean } = {})
     }
     // the antigrav light in the hollow: brighter squeezed, dimmer light, breathing a little
     const field = Math.min(1.5, Math.max(0.15, 0.62 + 0.5 * sq + 0.05 * Math.sin(t * 2.2)))
-    if (underM) underM.color.copy(violet).multiplyScalar(0.8 * field)
-    built.sole.color.copy(violet).multiplyScalar(1.1 * field)
+    // a landing's flash: the hollow and the soles go hot for a moment
+    if (underM) underM.color.copy(violet).multiplyScalar(0.8 * field + 0.6 * squashK).add(heat.copy(hot).multiplyScalar(1.4 * flashK))
+    built.sole.color.copy(violet).multiplyScalar(1.1 * field + 0.8 * squashK).add(heat.copy(hot).multiplyScalar(1.2 * flashK))
     built.core.color.copy(violet).multiplyScalar(0.55 + 0.25 * field + 0.08 * Math.sin(t * 3.1))
     // the hull over the track: up and down by the float, sideways by the slide. From the seat the eye rides the hull, so the track's space moves the other way.
     const lift = Math.min(FLOAT_MOST, Math.max(-FLOAT_MOST, num(s.float ?? FLOAT_REST, FLOAT_REST) - FLOAT_REST))
@@ -203,23 +237,19 @@ export function buildUndertowBody(opts: { lite?: boolean; seat?: boolean } = {})
       if (opts.seat) aura.group.position.y = -lift
       else aura.group.position.x = slide
       // the field lets go of the track in the air, and takes hold again, over a fifth of a second
-      const dt = Number.isFinite(was) ? Math.min(0.1, Math.max(0, t - was)) : 0
-      was = t
       airK += ((s.air ? 1 : 0) - airK) * (1 - Math.exp(-dt / 0.2))
-      aura.set({ gap: FLOAT_REST + lift - SOLE_GAP, rest: FLOAT_REST - SOLE_GAP, squeeze: sq, turn: num(s.turn ?? 0), air: airK, clock: t })
+      aura.set({ gap: FLOAT_REST + lift - SOLE_GAP, rest: FLOAT_REST - SOLE_GAP, squeeze: sq, turn: num(s.turn ?? 0), air: airK, clock: t, squash: squashK, flash: flashK })
     }
     // the tail light: brighter with an airbrake out
     built.tail.color.setScalar(0.62 + 0.5 * Math.max(brake[0], brake[1]))
-    // the lip's sparks, at that side's rear pad
-    const lip = unit(s.lip)
-    built.sparks.forEach((sp, k) => {
-      const on = lip > 0.05 && (k === 0 ? s.lipSide < 0 : s.lipSide > 0)
-      sp.visible = on
-      if (!on) return
-      const j = Math.sin(t * 91.7 + k) * 0.5 + 0.5, j2 = Math.sin(t * 57.3 + k * 2) * 0.5 + 0.5
-      sp.scale.set(1, (0.5 + lip) * (0.6 + 0.8 * j), (0.5 + lip) * (0.6 + 0.8 * j2))
-      sp.rotation.x = (j - 0.5) * 0.5
-    })
+    // the sparks: a wall's scrape off that side's outer edge (the lip's skim a small one), and every spark's flight, on this clock
+    if (sparks) {
+      if (opts.seat) sparks.mesh.position.y = -lift
+      else sparks.mesh.position.x = slide
+      const scrape = unit(s.scrape ?? 0), lip = unit(s.lip) * HIT.lipShare
+      const side = scrape >= lip ? num(s.scrapeSide ?? 0) : num(s.lipSide)
+      sparks.step(dt, share, Math.max(scrape, lip), side)
+    }
   }
   live({ brakeL: 0, brakeR: 0, squeeze: 0, accel: 0, speed: 0, top: 256, lip: 0, lipSide: 0, clock: 0 })
   return {
@@ -231,6 +261,7 @@ export function buildUndertowBody(opts: { lite?: boolean; seat?: boolean } = {})
     get materials() { return [...materials] },
     dispose() {
       aura?.dispose()
+      sparks?.dispose()
       const textures = new Set<Texture>()
       group.traverse((c) => {
         const m = c as Mesh

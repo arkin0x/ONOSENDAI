@@ -51,6 +51,7 @@ const meshesOf = (o: Object3D): Mesh[] => {
   o.traverse((c) => { if ((c as Mesh).isMesh) out.push(c as Mesh) })
   return out
 }
+const WAVE_HULL = { hw: 3.85, hl: 7.9, z: -0.9 }
 const num = (v: number, or = 0): number => (Number.isFinite(v) ? v : or)
 const unit = (v: number): number => Math.min(1, Math.max(0, num(v)))
 const D = Math.PI / 180
@@ -70,7 +71,9 @@ export function buildBody(opts: { lite?: boolean; seat?: boolean } = {}): HoverB
   // the turn's waves, and the lens. From the seat: the nose's field, the waves, and the lens where it shows past the cape.
   const track = new Group()
   track.name = 'track'
-  const aura: UndertowField | null = lite ? null : buildField(seat ? NOSE_PADS : CAPE_PADS, VIOLET)
+  // The turn's waves wrap NOCTURNE's own hull (look.ts: the nose 9.2 ahead of the eye, the cape's tail points 6.2 behind,
+  // 7.7 across), not UNDERTOW's.
+  const aura: UndertowField | null = lite ? null : buildField(seat ? NOSE_PADS : CAPE_PADS, VIOLET, { hull: WAVE_HULL })
   const lens: NocturneLens | null = lite ? null : buildLens(CORE_Z, VIOLET)
   if (aura) track.add(aura.group)
   if (lens) track.add(lens.group)
@@ -126,10 +129,12 @@ export function buildBody(opts: { lite?: boolean; seat?: boolean } = {}): HoverB
       speedM.uniforms.uPulse.value = 0.82 + 0.18 * Math.sin(t * 9)
     }
     // the lip line round the cape: each side brightens as it nears a wall (scraping a lip on that side; leaning out of a turn, the outside)
-    const lip = unit(s.lip)
+    // a wall's scrape (undertow/state.ts scrape, scrapeSide) reads as the lip's, whichever is harder
+    const lipOnly = unit(s.lip), scrape = unit(s.scrape ?? 0)
+    const lip = Math.max(lipOnly, scrape), lipSide = scrape > lipOnly ? num(s.scrapeSide ?? 0) : s.lipSide
     if (lipM) {
-      lipM.uniforms.uL.value = Math.min(1, (s.lipSide < 0 ? lip : 0) + 0.45 * Math.max(0, turn))
-      lipM.uniforms.uR.value = Math.min(1, (s.lipSide > 0 ? lip : 0) + 0.45 * Math.max(0, -turn))
+      lipM.uniforms.uL.value = Math.min(1, (lipSide < 0 ? lip : 0) + 0.45 * Math.max(0, turn))
+      lipM.uniforms.uR.value = Math.min(1, (lipSide > 0 ? lip : 0) + 0.45 * Math.max(0, -turn))
       lipM.uniforms.uBase.value = 0.9 + 0.1 * Math.sin(t * 2.2)
     }
     // the dash's picture (the core and the airbrakes; the speed's number is the HUD's), drawn again when an airbrake on it changes (never more than twelve times a second)
@@ -142,7 +147,10 @@ export function buildBody(opts: { lite?: boolean; seat?: boolean } = {}): HoverB
       }
     }
     // the antigrav light in the hollow: brighter squeezed, dimmer light, breathing a little; the veins pulse with the cushion, quicker and harder squeezed
-    const field = Math.min(1.5, Math.max(0.15, 0.62 + 0.5 * sq + 0.05 * Math.sin(t * 2.2)))
+    // a landing's hit (undertow/state.ts impact, landedAt): the hollow flashes and the hull squats, gone in a fifth of a second
+    const since = num(s.rideClock ?? NaN, NaN) - num(s.landedAt ?? NaN, NaN)
+    const hit = Number.isFinite(since) && since >= 0 && since < 0.6 ? unit(s.impact ?? 0) * Math.exp(-since / 0.12) : 0
+    const field = Math.min(2.2, Math.max(0.15, 0.62 + 0.5 * sq + 0.05 * Math.sin(t * 2.2) + 0.9 * hit))
     vein = (vein + dt * (2.4 + 7 * Math.max(0, sq))) % (2 * Math.PI)
     if (built.under) built.under.emissiveIntensity = 0.12 + 0.34 * field
     if (built.lane) built.lane.color.copy(violet).multiplyScalar((0.3 + 0.7 * field) * (0.8 + (0.25 + 0.5 * Math.max(0, sq)) * Math.sin(vein)))
@@ -150,7 +158,7 @@ export function buildBody(opts: { lite?: boolean; seat?: boolean } = {}): HoverB
     const lift = Math.min(FLOAT_MOST, Math.max(-FLOAT_MOST, num(s.float ?? FLOAT_REST, FLOAT_REST) - FLOAT_REST))
     const drawn = Math.max(FLOOR, lift)
     const slide = Math.min(SLIDE_MOST, Math.max(-SLIDE_MOST, num(s.slide ?? 0)))
-    if (!lite && !seat) built.body.position.set(slide, hullRest + drawn, 0)
+    if (!lite && !seat) built.body.position.set(slide, hullRest + drawn - 0.3 * hit, 0)
     if (aura) {
       if (seat) track.position.y = -drawn
       else track.position.x = slide
@@ -164,7 +172,7 @@ export function buildBody(opts: { lite?: boolean; seat?: boolean } = {}): HoverB
     built.tail.emissiveIntensity = 1.5 + 1.5 * Math.max(brake[0], brake[1])
     // the lip's sparks, at that side's tail point
     built.sparks.forEach((sp, k) => {
-      const on = lip > 0.05 && (k === 0 ? s.lipSide < 0 : s.lipSide > 0)
+      const on = lip > 0.05 && (k === 0 ? lipSide < 0 : lipSide > 0)
       sp.visible = on
       if (!on) return
       const j = Math.sin(t * 91.7 + k) * 0.5 + 0.5, j2 = Math.sin(t * 57.3 + k * 2) * 0.5 + 0.5

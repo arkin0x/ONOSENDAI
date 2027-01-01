@@ -61,8 +61,9 @@ import { groundAir, shipFlight, shipLook } from '../lib/ships/flight'
 import { engineRunning, ignite } from '../lib/ships/ignition'
 import { EMPTY_CRAWL, EMPTY_DECEL } from '../lib/ships/fuel'
 import { askedSpeed, bandEase, bandLocks, springEase, axisFrame, newAxis } from '../lib/ships/analogThrottle'
-import { hover } from '../lib/ships/undertow/hover'
-import { hoverPad, padAsk } from '../lib/ships/undertow/pad'
+import { hover, hoverKeys } from '../lib/ships/undertow/hover'
+import { hoverDrive, padAsk, padDrives } from '../lib/ships/undertow/pad'
+import { undertowLive } from '../lib/ships/undertow/state'
 import { accelFrame, chaseStep, fanOpen, fansStep, freshAccel, freshChase, leanStep, leanTarget, ridePitch, steerRate, tanHalfFor } from '../lib/ships/ground/ride'
 import { faceWalkToward, walkSteerBy } from '../lib/walkLook'
 import { FOV } from '../scene/camera'
@@ -526,6 +527,12 @@ export function holdAccel(on: boolean): void {
  * A ground vehicle's frame (lib/ships/ground/ride.ts), `dt` seconds: ACCEL, and the steering. The throttle's side push
  * and A and D (WALK's side holds) turn the heading, eased in, softened at speed.
  */
+/** A hovercraft's drive now, -1 to 1 (lib/ships/undertow/pad.ts hoverDrive), Shift (ACCEL) held counting as W. */
+function hoverDriveNow(): number {
+  const d = hoverDrive()
+  return !padDrives() && d === 0 && useShipAccel.getState().on ? 1 : d
+}
+
 /** The keys' steer wound up (lib/ships/ground/keySteer.ts). */
 const keyWind: KeySteerState = { wind: 0 }
 
@@ -539,8 +546,14 @@ function groundFrame(dt: number): void {
   const before = accel.asked
   // ACCEL waits for the engine to run (lib/ships/ignition.ts); the throttle never does.
   // UNDERTOW's drive pad on a touch screen (lib/ships/undertow/pad.ts): the thumb's slide is the speed asked, its own way.
-  const padded = !!g.hover && hoverPad.on
-  if (padded) { accel.heldS = null; accel.asked = padAsk(accel.asked, open && engineRunning() ? hoverPad.drive : Math.min(0, hoverPad.drive), dt, speed, k.burn) }
+  // On every input the same drive, with no stages (lib/ships/undertow/pad.ts hoverDrive): the pad's slide, or W (all the
+  // way up) and S (all the way down, both airbrakes) on the keys; Shift (ACCEL) is W's too.
+  const padded = !!g.hover
+  if (padded) {
+    accel.heldS = null
+    const d = hoverDriveNow()
+    accel.asked = padAsk(accel.asked, open && engineRunning() ? d : Math.min(0, d), dt, speed, k.burn)
+  }
   const stage = padded ? null : accelFrame(accel, open && useShipAccel.getState().on && engineRunning(), dt, speed, askedSpeed(k.steps, s.step, s.ease, !!k.analog), k.steps, g)
   if (stage !== null) {
     clearBand()
@@ -583,6 +596,8 @@ export function shipKeysReleased(now: number = performance.now()): void {
   holdBurn(false, now)
   holdReverse(false, now)
   holdAccel(false)
+  // A hovercraft's Q, E and S (hooks/useKeyboard.ts): no keyup will come for them either.
+  hoverKeys.left = false; hoverKeys.right = false; hoverKeys.both = false; hoverKeys.up = false
 }
 
 /** The thumb's sideways push as it stands, before anything made of it. */
@@ -777,7 +792,11 @@ function writeFlight(dt: number): void {
   // A ground vehicle: ACCEL, the lean into the turn, its fans and the chase camera's roll (lib/ships/ground/ride.ts).
   const g = k.ground
   if (!g) return
-  const held = Math.max(useShipAccel.getState().on ? 1 : 0, g.hover && hoverPad.on ? Math.max(0, hoverPad.drive) : 0)
+  // A hovercraft's thrusters burn with the drive asked on every input (owner, 2027-01-01: "on mobile I have to hold the
+  // throttle, and therefore the thrusters are going full tilt the whole time, which feels awesome"): DRIVE as far as it
+  // is slid, W (or Shift) held full tilt. Only coasting (let go) or braking (S, both airbrakes out) dims them.
+  const braking = !!g.hover && (hoverKeys.both || Math.min(undertowLive.brakeL, undertowLive.brakeR) > 0.5)
+  const held = braking ? 0 : Math.max(useShipAccel.getState().on ? 1 : 0, g.hover ? Math.max(0, hoverDriveNow()) : 0)
   const ak = dt > 0 ? Math.min(1, dt / 0.15) : 1
   f.accel = (f.accel ?? 0) + (held - (f.accel ?? 0)) * ak
   // Leaned by the turn the steering asks (the look takes it a frame later, wherever the camera is).

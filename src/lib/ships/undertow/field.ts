@@ -3,8 +3,8 @@
  *
  * | Part | What |
  * |---|---|
- * | `speedMaterial` | the speed as ONE smooth fill along the hood's edges (no marks): dim amber behind, lit amber up to the speed, white-hot and pulsing at the top |
- * | `buildField` | the violet antigrav field between the pads and the track: a skirt of falling pulses under each pad from its sole down to the surface, a pool where it meets the surface (wide and soft when the hull is high, tight and hot with a dark dent when it is low, dipping under the surface), and the turn's waves: half rings streaming out over the track on the OUTSIDE of the turn |
+ * | `speedMaterial` | the speed as ONE smooth fill along a thin lamp on each of the hood's edges (no marks): dark glass with a faint amber thread where it is unlit (all of it, parked), lit amber up to the speed, white-hot and pulsing at the top |
+ * | `buildField` | the violet antigrav field between the pads and the track: a skirt of falling pulses under each pad from its sole down to the surface, a pool where it meets the surface (wide and soft when the hull is high, tight and hot with a dark dent when it is low, dipping under the surface), a landing's squash (the whole field pressed flat and wide on the course for a moment) and its flash (a hard white-hot glow in each pool), and the turn's waves: half rings streaming out over the track on the OUTSIDE of the turn |
  *
  * The field is built in the TRACK's space (y = 0 the surface), not the hull's: the hull rises and squats over it.
  * Shader safety: no pow, no normalize, every divisor a constant or held off zero. No allocation per frame.
@@ -41,10 +41,16 @@ export function speedMaterial(off: Color, on: Color, max: Color): ShaderMaterial
         float lit = 1.0 - smoothstep(edge - e, edge + e, u);
         // brighter toward its leading end, so the end is what the eye finds
         float head = exp(-max(0.0, edge - u) / 0.09);
-        vec3 col = mix(uOff, uOn * (0.78 + 0.6 * head), lit);
+        // across the lamp: the light is a bar inside its glass, hottest down its middle
+        float v = clamp(vUv.y, 0.0, 1.0);
+        float bar = smoothstep(0.04, 0.2, v) * (1.0 - smoothstep(0.8, 0.96, v));
+        float mid = 1.0 - abs(v - 0.5) * 2.0;
+        // unlit it is dark glass, a faint thread of the lamp's color down it: never a painted band
+        float thread = exp(-(v - 0.5) * (v - 0.5) / 0.006);
+        vec3 glass = vec3(0.004, 0.004, 0.006) + uOff * (0.05 + 0.75 * thread);
+        vec3 col = mix(glass, uOn * (0.78 + 0.6 * head) * (0.6 + 0.4 * mid), lit * bar);
         float hot = smoothstep(0.975, 1.0, f);
-        col = mix(col, uMax * uPulse, hot);
-        col *= 0.72 + 0.28 * sin(3.14159 * clamp(vUv.y, 0.0, 1.0));
+        col = mix(col, uMax * uPulse * (0.7 + 0.3 * mid), hot * bar);
         gl_FragColor = vec4(col, 1.0);
         #include <colorspace_fragment>
       }`,
@@ -67,6 +73,10 @@ export interface FieldShow {
   /** 0 on the track to 1 in the air. */
   air: number
   clock: number
+  /** A landing's hit as it fades, 0 to 1 (body.ts): the field squashed flat on the course for a moment. Left out: none. */
+  squash?: number
+  /** A landing's flash as it fades, 0 to 1 (body.ts): a hard hot glow where each pad's field meets the course. Left out: none. */
+  flash?: number
 }
 
 export interface UndertowField {
@@ -79,7 +89,7 @@ export interface UndertowField {
 const COMMON = { transparent: true, depthWrite: false, side: DoubleSide, toneMapped: false, blending: NormalBlending } as const
 
 /** The hull's outline as the waves see it: half width, half length, its middle's z. */
-const HULL = { hw: 3.4, hl: 8, z: -0.5 }
+const UNDERTOW_HULL = { hw: 3.4, hl: 8, z: -0.5 }
 
 /**
  * Drawn a little nearer the eye than it stands (its place on the screen unmoved), so a track that curves up round the
@@ -90,8 +100,10 @@ const PULL = /* glsl */ `
   vec4 pulled(vec4 mv) { mv.xyz *= 1.0 - uPull / max(uPull * 2.0 + 0.5, -mv.z); return mv; }`
 
 /** `seat`: from the seat (calmer waves, lower over the track, nothing drawn nearer). */
-export function buildField(pads: readonly FieldPad[], violet: string, opts: { seat?: boolean } = {}): UndertowField {
+export function buildField(pads: readonly FieldPad[], violet: string, opts: { seat?: boolean; hull?: { hw: number; hl: number; z: number } } = {}): UndertowField {
   const seat = !!opts.seat
+  // The hull the waves wrap: UNDERTOW's, or the craft's own (hover craft on this field: NOCTURNE's wider cape).
+  const HULL = opts.hull ?? UNDERTOW_HULL
   const uPull = { value: seat ? 0 : 1.1 }
   const group = new Group()
   group.name = 'field'
@@ -164,13 +176,13 @@ export function buildField(pads: readonly FieldPad[], violet: string, opts: { se
   poolG.setAttribute('aUv', new Float32BufferAttribute(pu, 2))
   const poolM = new ShaderMaterial({
     ...COMMON,
-    uniforms: { uT, uViolet, uPull, uGap: { value: 1 }, uDip: { value: 0 }, uPow: { value: 1 } },
+    uniforms: { uT, uViolet, uPull, uGap: { value: 1 }, uDip: { value: 0 }, uPow: { value: 1 }, uFlash: { value: 0 } },
     vertexShader: /* glsl */ `${PULL}
       attribute vec2 aUv; varying vec2 vP; uniform float uDip;
       // pressed low, the pool rides up a little: it is the read that must never be lost
       void main() { vP = aUv; vec3 p = position; p.y += 0.1 * uDip; gl_Position = projectionMatrix * pulled(modelViewMatrix * vec4(p, 1.0)); }`,
     fragmentShader: /* glsl */ `
-      uniform float uT; uniform vec3 uViolet; uniform float uGap; uniform float uDip; uniform float uPow;
+      uniform float uT; uniform vec3 uViolet; uniform float uGap; uniform float uDip; uniform float uPow; uniform float uFlash;
       varying vec2 vP;
       void main() {
         float r = length(vP);
@@ -186,6 +198,11 @@ export function buildField(pads: readonly FieldPad[], violet: string, opts: { se
         float rim = uDip * exp(-(r - rc * 0.9) * (r - rc * 0.9) / 0.004);
         float a = clamp(pool + ring + rim, 0.0, 0.97) * (1.0 - smoothstep(0.9, 1.0, r)) * uPow;
         vec3 col = uViolet * (1.0 + 0.8 * ring + 1.3 * rim + 0.3 * (1.0 - g)) * (1.0 - 0.7 * dent);
+        // a landing's flash: white-hot at the pad, amber out to the pool's edge, over whatever the pool is doing
+        float fl = clamp(uFlash, 0.0, 1.0);
+        float hot = fl * (1.0 - smoothstep(0.08, 0.5 + 0.45 * fl, r));
+        col = mix(col, mix(vec3(1.7, 0.78, 0.2), vec3(3.0, 2.8, 2.4), hot * hot), clamp(hot * 1.6, 0.0, 1.0));
+        a = max(a, clamp(hot * 1.5, 0.0, 0.98));
         gl_FragColor = vec4(col, a);
         #include <colorspace_fragment>
       }`,
@@ -251,7 +268,10 @@ export function buildField(pads: readonly FieldPad[], violet: string, opts: { se
       // kept small: a float loses its fine steps on a long clock
       uT.value = t % 600
       const rest = s.rest > 0.05 ? s.rest : 0.55
-      const gap = Number.isFinite(s.gap) ? Math.min(3, Math.max(-0.6, s.gap)) : rest
+      const squash = clamp01(Number.isFinite(s.squash) ? (s.squash as number) : 0)
+      const flash = clamp01(Number.isFinite(s.flash) ? (s.flash as number) : 0)
+      // a landing presses the whole field flat on the course: the gap drawn as all but gone, whatever the hull's float says
+      const gap = (Number.isFinite(s.gap) ? Math.min(3, Math.max(-0.6, s.gap)) : rest) * (1 - 0.9 * squash)
       const sq = Number.isFinite(s.squeeze) ? Math.min(1, Math.max(-1, s.squeeze)) : 0
       const air = clamp01(Number.isFinite(s.air) ? s.air : 0)
       const g01 = clamp01(gap / rest)
@@ -262,15 +282,16 @@ export function buildField(pads: readonly FieldPad[], violet: string, opts: { se
       const su = skirtM.uniforms
       su.uTop.value = Math.max(bot + 0.03, gap)
       su.uBot.value = bot
-      su.uFlare.value = 0.14 + 0.5 * (1 - g01)
-      su.uPow.value = Math.min(1.25, (0.85 + 0.3 * Math.max(0, sq) + 0.25 * (1 - g01)) * breath)
+      su.uFlare.value = 0.14 + 0.5 * (1 - g01) + 0.9 * squash
+      su.uPow.value = Math.min(1.25, (0.85 + 0.3 * Math.max(0, sq) + 0.25 * (1 - g01) + 0.3 * squash) * breath)
       su.uAir.value = air
       su.uRate.value = 1.6 + 0.9 * Math.max(0, sq)
       const pu2 = poolM.uniforms
       pu2.uGap.value = g01
       pu2.uDip.value = low
       pu2.uPow.value = (1 - air) * breath
-      pool.visible = air < 0.98
+      pu2.uFlash.value = flash
+      pool.visible = air < 0.98 || flash > 0.01
       const turn = Number.isFinite(s.turn) ? Math.min(1, Math.max(-1, s.turn)) : 0
       const k = Math.abs(turn)
       waves.visible = k > 0.02

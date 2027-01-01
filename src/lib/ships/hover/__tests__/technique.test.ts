@@ -10,7 +10,6 @@ import { hoverFrame, hoverKeys, hoverReset, setHoverTouchForTest } from '../../u
 import { undertowLive } from '../../undertow/state'
 import { APSIS_TUNE } from '../../apsis/tune'
 import { NOCTURNE_TUNE } from '../../nocturne/tune'
-import { UNDERTOW_TUNE } from '../../undertow/tune'
 
 afterEach(() => { setHoverTuneForTest(null); hoverReset(); setHoverTouchForTest(null); undertowLive.speed = 0 })
 
@@ -18,10 +17,9 @@ const D = Math.PI / 180
 const steer = (deg: number): number => deg * D
 
 describe('UNDERTOW', () => {
-  it('rides as it did: no technique touches its turn, and it keeps JUMP', () => {
+  it('rides as it did: no technique touches its turn', () => {
     const out = hoverTechnique(0.016, { yaw: 0.5, full: 0, scrub: 0.01 }, 0.5, 0, true)
     expect(out).toEqual({ yaw: 0.5, full: 0, scrub: 0.01 })
-    expect(hoverJumps(UNDERTOW_TUNE)).toBe(true)
     expect(hoverAfter(0.016, { mode: 'air', v: 200, up: [0, 1, 0], fwd: [0, 0, -1] }).keep).toBe(1)
   })
 })
@@ -123,13 +121,12 @@ describe('APSIS: FLOAT HEIGHT', () => {
     expect(ride(256, -dip1024).launch).toBe(0)
   })
 
-  it('keeps its full top speed only low, and the air costs speed', () => {
+  it('keeps its full top speed only low', () => {
     pickHoverTune('apsis'); techniqueReset()
     hoverExtra.height = 1
     expect(ride(256, 0).keep).toBeLessThan(1)
     techniqueReset(); hoverExtra.height = 0
     expect(ride(256, 0).keep).toBe(1)
-    expect(hoverAfter(0.1, { mode: 'air', v: 200, up: [0, 1, 0], fwd: [0, 0, -1] }).keep).toBeCloseTo(1 - APSIS_TUNE.airCost! * 0.1, 5)
   })
 })
 

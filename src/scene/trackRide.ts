@@ -267,6 +267,8 @@ export function trackLapNow(): { riding: boolean; now: number | null; last: numb
 // ---------------------------------------------------------------- each frame
 
 let fellBefore = false
+/** The bike's leaps off the deck for JUMP so far, for a picture run's log. */
+export const rideLeaps = { n: 0 }
 /** The JUMP presses the ride has answered (lib/ships/ground/jumpAsk.ts). */
 let jumpSeen = 0
 /** When the walker's present fall began, on the ride's clock; null on its feet. */
@@ -309,7 +311,7 @@ function stepRide(dt: number): void {
   // The bike's own air carries its sounds (lib/ships/flight.ts airCarrier; owner, 2026-12-31): one takeoff, one jump
   // sound and one landing, whatever the walker under it does while it flies (a held JUMP hops it again).
   const inAir = track.rider.mode !== 'road'
-  if (inAir && roadBefore) leaptOff = jumped && open
+  if (inAir && roadBefore) { leaptOff = jumped && open; if (leaptOff) rideLeaps.n++ }
   if (!inAir) leaptOff = false
   airCarrier.on = true
   airCarrier.air = inAir

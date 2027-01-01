@@ -355,6 +355,7 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name ==
       const before = await state()
       if (!before.riding || before.mode !== 'road') { console.log(`[${name}]   not on the road after the set down: ${JSON.stringify(before)}`); break }
       const wb = await walker()
+      const leaps0 = await page.evaluate(async () => (await import('/src/scene/trackRide.ts')).rideLeaps.n)
       if (touch) await tapAt(await padBox('.walkside .touchpad__key--jump'))
       else { await page.keyboard.down('Space'); await page.waitForTimeout(120); await page.keyboard.up('Space') }
       // The ride sampled every frame after the press: the bike's mode, the seat, the ride, the asks.
@@ -374,10 +375,12 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name ==
         return out
       })
       pressed++
-      const ok = trace.some((row) => { const [mode, ride] = row.split(' ')[1].split('|'); return mode !== 'road' && ride === 'ride' })
+      // Counted by the ride itself (a slow runner's page may draw the whole leap between two frames).
+      const leaps = (await page.evaluate(async () => (await import('/src/scene/trackRide.ts')).rideLeaps.n)) - leaps0
+      const ok = leaps >= 1
       if (ok) leapt++
       else if (firstDead === null) firstDead = round + 1
-      console.log(`[${name}] jump ${pressed}: ${ok ? 'leapt' : 'DEAD'} on ${before.piece} v ${before.v} gap ${before.placeGap} walker ${JSON.stringify(wb)}; trace ${trace.join(' ; ')}`)
+      console.log(`[${name}] jump ${pressed}: ${ok ? 'leapt' : 'DEAD'} on ${before.piece} v ${before.v} gap ${before.placeGap} walker ${JSON.stringify(wb)}; leaps ${leaps}; trace ${trace.join(' ; ')}`)
       if (!ok) await shot(`jump-dead-${pressed}`)
       if (round === 3) await shot('jump-in-air')
       await until((s) => s.mode === 'road' || !s.riding, 6000)

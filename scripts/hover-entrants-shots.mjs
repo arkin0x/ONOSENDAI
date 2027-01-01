@@ -139,7 +139,11 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name ==
     const lever = await page.evaluate(() => [...document.querySelectorAll('.ship-throttle')].some((e) => e.getBoundingClientRect().width > 0))
     check(name, 'the pads are up: STEER on the left, DRIVE on the right, no throttle lever', !!drive && !!steerPad && drive.x > steerPad.x && !lever, JSON.stringify({ drive, steerPad, lever }))
     const look = await padBox('.orbsquare.walklook:not(.walklook--picture)'), jump = await padBox('.walkside .touchpad__key--jump')
-    check(name, 'LOOK and JUMP stand inboard of DRIVE, clear of it', !!look && !!jump && look.x + look.width <= drive.x && jump.x + jump.width <= drive.x, JSON.stringify({ look, jump }))
+    var rocker = await padBox('.hoverheight')
+    // No JUMP on APSIS or NOCTURNE (air only off the track's shape); APSIS's FLOAT rocker in its place, inboard of DRIVE, under LOOK.
+    check(name, 'LOOK inboard of DRIVE; no JUMP', !!look && look.x + look.width <= drive.x && !jump, JSON.stringify({ look, jump }))
+    if (craft === 'apsis') check(name, 'the FLOAT rocker inboard of DRIVE, clear of LOOK', !!rocker && rocker.x + rocker.width <= drive.x && rocker.y >= look.y + look.height - 1, JSON.stringify({ rocker, look }))
+    else check(name, 'no FLOAT rocker', !rocker, JSON.stringify(rocker))
     // Real touches (the phone's own pointers, two thumbs at once), never the mouse: DRIVE slid up 90 px and held.
     var cdp = await ctx.newCDPSession(page)
     var dx0 = drive.x + drive.width / 2, dy0 = drive.y + drive.height * 0.6
@@ -166,6 +170,40 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name ==
   }
   await shot('straight')
   check(name, (isPhone ? 'DRIVE' : 'ACCEL') + ' held: speed building on the main straight', s4.v > 100 && s4.mode === 'road', JSON.stringify(s4))
+  // The technique to master (lib/ships/hover/technique.ts), ridden live.
+  const extra = () => page.evaluate(async () => { const x = (await import('/src/lib/ships/hover/technique.ts')).hoverExtra; return { height: x.height, slip: x.slip * 180 / Math.PI, bottom: x.bottom } })
+  if (!isPhone) {
+    // No JUMP: Space does nothing in the seat.
+    await page.keyboard.press('Space'); await page.waitForTimeout(250)
+    check(name, 'Space in the seat: no jump, still on the road', (await state()).mode === 'road')
+  }
+  if (craft === 'apsis') {
+    const press = async (up, ms) => {
+      if (isPhone) {
+        const y = up ? rocker.y + rocker.height * 0.2 : rocker.y + rocker.height * 0.8
+        await thumbs('touchStart', [[dx0, dy0 - 90, 1], [rocker.x + rocker.width / 2, y, 3]])
+        await page.waitForTimeout(ms)
+        await thumbs('touchMove', [[dx0, dy0 - 90, 1]])
+      } else { const k = up ? 'KeyR' : 'KeyF'; await page.keyboard.down(k); await page.waitForTimeout(ms); await page.keyboard.up(k) }
+    }
+    await press(true, 1300)
+    const hi = await extra()
+    await shot('float-high')
+    await press(false, 1400)
+    const lo = await extra()
+    await shot('float-low')
+    check(name, (isPhone ? 'the FLOAT rocker' : 'R and F') + ' raise the float to the top and sink it to the bottom', hi.height > 0.99 && lo.height < 0.01, JSON.stringify({ hi, lo }))
+    await press(true, 450)
+  } else if (craft === 'nocturne' && !isPhone) {
+    // A tap on one airbrake swings the tail: the nose comes round ahead of the path.
+    await page.keyboard.down('KeyE'); await page.waitForTimeout(350)
+    const sw = await extra()
+    await shot('drift')
+    await page.keyboard.up('KeyE')
+    await page.waitForTimeout(1500)
+    const back = await extra()
+    check(name, 'a tap on the right airbrake swings the nose round ahead of the path, then the path catches up', sw.slip > 8 && Math.abs(back.slip) < sw.slip / 2, JSON.stringify({ sw, back }))
+  }
   if (isPhone) {
     // DRIVE pulled down past its foot: both airbrakes out, the full brake.
     for (let k = 1; k <= 8; k++) { await thumbs('touchMove', [[dx0, dy0 - 90 + 25 * k, 1]]); await page.waitForTimeout(30) }

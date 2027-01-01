@@ -2,9 +2,11 @@
    own color (lib/ships/padKeys.ts, --ship-key-ring on .walkside), the upper half raises, the lower sinks, the float's
    place a fill up its spine. */
 .hoverheight {
-  position: relative;
-  width: var(--jump-size, 56px);
-  height: calc(var(--jump-size, 56px) * 1.7);
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  width: var(--jump-size, 64px);
+  height: var(--walkside-h, 128px);
   box-sizing: border-box;
   display: flex;
   flex-direction: column;

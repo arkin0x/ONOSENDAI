@@ -108,7 +108,23 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name ==
     const toast = document.querySelector('.toast, [class*="toast"]')?.textContent?.slice(0, 80) ?? null
     let riding = null
     try { riding = (await import('/src/scene/trackRide.ts')).track.riding } catch {}
+    // The camera against the core: the mesh as big as the core (its bounding sphere's radius the core's), its middle in
+    // the world, and how far the camera is from it, in core radii (under 1: inside the core).
+    let cam = null
+    const sc = window.__scene, camera = window.__camera
+    if (sc && camera) {
+      let core = null
+      sc.traverse((o) => { const g = o.geometry; if (!core && o.isMesh && o.visible && g) { if (!g.boundingSphere) g.computeBoundingSphere(); const rr = g.boundingSphere?.radius ?? 0; const sx = o.matrixWorld.getMaxScaleOnAxis?.() ?? 1; if (Math.abs(rr * sx - 32) < 1.5) core = o } })
+      if (core) {
+        const c = core.geometry.boundingSphere.center.clone().applyMatrix4(core.matrixWorld)
+        const R = core.geometry.boundingSphere.radius * core.matrixWorld.getMaxScaleOnAxis()
+        cam = { share: r2(camera.position.distanceTo(c) / R), R: r2(R), name: core.name || core.parent?.name || '' }
+      } else cam = 'no core mesh found'
+    }
+    const { walkFacing } = await import('/src/lib/walkEye.ts').catch(() => ({ walkFacing: null }))
+    const fw = walkFacing?.valid ? [walkFacing.forward.x, walkFacing.forward.y, walkFacing.forward.z].map(r2) : null
     return {
+      cam, fw, strafe: r2(f.strafe ?? 0),
       seated: sh.seated?.id ?? null, gravity: (await import('/src/store/useWalk.ts')).useWalk.getState().gravity, walking: cs.walking,
       held: wellHold.active, grounded: wellWalker.grounded, onCore: wellWalker.onCore, up: wellView.up?.map?.(r2), r: r2(Math.hypot(...p)), p: p.map(r2),
       cruise: r2(d.cruise), cap: d.cap === Infinity ? 'inf' : r2(d.cap), ahead: d.ahead === Infinity ? 'inf' : r2(d.ahead), groundAhead: { clear: ga.clear, most: ga.most === Infinity ? 'inf' : r2(ga.most) },

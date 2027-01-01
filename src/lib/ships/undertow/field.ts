@@ -89,20 +89,39 @@ export interface UndertowField {
 const COMMON = { transparent: true, depthWrite: false, side: DoubleSide, toneMapped: false, blending: NormalBlending } as const
 
 /** The hull's outline as the waves see it: half width, half length, its middle's z. */
-const HULL = { hw: 3.4, hl: 8, z: -0.5 }
+const UNDERTOW_HULL = { hw: 3.4, hl: 8, z: -0.5 }
 
 /**
  * Drawn a little nearer the eye than it stands (its place on the screen unmoved), so a track that curves up round the
  * craft (a dip, a wall's curl) never hides it. Never from the seat: there it is drawn over the world already.
+ *
+ * Never drawn through the hull (owner, 2027-01-01: "you can see the antigrav effects through the racer when looking
+ * down from above"): the pull is along the eye's line, so from above it lifted the field toward the eye, and at the
+ * game's size (a craft is drawn at about half scale, the pull was 1.1 of the world's units: over two of the craft's)
+ * that was over the hull's top. The pull is now held to what raises a point by no more than `uRise` (the craft's own
+ * units: under the hull's lip, set each frame from the gap). From behind and from the side, where the eye's line is
+ * shallow, the whole pull still fits; the steeper the eye looks down, the less is left.
  */
 const PULL = /* glsl */ `
-  uniform float uPull;
-  vec4 pulled(vec4 mv) { mv.xyz *= 1.0 - uPull / max(uPull * 2.0 + 0.5, -mv.z); return mv; }`
+  uniform float uPull; uniform float uRise;
+  vec4 pulled(vec4 mv) {
+    // the track's up as the eye sees it, its length the craft's size; cs: that size by the sine of the eye's angle over the track
+    vec3 up = modelViewMatrix[1].xyz;
+    float s2 = max(dot(up, up), 1e-6);
+    float cs = dot(up, -mv.xyz) / max(length(mv.xyz), 1e-4);
+    float pull = min(uPull, uRise * s2 / max(cs, 1e-4));
+    mv.xyz *= 1.0 - pull / max(uPull * 2.0 + 0.5, -mv.z);
+    return mv;
+  }`
 
 /** `seat`: from the seat (calmer waves, lower over the track, nothing drawn nearer). */
-export function buildField(pads: readonly FieldPad[], violet: string, opts: { seat?: boolean } = {}): UndertowField {
+export function buildField(pads: readonly FieldPad[], violet: string, opts: { seat?: boolean; hull?: { hw: number; hl: number; z: number } } = {}): UndertowField {
   const seat = !!opts.seat
+  // The hull the waves wrap: UNDERTOW's, or the craft's own (hover craft on this field: NOCTURNE's wider cape).
+  const HULL = opts.hull ?? UNDERTOW_HULL
   const uPull = { value: seat ? 0 : 1.1 }
+  // How far the pull may raise the field, the craft's units (set from the gap: under the lip); the sleeves, which hang from the pads, half of it.
+  const uRise = { value: 0.4 }, uRiseSkirt = { value: 0.2 }
   const group = new Group()
   group.name = 'field'
   const vio = new Color(violet)
@@ -131,7 +150,7 @@ export function buildField(pads: readonly FieldPad[], violet: string, opts: { se
   const skirtM = new ShaderMaterial({
     ...COMMON,
     // the sleeves hang from the pads: pulled only a little, or they would be drawn over their own pads
-    uniforms: { uT, uViolet, uPull: { value: seat ? 0 : 0.3 }, uTop: { value: 0.55 }, uBot: { value: 0 }, uFlare: { value: 0.15 }, uPow: { value: 1 }, uAir: { value: 0 }, uRate: { value: 1.6 } },
+    uniforms: { uT, uViolet, uPull: { value: seat ? 0 : 0.3 }, uRise: uRiseSkirt, uTop: { value: 0.55 }, uBot: { value: 0 }, uFlare: { value: 0.15 }, uPow: { value: 1 }, uAir: { value: 0 }, uRate: { value: 1.6 } },
     vertexShader: /* glsl */ `${PULL}
       attribute float aH; attribute vec2 aOut;
       uniform float uTop; uniform float uBot; uniform float uFlare;
@@ -174,7 +193,7 @@ export function buildField(pads: readonly FieldPad[], violet: string, opts: { se
   poolG.setAttribute('aUv', new Float32BufferAttribute(pu, 2))
   const poolM = new ShaderMaterial({
     ...COMMON,
-    uniforms: { uT, uViolet, uPull, uGap: { value: 1 }, uDip: { value: 0 }, uPow: { value: 1 }, uFlash: { value: 0 } },
+    uniforms: { uT, uViolet, uPull, uRise, uGap: { value: 1 }, uDip: { value: 0 }, uPow: { value: 1 }, uFlash: { value: 0 } },
     vertexShader: /* glsl */ `${PULL}
       attribute vec2 aUv; varying vec2 vP; uniform float uDip;
       // pressed low, the pool rides up a little: it is the read that must never be lost
@@ -232,7 +251,7 @@ export function buildField(pads: readonly FieldPad[], violet: string, opts: { se
     }`
   const waveM = new ShaderMaterial({
     ...COMMON,
-    uniforms: { uT, uViolet, uPull, uTurn: { value: 0 }, uReach: { value: seat ? 1 : 1.5 }, uGain: { value: seat ? 1 : 1.7 }, uCone: { value: seat ? 0.2 : 0.36 } },
+    uniforms: { uT, uViolet, uPull, uRise, uTurn: { value: 0 }, uReach: { value: seat ? 1 : 1.5 }, uGain: { value: seat ? 1 : 1.7 }, uCone: { value: seat ? 0.2 : 0.36 } },
     vertexShader: /* glsl */ `${WAVE}${PULL}
       uniform float uCone;
       varying vec2 vXZ;
@@ -273,6 +292,9 @@ export function buildField(pads: readonly FieldPad[], violet: string, opts: { se
       const sq = Number.isFinite(s.squeeze) ? Math.min(1, Math.max(-1, s.squeeze)) : 0
       const air = clamp01(Number.isFinite(s.air) ? s.air : 0)
       const g01 = clamp01(gap / rest)
+      // the pull never lifts the field as high as the hull's lip (PULL)
+      uRise.value = Math.max(0.06, 0.8 * gap)
+      uRiseSkirt.value = 0.5 * uRise.value
       // low: the foot of the field goes under the surface, and spreads
       const low = 1 - clamp01(gap / (rest * 0.6))
       const bot = -0.3 * low

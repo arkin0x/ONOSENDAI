@@ -26,7 +26,9 @@ import { freshRider, hoverHit, placeRider, stepRider } from '../lib/track/follow
 import { floatFrame, hoverFrame, hoverReset } from '../lib/ships/undertow/hover'
 import { padBrake } from '../lib/ships/undertow/pad'
 import { undertowLive } from '../lib/ships/undertow/state'
-import { UNDERTOW_TUNE } from '../lib/ships/undertow/tune'
+// The seated hovercraft's knobs (UNDERTOW's, APSIS's or NOCTURNE's: lib/ships/hover/profile.ts, set by hover/sync.ts), read live.
+import { HOVER as UNDERTOW_TUNE } from '../lib/ships/hover/profile'
+import '../lib/ships/hover/sync'
 import { UNDERTOW_SCALE, UNDERTOW_SPAN } from '../lib/ships/undertow/look'
 import { edgeL, edgeR } from '../lib/track/pieces'
 import { surfAt, freshSurf } from '../lib/track/surface'

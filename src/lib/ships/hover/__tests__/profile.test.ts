@@ -1,0 +1,110 @@
+/**
+ * The 256 class's three craft on the one hover ride (owner, 2027-01-01: "get all 3 hovercraft live so we can test ...
+ * and feel out their handling"): each a profile of UNDERTOW's knobs, the ride reading the seated craft's live.
+ */
+import { afterEach, describe, expect, it } from 'vitest'
+import { HOVER, hoverTuneOf, pickHoverTune, setHoverTuneForTest } from '../profile'
+import { hoverFrame, hoverReset, setHoverTouchForTest } from '../../undertow/hover'
+import { padAsk } from '../../undertow/pad'
+import { UNDERTOW_TUNE } from '../../undertow/tune'
+import { APSIS_TUNE } from '../../apsis/tune'
+import { NOCTURNE_TUNE } from '../../nocturne/tune'
+import { APSIS, HOVER_KINDS, NOCTURNE, UNDERTOW } from '../../shipDef'
+import { shipReleased } from '../../released'
+
+afterEach(() => { setHoverTuneForTest(null); hoverReset(); setHoverTouchForTest(null) })
+
+/** The path's turn, degrees a second, with the right airbrake held out for two seconds. */
+function brakeTurn(): number {
+  setHoverTouchForTest(true)
+  let out = hoverFrame(0.016, 1, 0, true)
+  for (let i = 0; i < 125; i++) out = hoverFrame(0.016, 1, 0, true)
+  hoverReset()
+  return (out.yaw * 180) / Math.PI
+}
+
+describe('the profiles', () => {
+  it('has UNDERTOW until a hovercraft is sat in, and each craft its own once it is', () => {
+    expect(HOVER).toBe(UNDERTOW_TUNE)
+    pickHoverTune('apsis')
+    expect(HOVER).toBe(APSIS_TUNE)
+    pickHoverTune('nocturne')
+    expect(HOVER).toBe(NOCTURNE_TUNE)
+    // Not a hovercraft: the last knobs stay (nothing reads them).
+    pickHoverTune('sailfin')
+    expect(HOVER).toBe(NOCTURNE_TUNE)
+    pickHoverTune('undertow')
+    expect(HOVER).toBe(UNDERTOW_TUNE)
+    expect(hoverTuneOf('sailfin')).toBeNull()
+    expect(hoverTuneOf(undefined)).toBeNull()
+  })
+
+  it('writes out every knob UNDERTOW has', () => {
+    for (const t of [APSIS_TUNE, NOCTURNE_TUNE]) {
+      for (const k of Object.keys(UNDERTOW_TUNE)) expect(t).toHaveProperty(k)
+      expect(t.top).toBe(256)
+    }
+  })
+
+  it('gives the three their own feel: APSIS light and low, NOCTURNE heavy and high', () => {
+    expect(APSIS_TUNE.float.height).toBeLessThan(UNDERTOW_TUNE.float.height)
+    expect(NOCTURNE_TUNE.float.height).toBeGreaterThan(UNDERTOW_TUNE.float.height)
+    expect(APSIS_TUNE.steer.degS * APSIS_TUNE.steer.floor).toBeGreaterThan(UNDERTOW_TUNE.steer.degS * UNDERTOW_TUNE.steer.floor)
+    expect(NOCTURNE_TUNE.steer.degS * NOCTURNE_TUNE.steer.floor).toBeLessThan(UNDERTOW_TUNE.steer.degS * UNDERTOW_TUNE.steer.floor)
+    expect(NOCTURNE_TUNE.airbrakeBiteDeg).toBeGreaterThan(UNDERTOW_TUNE.airbrakeBiteDeg)
+    expect(NOCTURNE_TUNE.arcLag).toBeGreaterThan(APSIS_TUNE.arcLag)
+    expect(NOCTURNE_TUNE.coast.decel).toBeLessThan(APSIS_TUNE.coast.decel)
+  })
+})
+
+describe('the ride reads the seated craft live', () => {
+  it('turns on the airbrake by the seated craft\'s bite', () => {
+    expect(brakeTurn()).toBeCloseTo(UNDERTOW_TUNE.airbrakeBiteDeg, 0)
+    pickHoverTune('nocturne')
+    expect(brakeTurn()).toBeCloseTo(NOCTURNE_TUNE.airbrakeBiteDeg, 0)
+    pickHoverTune('apsis')
+    expect(brakeTurn()).toBeCloseTo(APSIS_TUNE.airbrakeBiteDeg, 0)
+  })
+
+  it('climbs on the drive pad at the seated craft\'s rate', () => {
+    const climb = (): number => padAsk(100, 1, 0.1, 100, 256) - 100
+    const u = climb()
+    pickHoverTune('apsis')
+    const a = climb()
+    pickHoverTune('nocturne')
+    const n = climb()
+    expect(u).toBeCloseTo(UNDERTOW_TUNE.climb.to * 0.1, 5)
+    expect(a).toBeGreaterThan(u)
+    expect(n).toBeLessThan(u)
+  })
+})
+
+describe('the kinds', () => {
+  it('are UNDERTOW, APSIS, NOCTURNE in that order, each a hovercraft of its own item', () => {
+    expect(HOVER_KINDS.map((k) => k.id)).toEqual(['undertow', 'apsis', 'nocturne'])
+    const items = new Set(HOVER_KINDS.map((k) => k.itemId))
+    expect(items.size).toBe(3)
+    for (const k of HOVER_KINDS) {
+      expect(k.ground?.hover).toBe(true)
+      expect(k.burn).toBe(256)
+      expect(shipReleased(k.id)).toBe(false)
+    }
+  })
+
+  it('takes every ride number from its own profile', () => {
+    for (const [k, t] of [[APSIS, APSIS_TUNE], [NOCTURNE, NOCTURNE_TUNE]] as const) {
+      const g = k.ground!
+      expect(g.accel).toEqual({ from: t.climb.from, to: t.climb.to, rampS: t.climb.rampS })
+      expect(g.ease).toBe(t.coast.ease)
+      expect(g.steer.degS).toBe(t.steer.degS)
+      expect(g.steer.floor).toBe(t.steer.floor)
+      expect(g.lean.maxDeg).toBe(t.bank.maxDeg)
+      expect(k.decel).toBe(t.coast.decel)
+      expect(k.name).toBe(k.id.toUpperCase())
+      // UNDERTOW's controls and rails, unchanged.
+      expect(k.keys).toEqual(UNDERTOW.keys)
+      expect(g.lane).toEqual(UNDERTOW.ground!.lane)
+    }
+    expect(APSIS.name).not.toMatch(/PERIGEE/)
+  })
+})

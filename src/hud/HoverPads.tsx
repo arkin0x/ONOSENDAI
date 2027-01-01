@@ -15,7 +15,8 @@
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
 import { pushSide, shipThumb } from '../store/useShip'
 import { hoverPad, hoverPadLet, padShare } from '../lib/ships/undertow/pad'
-import { UNDERTOW_TUNE as T } from '../lib/ships/undertow/tune'
+// The seated craft's knobs (UNDERTOW's, APSIS's or NOCTURNE's: lib/ships/hover/profile.ts), read live.
+import { HOVER as T } from '../lib/ships/hover/profile'
 import { noCallout } from '../hooks/useRepeatable'
 import { useCover } from '../hooks/useCover'
 

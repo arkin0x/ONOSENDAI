@@ -1,0 +1,45 @@
+/**
+ * tune.ts - APSIS's knobs (owner, 2027-01-01: "get all 3 hovercraft live so we can test ... feel out their handling and
+ * performance to tune them"). The same knobs as UNDERTOW's (undertow/tune.ts), each written out; a knob UNDERTOW gains
+ * later is UNDERTOW's here until it is set. APSIS is the light one: low, quick to steer, quick to climb, the lowest float,
+ * sheds speed sooner off the throttle. First guesses, to tune after the owner's ride.
+ * Speeds in gibsons a second, rates in gibsons a second per second, angles in degrees, times in seconds.
+ */
+
+import type { HoverTune } from '../hover/profile'
+import { UNDERTOW_TUNE } from '../undertow/tune'
+
+export const APSIS_TUNE: HoverTune = {
+  ...UNDERTOW_TUNE,
+  top: 256,
+  steps: [0, 64, 128, 192, 256],
+  /** CLIMB: rest to 256 in about 4.5 s (UNDERTOW about 4.9). */
+  climb: { from: 26, to: 70, rampS: 2.8 },
+  stageAccel: 46,
+  /** COAST: light, it sheds speed a little sooner. */
+  coast: { decel: 26, ease: 22 },
+  /** ARC LAG: the path follows the nose closest of the three. */
+  arcLag: 0.08,
+  noseLeadDeg: 8,
+  /** STEERING CAP: the quickest, about 74 deg/s kept at 256. */
+  steer: { degS: 100, halfAt: 96, floor: 0.74 },
+  /** AIRBRAKES: a lighter bite, a little dearer. */
+  airbrakeBiteDeg: 28,
+  airbrakeCost: 0.09,
+  airbrakeTau: 0.08,
+  airbrakeFrom: 0.9,
+  fullBrake: 160,
+  /** BANK: a touch more roll than UNDERTOW, still slight (the owner's rule for floating craft). */
+  bank: { maxDeg: 5, camShare: 0, tau: 0.22 },
+  /** FLOAT: the lowest, a quicker bob; squats more at speed. */
+  float: { height: 0.6, squat: 0.35, landDip: 0.42, landS: 0.28, bob: 0.04, bobHz: 0.45 },
+  wallRide: { gravity: 0, lipBand: 0, lipCost: 0.9 },
+  floatControl: { min: 0.3, max: 1.2, start: 0.6 },
+  /** WELL FLING: the strongest. */
+  wellFling: 1.2,
+  wellCore: 4,
+  /** SIZE: the design is 15.6 long: about 7.5 g drawn (UNDERTOW about 7.8). */
+  size: 0.48,
+  pads: { steerPx: 52, drivePx: 70, dead: 3 },
+  seat: { horizon: 1 / 3, crown: 0.62, back: 0, down: 0 },
+}

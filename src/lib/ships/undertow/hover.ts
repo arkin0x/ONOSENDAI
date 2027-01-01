@@ -10,7 +10,8 @@
  * | the float | the hull over its glide path: squats with speed, dips on a landing, a slow bob at rest; the cushion squeezed high on a wall or scraping a lip, light in the air |
  */
 
-import { UNDERTOW_TUNE as T } from './tune'
+// The seated craft's knobs (UNDERTOW's, APSIS's or NOCTURNE's: hover/profile.ts), read live each frame.
+import { HOVER as T } from '../hover/profile'
 import { undertowLive } from './state'
 
 /** Q and E held (hooks/useKeyboard.ts, only while seated in a hovercraft). */

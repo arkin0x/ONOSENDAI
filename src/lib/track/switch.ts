@@ -7,6 +7,7 @@
 
 import { previewHost } from '../blueprint/devGrant'
 import { undertowOn } from '../ships/undertow/flag'
+import { trackBuilderOn } from './builder/flag'
 
 let on = false
 let braidIn = false
@@ -19,7 +20,8 @@ if (typeof window !== 'undefined') {
   try {
     const q = new URLSearchParams(location.search)
     // UNDERTOW's preview (`?undertow=1`) lays its own course, THE TIDEWAY (lib/track/hoverKit.ts), with or without `track`.
-    on = previewHost() && (trackAsked(q.get('track')) || undertowOn())
+    // The track builder's (`?trackbuilder=1`, lib/track/builder/flag.ts): the track you build is the course.
+    on = previewHost() && (trackAsked(q.get('track')) || undertowOn() || trackBuilderOn())
     braidIn = q.get('braid') === 'in'
     startOn = q.get('course')
   } catch { on = false }

@@ -50,6 +50,10 @@ import { extraWallsChanged, setExtraWalls, type WallItem } from '../store/walkWa
 import { fluidMotion } from '../store/walkFluid'
 import { JUMP_SPEED } from '../store/walkGravity'
 import { followCam } from './followCam'
+import { trackBuilderOn } from '../lib/track/builder/flag'
+import { useTrackBuilder } from '../store/trackBuilder'
+import { builderCamFrame, builderCamOn } from './trackBuilderCam'
+import { pieceTris, type Tris } from '../lib/track/walls'
 
 /**
  * Where the deck's top sits against the gibson you stand in when it is laid, along up: half a gibson under its middle,
@@ -93,9 +97,20 @@ export const track = {
   shot: null as { at: [number, number, number]; look: [number, number, number]; up?: [number, number, number]; level?: 'near' | 'mid' | 'far' } | null,
   /** For the pictures only: the ride paused where it is (the camera still follows it). */
   paused: false,
+  /** Bumped when the course is another (the track builder's, changed): its drawing follows (scene/TrackCourse.tsx). */
+  version: 0,
 }
 
+/** Whether there is a course to lay: always, but with the track builder (`?trackbuilder=1`) only once a track is begun. */
+export function hasCourse(): boolean {
+  return !trackBuilderOn() || !!useTrackBuilder.getState().laid
+}
+
+/** An empty course, for the moments the track builder has none (every caller checks hasCourse first). */
+const NO_STACK: Stack = { courses: [], placed: [], offset: {}, minY: 0, maxY: 0 }
+
 function course(): Stack {
+  if (trackBuilderOn()) { builtCourse(); return track.course ?? NO_STACK }
   if (!track.course) {
     track.course = trackStack(trackBraidInside())
     track.index = new CourseIndex(track.course.placed)
@@ -118,6 +133,7 @@ function lapsFor(piece: number): void {
 /** Lay the course where you stand, once: you on its start line, the way you face (snapped to an axis across your up). */
 function lay(): boolean {
   if (track.laid) return true
+  if (!hasCourse()) return false
   const cs = useCyberspace.getState()
   if (!cs.walking || !cs.anchor) return false
   const up = upOf(walkDown())
@@ -142,9 +158,89 @@ function lay(): boolean {
   origin[up.axis] -= BigInt(Math.round(on.placed[on.gate].p[1]) * up.dir)
   track.laid = { origin, up, fwd, right, back: { axis: fwd.axis, dir: (-fwd.dir) as 1 | -1 }, rise: COURSE_RISE, plane: cs.plane }
   // Solid from now on, as blocks and shards are (lib/track/walls.ts).
-  track.walls = courseWallItems(courseTris(c), track.laid, cs.plane)
+  track.walls = courseWallItems(trackBuilderOn() ? builtTris(c) : courseTris(c), track.laid, cs.plane)
   extraWallsChanged()
   return true
+}
+
+// ---------------------------------------------------------------- the track builder's course
+
+/** Each built piece's slab as triangles, by what it is and where it lies: a change lays only the pieces it moved again. */
+const trisKept = new Map<string, Tris>()
+/** A laid piece's key: what it is, how it is laid, where, and whether an end is open (an open end has its end face). */
+export function placedKey(pl: Stack['placed'][number]): string {
+  return `${pl.def.id}|${pl.rev ? 1 : 0}${pl.mirror ? 1 : 0}|${pl.part}|${pl.prev === null ? 1 : 0}${pl.next === null ? 1 : 0}|${pl.M.elements.map((v) => Math.round(v * 1e6)).join(',')}`
+}
+function builtTris(c: { placed: readonly Stack['placed'][number][] }): Tris {
+  const out: Tris = { p: [], n: [] }
+  const used = new Set<string>()
+  for (const pl of c.placed) {
+    const k = placedKey(pl)
+    used.add(k)
+    let t = trisKept.get(k)
+    if (!t) trisKept.set(k, (t = pieceTris(pl)))
+    for (let i = 0; i < t.p.length; i++) out.p.push(t.p[i])
+    for (let i = 0; i < t.n.length; i++) out.n.push(t.n[i])
+  }
+  for (const k of [...trisKept.keys()]) if (!used.has(k)) trisKept.delete(k)
+  return out
+}
+
+let builtVersion = -1, builtRelay = -1
+/**
+ * The builder's track made the course (store/trackBuilder.ts): one course alone, its own laps and best. A new track, or
+ * one loaded, is laid again where you stand; a change keeps where it is, its walls made again a moment after the last
+ * change (at once when the builder closes, so you stand and ride on it).
+ */
+function builtCourse(): void {
+  const s = useTrackBuilder.getState()
+  if (s.version === builtVersion && s.relay === builtRelay) return
+  const relay = s.relay !== builtRelay
+  builtVersion = s.version; builtRelay = s.relay
+  if (track.riding) endRide()
+  if (!s.laid) { track.course = null; track.index = null; track.version++; return }
+  const c = s.laid.course
+  track.course = { courses: [c], placed: c.placed, offset: { [c.def.id]: 0 }, minY: c.minY, maxY: c.maxY }
+  track.index = null
+  track.lapsBy[c.def.id] ??= freshLaps(loadBest(c.def.id))
+  track.on = c.def.id
+  track.laps = track.lapsBy[c.def.id]
+  track.version++
+  if (relay) {
+    track.laid = null
+    track.walls = []
+    extraWallsChanged()
+  } else wallsSoon()
+}
+
+let wallsTimer: ReturnType<typeof setTimeout> | null = null
+const WALLS_AFTER_MS = 600
+/** The built track's walls made again (now, or a moment after the last change). */
+function wallsSoon(now = false): void {
+  if (wallsTimer) { clearTimeout(wallsTimer); wallsTimer = null }
+  const make = (): void => {
+    wallsTimer = null
+    const l = track.laid, c = track.course
+    if (!l || !c) return
+    track.walls = courseWallItems(builtTris(c), l, l.plane)
+    extraWallsChanged()
+  }
+  if (now) make()
+  else wallsTimer = setTimeout(make, WALLS_AFTER_MS)
+}
+
+/** The near-track lookup, made when first needed after a change (riding, getting on). */
+function indexNow(): CourseIndex | null {
+  if (!track.index && track.course) track.index = new CourseIndex(track.course.placed)
+  return track.index
+}
+
+if (typeof window !== 'undefined' && trackBuilderOn()) {
+  useTrackBuilder.subscribe((s, prev) => {
+    if (s.version !== prev.version || s.relay !== prev.relay) builtCourse()
+    // Closed: its walls and lookup at once, so you stand on it and ride it.
+    if (prev.open && !s.open && track.course) { wallsSoon(true); indexNow() }
+  })
 }
 
 if (typeof window !== 'undefined') {
@@ -157,7 +253,8 @@ const vUp = new Vector3(), vRight = new Vector3(), vBack = new Vector3(), vAt = 
 /** The course's place in render space this frame (track.M), or false while it is not laid. */
 export function placeCourse(): boolean {
   track.valid = false
-  if (!trackOn() || !lay() || !track.laid) return false
+  if (trackBuilderOn()) course()
+  if (!trackOn() || !hasCourse() || !lay() || !track.laid) return false
   const cs = useCyberspace.getState()
   const axes = cs.axes()
   const l = track.laid
@@ -230,7 +327,7 @@ const ON_DECK_HI = 1.5
  */
 export function walkerOnDeck(): Over | null {
   const l = track.laid
-  if (!l || !track.index) return null
+  if (!l || !indexNow()) return null
   const cs = useCyberspace.getState()
   const m = fluidMotion()
   const anchor = m.anchor ?? cs.anchor
@@ -240,7 +337,7 @@ export function walkerOnDeck(): Over | null {
   cWalk[2] = Number(anchor.z - l.origin.z) + m.offset.z * m.stepGibsons
   toCourse(l, cWalk, cAt)
   // The nearest deck top to the walker (lib/track/surface.ts near: any course, a flat or a curl).
-  const n = track.index.near([cAt[0], cAt[1], cAt[2]], nearAt)
+  const n = track.index!.near([cAt[0], cAt[1], cAt[2]], nearAt)
   if (!n) return null
   const pl = course().placed[n.piece]
   if (n.s < -0.5 || n.s > pl.L + 0.5) return null
@@ -255,6 +352,7 @@ export function walkerOnDeck(): Over | null {
 /** In a ground vehicle's seat, standing on a deck, not yet on the course: the course takes you. */
 function tryGetOn(): void {
   if (track.riding || !useShip.getState().seated?.ground || !useCyberspace.getState().walking || walkFall.active) return
+  if (!hasCourse() || builderCamOn()) return
   if (!lay()) return
   const o = walkerOnDeck()
   if (o) startRide(o)
@@ -284,7 +382,7 @@ function stepRide(dt: number): void {
   const c = course()
   const k = useShip.getState().seated
   const g = k?.ground
-  if (!g || !track.index) return
+  if (!g || !indexNow()) return
   const open = walkInputOpen()
   const speed = track.rider.v
   // JUMP is the walk's own: the walker, held where it sat, leaps in place, and the bike leaps off the course.
@@ -297,7 +395,7 @@ function stepRide(dt: number): void {
   const hv = g.hover ? hoverFrame(dt, shipFlight.strafe, steerYaw, open) : null
   const fullBrake = hv ? hv.full * UNDERTOW_TUNE.fullBrake : 0
   const asked = open ? Math.max(0, Math.min(shipDrive.cruise, shipDrive.cap)) : 0
-  const events = stepRider(c, track.index, track.rider, dt, {
+  const events = stepRider(c, track.index!, track.rider, dt, {
     target: hv && hv.full > 0.5 ? 0 : asked,
     accel: Math.max(1, shipDrive.accel),
     decel: Math.max(1, shipDrive.decel, fullBrake),
@@ -466,6 +564,12 @@ export function camFrame(fwd: readonly number[], up: readonly number[], out: Qua
 export function trackFrame(camera: Camera, dt: number): void {
   if (!trackOn()) return
   if (!placeCourse()) return
+  // The track builder's camera over the open socket (scene/trackBuilderCam.ts), while building.
+  if (builderCamOn()) {
+    if (!cam.saved) { cam.savedPos.copy(camera.position); cam.savedQuat.copy(camera.quaternion); cam.saved = true }
+    builderCamFrame(camera, dt, track.M)
+    return
+  }
   if (!track.riding) tryGetOn()
   if (!track.riding) return
   const cs = useCyberspace.getState()

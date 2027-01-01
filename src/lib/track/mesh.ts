@@ -702,31 +702,67 @@ function stretchSphere(pl: Placed, s0: number, s1: number): { centre: [number, n
  * Every course's meshes in one group (course space): each piece, or each stretch of a long one, its levels built once.
  * The road is one material for the whole kit, the glass another (glassMaterial), the far lines a third.
  */
+/** The kit's three materials: the road, the far lines and the glass. */
+export interface TrackMaterials { mat: ShaderMaterial; far: ShaderMaterial; glass: ShaderMaterial }
+
+export function trackMaterials(shared: TrackUniforms): TrackMaterials {
+  return { mat: trackMaterial(shared), far: farMaterial(shared), glass: glassMaterial(shared) }
+}
+
+/** One laid piece's stretches, each its levels built (hidden until setLevels shows one), added to `group`. */
+export function pieceViews(pl: Placed, m: TrackMaterials, group: Group): PieceView[] {
+  const out: PieceView[] = []
+  const k = pl.L > STRETCH_FROM ? Math.ceil(pl.L / STRETCH_G) : 1
+  for (let j = 0; j < k; j++) {
+    const s0 = (pl.L * j) / k, s1 = (pl.L * (j + 1)) / k
+    const near = new Mesh(pieceGeometry(pl, 'near', s0, s1), m.mat)
+    const mid = new Mesh(pieceGeometry(pl, 'mid', s0, s1), m.mat)
+    const fl = new Mesh(farGeometry(pl, s0, s1), m.far)
+    const gn = glassGeometry(pl, 'near', s0, s1), gm = glassGeometry(pl, 'mid', s0, s1)
+    const glassNear = gn ? new Mesh(gn, m.glass) : null, glassMid = gm ? new Mesh(gm, m.glass) : null
+    for (const x of [near, mid, fl, glassNear, glassMid]) { if (!x) continue; x.visible = false; x.matrixAutoUpdate = false; group.add(x) }
+    fl.renderOrder = 1
+    if (glassNear) glassNear.renderOrder = 3
+    if (glassMid) glassMid.renderOrder = 3
+    out.push({ pl, s0, s1, ...stretchSphere(pl, s0, s1), near, mid, far: fl, glassNear, glassMid, level: null })
+  }
+  return out
+}
+
+/** A piece's stretches taken out of their group and their geometry freed (the materials are shared and stay). */
+export function dropPieceViews(views: readonly PieceView[]): void {
+  for (const v of views) for (const x of [v.near, v.mid, v.far, v.glassNear, v.glassMid]) { if (!x) continue; x.removeFromParent(); x.geometry.dispose() }
+}
+
 export function buildCourseView(course: { placed: readonly Placed[] }, shared: TrackUniforms): { group: Group; pieces: PieceView[]; dispose: () => void } {
   const group = new Group()
   group.name = 'track-course'
-  const mat = trackMaterial(shared), far = farMaterial(shared), glass = glassMaterial(shared)
+  const m = trackMaterials(shared)
   const pieces: PieceView[] = []
-  for (const pl of course.placed) {
-    const k = pl.L > STRETCH_FROM ? Math.ceil(pl.L / STRETCH_G) : 1
-    for (let j = 0; j < k; j++) {
-      const s0 = (pl.L * j) / k, s1 = (pl.L * (j + 1)) / k
-      const near = new Mesh(pieceGeometry(pl, 'near', s0, s1), mat)
-      const mid = new Mesh(pieceGeometry(pl, 'mid', s0, s1), mat)
-      const fl = new Mesh(farGeometry(pl, s0, s1), far)
-      const gn = glassGeometry(pl, 'near', s0, s1), gm = glassGeometry(pl, 'mid', s0, s1)
-      const glassNear = gn ? new Mesh(gn, glass) : null, glassMid = gm ? new Mesh(gm, glass) : null
-      for (const m of [near, mid, fl, glassNear, glassMid]) { if (!m) continue; m.visible = false; m.matrixAutoUpdate = false; group.add(m) }
-      fl.renderOrder = 1
-      if (glassNear) glassNear.renderOrder = 3
-      if (glassMid) glassMid.renderOrder = 3
-      pieces.push({ pl, s0, s1, ...stretchSphere(pl, s0, s1), near, mid, far: fl, glassNear, glassMid, level: null })
-    }
-  }
+  for (const pl of course.placed) pieces.push(...pieceViews(pl, m, group))
   return {
     group, pieces,
-    dispose: () => { for (const v of pieces) for (const m of [v.near, v.mid, v.far, v.glassNear, v.glassMid]) m?.geometry.dispose(); mat.dispose(); far.dispose(); glass.dispose() },
+    dispose: () => { for (const v of pieces) for (const x of [v.near, v.mid, v.far, v.glassNear, v.glassMid]) x?.geometry.dispose(); m.mat.dispose(); m.far.dispose(); m.glass.dispose() },
   }
+}
+
+/**
+ * The track builder's ghost (lib/track/builder/): the kit's own road drawn see-through and lit in `tint`, one draw,
+ * premultiplied. `uGhost` is how strongly it shows (the builder breathes it), 0 to 1.
+ */
+export function ghostMaterial(shared: TrackUniforms, tint: string): ShaderMaterial {
+  const frag = FRAG.replace(
+    '  gl_FragColor = vec4(col, 1.0);\n  #include <colorspace_fragment>',
+    `  float ga = clamp(uGhost, 0.0, 1.0);
+  vec3 gc = clamp(mix(col, uTint, 0.55) * (0.7 + 0.6 * ga), 0.0, 64.0);
+  float a = 0.28 + 0.34 * ga;
+  gl_FragColor = vec4(gc * a, a);
+  #include <colorspace_fragment>`,
+  ).replace('uniform vec3 uCam;', 'uniform vec3 uCam;\nuniform vec3 uTint;\nuniform float uGhost;')
+  return new ShaderMaterial({
+    vertexShader: VERT, fragmentShader: frag, uniforms: { ...colourUniforms(), uCam: shared.uCam, uTint: { value: lin(tint) }, uGhost: { value: 0.5 } }, side: DoubleSide, toneMapped: false,
+    transparent: true, depthWrite: false, blending: CustomBlending, blendSrc: OneFactor, blendDst: OneMinusSrcAlphaFactor,
+  })
 }
 
 /** Each stretch's level for a camera at `cam` (course space): near, mid or far by its distance (TRACK-KIT section 8). */

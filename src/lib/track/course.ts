@@ -169,6 +169,8 @@ export interface Course {
   checks: number[]
   /** The start gate's placed index. */
   gate: number
+  /** The open end after the last piece: its connector's frame (course space), where the next piece would go. */
+  end: Matrix4
 }
 
 const S = new Matrix4().makeScale(-1, 1, 1)
@@ -283,7 +285,12 @@ export function layCourse(def: CourseDef, start: Matrix4 = new Matrix4()): Cours
     const parts = kit.parts.map((id) => pieceDef(id))
     const exitDef = parts[kit.exit[0]]
     let at: Matrix4
-    if (st.rev) { at = M.clone().multiply(exitMatrix(exitDef).multiply(Y180).invert()); M = at.clone().multiply(Y180) }
+    if (st.rev && st.m) {
+      // The right-hand twin turned round (the track builder's FLIP and MIRROR together): the twin's exit (S E S) met
+      // turned round, its shape drawn through the mirror.
+      const P = M.clone().multiply(S.clone().multiply(exitMatrix(exitDef)).multiply(S).multiply(Y180).invert())
+      at = P.clone().multiply(S); M = P.multiply(Y180)
+    } else if (st.rev) { at = M.clone().multiply(exitMatrix(exitDef).multiply(Y180).invert()); M = at.clone().multiply(Y180) }
     else if (st.m) { at = M.clone().multiply(S); M = M.clone().multiply(S).multiply(exitMatrix(exitDef)).multiply(S) }
     else { at = M.clone(); M = M.clone().multiply(exitMatrix(exitDef)) }
     const ids: number[] = []
@@ -337,7 +344,7 @@ export function layCourse(def: CourseDef, start: Matrix4 = new Matrix4()): Cours
   for (const pl of placed) for (let i = 0; i < pl.n; i++) { minY = Math.min(minY, pl.p[i * 3 + 1]); maxY = Math.max(maxY, pl.p[i * 3 + 1]) }
   const checks = placed.filter((q) => q.line?.kind === 'check').map((q) => q.index)
   const gate = placed.find((q) => q.line?.kind === 'start')?.index ?? 0
-  return { def, placed, shards: shards.map((q) => ({ id: q.id, parts: q.parts })), length: shards.reduce((x, q) => x + q.len, 0), miss, missDeg, closed, minY, maxY, checks, gate }
+  return { def, placed, shards: shards.map((q) => ({ id: q.id, parts: q.parts })), length: shards.reduce((x, q) => x + q.len, 0), miss, missDeg, closed, minY, maxY, checks, gate, end: M }
 }
 
 let meridian: Course | null = null

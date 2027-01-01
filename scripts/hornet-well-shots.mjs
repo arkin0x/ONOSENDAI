@@ -149,7 +149,18 @@ async function installLog(page) {
   })
 }
 const sample = (page) => page.evaluate(() => window.__wsample())
-const shot = async (page, name, what) => { await page.screenshot({ path: `${OUT}/${TAG}${what}-${name}.png`, timeout: 120000 }); return `${OUT}/${TAG}${what}-${name}.png` }
+/** A picture; if the paused clock gives the page no frame to take in 30 s, the clock is let run for it and paused again (logged). */
+const shot = async (page, name, what) => {
+  const path = `${OUT}/${TAG}${what}-${name}.png`
+  try { await page.screenshot({ path, timeout: 30000 }) } catch {
+    const t0 = Date.now()
+    await page.clock.resume()
+    await page.screenshot({ path, timeout: 120000 })
+    console.log(`[${name}] ${what}: no frame with the clock paused; taken with it running in ${Date.now() - t0} ms`)
+    await page.clock.pauseAt((await now(page)) + 200)
+  }
+  return path
+}
 const now = (page) => page.evaluate(() => Date.now())
 
 /** A 32-core well of another owner, its core's top one gibson under you: into the store (drawn) and the field (pulls). */

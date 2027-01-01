@@ -197,7 +197,7 @@ const land = async (label) => {
   const before = r.log.filter((e) => e.kind === 3333 && e.pubkey === walker.pk).length
   const landed = await W.evaluate(async () => (await import('/src/store/useWalk.ts')).flushWalk(60_000))
   const moved = await until(() => r.log.filter((e) => e.kind === 3333 && e.pubkey === walker.pk).length > before, 20_000)
-  ok(`${label}: the walk landed`, landed && (!!moved || before > 0), { landed, before })
+  ok(`${label}: the walk landed`, landed && !!moved, { landed, before })
 }
 const press = async (key) => { await W.keyboard.down(key); await sleep(90); await W.keyboard.up(key); await sleep(320) }
 
@@ -221,7 +221,9 @@ const measure = () => spectator.page.evaluate(async ([HEAD_Y, FEET_Y]) => {
     const head = mesh.localToWorld(mesh.position.clone().set(0, bb.min.y + HEAD_Y * k, 0)), feet = mesh.localToWorld(mesh.position.clone().set(0, bb.min.y + FEET_Y * k, 0))
     // The chain head's cell: its floor and ceiling heights along cyberspace y, in render units, from the cell's centre.
     const { placeCentre } = await import('/src/lib/space.ts'), { alignedOrigin } = await import('/src/store/useCyberspace.ts')
-    const chain = s.focusChain(), at = chain[chain.length - 1].position
+    const chain = s.focusChain()
+    if (!chain.length) return { ...out, chain: 0 }
+    const at = chain[chain.length - 1].position
     const c = placeCentre(at, alignedOrigin(s.anchor, s.scaleExp), s.scaleExp, axes)
     const cy = c[0] * yDir[0] + c[1] * yDir[1] + c[2] * yDir[2]
     out.headAboveFeet = +(along(head) - along(feet)).toFixed(3)
@@ -246,9 +248,12 @@ const shotBoth = async (name) => {
   for (const d of [walker, spectator]) await d.page.setViewportSize(size)
 }
 
-// 2. Control: on the floor, upright. Landed, then spectated from 2^30 gibsons away.
+// 2. Control: two steps back from the wall, on the floor, upright (a chain of theirs to spectate, and to name their
+// builder key, without which their blocks never go out). Landed, then spectated from 2^30 gibsons away.
+await press('KeyS'); await press('KeyS')
+await sleep(1_500)
 let st = await own()
-ok('control: the walker stands on the floor, upright', !st.caught && st.up === '+y' && rel(st)[1] === 0, { ...st, rel: rel(st) })
+ok('control: the walker stands on the floor, upright, back from the wall', !st.caught && st.up === '+y' && rel(st)[1] === 0 && rel(st)[2] < 0, { ...st, rel: rel(st) })
 await land('control')
 const layer = await until(() => r.log.some((e) => e.kind === 33339 && e.who === 'walker'), 120_000)
 ok('the walker\'s blocks are on the relay', !!layer)

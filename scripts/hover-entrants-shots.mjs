@@ -153,7 +153,7 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name ==
     var thumbs = touch
     // Every thumb lifted (a touch left out of a move is never lifted), then DRIVE alone, landed and slid up 90 px.
     var driveUp = async () => {
-      await touch('touchEnd', [])
+      await touch('touchEnd', []).catch(() => undefined)
       await touch('touchStart', [[dx0, dy0, 1]])
       for (let k = 1; k <= 6; k++) { await touch('touchMove', [[dx0, dy0 - 15 * k, 1]]); await page.waitForTimeout(30) }
     }
@@ -320,7 +320,7 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name ==
     }
     const fl = await page.evaluate(async () => (await import('/src/lib/ships/undertow/state.ts')).undertowLive.float)
     check(name, 'the corkscrew at the lowest float at speed: held on all the way round, upside down at its middle', offRoad === null && lowestUp < -0.9, JSON.stringify({ strip, lowestUp, offRoad, float: fl }))
-    if (isPhone) await thumbs('touchEnd', []); else await accel(false)
+    if (isPhone) await thumbs('touchEnd', []).catch(() => undefined); else await accel(false)
     await page.evaluate(async () => { (await import('/src/lib/ships/hover/technique.ts')).heightIn.to = null; (await import('/src/store/useShip.ts')).pushSide(0) })
   }
   console.log(`[${name}] events answered at the socket here (none reached a relay): ${sent}`)

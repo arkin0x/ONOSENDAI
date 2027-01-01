@@ -25224,7 +25224,7 @@ body:has(.terrainview.is-behind) :is(.terrain-held, .terrain-compiler, .terrain-
 .terrain-slot--hammer.is-on { --terrain-line: #e8c25a; }
 
 /* ---------- The Region Marker (hud/MarkerChip.tsx; DECK-0010 §8.19, owner 2026-12-28) ----------
- * Its own line above the status row, kept while the Marker is on so nothing under it moves as a name comes and goes.
+ * Its own line above the status row, drawn only while a name (or a proof) shows, so the row keeps its place at the top otherwise.
  * The chip: the status row's plate and height, a Signpost and the name in the HUD's capitals, cut with "..." when long;
  * one glow as you cross into a named room. The sheet opens under it as the Aurora's list does. */
 .markerline {

@@ -81,7 +81,18 @@ const COMMON = { transparent: true, depthWrite: false, side: DoubleSide, toneMap
 /** The hull's outline as the waves see it: half width, half length, its middle's z. */
 const HULL = { hw: 3.4, hl: 8, z: -0.5 }
 
-export function buildField(pads: readonly FieldPad[], violet: string): UndertowField {
+/**
+ * Drawn a little nearer the eye than it stands (its place on the screen unmoved), so a track that curves up round the
+ * craft (a dip, a wall's curl) never hides it. Never from the seat: there it is drawn over the world already.
+ */
+const PULL = /* glsl */ `
+  uniform float uPull;
+  vec4 pulled(vec4 mv) { mv.xyz *= 1.0 - uPull / max(uPull * 2.0 + 0.5, -mv.z); return mv; }`
+
+/** `seat`: from the seat (calmer waves, lower over the track, nothing drawn nearer). */
+export function buildField(pads: readonly FieldPad[], violet: string, opts: { seat?: boolean } = {}): UndertowField {
+  const seat = !!opts.seat
+  const uPull = { value: seat ? 0 : 1.1 }
   const group = new Group()
   group.name = 'field'
   const vio = new Color(violet)
@@ -109,8 +120,9 @@ export function buildField(pads: readonly FieldPad[], violet: string): UndertowF
   skirtG.setAttribute('aOut', new Float32BufferAttribute(so, 2))
   const skirtM = new ShaderMaterial({
     ...COMMON,
-    uniforms: { uT, uViolet, uTop: { value: 0.55 }, uBot: { value: 0 }, uFlare: { value: 0.15 }, uPow: { value: 1 }, uAir: { value: 0 }, uRate: { value: 1.6 } },
-    vertexShader: /* glsl */ `
+    // the sleeves hang from the pads: pulled only a little, or they would be drawn over their own pads
+    uniforms: { uT, uViolet, uPull: { value: seat ? 0 : 0.3 }, uTop: { value: 0.55 }, uBot: { value: 0 }, uFlare: { value: 0.15 }, uPow: { value: 1 }, uAir: { value: 0 }, uRate: { value: 1.6 } },
+    vertexShader: /* glsl */ `${PULL}
       attribute float aH; attribute vec2 aOut;
       uniform float uTop; uniform float uBot; uniform float uFlare;
       varying float vH; varying float vD; varying float vY;
@@ -119,7 +131,7 @@ export function buildField(pads: readonly FieldPad[], violet: string): UndertowF
         p.y = mix(uTop, uBot, aH);
         p.xz += aOut * (0.04 + uFlare * aH * aH);
         vH = aH; vD = aH * (uTop - uBot); vY = p.y;
-        gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0);
+        gl_Position = projectionMatrix * pulled(modelViewMatrix * vec4(p, 1.0));
       }`,
     fragmentShader: /* glsl */ `
       uniform float uT; uniform vec3 uViolet; uniform float uPow; uniform float uAir; uniform float uRate;
@@ -144,7 +156,7 @@ export function buildField(pads: readonly FieldPad[], violet: string): UndertowF
   // ---- the pools: where each pad's field meets the surface
   const pp: number[] = [], pu: number[] = []
   for (const [cx, cz, w, l] of pads) {
-    const hx = w * 5.5, hz = l * 1.5
+    const hx = w * 6.5, hz = l * 1.6
     for (const [a, b] of [[-1, -1], [1, -1], [1, 1], [-1, -1], [1, 1], [-1, 1]]) { pp.push(cx + a * hx, 0.012, cz + b * hz); pu.push(a, b) }
   }
   const poolG = new BufferGeometry()
@@ -152,10 +164,11 @@ export function buildField(pads: readonly FieldPad[], violet: string): UndertowF
   poolG.setAttribute('aUv', new Float32BufferAttribute(pu, 2))
   const poolM = new ShaderMaterial({
     ...COMMON,
-    uniforms: { uT, uViolet, uGap: { value: 1 }, uDip: { value: 0 }, uPow: { value: 1 } },
-    vertexShader: /* glsl */ `
-      attribute vec2 aUv; varying vec2 vP;
-      void main() { vP = aUv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
+    uniforms: { uT, uViolet, uPull, uGap: { value: 1 }, uDip: { value: 0 }, uPow: { value: 1 } },
+    vertexShader: /* glsl */ `${PULL}
+      attribute vec2 aUv; varying vec2 vP; uniform float uDip;
+      // pressed low, the pool rides up a little: it is the read that must never be lost
+      void main() { vP = aUv; vec3 p = position; p.y += 0.1 * uDip; gl_Position = projectionMatrix * pulled(modelViewMatrix * vec4(p, 1.0)); }`,
     fragmentShader: /* glsl */ `
       uniform float uT; uniform vec3 uViolet; uniform float uGap; uniform float uDip; uniform float uPow;
       varying vec2 vP;
@@ -181,43 +194,46 @@ export function buildField(pads: readonly FieldPad[], violet: string): UndertowF
   pool.name = 'fieldPool'; pool.renderOrder = 2; pool.frustumCulled = false
 
   // ---- the turn's waves: half rings round the hull on one side (this is the right; the mesh is mirrored for the left)
-  const NX = 44, NZ = 30, X0 = 0.3, X1 = 10.5, Z0 = -17, Z1 = 9
+  const NX = 54, NZ = 30, X0 = 0.3, X1 = 13, Z0 = -18, Z1 = 10
   const wp: number[] = []
   const at = (i: number, k: number): void => { wp.push(X0 + ((X1 - X0) * i) / NX, 0.03, Z0 + ((Z1 - Z0) * k) / NZ) }
   for (let i = 0; i < NX; i++) for (let k = 0; k < NZ; k++) { at(i, k); at(i + 1, k); at(i + 1, k + 1); at(i, k); at(i + 1, k + 1); at(i, k + 1) }
   const waveG = new BufferGeometry()
   waveG.setAttribute('position', new Float32BufferAttribute(wp, 3))
   const WAVE = /* glsl */ `
-    uniform float uT; uniform float uTurn;
+    uniform float uT; uniform float uTurn; uniform float uReach; uniform float uGain;
     // x: the crest (0 to 1), y: how much of the field is here (0 to 1), z: the crest drawn broad (what lifts the sheet)
+    float ell(vec2 xz) { return length(vec2(xz.x / ${HULL.hw.toFixed(2)}, (xz.y - (${HULL.z.toFixed(2)})) / ${HULL.hl.toFixed(2)})); }
     vec3 wave(vec2 xz) {
-      float e = length(vec2(xz.x / ${HULL.hw.toFixed(2)}, (xz.y - (${HULL.z.toFixed(2)})) / ${HULL.hl.toFixed(2)}));
-      float reach = 0.3 + 1.3 * uTurn;
+      float e = ell(xz);
+      float reach = (0.3 + 1.3 * uTurn) * uReach;
       float s = (e - 1.0) / reach;
       float env = smoothstep(0.0, 0.06, s) * (1.0 - smoothstep(0.5, 1.0, s)) * smoothstep(0.2, 1.4, xz.x);
       // gone before the sheet's own ends, fore and aft
       env *= smoothstep(${Z0.toFixed(1)}, ${(Z0 + 4).toFixed(1)}, xz.y) * (1.0 - smoothstep(${(Z1 - 5).toFixed(1)}, ${Z1.toFixed(1)}, xz.y));
       float p = fract((e - 1.0) / 0.46 - uT * 1.7);
       float d2 = (p - 0.5) * (p - 0.5);
-      return vec3(exp(-d2 / 0.007), env * min(1.0, uTurn * 1.8), exp(-d2 / 0.03));
+      return vec3(exp(-d2 / (0.007 * uGain)), env * min(1.0, uTurn * 1.8), exp(-d2 / 0.03));
     }`
   const waveM = new ShaderMaterial({
     ...COMMON,
-    uniforms: { uT, uViolet, uTurn: { value: 0 } },
-    vertexShader: /* glsl */ `${WAVE}
+    uniforms: { uT, uViolet, uPull, uTurn: { value: 0 }, uReach: { value: seat ? 1 : 1.5 }, uGain: { value: seat ? 1 : 1.7 }, uCone: { value: seat ? 0.2 : 0.36 } },
+    vertexShader: /* glsl */ `${WAVE}${PULL}
+      uniform float uCone;
       varying vec2 vXZ;
       void main() {
         vec3 p = position;
         vec3 w = wave(p.xz);
-        p.y += 0.3 * w.z * w.y;
+        // a shallow cone, rising with the way out from the hull: the waves clear a wall's curl and a bank, and stand up to the eye behind
+        p.y += 0.3 * w.z * w.y + uCone * ${HULL.hw.toFixed(2)} * max(0.0, ell(p.xz) - 1.0);
         vXZ = position.xz;
-        gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0);
+        gl_Position = projectionMatrix * pulled(modelViewMatrix * vec4(p, 1.0));
       }`,
     fragmentShader: /* glsl */ `${WAVE}
       uniform vec3 uViolet; varying vec2 vXZ;
       void main() {
         vec3 w = wave(vXZ);
-        float a = min(0.97, w.y * (0.06 + 1.3 * w.x));
+        float a = min(0.97, w.y * (0.06 * uGain + 1.3 * w.x));
         if (a < 0.004) discard;
         gl_FragColor = vec4(uViolet * (0.9 + 0.9 * w.x), a);
         #include <colorspace_fragment>

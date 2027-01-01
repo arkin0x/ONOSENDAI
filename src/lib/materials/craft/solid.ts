@@ -3,9 +3,9 @@
  * invisible block round it and a wall of them has no gap. A box is [x0, y0, z0, x1, y1, z1] from the cell's middle.
  */
 
-import { Cells, CHROME, COIL, GLASS, HULL, isWellCell, LENS, MOSS, STRUT, THRUSTER, WELL_LO } from './cells'
+import { Cells, CHROME, COIL, CONNECT, GLASS, HULL, isWellCell, isWellItemCell, LENS, MOSS, STRUT, THRUSTER, WELL_LO } from './cells'
 import { AX, add, axisOf, neg, sub, type V } from './kit'
-import { PLATE_HALF, sideHalf, THRUSTER_TOP, wellHeart } from './build'
+import { PLATE_HALF, sideHalf, THRUSTER_TOP, WELL_HOUSING, wellHeart } from './build'
 
 export type SolidBox = [number, number, number, number, number, number]
 
@@ -32,6 +32,12 @@ function sheet(t: number, h0: number, h1: number, d?: V, core = 0): SolidBox {
 /** The boxes of the crafted cell at p. */
 export function solidBoxes(g: Cells, p: V): SolidBox[] {
   const v = g.id(p)
+  // A Well Core: its heart stops you; its points and rings are light (in either look: always a piece alone).
+  if (isWellCell(v)) { const r = wellHeart(v - WELL_LO) + 0.04; return [[-r, -r, -r, r, r, r]] }
+  // A Well: its housing stops you; its blades and rings are light (in either look: always a piece alone).
+  if (isWellItemCell(v)) { const r = WELL_HOUSING + 0.02; return [[-r, -r, -r, r, r, r]] }
+  // Blocks look: every material is a block, the Strut's cell too (owner's pick, 2026-12-31), so each stops you as a whole cell.
+  if (!CONNECT.on) return v >= HULL && v <= MOSS ? [FULL] : []
   switch (v) {
     case HULL: case CHROME: {
       const c = g.clsOf(p)
@@ -76,7 +82,5 @@ export function solidBoxes(g: Cells, p: V): SolidBox[] {
     // A sheet of it fills its cells; one alone is a low burr on what it leans on.
     case MOSS: { const d = g.mossAlone(p); return [d ? standing(neg(d), 0.2, 0.3) : FULL] }
   }
-  // A Well Core: its heart stops you; its points and rings are light.
-  if (isWellCell(v)) { const r = wellHeart(v - WELL_LO) + 0.04; return [[-r, -r, -r, r, r, r]] }
   return []
 }

@@ -203,8 +203,8 @@ describe('isometric painter order', () => {
   it('a material shown by its icon (the Strut) stands it upright in the middle of its green box; the others lay their piece on the cell', () => {
     expect(materialTint(67)!.icon).toBe(true)
     const iconed = KINDS.filter((k) => materialTint(k.id)?.icon).map((k) => k.id)
-    // And the Well Cores (lib/gravityWell/wellCore.ts): a heart and its points, too fine for a cell.
-    expect(iconed).toEqual([67, 72, 73, 74, 75, 76, 77])
+    // And the Well Cores (lib/gravityWell/wellCore.ts): a heart and its points, too fine for a cell; the Wells too.
+    expect(iconed).toEqual([67, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83])
     const piece = { get: (id: number) => ({ id: `piece-${id}` }) as unknown as CanvasImageSource }
     const { ctx, calls } = fakeCtx()
     // A Strut (67) on a Hullplate (64), as the Ammo Can's handle.

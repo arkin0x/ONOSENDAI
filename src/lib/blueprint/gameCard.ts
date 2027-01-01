@@ -9,6 +9,7 @@ import { MISSILE_BATTERY_COUNT, MISSILE_COUNT } from '../swarm/swarmRules'
 import { BLUEPRINT_SHIPS, SHIP_KINDS, isVehicleCard, isVehiclePrize, shipByCard, shipOfPrize } from '../ships/shipDef'
 import { hiddenPrizeOf } from './hiddenRecipes'
 import { madeAbout, materialByCard } from '../materials/materialRecipes'
+import { WELL_BLUEPRINT_ABOUT, isWellCard } from '../gravityWell/wellItem'
 import { blockName } from '../terrain/blocks'
 import { VOIDSIREN_NAME } from '../voidsiren/recipe'
 import { AMMO_CAN_CARD_ID, AMMO_CAN_NAME, AMMO_CAN_WHAT } from '../ships/ammoCan'
@@ -117,8 +118,10 @@ const materialPrizeName = (cardId?: string): string | null => {
   const m = materialByCard(cardId)
   return m && blocksName({ type: 'block', block: m.id, count: m.count })
 }
+/** PRIZE on the Gravity Well's blueprint: one Well, its size the core's in the middle. */
+const WELL_PRIZE_NAME = 'A Well'
 /** PRIZE on a game blueprint (owner's wording, 2026-11-28): the Compiler's is "The Compiler", the Quarry Charge's "7 Quarry Charges". */
-export const gamePrizeName = (cardId?: string): string => materialPrizeName(cardId) ?? (salvageOfCard(cardId) ? salvageName(salvageOfCard(cardId)) : shipByCard(cardId) ? shipByCard(cardId)!.name : cardId === QUARRY_CARD_ID ? '7 Quarry Charges' : cardId === QUARRY_PLUS_CARD_ID ? `7 ${QUARRY_PLUS_NAME}` : cardId === FLARE_CARD_ID ? 'A Beacon Flare' : cardId === POD_CARD_ID ? POD_NAME : cardId === MISSILE_CARD_ID ? `${MISSILE_COUNT} Missiles` : cardId === BATTERY_CARD_ID ? `${MISSILE_BATTERY_COUNT} Missiles` : cardId === AURORA_CARD_ID ? AURORA_NAME : cardId === MARKER_CARD_ID ? MARKER_PRIZE_NAME : cardId === VOIDSIREN_CARD_ID ? VOIDSIREN_NAME : cardId === AMMO_CAN_CARD_ID ? AMMO_CAN_NAME : 'The Compiler')
+export const gamePrizeName = (cardId?: string): string => materialPrizeName(cardId) ?? (isWellCard(cardId) ? WELL_PRIZE_NAME : salvageOfCard(cardId) ? salvageName(salvageOfCard(cardId)) : shipByCard(cardId) ? shipByCard(cardId)!.name : cardId === QUARRY_CARD_ID ? '7 Quarry Charges' : cardId === QUARRY_PLUS_CARD_ID ? `7 ${QUARRY_PLUS_NAME}` : cardId === FLARE_CARD_ID ? 'A Beacon Flare' : cardId === POD_CARD_ID ? POD_NAME : cardId === MISSILE_CARD_ID ? `${MISSILE_COUNT} Missiles` : cardId === BATTERY_CARD_ID ? `${MISSILE_BATTERY_COUNT} Missiles` : cardId === AURORA_CARD_ID ? AURORA_NAME : cardId === MARKER_CARD_ID ? MARKER_PRIZE_NAME : cardId === VOIDSIREN_CARD_ID ? VOIDSIREN_NAME : cardId === AMMO_CAN_CARD_ID ? AMMO_CAN_NAME : 'The Compiler')
 /**
  * REQUIRES on a game blueprint: what its prize needs to work (owner, 2026-12-17: the missile's "should clearly say that
  * it requires the Swarm Pod to operate"), the Missile Battery's too, its prize being missiles, and each Salvage the one before it; none for the rest.
@@ -137,6 +140,8 @@ export const gameNoDeploy = (card: { record?: { id?: string } }): string => {
   if (ship) return ship.about ? `Everyone gets this one. ${ship.about}` : SHIP_NO_DEPLOY
   const salvage = salvageOfCard(id)
   if (salvage) return salvageWhat(salvage)
+  // The Gravity Well's is taught, not everyone's (lib/gravityWell/wellItem.ts): what it does, alone.
+  if (isWellCard(id)) return WELL_BLUEPRINT_ABOUT
   const material = materialByCard(id)
   if (material) return materialNoDeploy(material.about)
   return id === QUARRY_CARD_ID ? QUARRY_NO_DEPLOY : id === QUARRY_PLUS_CARD_ID ? QUARRY_PLUS_NO_DEPLOY : id === FLARE_CARD_ID ? FLARE_NO_DEPLOY : id === POD_CARD_ID ? POD_NO_DEPLOY : id === MISSILE_CARD_ID ? MISSILE_NO_DEPLOY : id === BATTERY_CARD_ID ? BATTERY_NO_DEPLOY : id === AURORA_CARD_ID ? AURORA_NO_DEPLOY : id === MARKER_CARD_ID ? MARKER_NO_DEPLOY : id === VOIDSIREN_CARD_ID ? VOIDSIREN_NO_DEPLOY : id === AMMO_CAN_CARD_ID ? AMMO_CAN_WHAT : GAME_NO_DEPLOY
@@ -232,6 +237,8 @@ export function makesOf(card: { source?: string; rowKey: string; record: { id: s
     const hidden = hiddenPrizeOf(card.lookup)
     return hidden && isVehiclePrize(hidden) ? 'vehicles' : 'shards'
   }
+  // A Well is an object you place, as the Aurora is, not blocks to build with: with the tools (lib/gravityWell/wellItem.ts).
+  if (isWellCard(card.record.id)) return 'tools'
   if (materialByCard(card.record.id)) return 'materials'
   if (isVehicleCard(card.record.id) || isShipCard(card.rowKey)) return 'vehicles'
   return toolRank(card.rowKey) >= 0 ? 'tools' : null

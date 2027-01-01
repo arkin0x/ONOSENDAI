@@ -55,6 +55,7 @@ import { ChevronRight, DraftingCompass, Eye, PencilRuler, RotateCcw, Undo2 } fro
 import { useReducedMotion } from '../../hooks/useReducedMotion'
 import {
   CYCLING_TILES,
+  WELL_CORE_TILES,
   TILE_IMAGES,
   blockCount,
   drawAxisView,
@@ -81,6 +82,7 @@ import { GAME_CONSTRUCTION, GAME_CONSTRUCTION_SHEET } from '../../lib/blueprint/
 import { tileUrl } from '../../lib/terrain/tiles'
 import { materialTint } from '../../lib/materials/materialTints'
 import { isFlareGuideView } from '../../lib/flare/flareRecipe'
+import { isWellGuideView } from '../../lib/gravityWell/wellItem'
 import { Chamfer } from '../ui/Chamfer'
 import { GameMark } from './GameMark'
 import { ModalClose } from '../ui/ModalClose'
@@ -336,9 +338,10 @@ export function ExamineSheet({ bp, maker, onClose, keep, steps }: { bp: ExamineB
   // What a finder gets, whichever view is drawn: the settings and the meter always speak of it.
   const finder = bp.view
   const view = maker && asMaker ? maker.view : finder
-  // The beacon flare's guide: its centre reads "Any block" and cycles through the blocks (lib/blueprint/draw.ts CYCLING_TILES).
-  const guide = useMemo(() => isFlareGuideView(view), [view])
-  const tiles = useMemo(() => (guide ? { tiles: CYCLING_TILES } : {}), [guide])
+  // The beacon flare's guide: its centre reads "Any block" and cycles through the blocks (lib/blueprint/draw.ts
+  // CYCLING_TILES). The Gravity Well's: its middle reads "Any Well Core" and cycles through the six (WELL_CORE_TILES).
+  const guide = useMemo((): 'flare' | 'well' | null => (isFlareGuideView(view) ? 'flare' : isWellGuideView(view) ? 'well' : null), [view])
+  const tiles = useMemo(() => (guide === 'flare' ? { tiles: CYCLING_TILES } : guide === 'well' ? { tiles: WELL_CORE_TILES } : {}), [guide])
   const [sx, sy, sz] = view.size
   const total = useMemo(() => blockCount(view), [view])
   const hidden = useMemo(() => hiddenCount(view), [view])
@@ -678,8 +681,8 @@ export function ExamineSheet({ bp, maker, onClose, keep, steps }: { bp: ExamineB
           return (
             <Part className={`bp-ex__part${go ? ' bp-ex__part--go' : ''}`} key={id} {...(go ? { type: 'button', onClick: leave(go), title: `${kind.name}'s blueprint` } : {})}>
               <Chamfer><img className={`bp-ex__tile${tint ? ' bp-ex__tile--piece' : ''}`} style={tint ? { background: tint.face, borderColor: tint.edge } : undefined} src={tileUrl(kind, 1)} alt="" /></Chamfer>
-              {/* On the beacon flare's guide the unknown block is the cell that takes any block (lib/flare/flareRecipe.ts). */}
-              <span className="bp-ex__pname">{kind.id === 255 && guide ? 'Any block' : kind.name}</span>
+              {/* On the beacon flare's guide the unknown block is the cell that takes any block (lib/flare/flareRecipe.ts); on the Gravity Well's, any Well Core (lib/gravityWell/wellItem.ts). */}
+              <span className="bp-ex__pname">{kind.id === 255 && guide ? (guide === 'well' ? 'Any Well Core' : 'Any block') : kind.name}</span>
               <span className="bp-ex__pcount">× {n}</span>
               {go && <span className="bp-ex__go" aria-hidden><DraftingCompass size={11} strokeWidth={2.5} /></span>}
             </Part>

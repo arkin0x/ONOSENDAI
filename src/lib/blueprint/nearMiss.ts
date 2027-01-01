@@ -69,7 +69,8 @@ import { FLARE_RECIPE, flareOf } from '../flare/flareRecipe'
 import { fitsIsolated, type Cell, type Gathered } from './arrangement'
 import { cellAt, cellIndex, type Arrangement } from './format'
 import { CINDERROCK, GLOWCORE, sameArrangement } from './recipes'
-import { CARD_BUILDS, gameBuilds, isKnownBuild, toldRecipes, type GameBuild, type KnownBuild } from './knownBuilds'
+import { CARD_BUILDS, WELL_BUILD_ID, gameBuilds, isKnownBuild, toldRecipes, wellItemBuilds, type GameBuild, type KnownBuild } from './knownBuilds'
+import { isWellCore } from '../gravityWell/wellCore'
 import { findRecipe, findSeveral, recipeSet, type RecipeSet } from './recipeSearch'
 import { KINDS, blockName, isMade } from '../terrain/blocks'
 import { PRIZED } from '../terrain/assay'
@@ -116,7 +117,7 @@ function searchFor(known: ReadonlyArray<KnownBuild>): { builds: ReadonlyArray<Ga
 
 /** What a recipe makes, in a sentence: "Won't make Quarry Charges". One with no id goes by its name. */
 function makes(id: RecipeId): string {
-  const b = [...gameBuilds(), ...CARD_BUILDS, FLARE].find((r) => (r.id ?? r.name) === id)
+  const b = [...gameBuilds(), ...CARD_BUILDS, ...wellItemBuilds(), FLARE].find((r) => (r.id ?? r.name) === id)
   return b?.makes ?? inSentence(b?.name ?? id)
 }
 /** What a near miss would have made: "Missiles", or for several different recipes "Missiles or Quarry Charges". */
@@ -225,9 +226,11 @@ function reasons(m: NearMiss): string {
   // A big build can have many: past three sorts, how many says it better than a list.
   if (same.size > WRONG_LISTED) why.push(`${countWord(m.wrong.length)} wrong blocks`)
   else for (const w of same.values()) {
+    // A Well's middle takes any Well Core (lib/gravityWell/wellItem.ts): "where a Well Core goes", not one size.
+    const goes = m.recipe === WELL_BUILD_ID && isWellCore(w.should) ? 'Well Core' : blockName(w.should)
     why.push(w.n === 1
-      ? `${article(blockName(w.is))} where ${article(blockName(w.should))} goes`
-      : `${countWord(w.n)} ${plural(blockName(w.is))} where ${plural(blockName(w.should))} go`)
+      ? `${article(blockName(w.is))} where ${article(goes)} goes`
+      : `${countWord(w.n)} ${plural(blockName(w.is))} where ${plural(goes)} go`)
   }
   if (m.missing) why.push(m.missing === 1 ? 'a block missing' : `${countWord(m.missing)} blocks missing`)
   if (m.turned) why.push('turned the wrong way')

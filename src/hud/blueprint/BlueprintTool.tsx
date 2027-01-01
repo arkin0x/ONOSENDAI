@@ -29,6 +29,7 @@ import { useToast, BRIEF_TOAST_MS } from '../../store/useToast'
 import { enterTerrainMode } from '../../store/padMode'
 import { KINDS, blockKind, blockName, isMade, type BlockKind } from '../../lib/terrain/blocks'
 import { isWellCore, wellCoresOpen } from '../../lib/gravityWell/wellCore'
+import { isWellItem, wellItemsOpen } from '../../lib/gravityWell/wellItem'
 import { MATERIALS_RELEASED } from '../../lib/materials/released'
 import { tileUrl } from '../../lib/terrain/tiles'
 import { materialTint } from '../../lib/materials/materialTints'
@@ -216,8 +217,9 @@ function PaletteKind({ id, name }: { id: number; name: string }): JSX.Element {
 /**
  * The materials, where there are any on this page (lib/materials/released.ts): KINDS has them only then. The Well Cores
  * only where they are open (lib/gravityWell/wellCore.ts wellCoresOpen): their kinds are always known, their names not.
+ * The Wells likewise (lib/gravityWell/wellItem.ts wellItemsOpen).
  */
-const madeHere = (): BlockKind[] => KINDS.filter((k) => isMade(k.id) && (!isWellCore(k.id) || wellCoresOpen()))
+const madeHere = (): BlockKind[] => KINDS.filter((k) => isMade(k.id) && (!isWellCore(k.id) || wellCoresOpen()) && (!isWellItem(k.id) || wellItemsOpen()))
 
 /** The blocks to compose with: ERASE and the blocks the ground gives, then the materials apart from them (owner, 2026-12-25), each kind in one group. */
 export function BlockPicker(): JSX.Element {

@@ -54,6 +54,7 @@ import { AURORA_LOOKUP, AURORA_RECIPE } from '../aurora/auroraRecipe'
 import { MISSILE_BATTERY_COUNT, MISSILE_COUNT } from '../swarm/swarmRules'
 import { FLARE_NAME, flareOf } from '../flare/flareRecipe'
 import { wellCoreOf, wellCoresOpen } from '../gravityWell/wellCore'
+import { wellItemOf, wellItemsOpen } from '../gravityWell/wellItem'
 import { materialRecipeOf } from '../materials/materialRecipes'
 import { materialsOn } from '../materials/released'
 import { isMade } from '../terrain/blocks'
@@ -216,6 +217,10 @@ export async function compile(a: Arrangement, deps: SmashDeps): Promise<{ lookup
   // copy, under its blueprint's lookup; records under it are never read.
   const well = materialsOn() && wellCoresOpen() ? wellCoreOf(a) : null
   if (well) return { lookup: well.lookup, found: [{ prize: { type: 'block', block: well.id, count: 1 }, name: well.name, maker: 'game', lookup: well.lookup, record: null }], offline: false, unknown: 0, more: false }
+  // A Well Core in its Coil, Cobaltine and Chromeblade yields its Well (lib/gravityWell/wellItem.ts), where the Wells are
+  // open, from the client's own copy, whether or not its blueprint has come yet; records under its lookup are never read.
+  const wellItem = materialsOn() && wellItemsOpen() ? wellItemOf(a) : null
+  if (wellItem) return { lookup: wellItem.lookup, found: [{ prize: { type: 'block', block: wellItem.id, count: 1 }, name: wellItem.name, maker: 'game', lookup: wellItem.lookup, record: null }], offline: false, unknown: 0, more: false }
   // A material's recipe yields its blocks, from the client's own copy as the others do.
   const material = materialsOn() ? materialRecipeOf(a) : null
   if (material) return { lookup: material.lookup, found: [{ prize: { type: 'block', block: material.id, count: material.count }, name: material.title, maker: 'game', lookup: material.lookup, record: null }], offline: false, unknown: 0, more: false }

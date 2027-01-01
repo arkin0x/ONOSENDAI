@@ -339,7 +339,9 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name ==
       // A leap keeps its heading, so only pointed down the road (the bike drifts on its heading off the deck otherwise).
       const psi = await page.evaluate(async () => (await import('/src/scene/trackRide.ts')).track.rider.psi)
       if (len && skips++ % 4 === 0) console.log(`[${name}]   on ${before.piece} at ${before.frac} v ${before.v} psi ${psi.toFixed(3)}`)
-      if (!len || (1 - before.frac) * Number(len) < Math.max(40, before.v * 2.2) || Math.abs(psi) > 0.12) continue
+      // Either way along it (psi near 0, or near pi the wrong way round), with room ahead that way.
+      const back = Math.abs(psi) > Math.PI / 2, off = back ? Math.PI - Math.abs(psi) : Math.abs(psi)
+      if (!len || (back ? before.frac : 1 - before.frac) * Number(len) < Math.max(40, before.v * 2.2) || off > 0.12) continue
       const w0 = await walker()
       if (touch) await tapAt(await padBox('.walkside .touchpad__key--jump'))
       else { await page.keyboard.down('Space'); await page.waitForTimeout(120); await page.keyboard.up('Space') }

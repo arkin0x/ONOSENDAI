@@ -187,6 +187,11 @@ export function buildBody(opts: { lite?: boolean; seat?: boolean } = {}): HoverB
     eye: NOCTURNE_EYE,
     live,
     glass,
+    // The seat's cab is part of the model here (model.ts seatCab), lowered with the craft (hover/cockpit.ts): none of
+    // UNDERTOW's separate cab to fit to the screen or open to the look.
+    cab: null,
+    fitCab: () => undefined,
+    lookCab: () => undefined,
     get materials() { return [...materials] },
     dispose() {
       aura?.dispose()

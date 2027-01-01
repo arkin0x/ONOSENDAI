@@ -133,11 +133,13 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name ==
     const { HORNET } = await import('/src/lib/ships/shipDef.ts')
     return t.getState().inventory.hotbar.indexOf(HORNET.itemId)
   })
+  // A touch laptop is set up with its keyboard (its slots and GRAVITY are a mouse's); a phone with taps.
+  const tapSetup = touch && !name.endsWith('hybrid')
   const pressHornet = async () => {
-    if (touch) await page.locator('.terrain-slot').nth(slotKey).tap()
+    if (tapSetup) await page.locator('.terrain-slot').nth(slotKey).tap()
     else await page.keyboard.press(`Digit${slotKey + 1}`)
   }
-  const gravityOn = async () => { if (touch) { const b = page.locator('button').filter({ hasText: /GRAVITY/ }).first(); if (await b.isVisible().catch(() => false)) { await b.tap(); return } } await page.keyboard.press('KeyZ') }
+  const gravityOn = async () => { if (tapSetup) { const b = page.locator('button').filter({ hasText: /GRAVITY/ }).first(); if (await b.isVisible().catch(() => false)) { await b.tap(); return } } await page.keyboard.press('KeyZ') }
   const s0 = await state()
   check(name, 'the course is laid at the start', s0.laid && s0.walls > 100, JSON.stringify(s0))
   if (!s0.gravity) await gravityOn()
@@ -163,7 +165,12 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name ==
   const padBox = async (sel) => { const el = page.locator(sel).first(); return (await el.count()) ? await el.boundingBox() : null }
   const visible = (sel) => page.evaluate((sel) => [...document.querySelectorAll(sel)].some((e) => e.getBoundingClientRect().width > 0 && getComputedStyle(e).display !== 'none' && getComputedStyle(e).visibility !== 'hidden'), sel)
   const overlap = (a, b) => !!a && !!b && a.x < b.x + b.width - 0.5 && b.x < a.x + a.width - 0.5 && a.y < b.y + b.height - 0.5 && b.y < a.y + a.height - 0.5
-  const ship = () => page.evaluate(async () => { const s = (await import('/src/store/useShip.ts')).useShip.getState(); const f = (await import('/src/lib/ships/flight.ts')).shipFlight; return { step: s.step, ease: Math.round(s.ease * 100) / 100, burn: s.burn, strafe: Math.round(f.strafe * 100) / 100, speed: Math.round(f.speed) } })
+  const ship = () => page.evaluate(async () => {
+    const s = (await import('/src/store/useShip.ts')).useShip.getState(); const f = (await import('/src/lib/ships/flight.ts')).shipFlight
+    const side = (await import('/src/lib/ships/drive.ts')).shipDrive.side, held = (await import('/src/store/walkHold.ts')).heldLevel(() => 0)
+    const open = (await import('/src/store/walkInput.ts')).walkInputOpen(), focus = document.activeElement?.className?.toString?.().slice(0, 40) ?? null
+    return { step: s.step, ease: Math.round(s.ease * 100) / 100, burn: s.burn, strafe: Math.round(f.strafe * 100) / 100, speed: Math.round(f.speed), side: Math.round(side * 100) / 100, held: held.strafe, open, focus }
+  })
   /** The racer cluster: STEER left; the lever on the right, LOOK inboard of it, their feet on one line; JUMP over LOOK; no ACCEL, no old ball. */
   const cluster = async (where) => {
     const steer = await padBox('.racerpad.racersteer'), lever = await padBox('.racer-speed .ship-throttle'), look = await padBox('.racerpad.racerlook'), jump = await padBox('.walkside--racer .touchpad__key--jump')
@@ -287,11 +294,11 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name ==
     const cdp = touch ? await ctx.newCDPSession(page) : null
     const tapAt = async (box) => { const x = box.x + box.width / 2, y = box.y + box.height / 2; await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y, id: 9, radiusX: 8, radiusY: 8, force: 1 }] }); await page.waitForTimeout(120); await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] }) }
     if (touch) {
-      // The lever to its top stage and let go: it stays there (the Hornet's own).
+      // The lever up two or three stages and let go: it stays there (the Hornet's own).
       const lever = await padBox('.racer-speed .ship-throttle')
       const lx = lever.x + lever.width / 2, ly = lever.y + lever.height - 50
       await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: lx, y: ly, id: 7, radiusX: 8, radiusY: 8, force: 1 }] })
-      for (let k = 1; k <= 20; k++) { await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: lx, y: ly - 9 * k, id: 7, radiusX: 8, radiusY: 8, force: 1 }] }); await page.waitForTimeout(40) }
+      for (let k = 1; k <= 12; k++) { await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: lx, y: ly - 9 * k, id: 7, radiusX: 8, radiusY: 8, force: 1 }] }); await page.waitForTimeout(40) }
       await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
     } else await page.keyboard.down('ShiftLeft')
     let pressed = 0, leapt = 0, firstDead = null
@@ -304,15 +311,34 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name ==
       const w0 = await walker()
       if (touch) await tapAt(await padBox('.walkside .touchpad__key--jump'))
       else { await page.keyboard.down('Space'); await page.waitForTimeout(120); await page.keyboard.up('Space') }
-      const after = await until((s) => s.mode !== 'road', 900)
+      // The ride sampled every frame for three seconds after the press: the bike's mode, the seat, the ride, the asks.
+      const trace = await page.evaluate(async () => {
+        const { track } = await import('/src/scene/trackRide.ts')
+        const { jumpAsk } = await import('/src/lib/ships/ground/jumpAsk.ts')
+        const ship = (await import('/src/store/useShip.ts')).useShip
+        const out = []
+        let last = ''
+        const t0 = performance.now()
+        while (performance.now() - t0 < 3000) {
+          await new Promise((r) => requestAnimationFrame(r))
+          const r = track.rider
+          const row = `${r.mode}|${track.riding ? 'ride' : 'noride'}|${ship.getState().seated?.id ?? 'out'}|ask${jumpAsk.n}`
+          if (row !== last) { out.push(`${Math.round(performance.now() - t0)}ms ${row} y${r.pos?.[1]?.toFixed?.(1)} airS${r.airS?.toFixed?.(2)}`); last = row }
+        }
+        return out
+      })
+      console.log(`[${name}]   trace ${trace.join(' ; ')}`)
+      const after = await state()
+      const left = trace.some((row) => { const [mode, ride] = row.split(' ')[1].split('|'); return mode !== 'road' && ride === 'ride' })
       const w1 = await walker()
       pressed++
-      const ok = after.mode !== 'road'
+      const ok = left
       if (ok) leapt++
       else if (firstDead === null) firstDead = Math.round((Date.now() - t0) / 1000)
       console.log(`[${name}] jump ${pressed} at ${Math.round((Date.now() - t0) / 1000)} s: ${ok ? 'leapt' : 'DEAD'} piece ${before.piece} v ${before.v} gap ${before.placeGap} walker ${JSON.stringify(w0)} -> ${JSON.stringify(w1)}`)
       if (!ok && pressed % 3 === 0) await shot(`jump-dead-${pressed}`)
       await until((s) => s.mode === 'road', 4000)
+      if (!(await state()).riding) { console.log(`[${name}]   the ride ended after jump ${pressed}`); break }
     }
     if (!touch) await page.keyboard.up('ShiftLeft')
     await shot('jump-long-ride')

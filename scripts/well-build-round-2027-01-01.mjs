@@ -170,6 +170,23 @@ for (const S of SIZES.length ? SIZES : ['412x915', '1440x900']) {
       }
       await page.waitForTimeout(400)
     }
+    /**
+     * Side steps (A or D, short presses) until the walker is within `near` of z = 0, the line each scene is laid out
+     * along: where the page puts you on load can be a few cells off it. Which key goes which way is found by trying.
+     */
+    const toLine = async (near = 0.4) => {
+      let keyFor = null
+      for (let n = 0; n < 30; n++) {
+        const at = await where()
+        if (!at || Math.abs(at.d[2]) <= near) return
+        const code = keyFor ? (at.d[2] > 0 ? keyFor.minus : keyFor.plus) : 'KeyD'
+        await key(code, true); await page.waitForTimeout(60); await key(code, false)
+        await page.waitForTimeout(350)
+        const after = await where()
+        if (!keyFor && after && Math.abs(after.d[2] - at.d[2]) > 0.02) keyFor = after.d[2] > at.d[2] ? { plus: 'KeyD', minus: 'KeyA' } : { plus: 'KeyA', minus: 'KeyD' }
+      }
+      console.log(S, 'toLine: still off the line', JSON.stringify(await where()))
+    }
     // The +y face's middle: cell (2, 32, 32) is under the spawn; i runs along +x there, j along +z.
     const F = 2
 
@@ -180,6 +197,7 @@ for (const S of SIZES.length ? SIZES : ['412x915', '1440x900']) {
       await setUp(blocks, {})
       await look([1, -0.12, 0])
       await page.waitForTimeout(2500)
+      await toLine()
       const up = [await shot('stair-start')]
       for (let n = 0; n < 12; n++) { await stride(0.7); up.push(await shot(null)); const at = await where(); if (at && at.d[0] > 9) break }
       await page.waitForTimeout(800)
@@ -254,6 +272,7 @@ for (const S of SIZES.length ? SIZES : ['412x915', '1440x900']) {
       await setUp({}, still)
       await look([1, -0.1, 0])
       await page.waitForTimeout(2500)
+      await toLine()
       // Up to its side in strides, until a stride moves you no further (held there; W held long against a face you
       // slide along it, as anywhere, and round its corner).
       const toSide = async () => {
@@ -290,18 +309,21 @@ for (const S of SIZES.length ? SIZES : ['412x915', '1440x900']) {
           wellHold.jump?.()
           const after = { grounded: wellWalker.grounded, v: [...wellWalker.v].map((q) => +q.toFixed(2)) }
           let top = 0
-          await until(() => { top = Math.max(top, at().over); return at().over > 1.7 }, 3000)
+          const path = []
+          let tp = 0
+          const trace = () => { const n = performance.now(); if (n - tp > 80) { tp = n; const e = at(); path.push([+e.x.toFixed(2), +e.over.toFixed(2), wellWalker.grounded ? 1 : 0]) } }
+          await until(() => { trace(); top = Math.max(top, at().over); return at().over > 1.7 }, 3000)
           const down = (code) => k.walkKeyDown({ code, ctrlKey: false, shiftKey: false, altKey: false, metaKey: false, preventDefault: () => {} })
           down('KeyW')
           // Let go over its near half, allowing for the next frame's move (a slow runner's frames are long).
           let t = performance.now(), dt = 0.016
-          await until(() => { const n = performance.now(); dt = Math.min(0.25, (n - t) / 1000); t = n; return at().x + Math.max(0, wellWalker.v[0]) * dt > 5.6 || (wellWalker.grounded && at().over < 0.05) }, 3000)
+          await until(() => { const n = performance.now(); dt = Math.min(0.25, (n - t) / 1000); t = n; trace(); return at().x + Math.max(0, wellWalker.v[0]) * dt > 5.6 || (wellWalker.grounded && at().over < 0.05) }, 3000)
           k.walkKeyUp('KeyW')
           const let_go = +at().x.toFixed(3)
-          await until(() => wellWalker.grounded, 5000)
+          await until(() => { trace(); return wellWalker.grounded }, 5000)
           await new Promise((r) => setTimeout(r, 800))
           const e = at()
-          return { before, after, let_go, top: +top.toFixed(3), x: +e.x.toFixed(3), over: +e.over.toFixed(3) }
+          return { path, before, after, let_go, top: +top.toFixed(3), x: +e.x.toFixed(3), over: +e.over.toFixed(3) }
         })
         console.log(S, 'jump', tries, JSON.stringify(jumped))
         if (jumped.over > 1) break
@@ -309,6 +331,7 @@ for (const S of SIZES.length ? SIZES : ['412x915', '1440x900']) {
         await setUp({}, still)
         await look([1, -0.1, 0])
         await page.waitForTimeout(2500)
+        await toLine()
         await toSide()
       }
       await page.waitForTimeout(1000)

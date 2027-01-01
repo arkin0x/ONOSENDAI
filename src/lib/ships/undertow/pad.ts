@@ -20,9 +20,10 @@ export const hoverPad = { on: false, drive: 0, steer: 0, driving: false, steerin
  * have to hold any buttons. Add a stage at the very top of the throttle where it sticks to max speed. Pressing down
  * detaches it and lets the craft decelerate naturally until you accel again"): DRIVE pushed on past full by `lockPx`
  * px, or W (or Shift) held at full for `lockS` seconds, locks the drive at full; the finger or the key may leave. A
- * slide down on DRIVE, or S, lets it go: the craft coasts down (the coast's rate) until asked again.
+ * slide down on DRIVE, or S, lets it go: the craft coasts down (the coast's rate) until asked again. The press that
+ * lets it go only lets it go (`coast`: no brake while it lasts); the next press down brakes.
  */
-export const hoverLock = { keyS: 0 }
+export const hoverLock = { keyS: 0, coast: false }
 
 /**
  * Whether the drive pad asks the speed now: a pointer (a thumb, a pen or a mouse) holds DRIVE. Let go, the keys ask
@@ -49,8 +50,8 @@ export const padBrake = (): number => Math.max(0, -hoverDrive())
  */
 export function hoverDrive(): number {
   // Locked in the top detent: full, until pulled down (the pad's own slide down lets it go: padDriveMove).
-  if (padDrives()) return hoverPad.locked && hoverPad.drive >= 0 ? 1 : clamp(hoverPad.drive, -1, 1)
-  return hoverKeys.both ? -1 : hoverKeys.up || hoverPad.locked ? 1 : 0
+  if (padDrives()) return hoverPad.locked && hoverPad.drive >= 0 ? 1 : hoverLock.coast && hoverPad.drive < 0 ? 0 : clamp(hoverPad.drive, -1, 1)
+  return hoverKeys.both ? (hoverKeys.release ? 0 : -1) : hoverKeys.up || hoverPad.locked ? 1 : 0
 }
 
 /**
@@ -60,7 +61,8 @@ export function hoverDrive(): number {
 export function padDriveMove(upPx: number): number {
   const d = padShare(upPx, T.pads.drivePx)
   if (upPx >= T.pads.drivePx + T.pads.lockPx) hoverPad.locked = true
-  else if (hoverPad.locked && d < 0) hoverPad.locked = false
+  else if (hoverPad.locked && d < 0) { hoverPad.locked = false; hoverLock.coast = true }
+  if (d >= 0) hoverLock.coast = false
   hoverPad.drive = d
   hoverPad.driving = true
   return d
@@ -71,8 +73,10 @@ export function padDriveMove(upPx: number): number {
  * `lockS` seconds, locks; S (the full brake) lets it go. A drive pad held by a pointer is its own (padDriveMove).
  */
 export function hoverLockFrame(dt: number, accel = false): void {
-  if (hoverKeys.both) { hoverPad.locked = false; hoverLock.keyS = 0; return }
+  if (hoverKeys.both) { if (hoverPad.locked) { hoverPad.locked = false; hoverKeys.release = true } hoverLock.keyS = 0; return }
+  hoverKeys.release = false
   if (padDrives()) { hoverLock.keyS = 0; return }
+  hoverLock.coast = false
   if (hoverKeys.up || accel) {
     hoverLock.keyS += Math.max(0, Number.isFinite(dt) ? dt : 0)
     if (hoverLock.keyS >= T.pads.lockS) hoverPad.locked = true
@@ -104,5 +108,5 @@ export function padAsk(asked: number | null, drive: number, dt: number, speed: n
 /** Both pads let go (out of the seat, the controls folded). */
 export function hoverPadLet(): void {
   hoverPad.drive = 0; hoverPad.steer = 0; hoverPad.driving = false; hoverPad.steering = false; hoverPad.locked = false
-  hoverLock.keyS = 0
+  hoverLock.keyS = 0; hoverLock.coast = false; hoverKeys.release = false
 }

@@ -17,7 +17,8 @@ import { undertowLive } from './state'
  * The keys held in a hovercraft's seat (hooks/useKeyboard.ts): Q and E its airbrakes, S both (the full brake), W the
  * drive (as DRIVE pushed all the way up: no stages; let go, it coasts; owner, 2027-01-01).
  */
-export const hoverKeys = { left: false, right: false, both: false, up: false }
+/** `release`: the S press that let DRIVE's top detent go (pad.ts hoverLock): it only lets go, a coast, no brake, while it lasts. */
+export const hoverKeys = { left: false, right: false, both: false, up: false, release: false }
 
 const ease = (now: number, to: number, dt: number, tau: number): number => (tau > 0 && dt > 0 ? now + (to - now) * (1 - Math.exp(-dt / tau)) : to)
 const clamp = (x: number, a: number, b: number): number => Math.min(b, Math.max(a, Number.isFinite(x) ? x : 0))
@@ -53,7 +54,7 @@ export function hoverFrame(dt: number, push: number, steerYaw: number, open: boo
   // held must open it as the thumb does).
   const fromSteer = open ? steerAirbrake(push) : { l: 0, r: 0 }
   // The drive pad pulled down (pad.ts), or S held: both airbrakes out together, the full brake (the pad's by how far).
-  const both = open ? Math.max(clamp(brake, 0, 1), hoverKeys.both ? 1 : 0) : 0
+  const both = open ? Math.max(clamp(brake, 0, 1), hoverKeys.both && !hoverKeys.release ? 1 : 0) : 0
   const wantL = open ? Math.max(hoverKeys.left ? 1 : 0, fromSteer.l, both) : 0
   const wantR = open ? Math.max(hoverKeys.right ? 1 : 0, fromSteer.r, both) : 0
   const L = (undertowLive.brakeL = clamp(ease(undertowLive.brakeL, wantL, dt, T.airbrakeTau), 0, 1))
@@ -99,7 +100,7 @@ export function floatFrame(clock: number, speed: number, top: number, wall: numb
 /** Everything back at rest (getting out). */
 export function hoverReset(): void {
   hover.lagYaw = 0; hover.yawAdd = 0
-  hoverKeys.left = false; hoverKeys.right = false; hoverKeys.both = false; hoverKeys.up = false
+  hoverKeys.left = false; hoverKeys.right = false; hoverKeys.both = false; hoverKeys.up = false; hoverKeys.release = false
   undertowLive.brakeL = 0; undertowLive.brakeR = 0; undertowLive.noseYaw = 0; undertowLive.turn = 0; undertowLive.slide = 0; undertowLive.lip = 0; undertowLive.wall = 0
   undertowLive.squeeze = 0; undertowLive.float = T.float.height; undertowLive.air = false
   undertowLive.impact = 0; undertowLive.scrape = 0; undertowLive.scrapeSide = 0

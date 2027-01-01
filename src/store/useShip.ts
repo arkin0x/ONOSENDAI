@@ -599,7 +599,7 @@ export function shipKeysReleased(now: number = performance.now()): void {
   holdReverse(false, now)
   holdAccel(false)
   // A hovercraft's Q, E and S (hooks/useKeyboard.ts): no keyup will come for them either.
-  hoverKeys.left = false; hoverKeys.right = false; hoverKeys.both = false; hoverKeys.up = false
+  hoverKeys.left = false; hoverKeys.right = false; hoverKeys.both = false; hoverKeys.up = false; hoverKeys.release = false
 }
 
 /** The thumb's sideways push as it stands, before anything made of it. */
@@ -797,7 +797,7 @@ function writeFlight(dt: number): void {
   // A hovercraft's thrusters burn with the drive asked on every input (owner, 2027-01-01: "on mobile I have to hold the
   // throttle, and therefore the thrusters are going full tilt the whole time, which feels awesome"): DRIVE as far as it
   // is slid, W (or Shift) held full tilt. Only coasting (let go) or braking (S, both airbrakes out) dims them.
-  const braking = !!g.hover && (hoverKeys.both || Math.min(undertowLive.brakeL, undertowLive.brakeR) > 0.5)
+  const braking = !!g.hover && (hoverKeys.both && !hoverKeys.release || Math.min(undertowLive.brakeL, undertowLive.brakeR) > 0.5)
   const held = braking ? 0 : Math.max(useShipAccel.getState().on ? 1 : 0, g.hover ? Math.max(0, hoverDriveNow()) : 0)
   const ak = dt > 0 ? Math.min(1, dt / 0.15) : 1
   f.accel = (f.accel ?? 0) + (held - (f.accel ?? 0)) * ak

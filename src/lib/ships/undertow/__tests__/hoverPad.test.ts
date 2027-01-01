@@ -150,12 +150,19 @@ describe('the top detent (owner, 2027-01-01: "a stage at the very top of the thr
     // A thumb landing on it again, not moved: still full.
     padDriveMove(0)
     expect(hoverDrive()).toBe(1)
-    // Slid down past the dead px: let go, and braking as far as it slides.
+    // Slid down past the dead px: let go, and only let go (a coast, no brake) for the rest of that slide.
     padDriveMove(-(T.pads.dead + 10))
     expect(hoverPad.locked).toBe(false)
+    expect(hoverDrive()).toBe(0)
+    padDriveMove(-(T.pads.dead + 40))
+    expect(hoverDrive()).toBe(0)
+    // Lifted, then slid down afresh: the brake.
+    hoverPad.drive = 0; hoverPad.driving = false
+    hoverLockFrame(0.016)
+    expect(hoverDrive()).toBe(0)
+    padDriveMove(-(T.pads.dead + 10))
     expect(hoverDrive()).toBeLessThan(0)
     hoverPad.drive = 0; hoverPad.driving = false
-    expect(hoverDrive()).toBe(0)
     // Let go, it coasts down at the coast's rate (no brake).
     expect(padAsk(200, 0, 0.25, 200, 256)).toBeCloseTo(200 - T.coast.decel * 0.25, 5)
   })
@@ -171,8 +178,16 @@ describe('the top detent (owner, 2027-01-01: "a stage at the very top of the thr
     hoverKeys.both = true
     hoverLockFrame(0.016)
     expect(hoverPad.locked).toBe(false)
-    hoverKeys.both = false
+    // The press that lets it go coasts; let go and pressed again, S brakes.
     expect(hoverDrive()).toBe(0)
+    hoverKeys.both = false
+    hoverLockFrame(0.016)
+    expect(hoverDrive()).toBe(0)
+    hoverKeys.both = true
+    hoverLockFrame(0.016)
+    expect(hoverDrive()).toBe(-1)
+    hoverKeys.both = false
+    hoverLockFrame(0.016)
     // Shift (ACCEL) the same way.
     hoverLockFrame(T.pads.lockS + 0.01, true)
     expect(hoverPad.locked).toBe(true)

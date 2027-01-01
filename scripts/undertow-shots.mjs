@@ -209,7 +209,7 @@ for (const screen of SCREENS.filter((x) => (process.env.SHOT_SCREEN ? x.name ===
   if (PART === 'r4') {
     // (round 4, owner 2027-01-01) THE TOP DETENT on DRIVE; the edge scrapes and the walls ride free; the camera through
     // the corkscrew never eaten.
-    const lockNow = () => page.evaluate(async () => { const p = await import('/src/lib/ships/undertow/pad.ts'); const f = (await import('/src/lib/ships/flight.ts')).shipFlight; return { locked: p.hoverPad.locked, drive: p.hoverDrive(), asked: Math.round(f.asked), speed: Math.round(f.speed) } })
+    const lockNow = () => page.evaluate(async () => { const p = await import('/src/lib/ships/undertow/pad.ts'); const f = (await import('/src/lib/ships/flight.ts')).shipFlight; const u = (await import('/src/lib/ships/undertow/state.ts')).undertowLive; return { locked: p.hoverPad.locked, drive: p.hoverDrive(), asked: Math.round(f.asked), speed: Math.round(f.speed), brakes: Math.round(Math.max(u.brakeL, u.brakeR) * 100) / 100 } })
     const drive = await padBox('.hoverdrive')
     if (isPhone || hybrid) {
       const cdp = await ctx.newCDPSession(page)
@@ -223,11 +223,12 @@ for (const screen of SCREENS.filter((x) => (process.env.SHOT_SCREEN ? x.name ===
       check(name, 'DRIVE pushed on past full drops into the top detent: full with the thumb gone', lk.locked && lk.drive === 1, JSON.stringify(lk))
       await shot('drive-locked')
       await tp('touchStart', x0, y0 - 40)
-      for (let k = 1; k <= 4; k++) { await tp('touchMove', x0, y0 - 40 + 6 * k); await page.waitForTimeout(30) }
+      let during = null
+      for (let k = 1; k <= 4; k++) { await tp('touchMove', x0, y0 - 40 + 6 * k); await frames(3); during = await lockNow() }
       await tp('touchEnd', x0, y0)
       await frames(30)
       const rel = await lockNow()
-      check(name, 'a slide down on DRIVE lets the detent go: a coast (nothing asked)', !rel.locked && rel.drive === 0, JSON.stringify(rel))
+      check(name, 'a slide down on DRIVE lets the detent go: a coast, no brake while that slide lasts, nothing asked after', !rel.locked && rel.drive === 0 && during.drive === 0 && during.brakes < 0.3, JSON.stringify({ during, rel }))
       await shot('drive-released')
     } else {
       await page.keyboard.down('KeyW')
@@ -237,10 +238,12 @@ for (const screen of SCREENS.filter((x) => (process.env.SHOT_SCREEN ? x.name ===
       const lk = await lockNow()
       check(name, 'W held at full a moment drops DRIVE into the top detent: full with W let go', lk.locked && lk.drive === 1, JSON.stringify(lk))
       await shot('drive-locked')
-      await page.keyboard.down('KeyS'); await frames(8); await page.keyboard.up('KeyS')
+      await page.keyboard.down('KeyS'); await frames(8)
+      const during = await lockNow()
+      await page.keyboard.up('KeyS')
       await frames(30)
       const rel = await lockNow()
-      check(name, 'S lets the detent go: a coast (nothing asked)', !rel.locked && rel.drive === 0, JSON.stringify(rel))
+      check(name, 'S lets the detent go: a coast, no brake while that press lasts, nothing asked after', !rel.locked && rel.drive === 0 && during.drive === 0 && during.brakes < 0.3, JSON.stringify({ during, rel }))
       await shot('drive-released')
       await page.keyboard.down('ShiftLeft'); await frames(90); await page.keyboard.up('ShiftLeft'); await frames(20)
       const sh = await lockNow()

@@ -18807,6 +18807,74 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
   .bp-ex__as { gap: 6px; padding: 8px 8px 0; }
   .bp-ex__asbtn { padding: 6px 8px; font-size: 9.5px; letter-spacing: 0.05em; }
 }
+/* A blueprint with several sizes (the Region Marker's seven; hud/blueprint/markerSheet.tsx): a row of them over the sheet,
+   smallest first, each its prize's own picture, name and what its build takes, in 80px chamfered tiles; the chosen one
+   lit white, the public sizes in the approved amber. Always there, off the sheet, so it never scrolls away and switching
+   moves nothing. [ and ] printed beside the heading where a keyboard is the way in. */
+.bp-ex__sizes { flex: none; display: flex; align-items: center; gap: 14px; padding: 10px 12px 0 14px; }
+.bp-ex__sizeshead { flex: none; width: 112px; display: flex; flex-direction: column; gap: 8px; font-family: var(--mono); font-size: 10px; line-height: 1.4; letter-spacing: 0.14em; color: var(--bp-cyan); }
+.bp-ex__keys { display: inline-flex; gap: 4px; }
+.bp-ex__keys kbd { font-size: 10px; padding: 1px 6px; color: #fff; }
+.bp-ex__sizerow { display: grid; grid-template-columns: repeat(7, 80px); gap: 8px; min-width: 0; }
+.bp-ex__size {
+  position: relative;
+  display: flex; flex-direction: column; align-items: center; justify-content: flex-end; gap: 1px;
+  width: 80px; height: 80px; min-width: 0; padding: 4px 2px 6px;
+  --chamfer: 10px; --border-c: rgba(127, 240, 255, 0.32); --fill: rgba(2, 10, 24, 0.62);
+  border: 0; color: #fff; font: inherit; text-shadow: 0 1px 2px rgba(0, 0, 0, 0.8); cursor: pointer;
+  touch-action: manipulation; -webkit-tap-highlight-color: transparent;
+  transition: --border-c 0.15s, --fill 0.15s;
+}
+.bp-ex__sizeart { width: 44px; height: 44px; flex: none; margin-bottom: 2px; object-fit: contain; filter: drop-shadow(0 0 3px rgba(0, 0, 0, 0.7)); }
+.bp-ex__sizename { font-family: var(--mono); font-size: 9.5px; font-weight: 700; letter-spacing: 0.1em; line-height: 1.15; white-space: nowrap; }
+.bp-ex__sizesub { font-family: var(--mono); font-size: 8px; letter-spacing: 0.06em; line-height: 1.15; color: var(--bp-dim); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.bp-ex__size:hover, .bp-ex__size:focus-visible { --border-c: rgba(127, 240, 255, 0.75); }
+.bp-ex__size:focus-visible { outline: none; }
+.bp-ex__size.is-on { --border-c: #fff; --border-w: 1.5px; --fill: rgba(14, 58, 104, 0.82); }
+.bp-ex__size.is-on .bp-ex__sizesub { color: #fff; }
+.bp-ex__size.is-public .bp-ex__sizename { color: #ffc56b; }
+.bp-ex__size.is-public.is-on { --border-c: #ffb547; --fill: rgba(64, 44, 12, 0.78); }
+/* A drawing in the room the biggest size's takes, standing on its floor and centred. */
+.bp-ex__keep { flex: none; display: flex; align-items: flex-end; justify-content: center; }
+/* A layer only a bigger size has: its room kept, nothing drawn. */
+.bp-ex__slice--spare { visibility: hidden; }
+.bp-ex__spacer { display: block; flex: none; }
+/* Under the two isometric drawings, what the size chosen yields and how it looks placed: every size's words in one cell,
+   the others hidden, so the box is as tall as the longest. */
+.bp-ex__sizebox { align-self: stretch; display: grid; border: 1px solid rgba(234, 246, 255, 0.5); background: rgba(2, 10, 24, 0.32); }
+.bp-ex__sizebox > * { grid-area: 1 / 1; min-width: 0; display: flex; flex-direction: column; }
+.bp-ex__sizebox > .is-off { visibility: hidden; }
+.bp-ex__sizebox.is-public { border-color: rgba(255, 197, 107, 0.7); }
+.bp-ex__sizebox.is-public .bp-ex__bh b { color: #ffc56b; }
+.bp-ex__kept { display: inline-flex; align-items: center; gap: 5px; font-weight: 700 !important; letter-spacing: 0.14em; }
+.bp-ex__ytitle { font-family: var(--mono); font-weight: 700; font-size: 15px; letter-spacing: 0.06em; text-transform: uppercase; padding: 9px 10px 2px; color: #fff; overflow-wrap: anywhere; }
+.bp-ex__ylist { margin: 0; padding: 6px 10px 10px; display: grid; gap: 7px; }
+.bp-ex__ylist div { display: grid; grid-template-columns: 74px 1fr; gap: 8px; align-items: baseline; }
+.bp-ex__ylist dt { font-family: var(--mono); font-size: 9.5px; letter-spacing: 0.08em; color: var(--bp-cyan); }
+.bp-ex__ylist dd { margin: 0; font-size: 12.5px; line-height: 1.4; color: #fff; overflow-wrap: anywhere; }
+.bp-ex__desk { display: inline-flex; align-items: center; gap: 5px; margin-left: 8px; padding: 1px 6px; font-family: var(--mono); font-size: 9.5px; font-weight: 700; letter-spacing: 0.12em; color: #05070d; background: #ffb547; text-shadow: none; vertical-align: 1px; white-space: nowrap; }
+.bp-ex__placed { display: flex; align-items: flex-start; gap: 12px; padding: 10px 10px 4px; }
+.bp-ex__placed > .chamfer { flex: none; width: 80px; height: 80px; }
+.bp-ex__placed p { margin: 0; font-size: 12.5px; line-height: 1.45; color: #fff; overflow-wrap: anywhere; }
+.bp-ex__stands { padding: 4px 10px 10px; font-family: var(--mono); font-size: 10px; letter-spacing: 0.04em; color: var(--bp-cyan); }
+/* A phone held upright: the seven tiles share the card's width, the heading over them. */
+@media (max-width: 520px) {
+  .bp-ex__sizes { flex-direction: column; align-items: stretch; gap: 6px; padding: 8px 8px 0; }
+  .bp-ex__sizeshead { width: auto; flex-direction: row; justify-content: space-between; align-items: center; font-size: 9.5px; }
+  .bp-ex__sizerow { grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; }
+  .bp-ex__size { width: auto; height: 64px; --chamfer: 7px; padding: 3px 0 5px; }
+  .bp-ex__sizeart { width: 32px; height: 32px; }
+  .bp-ex__sizename { font-size: 7.5px; letter-spacing: 0.04em; }
+  .bp-ex__sizesub { font-size: 7px; letter-spacing: 0; }
+}
+/* A phone on its side: little height, so the tiles are short and the heading sits beside them. */
+@media (max-height: 520px) and (min-width: 521px) {
+  .bp-ex__sizes { padding-top: 6px; }
+  .bp-ex__sizeshead { flex-direction: row; align-items: center; width: auto; gap: 8px; }
+  .bp-ex__size { width: 72px; height: 54px; --chamfer: 8px; padding: 3px 2px 4px; }
+  .bp-ex__sizerow { grid-template-columns: repeat(7, 72px); gap: 6px; }
+  .bp-ex__sizeart { width: 28px; height: 28px; margin-bottom: 1px; }
+}
 /* The narrowest phones: the list's tiles are 64px there, and a ten-letter name broke before its last letter. */
 @media (max-width: 340px) {
   .bp-ex__panel--title .bp-ex__pname { font-size: 10px; }

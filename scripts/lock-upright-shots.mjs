@@ -7,7 +7,7 @@
  *   03-lock-on         pressed: LOCK UPRIGHT gold, Lock; the ship flies by the upright look
  *   04-pole-1..6       locked, a drag up, held: the nose climbs to straight up and stops there, no flip, no spin
  *   05-pole-pushed     the drag kept on past it: still short of straight up, the heading kept
- *   06-unlocked-pole   pressed again: unlocked, white, and nothing turned
+ *   06-unlocked-pole   pressed again: unlocked and nothing turned; nose up is off upright, so RIGHT SHIP shows, as ever
  *   *-zoom-*           each state's button close up
  *
  * LOCAL only: a throwaway identity, every other host refused, every socket answered here, nothing published.
@@ -141,14 +141,21 @@ async function fly(size) {
   }
   // 4. Locked, a drag up held: to the pole and no further.
   const start = await state()
-  let dy = -40
+  // A small drag first, to learn which way is up on this screen.
+  let dy = -10
   await page.evaluate(async (d) => (await import('/src/lib/walkLook.ts')).walkLookBy(0, d), dy)
   await run(400)
   if (climb((await state()).fwd) < climb(start.fwd)) dy = -dy
   const strip = []
-  for (let i = 1; i <= 6; i++) {
-    for (let j = 0; j < 4; j++) { await page.evaluate(async (d) => (await import('/src/lib/walkLook.ts')).walkLookBy(0, d), dy); await run(60) }
-    await run(250)
+  const targets = [15, 35, 55, 72, 84, 90]
+  for (let i = 1; i <= targets.length; i++) {
+    // Small drags until the nose has climbed to this frame's mark (the last one: as far as it goes).
+    for (let j = 0; j < 80 && climb((await state()).fwd) < targets[i - 1] - 0.5; j++) {
+      await page.evaluate(async (d) => (await import('/src/lib/walkLook.ts')).walkLookBy(0, d / 4), dy)
+      await run(40)
+      if (i === targets.length && j > 40) break
+    }
+    await run(300)
     strip.push(await shot(`04-pole-${i}`, 'locked, pitching up'))
   }
   for (let j = 0; j < 30; j++) { await page.evaluate(async (d) => (await import('/src/lib/walkLook.ts')).walkLookBy(0, d), dy); await run(40) }
@@ -164,7 +171,8 @@ async function fly(size) {
   await press()
   await run(300)
   const u = await shot('06-unlocked-pole', 'unlocked at the pole')
-  check(`${size}: unlocked: white, LockOpen, attitude back`, !u.locked && u.att && /lock-open/.test(u.icon) && u.color === 'rgb(255, 255, 255)', `${u.cls} ${u.color}`)
+  // Nose straight up is more than 15 degrees off upright: unlocked, RIGHT SHIP shows there as it always has.
+  check(`${size}: unlocked: the attitude back, white, RIGHT SHIP as ever (nose up is off upright)`, !u.locked && u.att && u.cls.includes('is-right') && !u.cls.includes('is-locked') && u.color === 'rgb(255, 255, 255)', `${u.cls} ${u.color}`)
   check(`${size}: unlocking turned nothing`, dotv(u.fwd, p.fwd) > 0.99999 && dotv(u.right, p.right) > 0.99999, `${dotv(u.fwd, p.fwd)}`)
   writeFileSync(`${OUT}/${size}-lock.json`, JSON.stringify({ a, b, c, strip, p, u }, null, 1))
   await ctx.close()

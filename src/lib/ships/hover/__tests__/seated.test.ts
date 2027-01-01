@@ -59,6 +59,14 @@ describe('the seated craft\'s knobs', () => {
     }
   })
 
+  it('hears its airbrakes and its float keys in TERRAIN: Q, E and F are not taken as the tools\' keys in a hovercraft', () => {
+    const src = readFileSync(join(ROOT, 'src/terrain/TerrainView.tsx'), 'utf8')
+    const pass = src.indexOf("if (seated.ground?.hover && (e.code === 'KeyQ' || e.code === 'KeyE' || e.code === 'KeyF')) return")
+    const taken = src.indexOf("if (e.code === 'KeyF' || e.code === 'KeyQ' || e.code === 'KeyG' || e.code === 'KeyE') { take(); return }")
+    expect(pass).toBeGreaterThan(0)
+    expect(pass).toBeLessThan(taken)
+  })
+
   it('is read by every shared part, none of which imports UNDERTOW\'s tune file', () => {
     for (const f of SHARED) {
       const src = readFileSync(join(ROOT, f), 'utf8')

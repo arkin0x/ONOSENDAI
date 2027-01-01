@@ -171,20 +171,31 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name ==
   await shot('straight')
   check(name, (isPhone ? 'DRIVE' : 'ACCEL') + ' held: speed building on the main straight', s4.v > 100 && s4.mode === 'road', JSON.stringify(s4))
   // The technique to master (lib/ships/hover/technique.ts), ridden live.
-  const extra = () => page.evaluate(async () => { const x = (await import('/src/lib/ships/hover/technique.ts')).hoverExtra; return { height: x.height, slip: x.slip * 180 / Math.PI, bottom: x.bottom } })
-  if (!isPhone) {
-    // No JUMP: Space does nothing in the seat.
-    await page.keyboard.press('Space'); await page.waitForTimeout(250)
-    check(name, 'Space in the seat: no jump, still on the road', (await state()).mode === 'road')
-  }
+  const extra = () => page.evaluate(async () => {
+    const tq = await import('/src/lib/ships/hover/technique.ts'), x = tq.hoverExtra
+    const open = (await import('/src/store/walkInput.ts')).walkInputOpen(true)
+    const hk = (await import('/src/lib/ships/undertow/hover.ts')).hoverKeys, u = (await import('/src/lib/ships/undertow/state.ts')).undertowLive
+    return { height: x.height, slip: x.slip * 180 / Math.PI, bottom: x.bottom, open, up: tq.heightIn.up, down: tq.heightIn.down, right: hk.right, brakeR: u.brakeR }
+  })
   if (craft === 'apsis') {
+    const held = []
     const press = async (up, ms) => {
       if (isPhone) {
         const y = up ? rocker.y + rocker.height * 0.2 : rocker.y + rocker.height * 0.8
         await thumbs('touchStart', [[dx0, dy0 - 90, 1], [rocker.x + rocker.width / 2, y, 3]])
-        await page.waitForTimeout(ms)
+        const t0 = Date.now()
+        await page.waitForTimeout(150); held.push(await extra())
+        while (Date.now() - t0 < Math.max(ms, 8000)) { const x = await extra(); if (ms < 1000 ? Date.now() - t0 >= ms : (up ? x.height > 0.995 : x.height < 0.005)) break; await page.waitForTimeout(80) }
         await thumbs('touchMove', [[dx0, dy0 - 90, 1]])
-      } else { const k = up ? 'KeyR' : 'KeyF'; await page.keyboard.down(k); await page.waitForTimeout(ms); await page.keyboard.up(k) }
+      } else {
+        // Held until the float is there (the ride's clock runs slower than the wall's on a slow GPU), at most 8 s.
+        const k = up ? 'KeyR' : 'KeyF'
+        await page.keyboard.down(k)
+        const t0 = Date.now()
+        await page.waitForTimeout(150); held.push(await extra())
+        while (Date.now() - t0 < Math.max(ms, 8000)) { const x = await extra(); if (ms < 1000 ? Date.now() - t0 >= ms : (up ? x.height > 0.995 : x.height < 0.005)) break; await page.waitForTimeout(80) }
+        await page.keyboard.up(k)
+      }
     }
     await press(true, 1300)
     const hi = await extra()
@@ -192,17 +203,28 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name ==
     await press(false, 1400)
     const lo = await extra()
     await shot('float-low')
-    check(name, (isPhone ? 'the FLOAT rocker' : 'R and F') + ' raise the float to the top and sink it to the bottom', hi.height > 0.99 && lo.height < 0.01, JSON.stringify({ hi, lo }))
+    check(name, (isPhone ? 'the FLOAT rocker' : 'R and F') + ' raise the float to the top and sink it to the bottom', hi.height > 0.99 && lo.height < 0.01, JSON.stringify({ hi, lo, held }))
     await press(true, 450)
   } else if (craft === 'nocturne' && !isPhone) {
     // A tap on one airbrake swings the tail: the nose comes round ahead of the path.
-    await page.keyboard.down('KeyE'); await page.waitForTimeout(350)
-    const sw = await extra()
+    const pre = await extra()
+    await page.keyboard.down('KeyE'); await page.waitForTimeout(150)
+    const mid = await extra()
+    // Held until the nose has swung 12 degrees (the ride's clock is slower than the wall's on a slow GPU), at most 3 s.
+    let sw = mid
+    for (const t0 = Date.now(); Date.now() - t0 < 3000 && sw.slip < 12; ) { await page.waitForTimeout(60); sw = await extra() }
     await shot('drift')
     await page.keyboard.up('KeyE')
-    await page.waitForTimeout(1500)
-    const back = await extra()
-    check(name, 'a tap on the right airbrake swings the nose round ahead of the path, then the path catches up', sw.slip > 8 && Math.abs(back.slip) < sw.slip / 2, JSON.stringify({ sw, back }))
+    let back = await extra()
+    for (const t0 = Date.now(); Date.now() - t0 < 8000 && Math.abs(back.slip) >= sw.slip / 4; ) { await page.waitForTimeout(100); back = await extra() }
+    check(name, 'a tap on the right airbrake swings the nose round ahead of the path, then the path catches up', sw.slip > 8 && Math.abs(back.slip) < sw.slip / 2, JSON.stringify({ pre, mid, sw, back }))
+  }
+  if (!isPhone) {
+    const before = await extra()
+    // No JUMP: Space does nothing in the seat.
+    await page.keyboard.press('Space'); await page.waitForTimeout(250)
+    const after = await extra()
+    check(name, 'Space in the seat: no jump, still on the road, the controls still open', (await state()).mode === 'road' && after.open, JSON.stringify({ before, after }))
   }
   if (isPhone) {
     // DRIVE pulled down past its foot: both airbrakes out, the full brake.

@@ -1,5 +1,5 @@
-/* APSIS's FLOAT rocker (hud/HoverHeightPad.tsx): in JUMP's place inboard of DRIVE, a chamfered plate in the seat's
-   own color (lib/ships/padKeys.ts, --ship-key-ring on .walkside), the upper half raises, the lower sinks, the float's
+/* APSIS's FLOAT rocker (hud/HoverHeightPad.tsx): in JUMP's place inboard of DRIVE, a chamfered plate (drawn in SVG,
+   as UNDERTOW's pads: its line runs along the cuts) in the seat's own color (lib/ships/padKeys.ts, --ship-key-ring on .walkside), the upper half raises, the lower sinks, the float's
    place a fill up its spine. */
 .hoverheight {
   position: absolute;
@@ -13,9 +13,6 @@
   align-items: center;
   justify-content: space-between;
   padding: 6px 0 18px;
-  background: rgba(6, 14, 22, 0.55);
-  border: 1.5px solid var(--ship-key-ring, rgba(226, 59, 255, 0.75));
-  clip-path: polygon(12px 0, 100% 0, 100% calc(100% - 12px), calc(100% - 12px) 100%, 0 100%, 0 12px);
   color: #fff;
   pointer-events: auto;
   touch-action: none;
@@ -40,3 +37,9 @@
   padding-left: 0.18em;
   text-shadow: 0 0 3px #000, 0 1px 3px #000;
 }
+.hoverheight__plate { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
+.hoverheight__plate polygon { fill: rgba(6, 14, 22, 0.55); stroke: var(--ship-key-ring, rgba(226, 59, 255, 0.75)); stroke-width: 1.5; }
+.hoverheight.is-up .hoverheight__plate polygon,
+.hoverheight.is-down .hoverheight__plate polygon { fill: rgba(6, 14, 22, 0.68); }
+.hoverheight > span { position: relative; }
+.hoverheight > .hoverheight__word { position: absolute; }

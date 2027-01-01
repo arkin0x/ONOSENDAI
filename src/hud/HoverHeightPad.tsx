@@ -57,6 +57,7 @@ export function HoverHeightPad() {
       }}
       onPointerMove={(e) => { if (held.current === e.pointerId) at(e) }}
     >
+      <svg className="hoverheight__plate" viewBox="0 0 64 128" preserveAspectRatio="none" aria-hidden><polygon points="12,1 63,1 63,116 52,127 1,127 1,12" vectorEffect="non-scaling-stroke" /></svg>
       <span className="hoverheight__half hoverheight__half--up" aria-hidden><ChevronUp size={22} strokeWidth={2} /></span>
       <span className="hoverheight__spine" aria-hidden><span className="hoverheight__fill" style={{ height: `${Math.round(x * 100)}%` }} /></span>
       <span className="hoverheight__half hoverheight__half--down" aria-hidden><ChevronDown size={22} strokeWidth={2} /></span>

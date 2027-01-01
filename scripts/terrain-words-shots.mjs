@@ -6,7 +6,8 @@
  *   <screen>-3-sync       Menu > SETTINGS > Sync, the Sync inventory row
  *   <screen>-4-blueprint  BAG > MAKE > BLUEPRINT, the two ways to start
  *   <screen>-5-trywalk    SET EYE's TRY WALK in the workshop: the pad's way back button
- *   <screen>-6-refused    watching someone, then CAPTURE in the blueprint tool: its line and the toast
+ *   <screen>-6-refused    watching someone, then CAPTURE in the blueprint tool: its line
+ *   <screen>-7-toast      still watching, the way back to GO: the toast that says why it will not open
  * and checks.txt with what each place says. AFTER=1 fails when any of them still shows the word TERRAIN.
  * Screens: 1440x900 with a mouse, 412x915 with a finger. LOCAL with a throwaway key; every socket is answered here and
  * every other host blocked, so nothing reaches a relay.
@@ -118,13 +119,21 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name ==
   await page.waitForTimeout(400)
   await shot('1-controls-top')
 
-  // 2. Menu > ITEMS > MINING, nothing mined yet (a new key).
+  // 2. Menu > ITEMS > MINING with no blocks mined yet. A local or preview build grants blocks to test with, so they are
+  // put aside on screen for the picture (nothing saved), and given back after.
+  const kept = await page.evaluate(async () => {
+    const t = (await import('/src/store/useTerrain.ts')).useTerrain
+    const inv = t.getState().inventory
+    if (inv) t.setState({ inventory: { ...inv, counts: {} } })
+    return inv ? JSON.stringify(inv) : null
+  })
   await panel('items')
   await page.waitForTimeout(1000)
   const mining = await page.evaluate(() => { const s = document.querySelector('[data-section="resources"]'); s?.scrollIntoView({ block: 'center' }); return s?.textContent ?? null })
   clean(name, 'ITEMS > MINING', mining)
   await page.waitForTimeout(500)
   await shot('2-mining')
+  await page.evaluate(async (kept) => { if (kept) (await import('/src/store/useTerrain.ts')).useTerrain.setState({ inventory: JSON.parse(kept) }) }, kept)
 
   // 3. Menu > SETTINGS > Sync: the Sync inventory row.
   await panel('view')
@@ -149,6 +158,11 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name ==
   // 4. BAG > MAKE > BLUEPRINT.
   await page.evaluate(async () => { (await import('/src/terrain/openBag.ts')).openBagOn('make') })
   await page.waitForTimeout(1500)
+  // The bag can come up on the tab it was last on: MAKE by its tab.
+  if (!await page.locator('[data-make="blueprint"]').count()) {
+    await page.evaluate(() => [...document.querySelectorAll('button, [role=tab]')].find((b) => /^\s*MAKE\s*$/.test(b.textContent ?? ''))?.click())
+    await page.waitForTimeout(1200)
+  }
   const tile = page.locator('[data-make="blueprint"]')
   check(name, 'MAKE has BLUEPRINT', await tile.count() > 0)
   if (await tile.count()) { await tile.first().scrollIntoViewIfNeeded(); await tile.first().click() }
@@ -213,6 +227,16 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name ==
   note(name, 'refused', refused)
   clean(name, 'refusal texts', `${refused.tool} ${refused.toast} ${refused.all.join(' ')}`)
   await shot('6-refused')
+  // The toast alone, the tool closed: VIEW's way back to GO while still watching (the same refusal).
+  await page.evaluate(async () => {
+    ;(await import('/src/store/useBlueprintTool.ts')).useBlueprintTool.getState().close()
+    await new Promise((r) => setTimeout(r, 400))
+    ;(await import('/src/store/padMode.ts')).enterTerrainMode()
+  })
+  await page.waitForTimeout(500)
+  const toast = await page.evaluate(() => [...document.querySelectorAll('.hyperbar__label')].map((e) => e.parentElement?.textContent ?? '').join(' | '))
+  clean(name, 'refusal toast', toast)
+  await shot('7-toast')
   await page.evaluate(async () => { (await import('/src/store/useCyberspace.ts')).useCyberspace.getState().endSpectate() }).catch(() => {})
   await ctx.close()
 }

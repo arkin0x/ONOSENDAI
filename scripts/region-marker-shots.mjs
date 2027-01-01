@@ -73,9 +73,9 @@ for (const size of SIZES) {
     const inv = t.useTerrain.getState().inventory
     const at = inv.hotbar.indexOf(db.MARKER_ID)
     if (at >= 0) t.useTerrain.getState().selectSlot(at)
-    return { at, held: db.markersHeld(inv) }
+    return { at, held: db.markersOfTier(inv, 12) }
   })
-  note(slot.at >= 0 && slot.held === 3, `${size.name}: the Marker's slot ${slot.at}, ${slot.held} held`)
+  note(slot.at >= 0 && slot.held === 3, `${size.name}: the Marker's slot ${slot.at}, ${slot.held} Grid Markers held (and as many of every other size)`)
   await page.waitForTimeout(4000)
   const hand = await page.evaluate(() => [...document.querySelectorAll('.terrain-held--marker')].some((e) => getComputedStyle(e).visibility !== 'hidden' && e.getClientRects().length > 0 && e.querySelector('canvas')))
   note(hand, `${size.name}: in hand`)

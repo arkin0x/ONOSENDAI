@@ -36,7 +36,7 @@ import { ADD_NO_BLOOM, FACE_AXES, wallGeometry } from './ChunkWall'
 import { drawnAnchor, drawnScale, originMatrix } from './TerrainLayer'
 import { hxWallStand, HX_FILL, HX_GRID, LABEL_TILE as HX_TILE } from './HxWall'
 import { HX_MIN, HX_PATCH_RADIUS, HX_PATCH_SOFT_FROM, hxColour, lineHeight } from '../lib/hxWall'
-import { WALL_TEXT_GLSL, WORLD_FAMILY, readsFlipped, wallTextAnchor } from './wallText'
+import { WALL_TEXT_GLSL, WORLD_FAMILY, wallFlips, wallTextAnchor } from './wallText'
 import { faceWords, insideTitle, nextKey, roomKey, tierFaces, wallLabels, type MarkerFace, type TierFace, type WallLabel } from '../lib/marker/markerWalls'
 import { inRoomAt } from '../lib/marker/markerEntry'
 import type { TierHere } from '../store/useMarkers'
@@ -287,7 +287,7 @@ export function MarkerWall({ axes }: { axes: ViewAxes }): JSX.Element | null {
     placed: false, faces: [] as TierFace[], time: 0, version: -1,
     anchoredFor: null as Position | null, anchors: [[0, 0], [0, 0], [0, 0]] as [number, number][],
   }), [])
-  const facing = useMemo(() => ({ axisW: new Vector3(), right: new Vector3() , up: new Vector3() }), [])
+  const facing = useMemo(() => ({ axisW: new Vector3(), axisV: new Vector3(), toPatch: new Vector3(), eye: new Vector3(), right: new Vector3(), up: new Vector3() }), [])
   useFrame((state, delta) => {
     const m = mesh.current
     if (!m) return
@@ -343,6 +343,7 @@ export function MarkerWall({ axes }: { axes: ViewAxes }): JSX.Element | null {
     cam.updateWorldMatrix(true, false)
     fc.right.setFromMatrixColumn(cam.matrixWorld, 0).normalize()
     fc.up.setFromMatrixColumn(cam.matrixWorld, 1).normalize()
+    fc.eye.setFromMatrixPosition(cam.matrixWorld)
     const hxOn = useLayers.getState().hxWalls
     for (let f = 0; f < 3; f++) {
       const face = k.faces[f]
@@ -358,9 +359,11 @@ export function MarkerWall({ axes }: { axes: ViewAxes }): JSX.Element | null {
       ;(u.uV.value as Vector3[])[f].set(0, 0, 0).setComponent(va, 1)
       ;(u.uAt.value as Vector2[])[f].set(k.at[ua], k.at[va])
       ;(u.uAnchor.value as Vector2[])[f].set(k.anchors[ua][0], k.anchors[va][1] + (onHx ? HX_TILE[1] * 0.5 : 0))
-      const flip = (u.uFlip.value as Vector2[])[f]
-      flip.x = readsFlipped(flip.x, fc.axisW.setFromMatrixColumn(m.matrixWorld, ua).normalize().dot(fc.right))
-      flip.y = readsFlipped(flip.y, fc.axisW.setFromMatrixColumn(m.matrixWorld, va).normalize().dot(fc.up))
+      // Which way the words read, from where the patch is as you see it (wallText.ts wallFlips: never mirrored).
+      fc.axisW.setFromMatrixColumn(m.matrixWorld, ua).normalize()
+      fc.axisV.setFromMatrixColumn(m.matrixWorld, va).normalize()
+      fc.toPatch.copy((u.uCentre.value as Vector3[])[f]).applyMatrix4(m.matrixWorld).sub(fc.eye)
+      wallFlips((u.uFlip.value as Vector2[])[f], fc.axisW, fc.axisV, fc.toPatch, fc.right, fc.up)
     }
     k.time += dt
     u.uTime.value = k.time

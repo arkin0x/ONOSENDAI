@@ -21,7 +21,7 @@ export const NOCTURNE_TUNE: HoverTune = {
   /** ARC LAG: the path follows furthest behind, the tail swinging wide. */
   arcLag: 0.16,
   noseLeadDeg: 11,
-  /** STEERING CAP: the slowest, about 53 deg/s kept at 256: the corners are the airbrakes'. */
+  /** STEERING CAP: the slowest, about 56 deg/s at 256: the corners are the airbrakes'. */
   steer: { degS: 80, halfAt: 96, floor: 0.66 },
   /** AIRBRAKES: the strongest bite, the cheapest, a slower panel. */
   airbrakeBiteDeg: 40,

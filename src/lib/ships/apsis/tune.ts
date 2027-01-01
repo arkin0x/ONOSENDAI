@@ -21,7 +21,7 @@ export const APSIS_TUNE: HoverTune = {
   /** ARC LAG: the path follows the nose closest of the three. */
   arcLag: 0.08,
   noseLeadDeg: 8,
-  /** STEERING CAP: the quickest, about 74 deg/s kept at 256. */
+  /** STEERING CAP: the quickest, about 77 deg/s at 256. */
   steer: { degS: 100, halfAt: 96, floor: 0.74 },
   /** AIRBRAKES: a lighter bite, a little dearer. */
   airbrakeBiteDeg: 28,

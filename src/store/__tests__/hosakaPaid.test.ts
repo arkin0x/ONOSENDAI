@@ -6,6 +6,8 @@
  */
 
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+// Records from an earlier build name no HOSAKA: they belong to the default one (lib/cloud.ts providerOf), which here is this test's.
+vi.stubEnv('VITE_HOSAKA_URL', 'http://fake')
 import { movedOn } from '../../test/movedOn'
 
 const { storage } = vi.hoisted(() => {
@@ -224,6 +226,19 @@ describe('a payment to HOSAKA always reaches the balance', () => {
     expect(open()).toEqual([])
   })
 
+  it('a top-up whose invoice asks for more than was asked is never shown, and nothing waits on it', async () => {
+    for (const lie of [(a: number) => a * 1000, () => null]) {
+      hosaka.invoiceMsats = lie
+      const shown: unknown[] = []
+      const off = useCyberspace.subscribe((st) => { if (st.cloud.invoice) shown.push(st.cloud.invoice) })
+      await S().topUp(62)
+      off()
+      expect(shown).toEqual([])
+      expect(S().cloud.balanceError).toMatch(/^HOSAKA sent an invoice (for more than you approved|with no amount)\.$/)
+      expect(open()).toEqual([])
+    }
+  })
+
   it('a top-up asked for again is credited from the payment already made', async () => {
     const done = S().topUp(62)
     await paying()
@@ -338,7 +353,7 @@ describe('a payment to HOSAKA always reaches the balance', () => {
   })
 
   it('a key whose start was not answered may have been paid from the balance, and that is said', async () => {
-    const first = S().buyRegionKey({ ...S().position }, 0, 13)
+    const first = S().buyRegionKey({ ...S().position }, 0, 13, undefined, 62)
     await paying()
     hosaka.lose = [{ path: /start$/, times: 20 }]
     pay()
@@ -388,23 +403,76 @@ describe('a payment to HOSAKA always reaches the balance', () => {
     await vi.waitFor(() => { expect(S().position).toEqual(to) }, { timeout: 5000 })
   })
 
+  describe('a kept job is asked about only at the HOSAKA it was bought from', () => {
+    const keep = (to: Position, row: { deposit_id: string }, extra: Record<string, unknown>): void => {
+      const wire = (p: Position) => ({ x: String(p.x), y: String(p.y), z: String(p.z) })
+      hosaka.jobs.set('job-8', { id: 'job-8', body: { v1: {} }, started: false, charged: 0, depositId: row.deposit_id })
+      storage.setItem('onosendai:cloudJob', JSON.stringify({ version: 2, jobs: { [me()]: {
+        version: 1, jobId: 'job-8', pollToken: 'tok-8', action: 'hop', pubkey: me(), from: wire(asked!.from), to: wire(to), plane: asked!.plane, prevEventId: asked!.prev,
+        costMsats: COST, createdAt: Date.now(), stage: 'awaiting_payment', deposit: { depositId: row.deposit_id, bolt11: 'x', amountMsats: COST, expiresAt: Math.floor(Date.now() / 1000) + 600, paymentHash: 'h' },
+        ...extra,
+      } } }))
+    }
+    /** Every address asked, with HOSAKA set to another one now: only http://fake answers. */
+    const watch = (): string[] => {
+      const asks: string[] = []
+      vi.stubGlobal('fetch', (input: unknown, init?: Parameters<typeof hosaka.fetch>[1]) => { asks.push(String(input)); return hosaka.fetch(input, init) })
+      useCyberspace.setState({ cloudPrefs: { ...S().cloudPrefs, apiUrl: 'http://elsewhere' } })
+      return asks
+    }
+
+    it('with another HOSAKA set now, the job, its token and its invoice go to the one it was bought from', async () => {
+      const to = await lineUp()
+      const row = hosaka.make(me(), COST, { paid: true })
+      keep(to, row, { apiUrl: 'http://fake' })
+      const asks = watch()
+      await S().resumeCloudJob()
+      await vi.waitFor(() => { expect(S().position).toEqual(to) }, { timeout: 5000 })
+      const elsewhere = asks.filter((u) => u.startsWith('http://elsewhere'))
+      expect(elsewhere.filter((u) => u.includes('job-8') || u.includes(row.deposit_id))).toEqual([])
+      expect(asks.some((u) => u === `http://fake/api/v1/deposit/${row.deposit_id}/claim`)).toBe(true)
+      expect(asks.some((u) => u.startsWith('http://fake/api/v1/jobs/job-8'))).toBe(true)
+    })
+
+    it('kept by a build that named no HOSAKA, with another one set now: asked about nowhere, kept, and said so', async () => {
+      const to = await lineUp()
+      const row = hosaka.make(me(), COST, { paid: true })
+      keep(to, row, {})
+      const asks = watch()
+      await S().resumeCloudJob()
+      expect(asks.filter((u) => u.includes('job-8') || u.includes(row.deposit_id))).toEqual([])
+      expect(loadCloudJob(me())?.jobId).toBe('job-8')
+      expect(S().cloud.message).toBe('A pending cloud job was kept: it was bought from the default HOSAKA. Set that HOSAKA again to RESUME.')
+      expect(S().position).not.toEqual(to)
+    })
+
+    it('an open deposit that names no HOSAKA is claimed nowhere while another HOSAKA is set', async () => {
+      const row = hosaka.make(me(), COST, { paid: true })
+      saveCloudDeposit({ depositId: row.deposit_id, pubkey: me(), amountMsats: COST, expiresAt: row.expires_at, bolt11: 'x' })
+      const asks = watch()
+      await S().resumeCloudJob()
+      expect(asks.filter((u) => u.includes(row.deposit_id))).toEqual([])
+      expect(open()).toEqual([row.deposit_id])
+    })
+  })
+
   it('a region key bought again takes the payment already made', async () => {
     const at = { ...S().position }
-    const first = S().buyRegionKey(at, 0, 13)
+    const first = S().buyRegionKey(at, 0, 13, undefined, 62)
     await paying()
     hosaka.refuse = [{ path: /claim$/, status: 401, detail: 'Authentication failed: Invalid event signature' }]
     pay()
     expect((await first).ok).toBe(false)
     expect(open()).toHaveLength(1)
     expect(useToast.getState().failure?.label).toBe('THE KEY WAS NOT BOUGHT')
-    await S().buyRegionKey(at, 0, 13)
+    await S().buyRegionKey(at, 0, 13, undefined, 62)
     expect(hosaka.rows).toHaveLength(1)
     expect(hosaka.jobs.size).toBe(1)
     expect(hosaka.charges).toBe(1)
   })
 
   it('a ride asked for again takes the payment already made', async () => {
-    const ride = { previousId: S().prevEventId, fromHeight: 100, toHeight: 105, toCoordHex: S().coordHex(), estSeconds: null }
+    const ride = { previousId: S().prevEventId, fromHeight: 100, toHeight: 105, toCoordHex: S().coordHex(), estSeconds: null , approvedMsats: COST}
     const first = S().rideViaHosaka(ride)
     await paying()
     hosaka.refuse = [{ path: /claim$/, status: 401, detail: 'Authentication failed: Invalid event signature' }]
@@ -493,7 +561,7 @@ describe('what did not happen is said', () => {
     const f = useToast.getState().failure
     expect({ label: f?.label, meta: f?.meta, resume: f?.resume === true }).toEqual({ label, meta, resume })
   }
-  const ride = () => ({ previousId: S().prevEventId, fromHeight: 100, toHeight: 105, toCoordHex: S().coordHex(), estSeconds: null })
+  const ride = () => ({ previousId: S().prevEventId, fromHeight: 100, toHeight: 105, toCoordHex: S().coordHex(), estSeconds: null , approvedMsats: COST})
 
   it('a move HOSAKA could not finish', async () => {
     await lineUp()
@@ -538,7 +606,7 @@ describe('what did not happen is said', () => {
       ['a portal\'s hop', async () => S().hopTo(near(), S().headPlane)],
       ['a hop HOSAKA computes', async () => { await lineUp(); old(); return S().commit() }],
       ['a ride HOSAKA computes', async () => S().rideViaHosaka(ride())],
-      ['a key HOSAKA computes', async () => S().buyRegionKey({ ...S().position }, 0, 13)],
+      ['a key HOSAKA computes', async () => S().buyRegionKey({ ...S().position }, 0, 13, undefined, 62)],
     ])('%s', async (_, start) => {
       // Looked at as it begins: no answer of HOSAKA's has come yet.
       let answer = (): void => {}
@@ -627,10 +695,10 @@ describe('what did not happen is said', () => {
 
   it('a region key HOSAKA could not finish, and one that does not fit', async () => {
     hosaka.fails = 'out of memory'
-    expect((await S().buyRegionKey({ ...S().position }, 0, 13)).ok).toBe(false)
+    expect((await S().buyRegionKey({ ...S().position }, 0, 13, undefined, 62)).ok).toBe(false)
     said('THE KEY WAS NOT BOUGHT', 'HOSAKA did not finish it. Your sats are back on your HOSAKA balance.')
     hosaka.fails = null
-    expect((await S().buyRegionKey({ ...S().position }, 0, 14)).ok).toBe(false)
+    expect((await S().buyRegionKey({ ...S().position }, 0, 14, undefined, 62)).ok).toBe(false)
     said('THE KEY WAS NOT BOUGHT', 'HOSAKA sent a key that does not fit. Your sats were spent on it.')
   })
 
@@ -657,7 +725,7 @@ describe('what did not happen is said', () => {
   it('a scan whose key was not bought says it once', async () => {
     hosaka.fails = 'out of memory'
     const before = Date.now()
-    await useSecrets.getState().buy({ ...S().position }, 0, 13)
+    await useSecrets.getState().buy({ ...S().position }, 0, 13, undefined, 62)
     expect(keyFailedSince(before)).toBe(true)
     expect(keyFailedSince(Date.now() + 1000)).toBe(false)
   })
@@ -735,7 +803,7 @@ describe('paid means paid', () => {
     const ev = await s.signEvent(enterHyperspaceTemplate({ createdAt: last.created_at + 1, genesisId: s.genesisId, previousId: s.prevEventId, coordHex: s.coordHex(), proofHash: '0'.repeat(64) }))
     useCyberspace.setState({ events: [...S().events, ev], prevEventId: ev.id, published: { ...S().published, [ev.id]: 'ok' } })
   }
-  const ride = () => ({ previousId: S().prevEventId, fromHeight: 100, toHeight: 105, toCoordHex: S().coordHex(), estSeconds: null })
+  const ride = () => ({ previousId: S().prevEventId, fromHeight: 100, toHeight: 105, toCoordHex: S().coordHex(), estSeconds: null , approvedMsats: COST})
   /** Nothing is kept, on disk or on screen, and RESUME finds nothing to take sats for. */
   const nothingKept = async (balance: number): Promise<void> => {
     expect({ disk: loadCloudJob(me()), job: S().cloud.job, charged: hosaka.charges }).toEqual({ disk: null, job: null, charged: 0 })
@@ -832,7 +900,7 @@ describe('paid means paid', () => {
   it('a region key cancelled while an earlier payment is being credited is not bought', async () => {
     old()
     const claim = hold(/claim$/)
-    const done = S().buyRegionKey({ ...S().position }, 0, 13)
+    const done = S().buyRegionKey({ ...S().position }, 0, 13, undefined, 62)
     await claim.out
     S().cancelCloud()
     claim.answer()

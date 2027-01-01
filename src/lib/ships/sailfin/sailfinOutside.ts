@@ -7,7 +7,7 @@
  * people's and for weak phones: one mesh of a few hundred triangles in the simple metal, and its fire.
  */
 
-import { Group, Mesh, type Material, type Object3D, type WebGLRenderer } from 'three'
+import { Group, Mesh, type BufferGeometry, type Material, type Object3D, type WebGLRenderer } from 'three'
 import { shipFlight } from '../flight'
 import { lessMotion, outsideNet, shipFade } from '../look/outsideKit'
 import { shipPieces } from '../cut'
@@ -40,6 +40,9 @@ export interface SailfinOutsideOptions {
 
 export interface SailfinOutside { object: Object3D; fade: (opacity: number) => void; dispose: () => void; stats: { draws: number; triangles: number } }
 
+/** The light ship's hull, one for every one of them drawn: kept, never disposed. */
+let liteSolid: BufferGeometry | null = null
+
 /** How far the blade leans at most, radians. */
 export const SAILFIN_FIN_LEAN = 0.14
 
@@ -56,10 +59,10 @@ export function buildSailfinOutside(opts: SailfinOutsideOptions = {}): SailfinOu
   let draws = 0, triangles = 0
 
   let metal = sailfinMetal({ simple, direct: opts.direct, probe: opts.probe })
-  const solidGeo = parts.solid.geometry()
+  const solidGeo = lite ? (liteSolid ??= parts.solid.geometry()) : parts.solid.geometry()
   const solid: Mesh = new Mesh(solidGeo, metal.material)
   solid.renderOrder = 10; ship.add(solid); draws++; triangles += parts.solid.triangles
-  undo.push(() => { solidGeo.dispose(); metal.dispose() })
+  undo.push(() => { if (!lite) solidGeo.dispose(); metal.dispose() })
 
   // The blade, hung on the line it leans about. Its corners stay in the ship's own axes, so the core lights it rightly.
   const hinge = new Group()

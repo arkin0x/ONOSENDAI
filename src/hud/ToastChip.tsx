@@ -18,14 +18,14 @@
  * instead (placeToast), and only there target markers keep clear of it, as of the throttle (hooks/useCover.ts).
  */
 
-import { useCyberspace } from '../store/useCyberspace'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Ban, Check, Footprints, Goal, HardDrive, LoaderCircle, MapPin, Star, TriangleAlert, UserX, Wrench } from 'lucide-react'
 import { toastClockMs, useToast } from '../store/useToast'
 import { useCover } from '../hooks/useCover'
+import { useProviderMark } from './useProviderMark'
 
 export function ToastChip(): JSX.Element | null {
-  const provider = useCyberspace((s) => s.cloud.provider)
+  const mark = useProviderMark()
   const toast = useToast((s) => s.toast)
 
   useEffect(() => {
@@ -75,7 +75,7 @@ export function ToastChip(): JSX.Element | null {
         ? <UserX className="toast__build toast__signer" size={16} strokeWidth={2.25} aria-hidden />
         : toast.mark === 'star'
         ? <Star className="hyperbar__mark hyperbar__mark--star" size={18} strokeWidth={2} fill="currentColor" aria-hidden />
-        : <img className="hyperbar__mark" src={provider?.logo ?? '/hosaka-mark.png'} alt={provider?.name ?? 'HOSAKA'} width={308} height={334} decoding="async" />}
+        : <img className="hyperbar__mark" src={mark.src} alt={mark.name} width={308} height={334} decoding="async" />}
       <span className="hyperbar__text">
         <span className="hyperbar__label">{toast.label}</span>
         {/* BUILD MODE ENDED says nothing more (arkinox, 2026-11-02), no empty line under it, unless a placement on its way still lands (store/useBuilder endUnder). */}

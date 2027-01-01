@@ -33,7 +33,7 @@ import { quarryModelNow, useQuarryModel } from '../lib/blueprint/quarryModel'
 import { podModelNow, usePodModel } from '../lib/blueprint/podModel'
 import { usePrizeTurn } from '../lib/blueprint/prizeTurn'
 import { auroraModelNow, useAuroraModel } from '../lib/aurora/auroraModel'
-import { markerModelNow, useMarkerModel } from '../lib/marker/markerModel'
+import { markerModelNow, markerModelTier, useMarkerModel } from '../lib/marker/markerModel'
 import { fromPayload } from 'sno-core/shards'
 import { useBlueprints } from '../store/useBlueprints'
 import { prizeName, usePrizePick } from '../store/usePrizePick'
@@ -159,7 +159,7 @@ function prizeModel(prize: Prize, key = '', maker = ''): ReturnType<typeof fromP
   if (isQuarryPlusPrize(prize)) return quarryModelNow('rest', 'plus')
   if (isPodPrize(prize)) return podModelNow()
   if (isAuroraPrize(prize)) return auroraModelNow()
-  if (isMarkerPrize(prize)) return markerModelNow()
+  if (isMarkerPrize(prize)) return markerModelNow(markerModelTier((prize as { tier?: number }).tier))
   if (isFlarePrize(prize)) return flareModel(prize.block)
   if (prize.type !== 'sno') return null
   const s = fromPayload(prize.payload, key)
@@ -172,7 +172,7 @@ function usePrizeModel(prize: Prize | null, key = '', maker = ''): ReturnType<ty
   const quarryPlus = useQuarryModel(!!prize && isQuarryPlusPrize(prize), 'rest', 'plus')
   const pod = usePodModel(!!prize && isPodPrize(prize))
   const aurora = useAuroraModel(!!prize && isAuroraPrize(prize))
-  const marker = useMarkerModel(!!prize && isMarkerPrize(prize))
+  const marker = useMarkerModel(!!prize && isMarkerPrize(prize), markerModelTier((prize as { tier?: number } | null)?.tier))
   const own = useMemo(() => (prize ? prizeModel(prize, key, maker) : null), [prize, key, maker, quarry, quarryPlus, pod, aurora, marker])
   // The prizes made in code, and the Missile Battery's and the Compiler's own models (lib/blueprint/prizeTurn.ts).
   const turned = usePrizeTurn(prize)

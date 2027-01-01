@@ -83,7 +83,7 @@ import { deflateSync, inflateSync, strFromU8, strToU8 } from 'fflate'
 import type { EventTemplate, NostrEvent } from './events'
 import { fromBase64, newRecordKey, openShard, sealShard, shardContent, toBase64 } from './hidesRecord'
 import { extrasOf, flatOf, isDeviceId, mergeExtra, newDeviceId, type Extra } from './miningRecord'
-import { HOTBAR_SLOTS, realCoresOf, testCoresOf, withAuroras, withMarkers, withCharges, withChargesPlus, withCompiler, withHammer, withMissiles, withPod, withRounds, withAmmoCans, withShip, withOwnVoidsiren, type Inventory } from './terrain/terrainDb'
+import { HOTBAR_SLOTS, realCoresOf, testCoresOf, withAuroras, withMarkers, withMarkerTier, withCharges, withChargesPlus, withCompiler, withHammer, withMissiles, withPod, withRounds, withAmmoCans, withShip, withOwnVoidsiren, type Inventory } from './terrain/terrainDb'
 import { SHIP_KINDS, shipToolName } from './ships/shipDef'
 import { isShipName, shipNamesOf } from './ships/count'
 import { CORE_BLOCK } from './gravityWell/wellRules'
@@ -121,6 +121,9 @@ export const AMMO_CAN = 'ammo_can'
 export const AURORA = 'aurora'
 /** Region Markers, as an item: 1 a compile, never spent by placing (DECK-0010 §8.19). An older client carries it through. */
 export const MARKER = 'marker'
+/** Region Markers of the other sizes, one item each (terrainDb.ts Inventory markerTiers): `marker_5` to `marker_30`. An older client carries them through. */
+export const MARKER_TIER_ITEMS: Readonly<Record<string, string>> = { 5: 'marker_5', 8: 'marker_8', 16: 'marker_16', 20: 'marker_20', 24: 'marker_24', 30: 'marker_30' }
+const MARKER_TIER_OF: Readonly<Record<string, number>> = Object.fromEntries(Object.entries(MARKER_TIER_ITEMS).map(([t, item]) => [item, Number(t)]))
 
 /** One device's own numbers. Only that device ever raises them. */
 export interface DeviceInventory {
@@ -510,6 +513,7 @@ export function deltaOf(prev: Inventory, next: Inventory): InventoryDelta {
   note(AMMO_CAN, (next.ammoCans ?? 0) - (prev.ammoCans ?? 0))
   note(AURORA, (next.auroras ?? 0) - (prev.auroras ?? 0))
   note(MARKER, (next.markers ?? 0) - (prev.markers ?? 0))
+  for (const [t, item] of Object.entries(MARKER_TIER_ITEMS)) note(item, (next.markerTiers?.[t] ?? 0) - (prev.markerTiers?.[t] ?? 0))
   // Beacon flares, one item per colour (lib/flare/flareItem.ts): a lighting never changes the count, a compile adds one.
   for (const b of new Set([...Object.keys(prev.flares ?? {}), ...Object.keys(next.flares ?? {})])) note(flareItem(Number(b)), (next.flares?.[Number(b)] ?? 0) - (prev.flares?.[Number(b)] ?? 0))
   return out
@@ -718,6 +722,7 @@ export function inventoryFrom(inv: Inventory, r: InventoryRecord): Inventory {
   if (out.auroras !== undefined || knowsItem(r, AURORA)) out = withAuroras(out, heldOf(totals, AURORA))
   // Region Markers the same (terrainDb.ts withMarkers: off the bar while the Marker is off, the count kept).
   if (out.markers !== undefined || knowsItem(r, MARKER)) out = withMarkers(out, heldOf(totals, MARKER))
+  for (const [t, item] of Object.entries(MARKER_TIER_ITEMS)) if (out.markerTiers?.[t] !== undefined || knowsItem(r, item)) out = withMarkerTier(out, Number(t), heldOf(totals, item))
   // Salvages made and fitted, on any device (lib/salvage/salvage.ts).
   const salvage = salvageOf(r.tools)
   if (salvage && (!out.salvage || Object.keys(salvage).length !== Object.keys(out.salvage).length || Object.entries(salvage).some(([k, t]) => out.salvage![k] !== t))) out = { ...out, salvage }
@@ -769,6 +774,10 @@ export function heldAfter(next: Inventory, r: InventoryRecord, delta: InventoryD
     }
     if (k === MARKER) {
       out = withMarkers(out, heldOf(totals, MARKER))
+      continue
+    }
+    if (MARKER_TIER_OF[k] !== undefined) {
+      out = withMarkerTier(out, MARKER_TIER_OF[k], heldOf(totals, k))
       continue
     }
     // The gatling's rounds and the Ammo Cans: named items, never a block's count.

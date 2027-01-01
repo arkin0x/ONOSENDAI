@@ -69,7 +69,7 @@ import { usePrizeTurn } from '../../lib/blueprint/prizeTurn'
 import { salvageArt } from '../../terrain/salvageArt'
 import voidsirenIcon from '../../assets/voidsiren.png'
 import { auroraModelNow, useAuroraModel } from '../../lib/aurora/auroraModel'
-import { markerModelNow, useMarkerModel } from '../../lib/marker/markerModel'
+import { markerModelNow, markerModelTier, useMarkerModel } from '../../lib/marker/markerModel'
 import { BLUEPRINT_MARKS, blueprintMark, type BlueprintMark } from '../../lib/blueprint/itemMark'
 import type { HeldEntry } from '../../lib/terrain/hotbarSlots'
 import { useBagOpen, type BlueprintsList } from '../../terrain/bagOpen'
@@ -351,7 +351,7 @@ function prizeModel(toy: ToyRow): ReturnType<typeof fromPayload> | null {
   if (isQuarryPlusPrize(toy.prize)) return quarryModelNow('rest', 'plus')
   if (isPodPrize(toy.prize)) return podModelNow()
   if (isAuroraPrize(toy.prize)) return auroraModelNow()
-  if (isMarkerPrize(toy.prize)) return markerModelNow()
+  if (isMarkerPrize(toy.prize)) return markerModelNow(markerModelTier((toy.prize as { tier?: number }).tier))
   if (isFlarePrize(toy.prize)) return flareModel(toy.prize.block)
   if (toy.prize.type !== 'sno') return null
   const s = fromPayload(toy.prize.payload, toy.rowKey)
@@ -368,7 +368,7 @@ export function PrizeRow({ toy }: { toy: ToyRow }): JSX.Element {
   // And the Aurora's Sky Projector (lib/aurora/auroraModel.ts).
   const aurora = useAuroraModel(isAuroraPrize(toy.prize))
   // And the Region Marker's Tablet Disc (lib/marker/markerModel.ts).
-  const marker = useMarkerModel(isMarkerPrize(toy.prize))
+  const marker = useMarkerModel(isMarkerPrize(toy.prize), markerModelTier((toy.prize as { tier?: number }).tier))
   const own = useMemo(() => prizeModel(toy), [toy, quarry, quarryPlus, pod, aurora, marker])
   // The prizes made in code, and the Missile Battery's and the Compiler's own models (lib/blueprint/prizeTurn.ts).
   const turned = usePrizeTurn(toy.prize)

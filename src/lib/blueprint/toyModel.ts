@@ -23,7 +23,7 @@ import { isShipPrize, shipOfPrize } from '../ships/shipDef'
 import { shipToyGeometry } from '../ships/shipToy'
 import { shipLook } from '../ships/flight'
 import { auroraModel } from '../aurora/auroraModel'
-import { markerModel } from '../marker/markerModel'
+import { MARKER_MODEL_TIER, markerModel, markerModelTier } from '../marker/markerModel'
 import { isAmmoCanPrize } from './gameCard'
 import { ammoCanGeometry } from '../ships/ammoCanModel'
 
@@ -35,6 +35,15 @@ export interface ToyGeometry {
 }
 
 const plusModel = (): Promise<ShardModel | null> => quarryModel('plus')
+/** A Marker prize's reader by its tier, one each, so a tier's reader is always the same function; the Grid's is markerModel itself. */
+const markerReaders = new Map<number, () => Promise<ShardModel | null>>([[MARKER_MODEL_TIER, markerModel]])
+function markerReader(prize: object): () => Promise<ShardModel | null> {
+  // The prize's tier where it carries one (read as it comes: missing, malformed or unknown is the Grid's).
+  const tier = markerModelTier((prize as { tier?: unknown }).tier)
+  let read = markerReaders.get(tier)
+  if (!read) { read = () => markerModel(tier); markerReaders.set(tier, read) }
+  return read
+}
 /** The reader of a tool prize's toy model, or null where it has none (the missiles, whose toy is a geometry: toyGeometryFor). */
 export function toyModelFor(prize: { type: string; tool?: string }): (() => Promise<ShardModel | null>) | null {
   // The Missile Battery's own model, the rack of drums (batteryModel.ts): before the missiles, which it is one of.
@@ -42,8 +51,8 @@ export function toyModelFor(prize: { type: string; tool?: string }): (() => Prom
   if (isMissilePrize(prize) || isShipPrize(prize) || isBlockPrize(prize) || isSalvagePrize(prize) || isVoidsirenPrize(prize) || isAmmoCanPrize(prize)) return null
   // The Aurora's Sky Projector, the machine that stands in the room (lib/aurora/auroraModel.ts).
   if (isAuroraPrize(prize)) return auroraModel
-  // The Region Marker's Tablet Disc (lib/marker/markerModel.ts).
-  if (isMarkerPrize(prize)) return markerModel
+  // The Region Marker's model of the prize's tier, the Grid's Tablet Disc with none (lib/marker/markerModel.ts).
+  if (isMarkerPrize(prize)) return markerReader(prize)
   if (isPodPrize(prize)) return podModel
   if (isQuarryPrize(prize)) return quarryModel
   if (isQuarryPlusPrize(prize)) return plusModel

@@ -37,7 +37,9 @@ import { drawnAnchor, drawnScale, originMatrix } from './TerrainLayer'
 import { hxWallStand, HX_FILL, HX_GRID, LABEL_TILE as HX_TILE } from './HxWall'
 import { HX_MIN, HX_PATCH_RADIUS, HX_PATCH_SOFT_FROM, hxColour, lineHeight } from '../lib/hxWall'
 import { WALL_TEXT_GLSL, WORLD_FAMILY, readsFlipped, wallTextAnchor } from './wallText'
-import { insideTitle, markerFaces, roomKey, wallLabels, type MarkerFace, type WallLabel } from '../lib/marker/markerWalls'
+import { faceWords, insideTitle, nextKey, roomKey, tierFaces, wallLabels, type MarkerFace, type TierFace, type WallLabel } from '../lib/marker/markerWalls'
+import { inRoomAt } from '../lib/marker/markerEntry'
+import type { TierHere } from '../store/useMarkers'
 import { markerOn } from '../lib/marker/markerFlag'
 import type { Position, ViewAxes } from '../lib/space'
 
@@ -256,6 +258,20 @@ export function faceLabels(faces: readonly MarkerFace[], inside: string | null, 
   return faces.map((f) => wallLabels(inside, f.next ? next[roomKey(f.next)] ?? null : null))
 }
 
+/**
+ * The words each face says, every tier (DECK-0010 §8.19.12.10): of the tiers a face bounds, the largest with a name on
+ * either side. `here` is what you see at each tier where you stand (store/useMarkers.ts), the Grid's checked against
+ * its read being of the room at your feet, as insideTitle does; `next` the names across.
+ */
+export function tierFaceLabels(faces: readonly TierFace[], at: Position, here: Readonly<Record<number, TierHere>>, gridInside: string | null, next: Readonly<Record<string, string | null>>): WallLabel[][] {
+  const inside = (t: number): string | null => {
+    if (t === 12) return gridInside
+    const h = here[t]
+    return h && inRoomAt(at, h.base, t) ? h.title : null
+  }
+  return faces.map((f) => faceWords(f, inside, (t, base) => next[nextKey(t, base)] ?? null))
+}
+
 export function MarkerWall({ axes }: { axes: ViewAxes }): JSX.Element | null {
   const reduced = useReducedMotion()
   const calm = useRef(reduced)
@@ -268,7 +284,7 @@ export function MarkerWall({ axes }: { axes: ViewAxes }): JSX.Element | null {
   const keep = useMemo(() => ({
     origin: null as Position | null, madeFor: [null, -1, null, null] as [unknown, number, unknown, unknown],
     cursor: null as Position | null, target: [0, 0, 0] as [number, number, number], at: [0, 0, 0] as [number, number, number],
-    placed: false, faces: [] as MarkerFace[], time: 0, version: -1,
+    placed: false, faces: [] as TierFace[], time: 0, version: -1,
     anchoredFor: null as Position | null, anchors: [[0, 0], [0, 0], [0, 0]] as [number, number][],
   }), [])
   const facing = useMemo(() => ({ axisW: new Vector3(), right: new Vector3() , up: new Vector3() }), [])
@@ -290,11 +306,11 @@ export function MarkerWall({ axes }: { axes: ViewAxes }): JSX.Element | null {
         if (!o || [at.x - o.x, at.y - o.y, at.z - o.z].some((d) => d > REBASE || d < -REBASE)) { k.origin = { x: at.x, y: at.y, z: at.z }; k.placed = false }
         const og = k.origin!
         k.target[0] = Number(at.x - og.x) + 0.5; k.target[1] = Number(at.y - og.y) + 0.5; k.target[2] = Number(at.z - og.z) + 0.5
-        k.faces = markerFaces(at)
+        k.faces = tierFaces(at)
       }
-      // The name you see in the room you stand in, when its read is of that room.
-      const here = k.faces.length ? insideTitle(ms.room, ms.seen, at) : null
-      const labels = faceLabels(k.faces, here, ms.next)
+      // The name you see in the room you stand in, when its read is of that room; every tier's, the largest crossed.
+      const gridHere = k.faces.length ? insideTitle(ms.room, ms.seen, at) : null
+      const labels = tierFaceLabels(k.faces, at, ms.here, gridHere, ms.next)
       const counts = u.uCount.value as number[]
       labels.forEach((ls, f) => { counts[f] = ls.length })
       const b = boardOf()

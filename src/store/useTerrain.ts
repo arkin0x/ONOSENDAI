@@ -370,8 +370,8 @@ export interface TerrainState {
   gainHammer: () => void
   /** One more Aurora (DECK-0010 §8.8): on the bar in the first empty slot when it is not there yet. */
   gainAurora: () => void
-  /** One more Region Marker (DECK-0010 §8.19): on the bar in the first empty slot when it is not there yet. */
-  gainMarker: () => void
+  /** One more Region Marker (DECK-0010 §8.19) of size `tier` (12, the Grid's, by default; lib/marker/markerRecipe.ts): on the bar in the first empty slot when it is not there yet. */
+  gainMarker: (tier?: number) => void
   /** A Salvage taken (lib/salvage/salvage.ts), into the bag, on no tool yet: the prize `prize` makes one however often it is taken. */
   gainSalvage: (tier: SalvageTier, prize: string) => void
   /** The next Salvage fitted to a tool you own, for good: its tier, or null when there is none for it. */
@@ -1194,7 +1194,7 @@ export const useTerrain = create<TerrainState>((set, get) => ({
       // Only near where you stand (DECK-0010 §8.19.3: 16 gibsons on each axis).
       const o = s.world.origin
       const at = { x: o.x + BigInt(dx), y: o.y + BigInt(dy), z: o.z + BigInt(dz) }
-      const why = beginMarkerPlacing(at, s.plane as Plane, headNow(), markersHeld(inv))
+      const why = beginMarkerPlacing(at, s.plane as Plane, headNow(), inv)
       if (why) { get().say(why); return false }
       return true
     }
@@ -1395,9 +1395,9 @@ export const useTerrain = create<TerrainState>((set, get) => ({
     saveInventory(next)
   },
 
-  gainMarker: () => {
+  gainMarker: (tier = 12) => {
     const inv = get().inventory
-    let next: Inventory = { ...inv, markers: (inv.markers ?? 0) + 1 }
+    let next: Inventory = tier === 12 ? { ...inv, markers: (inv.markers ?? 0) + 1 } : { ...inv, markerTiers: { ...inv.markerTiers, [String(tier)]: (inv.markerTiers?.[String(tier)] ?? 0) + 1 } }
     if (!next.hotbar.includes(MARKER_ID)) next = backOnBar(next, MARKER_ID)
     saveInventory(next)
   },

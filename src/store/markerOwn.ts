@@ -11,12 +11,38 @@
 import type { NostrEvent } from '../lib/events'
 import { MARKER_KIND, newerEntry } from '../lib/marker/markerEntry'
 
+/**
+ * Where a row is kept: a sealed tier's room by its own lookup id (each tier's room has its own height, so its own id);
+ * a sign of a public tier (Lattice, Nexus, Sector: DECK-0010 §8.19.12.4), which stands in the Grid's bag beside the
+ * Grid's own Marker, by the Grid's lookup id and its tier, "<lookup>:20".
+ */
+export function ownMarkerKey(lookupId: string, tier = 12): string {
+  return tier === 20 || tier === 24 || tier === 30 ? `${lookupId}:${tier}` : lookupId
+}
+/** The bag's lookup id of a row's key (the part before any ":<tier>"). */
+export const lookupOfKey = (key: string): string => key.split(':')[0]
+const OWN_KEY = /^[0-9a-f]{64}(?::(?:20|24|30))?$/
+
 /** One room's own entry. */
 export interface OwnMarker {
   /** The signed entry, standing or picked up. */
   entry: NostrEvent
-  /** The room's region key at height 12, hex. */
+  /** The room's region key, hex: the key of the bag the entry is in (the Grid's, for a sign). */
   keyHex: string
+  /**
+   * Which size of Region Marker stands here (terrainDb.ts Inventory markerTiers), when it is not the entry's own tier:
+   * a bigger Marker may name a smaller region (owner, 2026-12-31), and picking it up gives that bigger one back.
+   */
+  item?: number
+  /**
+   * A public tier's name record (kind 33346, DECK-0010 §8.19.12.3) as signed, proof and all, kept until a relay has
+   * taken it: a proof can be hours of work, and a relay that refuses the kind must never lose it.
+   */
+  record?: NostrEvent
+  /** Whether a relay took `record`. */
+  recordSent?: boolean
+  /** Why the last send of `record` was refused, in words, or absent. */
+  recordRefused?: string
   /** Whether a relay took a bag carrying this entry. */
   published: boolean
   /** When its last change was made on this device (ms), for one change a minute (§8.19.6). */
@@ -37,11 +63,16 @@ function tidy(v: unknown, owner: string): Record<string, OwnMarker> {
   if (!v || typeof v !== 'object') return out
   for (const [lookup, raw] of Object.entries(v as Record<string, unknown>)) {
     const r = raw as Partial<OwnMarker> | null
-    if (!HEX64.test(lookup) || !r || typeof r !== 'object' || !r.entry || typeof r.entry !== 'object') continue
+    if (!OWN_KEY.test(lookup) || !r || typeof r !== 'object' || !r.entry || typeof r.entry !== 'object') continue
     const e = r.entry as NostrEvent
     if (e.kind !== MARKER_KIND || e.pubkey !== owner || typeof e.id !== 'string' || !Array.isArray(e.tags)) continue
     if (typeof r.keyHex !== 'string' || !HEX64.test(r.keyHex)) continue
-    out[lookup] = { entry: e, keyHex: r.keyHex, published: r.published === true, changedAt: Number.isFinite(r.changedAt) ? Number(r.changedAt) : 0 }
+    const rec = r.record && typeof r.record === 'object' && (r.record as NostrEvent).kind === 33346 && (r.record as NostrEvent).pubkey === owner ? r.record as NostrEvent : undefined
+    out[lookup] = {
+      entry: e, keyHex: r.keyHex, published: r.published === true, changedAt: Number.isFinite(r.changedAt) ? Number(r.changedAt) : 0,
+      ...(Number.isInteger(r.item) ? { item: r.item } : {}),
+      ...(rec ? { record: rec, recordSent: r.recordSent === true, ...(typeof r.recordRefused === 'string' ? { recordRefused: r.recordRefused } : {}) } : {}),
+    }
   }
   return out
 }
@@ -74,14 +105,15 @@ export function onOwnMarkers(fn: () => void): () => void {
   return () => { listeners.delete(fn) }
 }
 
-/** Keep `owner`'s entry for room `lookupId`. A newer entry only: an older one (a relay's stale copy) changes nothing. */
+/** Keep `owner`'s entry for room `lookupId` (a key of ownMarkerKey). A newer entry only: an older one (a relay's stale copy) changes nothing. */
 export function keepOwnMarker(owner: string, lookupId: string, row: OwnMarker): boolean {
   const all = { ...ownMarkers(owner) }
   const had = all[lookupId]
   // The same rule as the record's merge (markerSync.ts newerMark): the later written, a tie to the lower id.
   if (had && had.entry.id !== row.entry.id && !newerEntry(had.entry, row.entry)) return false
-  if (had && had.entry.id === row.entry.id && had.published === row.published && had.changedAt === row.changedAt) return false
-  all[lookupId] = row
+  if (had && had.entry.id === row.entry.id && had.published === row.published && had.changedAt === row.changedAt && had.record?.id === row.record?.id && had.recordSent === row.recordSent) return false
+  // What this device knows that a copy from elsewhere may not carry: which size stands here, and a record not yet sent.
+  all[lookupId] = had ? { ...row, item: row.item ?? had.item, ...(row.record || !had.record ? {} : { record: had.record, recordSent: had.recordSent, recordRefused: had.recordRefused }) } : row
   memory.set(owner, all)
   try { storage()?.setItem(KEY(owner), JSON.stringify(all)) } catch { /* private mode: this visit's own */ }
   for (const fn of [...listeners]) { try { fn() } catch { /* a listener's own trouble */ } }

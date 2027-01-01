@@ -7,7 +7,9 @@
 import quarryIcon from '../assets/quarry-charge.png'
 import quarryPlusIcon from '../assets/quarry-charge-plus.png'
 import auroraIcon from '../assets/aurora.png'
-import markerIcon from '../assets/region-marker.png'
+import { markerIconOf } from '../lib/marker/markerIcons'
+import { markerSlotSize } from '../lib/marker/markerItems'
+import { useCyberspace } from '../store/useCyberspace'
 import voidsirenIcon from '../assets/voidsiren.png'
 import hammerIcon from '../assets/default-hammer-head.png'
 import { compilerArt, podArt } from './salvageArt'
@@ -32,8 +34,8 @@ export function ItemFace({ id, inv, size }: { id: number; inv: Inventory; size?:
   if (isFlareSlot(id)) return <FlareFace block={flareBlockOfSlot(id)} size={size ?? 34} />
   // The Aurora: the Sky Projector, drawn once from its model (assets/aurora.png, by scripts/aurora-icon.mjs), as the pod's picture is.
   if (isAurora(id)) return <img className="terrain-slot__aurora-art" src={auroraIcon} alt="" aria-hidden draggable={false} />
-  // The Region Marker: the Tablet Disc, its designer's render of the model (assets/region-marker.png).
-  if (isMarker(id)) return <img className="terrain-slot__aurora-art" src={markerIcon} alt="" aria-hidden draggable={false} />
+  // The Region Marker: its designer's render, of the biggest size free (lib/marker/markerIcons.ts, lib/marker/markerItems.ts).
+  if (isMarker(id)) return <img className="terrain-slot__aurora-art" src={markerIconOf(markerSlotSize(inv, useCyberspace.getState().identity.pubkey))} alt="" aria-hidden draggable={false} />
   // The Voidsiren, drawn once from its model (assets/voidsiren.png, by scripts/voidsiren-icon.mjs).
   if (isVoidsiren(id)) return <img className="terrain-slot__aurora-art" src={voidsirenIcon} alt="" aria-hidden draggable={false} />
   return <Swatch id={id} />

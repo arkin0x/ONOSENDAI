@@ -71,6 +71,10 @@ const baseDeps = (): Parameters<typeof setMarkerDeps>[0] & object => ({
     verify: (e) => verifyEvent(e),
     mutes: () => muted,
     inGame: () => false,
+    // The Grid's own tests: the other tiers are read in markerTiers.test.ts.
+    tiersOn: () => false,
+    publish: async () => ({ ok: false, reason: 'test' }),
+    queryNames: async () => [],
 })
 afterEach(() => { resetMarkersForTest(); setMarkerDeps(null); setMarkerOnForTest(null) })
 
@@ -129,7 +133,7 @@ describe('yours', () => {
     expect(beginMarkerPlacing(at(17n), 0, at(0n), 1)).toBe(TOO_FAR)
     expect(beginMarkerPlacing(at(5n), 0, at(0n), 0)).toBe(NONE_LEFT)
     expect(beginMarkerPlacing(at(5n), 0, at(0n), 1)).toBeNull()
-    expect(useMarkers.getState().placing).toEqual({ at: at(5n), plane: 0 })
+    expect(useMarkers.getState().placing).toEqual({ at: at(5n), plane: 0, tier: 12 })
     expect(placeMarker('', '', 1)).not.toBeNull()
     expect(placeMarker('Quiet Stacks', 'Old servers.\r\nWalk in slowly.', 1)).toBeNull()
     await wait(); await wait()

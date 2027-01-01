@@ -67,6 +67,7 @@ import { VOIDSIREN_ID, VOIDSIREN_NAME } from '../voidsiren/item'
 import { TOUR_BUILDS_NOTHING, tourBuildsNothing } from '../../store/tourBuilds'
 import { TOO_BIG_LINE, nearMiss, nearMissLine, naturalOf, tooBigBare } from './nearMiss'
 import { askBeforeSmash, askDue, dropSmashAsk, smashAsk, smashAsking } from './smashConfirm'
+import { markerItemName } from '../marker/markerRecipe'
 
 // Whether the Compiler is the chosen slot: with the terrain store, where the preview asks it too.
 export { compilerInHand } from '../../store/useTerrain'
@@ -453,8 +454,10 @@ async function takeNow(rowKey: string): Promise<boolean> {
       useTerrain.getState().say(`The Aurora${slotWord(useTerrain.getState().inventory.hotbar.findIndex(isAurora))}.`)
     } else if (toy.prize.type === 'tool' && toy.prize.tool === 'region-marker') {
       // One more each compile (DECK-0010 §8.19), as the Aurora: never spent by placing.
-      useTerrain.getState().gainMarker()
-      useTerrain.getState().say(`The Region Marker${slotWord(useTerrain.getState().inventory.hotbar.findIndex(isMarker))}.`)
+      // One build per size (lib/marker/markerRecipe.ts): the prize names its tier, the Grid's none.
+      const tier = toy.prize.tier ?? 12
+      useTerrain.getState().gainMarker(tier)
+      useTerrain.getState().say(`${markerItemName(tier)}${slotWord(useTerrain.getState().inventory.hotbar.findIndex(isMarker))}.`)
     } else if (toy.prize.type === 'tool' && toy.prize.tool === 'salvage') {
       // Into the bag, on no tool until you fit it there (terrain/SalvageCard.tsx); one prize makes one, however often it is taken.
       useTerrain.getState().gainSalvage(toy.prize.tier, toy.rowKey)

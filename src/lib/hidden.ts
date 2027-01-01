@@ -56,7 +56,7 @@
 
 import { AURORA_HEIGHT, AURORA_KIND, oneStanding, readAuroraEntry, roomBaseOf, type Aurora } from './aurora/auroraEntry'
 import { WELL_HEIGHT, WELL_KIND, readWellEntry } from './gravityWell/wellRules'
-import { MARKER_HEIGHT, MARKER_KIND, oneStandingMarker, readMarkerEntry, type Marker } from './marker/markerEntry'
+import { MARKER_KIND, MARKER_TIERS, SEALED_TIERS, SIGN_ROOM_HEIGHT, entryTier, isPublicTier, oneStandingMarker, readMarkerEntry, roomBaseAt, type Marker } from './marker/markerEntry'
 import { doorHeightOf, isDoor, lookPayloadPasses } from './looks'
 import { doorRefusal } from './doors'
 import { getEventHash, getPublicKey } from 'nostr-tools/pure'
@@ -1444,7 +1444,7 @@ export interface PlacedEntry {
   id: string
   owner: string
   title: string
-  /** The height of the region it names (a Marker's tier: 12, the Grid). */
+  /** The height of the region it names (a Marker's tier: 5, 8, 12 or 16 for its room's, 20, 24 or 30 for a sign in a Grid). */
   tier: number
   plane: Plane
 }
@@ -1614,7 +1614,7 @@ async function openBag(outer: NostrEvent, regionKey: Uint8Array, taken: BagRoom,
   const wellRead = wellReading(entries.filter((e) => !!e && typeof e === 'object' && !Array.isArray(e) && (e as Rumor).kind === WELL_KIND), outer, heightKnown ? regionHeight : null, origin)
   // A Region Marker (DECK-0010 §8.19) the same: read, named in the bag panels (PlacedEntry), never taken.
   const marker = markerReading(entries.filter((e) => !!e && typeof e === 'object' && !Array.isArray(e) && (e as Rumor).kind === MARKER_KIND), outer, heightKnown ? regionHeight : null, origin)
-  const placed: PlacedEntry[] = marker.standing ? [{ kind: 'marker', id: marker.standing.id, owner: marker.standing.owner, title: marker.standing.title, tier: MARKER_HEIGHT, plane: marker.standing.plane }] : []
+  const placed: PlacedEntry[] = marker.standing.map((m) => ({ kind: 'marker' as const, id: m.id, owner: m.owner, title: m.title, tier: m.tier, plane: m.plane }))
   noteReading(outer.id, { entries: entries.length, readable: items.length + auroraRead + wellRead + marker.readable, opaque: false, ...(live > 0 ? { auroras: live } : {}), ...(placed.length > 0 ? { placed } : {}), ...(skipped > 0 ? { skipped } : {}), ...(tally.refused > 0 ? { refused: tally.refused } : {}) })
   return items
 }
@@ -1792,18 +1792,26 @@ function auroraReading(found: readonly unknown[], outer: NostrEvent, height: num
  * A bag's Region Marker entries (DECK-0010 §8.19.7): how many pass the reader's checks, standing or picked up, and the
  * owner's one standing Marker among them (a bag has one owner). Only a height-12 bag holds one, when its height is known.
  */
-function markerReading(found: readonly unknown[], outer: NostrEvent, height: number | null, origin?: RegionOrigin): { readable: number; standing: Marker | null } {
-  if (found.length === 0 || (height !== null && height !== MARKER_HEIGHT)) return { readable: 0, standing: null }
+function markerReading(found: readonly unknown[], outer: NostrEvent, height: number | null, origin?: RegionOrigin): { readable: number; standing: Marker[] } {
+  // A bag of a sealed tier's room holds that tier's Marker; a Grid's holds its Marker and the owner's signs of the public
+  // tiers (DECK-0010 §8.19.4, §8.19.12.4). A bag of another height holds none.
+  if (found.length === 0 || (height !== null && !(SEALED_TIERS as readonly number[]).includes(height))) return { readable: 0, standing: [] }
   const nowS = Math.floor(Date.now() / 1000)
   const read: Marker[] = []
   for (const e of found) {
-    const c = (e as Rumor).tags?.find?.((t) => t[0] === 'C')?.[1]
-    let roomBase = origin ? roomBaseOf(origin.at) : null
-    if (!roomBase && typeof c === 'string') { try { const p = coordToXyz(hexToCoord(c)); roomBase = roomBaseOf({ x: p.x, y: p.y, z: p.z }) } catch { roomBase = null } }
-    const m = roomBase ? readMarkerEntry(e, { bagPubkey: outer.pubkey, bagCreatedAt: outer.created_at, roomBase, nowS, verify: verifyOnce }) : null
+    // The room's height: the bag's when known, else the one its tier tag says (a sign's room is the Grid).
+    const t = entryTier(e)
+    const roomHeight = height ?? (isPublicTier(t) ? SIGN_ROOM_HEIGHT : t)
+    if (!(SEALED_TIERS as readonly number[]).includes(roomHeight)) continue
+    const c = (e as Rumor).tags?.find?.((tg) => tg[0] === 'C')?.[1]
+    let roomBase = origin ? roomBaseAt(origin.at, roomHeight) : null
+    if (!roomBase && typeof c === 'string') { try { const p = coordToXyz(hexToCoord(c)); roomBase = roomBaseAt({ x: p.x, y: p.y, z: p.z }, roomHeight) } catch { roomBase = null } }
+    const m = roomBase ? readMarkerEntry(e, { bagPubkey: outer.pubkey, bagCreatedAt: outer.created_at, roomBase, roomHeight, nowS, verify: verifyOnce }) : null
     if (m) read.push(m)
   }
-  return { readable: read.length, standing: oneStandingMarker(read) }
+  // One standing per tier, smallest first.
+  const standing = MARKER_TIERS.map((tier) => oneStandingMarker(read, tier)).filter((m): m is Marker => m !== null)
+  return { readable: read.length, standing }
 }
 
 /** How many of a bag's gravity well entries pass the reader's checks (DECK-0010 §8.12.8), standing or picked up. */

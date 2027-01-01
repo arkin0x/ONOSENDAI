@@ -15,9 +15,9 @@ import { sameArrangement } from '../../blueprint/recipes'
 import { isHiddenLookup } from '../../blueprint/hiddenRecipes'
 import { CHROMEBLADE, LENS, STRUT } from '../../materials/materialRecipes'
 import { VOIDPEARL } from '../../voidsiren/recipe'
-import { MARKER_ID, emptyInventory, markersHeld, placeable, withMarkers } from '../../terrain/terrainDb'
+import { MARKER_ID, emptyInventory, markersHeld, markersOfTier, placeable, withMarkerTier, withMarkers } from '../../terrain/terrainDb'
 import { keptTools, ownsTool } from '../../terrain/hotbarSlots'
-import { MARKER_KEY_HEX, MARKER_LOOKUP, MARKER_RECIPE, MARKER_TYPES } from '../markerRecipe'
+import { MARKER_BUILD_TIERS, MARKER_KEY_HEX, MARKER_LOOKUP, MARKER_RECIPE, MARKER_TIER_RECIPES, MARKER_TYPES, markerItemName, markerVoidpearls } from '../markerRecipe'
 import { MARKER_RELEASED, markerAsked, markerOn, markersGranted, setMarkerGrantForTest, setMarkerOnForTest } from '../markerFlag'
 
 afterEach(() => { setMarkerOnForTest(null); setMarkerGrantForTest(0) })
@@ -79,5 +79,44 @@ describe('the switch', () => {
     expect(placeable(inv)).toBe(MARKER_ID)
     expect(withMarkers(inv, 3).hotbar.filter((h) => h === MARKER_ID)).toHaveLength(1)
     expect(withMarkers(inv, 0).hotbar).not.toContain(MARKER_ID)
+  })
+})
+
+describe('the sizes (owner, 2026-12-31: one more Voidpearl each rank)', () => {
+  it('are seven builds, one blueprint, Voidpearl 1 to 7 in the column over the Lens, the rest the Grid\'s', () => {
+    const builds = CARD_BUILDS.filter((b) => b.cardId === MARKER_CARD_ID)
+    expect(builds.map((b) => b.name)).toEqual(MARKER_BUILD_TIERS.map(markerItemName))
+    expect(new Set(builds.map((b) => b.lookup))).toEqual(new Set([MARKER_LOOKUP]))
+    for (const [i, t] of MARKER_BUILD_TIERS.entries()) {
+      const r = MARKER_TIER_RECIPES[t]
+      const n: Record<number, number> = {}
+      for (const id of r.cells) if (id) n[id] = (n[id] ?? 0) + 1
+      expect(n).toEqual({ [CHROMEBLADE]: 16, [LENS]: 1, [VOIDPEARL]: i + 1, [STRUT]: 2 })
+      expect(markerVoidpearls(t)).toBe(i + 1)
+      // Never taller than the Compiler reaches (16).
+      expect(r.size[1]).toBeLessThanOrEqual(16)
+    }
+    expect(MARKER_TIER_RECIPES[30].size).toEqual([3, 8, 3])
+    // No two sizes build alike, so a build yields exactly one size.
+    for (const a of MARKER_BUILD_TIERS) for (const b of MARKER_BUILD_TIERS) if (a !== b) expect(sameArrangement(MARKER_TIER_RECIPES[a], MARKER_TIER_RECIPES[b])).toBe(false)
+  })
+  it('are called by their tier, the Grid still The Region Marker, and each prize names its size', () => {
+    expect(markerItemName(12)).toBe('The Region Marker')
+    expect(markerItemName(5)).toBe('The Chunk Region Marker')
+    expect(markerItemName(30)).toBe('The Sector Region Marker')
+    const prize = { type: 'tool', tool: 'region-marker', tier: 20 }
+    expect(isPrize(prize)).toBe(true)
+    expect(isPrize({ ...prize, tier: 13 })).toBe(false)
+    expect(toolName(prize as never)).toBe('The Lattice Region Marker')
+  })
+  it('are held apart in the bag, one slot for them all', () => {
+    setMarkerOnForTest(true)
+    let inv = withMarkerTier(emptyInventory(), 5, 2)
+    expect(inv.hotbar.filter((h) => h === MARKER_ID)).toHaveLength(1)
+    inv = withMarkerTier(inv, 20, 1)
+    expect([markersOfTier(inv, 5), markersOfTier(inv, 20), markersOfTier(inv, 12), markersHeld(inv)]).toEqual([2, 1, 0, 3])
+    // The Grid's count gone, the slot stays while other sizes are held.
+    expect(withMarkers(inv, 0).hotbar).toContain(MARKER_ID)
+    expect(withMarkerTier(withMarkerTier(inv, 5, 0), 20, 0).hotbar).not.toContain(MARKER_ID)
   })
 })

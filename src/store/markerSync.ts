@@ -5,7 +5,7 @@
  *
  * | Section | What | Kept here in | Merge |
  * |---|---|---|---|
- * | `mk` | by room lookup id, your newest Marker entry there and the room's key | store/markerOwn.ts | the newer entry (created_at, then the lower id) |
+ * | `mk` | by room lookup id ("<lookup>:<tier>" for a public tier's sign), your newest Marker entry there, the room's key, the size standing there, and a name record not yet taken by a relay | store/markerOwn.ts | the newer entry (created_at, then the lower id) |
  *
  * Why its own record: a placed Marker's entry is also in your bag of its room, so any device standing there reads it;
  * what this carries is where they all are, so every device counts the Markers left in your bag the same
@@ -28,8 +28,12 @@ import { useCyberspace } from './useCyberspace'
 
 export const MARKERS_D_PREFIX = 'onosendai/markers/'
 
-/** One room's entry as the record carries it: the signed entry and the room's key. */
-export interface MarkerMark { e: NostrEvent; k: string }
+/**
+ * One room's entry as the record carries it: the signed entry and the room's key; `i`, the size of Marker standing there
+ * when it is bigger than the entry's tier; and `r`, a public tier's name record (kind 33346) while no relay has taken it
+ * yet, so another device of yours never loses a proof that may have cost hours.
+ */
+export interface MarkerMark { e: NostrEvent; k: string; i?: number; r?: NostrEvent }
 
 const HEX64 = /^[0-9a-f]{64}$/
 const SIG = /^[0-9a-f]{128}$/
@@ -43,8 +47,16 @@ export function readMarkerMark(v: unknown): MarkerMark | null {
   if (e.kind !== MARKER_KIND || typeof e.id !== 'string' || !HEX64.test(e.id) || typeof e.pubkey !== 'string' || !HEX64.test(e.pubkey)) return null
   if (typeof e.sig !== 'string' || !SIG.test(e.sig) || !Number.isSafeInteger(e.created_at) || typeof e.content !== 'string') return null
   if (!Array.isArray(e.tags) || !e.tags.every((t) => Array.isArray(t) && t.every((x) => typeof x === 'string'))) return null
-  return { e: { id: e.id, pubkey: e.pubkey, created_at: e.created_at!, kind: e.kind, tags: e.tags.map((t) => [...t]), content: e.content, sig: e.sig }, k: o.k }
+  const mark: MarkerMark = { e: { id: e.id, pubkey: e.pubkey, created_at: e.created_at!, kind: e.kind, tags: e.tags.map((t) => [...t]), content: e.content, sig: e.sig }, k: o.k }
+  if (Number.isInteger(o.i) && [5, 8, 12, 16, 20, 24, 30].includes(o.i as number)) mark.i = o.i as number
+  const r = o.r as Partial<NostrEvent> | undefined
+  if (r && typeof r === 'object' && r.kind === 33346 && r.pubkey === e.pubkey && typeof r.id === 'string' && HEX64.test(r.id) && typeof r.sig === 'string' && SIG.test(r.sig)
+    && Number.isSafeInteger(r.created_at) && typeof r.content === 'string' && Array.isArray(r.tags) && r.tags.every((t) => Array.isArray(t) && t.every((x) => typeof x === 'string'))) {
+    mark.r = { id: r.id, pubkey: r.pubkey, created_at: r.created_at!, kind: r.kind, tags: r.tags.map((t) => [...t]), content: r.content, sig: r.sig }
+  }
+  return mark
 }
+const OWN_KEY = /^[0-9a-f]{64}(?::(?:20|24|30))?$/
 
 /** The newer of two: created_at, then the lower id. */
 export const newerMark = (a: MarkerMark, b: MarkerMark): MarkerMark => (newerEntry(a.e, b.e) ? b : a)
@@ -54,7 +66,7 @@ export const MARKER_RULES = { mk: { valid: readMarkerMark, merge: newerMark } sa
 /** What this device holds for `me`, as the record. */
 export function markersLocal(me: string): SelfRecord {
   const mk: Record<string, unknown> = {}
-  for (const [lookup, row] of Object.entries(ownMarkers(me))) mk[lookup] = { e: row.entry, k: row.keyHex }
+  for (const [lookup, row] of Object.entries(ownMarkers(me))) mk[lookup] = { e: row.entry, k: row.keyHex, ...(row.item !== undefined ? { i: row.item } : {}), ...(row.record && !row.recordSent ? { r: row.record } : {}) }
   return Object.keys(mk).length > 0 ? { mk } : {}
 }
 
@@ -62,9 +74,9 @@ export function markersLocal(me: string): SelfRecord {
 export function markersAdopt(me: string, remote: SelfRecord): void {
   for (const [lookup, raw] of Object.entries(remote.mk ?? {})) {
     const m = readMarkerMark(raw)
-    if (!m || !HEX64.test(lookup) || m.e.pubkey !== me) continue
+    if (!m || !OWN_KEY.test(lookup) || m.e.pubkey !== me) continue
     const had = ownMarkerIn(me, lookup)
-    keepOwnMarker(me, lookup, { entry: m.e, keyHex: m.k, published: true, changedAt: had?.changedAt ?? 0 })
+    keepOwnMarker(me, lookup, { entry: m.e, keyHex: m.k, published: true, changedAt: had?.changedAt ?? 0, ...(m.i !== undefined ? { item: m.i } : {}), ...(m.r ? { record: m.r, recordSent: false } : {}) })
   }
 }
 

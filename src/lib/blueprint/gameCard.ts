@@ -12,6 +12,7 @@ import { madeAbout, materialByCard } from '../materials/materialRecipes'
 import { blockName } from '../terrain/blocks'
 import { VOIDSIREN_NAME } from '../voidsiren/recipe'
 import { AMMO_CAN_CARD_ID, AMMO_CAN_NAME, AMMO_CAN_WHAT } from '../ships/ammoCan'
+import { markerItemName } from '../marker/markerRecipe'
 
 /** The game as a blueprint's maker: never a key, shown as ONOSENDAI. */
 export const GAME_MAKER = 'onosendai'
@@ -177,7 +178,7 @@ export const isCompilerPrize = (p: { type: string; tool?: string }): boolean => 
 export const LATER_NAME = 'A prize from a newer version'
 export const LATER_WHAT = 'This version cannot open it yet. It waits here.'
 /** What a tool prize is called. */
-export const toolName = (p: { type: string; tool?: string; tier?: number }): string => (shipOfPrize(p) ? shipOfPrize(p)!.name : isSalvagePrize(p) ? salvageName(p.tier) : isQuarryPrize(p) ? QUARRY_NAME : isQuarryPlusPrize(p) ? QUARRY_PLUS_NAME : isFlarePrize(p) ? 'Beacon Flare' : isPodPrize(p) ? POD_NAME : isMissilePrize(p) ? MISSILE_NAME : isAuroraPrize(p) ? AURORA_NAME : isMarkerPrize(p) ? MARKER_PRIZE_NAME : isVoidsirenPrize(p) ? VOIDSIREN_NAME : isAmmoCanPrize(p) ? AMMO_CAN_NAME : isCompilerPrize(p) ? 'The Compiler' : LATER_NAME)
+export const toolName = (p: { type: string; tool?: string; tier?: number }): string => (shipOfPrize(p) ? shipOfPrize(p)!.name : isSalvagePrize(p) ? salvageName(p.tier) : isQuarryPrize(p) ? QUARRY_NAME : isQuarryPlusPrize(p) ? QUARRY_PLUS_NAME : isFlarePrize(p) ? 'Beacon Flare' : isPodPrize(p) ? POD_NAME : isMissilePrize(p) ? MISSILE_NAME : isAuroraPrize(p) ? AURORA_NAME : isMarkerPrize(p) ? markerItemName(p.tier ?? 12) : isVoidsirenPrize(p) ? VOIDSIREN_NAME : isAmmoCanPrize(p) ? AMMO_CAN_NAME : isCompilerPrize(p) ? 'The Compiler' : LATER_NAME)
 /** What a tool or a block prize does, where it waits to be taken and in what you hold (owner, 2026-12-27: "a proper description" that "explains what it does"). */
 export function toolWhat(p: { type: string; tool?: string; tier?: number; block?: number; count?: number }): string {
   const ship = shipOfPrize(p)

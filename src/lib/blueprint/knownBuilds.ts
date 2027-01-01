@@ -32,8 +32,8 @@ import { SALVAGE_TIERS, salvageName } from '../salvage/salvage'
 import { flareOf } from '../flare/flareRecipe'
 import { AURORA_RECIPE } from '../aurora/auroraRecipe'
 import { VOIDSIREN_LOOKUP, VOIDSIREN_NAME, VOIDSIREN_RECIPE } from '../voidsiren/recipe'
-import { MARKER_LOOKUP, MARKER_RECIPE } from '../marker/markerRecipe'
-import { MARKER_CARD_ID, MARKER_PRIZE_NAME } from './gameCard'
+import { MARKER_BUILD_TIERS, MARKER_LOOKUP, MARKER_TIER_RECIPES, markerItemName } from '../marker/markerRecipe'
+import { MARKER_CARD_ID } from './gameCard'
 import { MATERIAL_RECIPES } from '../materials/materialRecipes'
 import { WELL_CORES, coreBox, wellCoreTurns, wellCoresOpen } from '../gravityWell/wellCore'
 import { materialsOn } from '../materials/released'
@@ -120,7 +120,12 @@ export const CARD_BUILDS: ReadonlyArray<GameBuild & { cardId: string; lookup: st
   })),
   { name: VOIDSIREN_NAME, one: 'Voidsiren', cardId: VOIDSIREN_CARD_ID, arrangement: VOIDSIREN_RECIPE, lookup: VOIDSIREN_LOOKUP, prize: { type: 'tool', tool: 'voidsiren' } },
   // The Region Marker's, whose card comes only while the Marker is on (lib/marker/markerFlag.ts); smash.ts compiles it only then.
-  { name: MARKER_PRIZE_NAME, one: 'Region Marker', cardId: MARKER_CARD_ID, arrangement: MARKER_RECIPE, lookup: MARKER_LOOKUP, prize: { type: 'tool', tool: 'region-marker' } },
+  // One build per size (lib/marker/markerRecipe.ts MARKER_TIER_RECIPES), all under the one blueprint's lookup: the Grid's
+  // prize carries no tier, as it always has; every other size names its tier.
+  ...MARKER_BUILD_TIERS.map((tier) => ({
+    name: markerItemName(tier), one: markerItemName(tier).replace(/^The /, ''), cardId: MARKER_CARD_ID, arrangement: MARKER_TIER_RECIPES[tier], lookup: MARKER_LOOKUP,
+    prize: tier === 12 ? { type: 'tool' as const, tool: 'region-marker' as const } : { type: 'tool' as const, tool: 'region-marker' as const, tier },
+  })),
   { name: QUARRY_PLUS_NAME, makes: QUARRY_PLUS_NAME, one: QUARRY_PLUS_NAME, cardId: QUARRY_PLUS_CARD_ID, arrangement: QUARRY_PLUS_RECIPE, lookup: QUARRY_PLUS_LOOKUP, prize: { type: 'tool', tool: 'quarry-charge-plus', count: QUARRY_PLUS_COUNT } },
   // The Ammo Can's, which comes once you own a ship with a gatling (gameBlueprint.ts AMMO_CAN_GIFT).
   { name: AMMO_CAN_NAME, makes: 'an Ammo Can', one: AMMO_CAN_NAME, cardId: AMMO_CAN_CARD_ID, arrangement: AMMO_CAN_RECIPE, lookup: AMMO_CAN_LOOKUP, prize: { type: 'tool', tool: 'ammo-can', count: AMMO_CAN_COUNT } },

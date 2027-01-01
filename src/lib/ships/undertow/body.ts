@@ -128,7 +128,7 @@ export function buildUndertowBody(opts: { lite?: boolean; seat?: boolean } = {})
   const built = (undertow as unknown as (m: unknown, c: unknown, o: unknown) => Built)(mats, col, { lite: !!opts.lite, cockpit: !!opts.seat, speed: speedM ?? undefined })
   const group = built.group
   // The antigrav field, in the track's space beside the hull (never on the light craft). From the seat: the nose pads' and the waves.
-  const aura: UndertowField | null = opts.lite ? null : buildField(opts.seat ? FIELD_PADS.filter((p) => p[1] < 0) : FIELD_PADS, VIOLET)
+  const aura: UndertowField | null = opts.lite ? null : buildField(opts.seat ? FIELD_PADS.filter((p) => p[1] < 0) : FIELD_PADS, VIOLET, { seat: !!opts.seat })
   if (aura) group.add(aura.group)
   const hullRest = built.body.position.y
   const glass = meshesOf(group).filter((m) => m.name === 'glass' || m.name === 'slot')

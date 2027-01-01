@@ -21,7 +21,8 @@ export function speedSvg(o: SpeedInput): string {
   const bottom = h * (1 - Math.min(0.6, Math.max(0, o.clearBottom ?? 0)))
   const size = (phone ? 40 : 48) * s
   const cx = w / 2
-  const y = phone ? Math.min(h * 0.7, bottom - size * 1.2) : Math.min(h * 0.84, bottom - size * 0.9)
+  // On a phone over the thumbs' controls (LOOK stands from about 62% down), on a wide screen low in the middle.
+  const y = phone ? Math.min(h * 0.58, bottom - size * 1.2) : Math.min(h * 0.84, bottom - size * 0.9)
   const d = speedDigits(speed)
   const font = `font-family="'Monaspace Krypton', 'Monaspace Argon', ui-monospace, monospace" font-weight="500" fill="#fff"`
   let out = `<defs><filter id="uw-sh" x="-20%" y="-20%" width="140%" height="140%"><feDropShadow dx="0" dy="1" stdDeviation="2.5" flood-color="#000" flood-opacity="0.85"/></filter></defs>`

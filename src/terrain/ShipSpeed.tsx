@@ -36,12 +36,13 @@ const PAD_GAP_PX = 6
 
 /**
  * On a touch layout JUMP and ACCEL stand over the hotbar's right end, where the readout goes (owner, 2026-12-31): the
- * pad steps up just enough to clear it (--speed-lift on the page, read by .walkside), and the readout keeps its place.
+ * pad steps up just enough to clear it (--speed-lift on the page, read by .walkside and .hoverdrive), and the readout keeps its place.
  */
 function liftPad(box: HTMLDivElement): void {
   const root = document.documentElement
   const was = parseFloat(root.style.getPropertyValue('--speed-lift')) || 0
-  const keys = [...document.querySelectorAll('.walkside > .touchpad__key')].map((k) => k.getBoundingClientRect()).filter((r) => r.width > 0)
+  // UNDERTOW's DRIVE pad (hud/HoverPads.tsx) stands there in ACCEL's place, and steps up the same.
+  const keys = [...document.querySelectorAll('.walkside > .touchpad__key, .hoverdrive')].map((k) => k.getBoundingClientRect()).filter((r) => r.width > 0)
   let lift = 0
   if (keys.length) {
     const p = { left: Math.min(...keys.map((r) => r.left)), right: Math.max(...keys.map((r) => r.right)), bottom: Math.max(...keys.map((r) => r.bottom)) }

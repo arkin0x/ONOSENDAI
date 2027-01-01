@@ -27,7 +27,7 @@ import { floatFrame, hoverFrame, hoverReset } from '../lib/ships/undertow/hover'
 import { padBrake } from '../lib/ships/undertow/pad'
 import { undertowLive } from '../lib/ships/undertow/state'
 // The seated hovercraft's knobs (UNDERTOW's, APSIS's or NOCTURNE's: lib/ships/hover/profile.ts, set by hover/sync.ts), read live.
-import { HOVER as UNDERTOW_TUNE } from '../lib/ships/hover/profile'
+import { HOVER } from '../lib/ships/hover/profile'
 import '../lib/ships/hover/sync'
 import { UNDERTOW_SCALE, UNDERTOW_SPAN } from '../lib/ships/undertow/look'
 import { edgeL, edgeR } from '../lib/track/pieces'
@@ -298,14 +298,14 @@ function stepRide(dt: number): void {
   // A hovercraft (UNDERTOW, lib/ships/undertow/hover.ts): its airbrakes and the path lagging the nose; the full brake.
   const steerYaw = steerRate(shipFlight.strafe, speed, g)
   const hv = g.hover ? hoverFrame(dt, shipFlight.strafe, steerYaw, open, padBrake()) : null
-  const fullBrake = hv ? hv.full * UNDERTOW_TUNE.fullBrake : 0
+  const fullBrake = hv ? hv.full * HOVER.fullBrake : 0
   const asked = open ? Math.max(0, Math.min(shipDrive.cruise, shipDrive.cap)) : 0
   const events = stepRider(c, track.index, track.rider, dt, {
     target: hv && hv.full > 0.5 ? 0 : asked,
     accel: Math.max(1, shipDrive.accel),
     decel: Math.max(1, shipDrive.decel, fullBrake),
     yawRate: hv ? hv.yaw : steerYaw,
-    hover: g.hover ? { wallGravity: UNDERTOW_TUNE.wallRide.gravity, lipBand: UNDERTOW_TUNE.wallRide.lipBand, lipCost: UNDERTOW_TUNE.wallRide.lipCost } : undefined,
+    hover: g.hover ? { wallGravity: HOVER.wallRide.gravity, lipBand: HOVER.wallRide.lipBand, lipCost: HOVER.wallRide.lipCost } : undefined,
     push: shipFlight.strafe,
     laneOn: !!g.lane,
     laneStrength: g.lane?.strength ?? 1,

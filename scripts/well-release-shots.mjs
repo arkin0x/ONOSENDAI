@@ -203,7 +203,8 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name ==
   await hold(COMPILER); await aim()
   await page.waitForTimeout(5000)
   await shot('rel-placed')
-  const inField = await page.evaluate(async () => { const { wellField } = await import('/src/store/wellHold.ts'); return wellField.n })
+  // The field holds the wild wells near too: the placed one is the slot keyed by your own key.
+  const inField = await page.evaluate(async () => { const { wellField } = await import('/src/store/wellHold.ts'); const me = (await import('/src/store/useCyberspace.ts')).useCyberspace.getState().identity.pubkey; const keys = []; for (let i = 0; i < wellField.n; i++) keys.push(wellField.keyOf(i)); return keys.filter((k) => k.startsWith(me)).length })
   check(name, 'the placed Well is in the wells\' field (what orbits, the ship\'s pull and the core\'s wall read)', inField === 1, String(inField))
 
   // 5. The Sailfin, the lowest gear, beside the placed Well: its orbit tube.
@@ -229,11 +230,14 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name ==
   })
   const tube = () => page.evaluate(async () => {
     const o = await import('/src/store/shipOrbit.ts'), { wellField } = await import('/src/store/wellHold.ts')
-    return { fade: o.orbitTube.fade, R: o.orbitTube.R, key: o.orbitTube.key, placed: wellField.keyOf(0), held: o.orbitHeld() }
+    const me = (await import('/src/store/useCyberspace.ts')).useCyberspace.getState().identity.pubkey
+    let placed = ''
+    for (let i = 0; i < wellField.n; i++) if (wellField.keyOf(i).startsWith(me)) placed = wellField.keyOf(i)
+    return { fade: o.orbitTube.fade, R: o.orbitTube.R, key: o.orbitTube.key, placed, held: o.orbitHeld() }
   })
   let t = await tube()
   for (let i = 0; i < 40 && !(t.fade >= 0.9 && t.key === t.placed); i++) { await page.waitForTimeout(500); t = await tube() }
-  check(name, 'the orbit tube shows round the placed Well', t.fade >= 0.9 && t.key !== '' && t.key === t.placed, JSON.stringify(t))
+  check(name, 'the orbit tube shows round the placed Well, its ring an 8-core well\'s', t.fade >= 0.9 && t.key !== '' && t.key === t.placed && t.R === await page.evaluate(async () => (await import('/src/lib/ships/orbit.ts')).ringRadius(8)), JSON.stringify(t))
   await page.evaluate(async () => { const fv = await import('/src/store/followView.ts'), vt = await import('/src/store/viewToggle.ts'); if (!fv.following()) vt.pressView() })
   await page.waitForTimeout(2500)
   await shot('rel-tube-behind')

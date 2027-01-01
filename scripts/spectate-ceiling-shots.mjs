@@ -104,9 +104,22 @@ for (let i = 0; i < 20; i++) {
   await sleep(4_000)
   if (await W.evaluate(async () => (await import('/src/store/useTerrain.ts')).terrainSession !== null)) break
 }
+// The chunks round them developed (open ground, DECK-0009 §3.10a), so what they build is what everyone's field has there:
+// air where they stand, not the ground beneath a spawn. Those out of reach are emptied on this page alone, as other scripts do.
+const developed = await W.evaluate(async () => {
+  const t = await import('/src/store/useTerrain.ts'), w = t.terrainSession.world, st = () => t.useTerrain.getState()
+  const done = []
+  for (let round = 0; round < 60; round++) {
+    for (const slot of w.slots) if (!done.includes(slot.key) && t.developOffered(slot.key)) { await st().develop(slot.key); if (t.terrainSession.surveyedKeys.has(slot.key)) done.push(slot.key) }
+    if (done.length >= 8) break
+    await new Promise((r) => setTimeout(r, 500))
+  }
+  return { developed: done.length, slots: w.slots.length }
+})
+console.log('developed', JSON.stringify(developed))
 const built = await W.evaluate(async () => {
   const t = await import('/src/store/useTerrain.ts'), w = t.terrainSession.world
-  for (const slot of w.slots) { const b = new Uint8Array(32768); w.setBlocks(slot.key, b.slice(), b); slot.surveyed = true; slot.generated = b.slice(); slot.own = b.slice(); t.terrainSession.surveyedKeys.add(slot.key) }
+  for (const slot of w.slots) { if (t.terrainSession.surveyedKeys.has(slot.key)) continue; const b = new Uint8Array(32768); w.setBlocks(slot.key, b.slice(), b); slot.surveyed = true; slot.generated = b.slice(); slot.own = b.slice(); t.terrainSession.surveyedKeys.add(slot.key) }
   t.terrainSession.version++
   const st = () => t.useTerrain.getState()
   st().carry(71, 600); st().carry(1, 1200)

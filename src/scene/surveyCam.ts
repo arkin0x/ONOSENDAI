@@ -29,10 +29,10 @@ import { Matrix4, Quaternion, Vector3, type PerspectiveCamera } from 'three'
 import { alignedOrigin, useCyberspace } from '../store/useCyberspace'
 import { committedAnchor, committedScale } from '../lib/renderFrame'
 import { itemCentre, type ViewAxes } from '../lib/space'
-import { uncoveredBand, type Box } from '../lib/coverBand'
+import type { Box } from '../lib/coverBand'
 import {
   aimShare, bandTangents, distanceOf, fitDistance, moveSeconds, regionCentreOffset, slerpDir, smooth01, splitZoom, surveyDirection,
-  zoomAt, zoomOf, type V3, type ZoomMove,
+  surveyBand, zoomAt, zoomOf, type V3, type ZoomMove,
 } from '../lib/marker/surveyZoom'
 import { surveyCam } from './surveyCamState'
 import { finishSurvey, markSurveySettled, setSurveyDrop, setSurveyEngaged, surveyCardBox, useMarkerSurvey } from '../store/markerSurvey'
@@ -78,6 +78,19 @@ interface Held {
 
 let held: Held | null = null
 
+/**
+ * The survey's own clock, seconds: real time divided by surveyCam.slow (1, or more on a picture script's ask, so a strip
+ * of frames can catch a move that takes a second and a half). Only ever goes forward.
+ */
+let clock = 0
+let clockAt: number | null = null
+function tick(): number {
+  const real = performance.now()
+  if (clockAt !== null) clock += Math.max(0, real - clockAt) / 1000 / Math.max(1, surveyCam.slow)
+  clockAt = real
+  return clock
+}
+
 const AX = { x: 0, y: 1, z: 2 } as const
 /** A cyberspace vector in the render frame of `axes`. */
 function toRender(axes: ViewAxes, v: V3, out: Vector3): Vector3 {
@@ -104,6 +117,7 @@ function scaleBack(): void {
 /** Let go: the scale back, nothing held. */
 function release(): void {
   scaleBack()
+  clockAt = null
   held = null
   surveyCam.engaged = false
   surveyCam.band = null
@@ -126,11 +140,9 @@ function framing(width: number, height: number, left: number, top: number, fov: 
 }
 
 function frame(card: ReturnType<typeof surveyCardBox>, width: number, height: number, left: number, top: number, fov: number): { key: string; band: Box | null } {
-  if (!card) return { key: `${width}x${height}|${fov.toFixed(2)}|-`, band: null }
-  const box = { left: card.left - left, top: card.top - top, right: card.right - left, bottom: card.bottom - top }
-  const band = uncoveredBand(width, height, [{ edge: 'bottom', box }])
-  const whole = band.top === 0 && band.left === 0 && band.right === width && band.bottom === height
-  return { key: `${width}x${height}|${fov.toFixed(2)}|${Math.round(band.left)},${Math.round(band.top)},${Math.round(band.right)},${Math.round(band.bottom)}`, band: whole ? null : band }
+  const box = card ? { left: card.left - left, top: card.top - top, right: card.right - left, bottom: card.bottom - top } : null
+  const band = surveyBand(width, height, box)
+  return { key: `${width}x${height}|${fov.toFixed(2)}|${band ? `${Math.round(band.top)},${Math.round(band.bottom)}` : '-'}`, band }
 }
 
 /** Where the move goes for what is asked now. */
@@ -179,7 +191,7 @@ export function surveyCamApply(camera: PerspectiveCamera, size: { width: number;
   const cs = useCyberspace.getState()
   // WALK ended under it (TERRAIN closed, a spectation): the scale back at once, and nothing to ease home to.
   if (!cs.walking) { release(); finishSurvey(); return }
-  const now = performance.now() / 1000
+  const now = tick()
   rigPos.copy(camera.position)
   rigQuat.copy(camera.quaternion)
   surveyCam.eye.copy(eye)
@@ -254,6 +266,13 @@ export function surveyCamApply(camera: PerspectiveCamera, size: { width: number;
   camera.updateMatrixWorld()
   surveyCam.gibsons = dist
   surveyCam.applied = true
+  // A picture script's trace (surveyCamState trace): where your gibson is on screen each frame, and the scale drawn.
+  const trace = surveyCam.trace
+  if (trace) {
+    const p = scratch.set(c[0], c[1], c[2]).project(camera)
+    trace.push([Math.round(now * 1000), e, (p.x + 1) * size.width / 2, (1 - p.y) * size.height / 2])
+    if (trace.length > 4000) trace.splice(0, trace.length - 4000)
+  }
 }
 
 /** Whether the survey has the scene drawn at `scaleExp` above the scale it began at (the K field rests there: scene/Scene.tsx World). */

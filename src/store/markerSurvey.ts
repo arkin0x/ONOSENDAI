@@ -31,6 +31,7 @@ import { isSurveyTier } from '../lib/marker/surveyZoom'
 import { previewHost } from '../lib/blueprint/devGrant'
 import { addWalkInputCloser } from './walkInput'
 import { useMarkers } from './useMarkers'
+import { surveyCam } from '../scene/surveyCamState'
 
 export interface MarkerSurveyState {
   /** A survey is up: from beginSurvey until the camera is home after endSurvey. */
@@ -121,5 +122,11 @@ export function measureSurveyCard(): void {
 
 // A hook for the picture scripts (scripts/marker-survey-shots.mjs), on a dev server or a preview build only.
 if (typeof window !== 'undefined' && (import.meta.env.DEV || previewHost())) {
-  (window as unknown as { __markerSurvey?: unknown }).__markerSurvey = { beginSurvey, endSurvey, state: () => useMarkerSurvey.getState() }
+  (window as unknown as { __markerSurvey?: unknown }).__markerSurvey = {
+    beginSurvey, endSurvey, state: () => useMarkerSurvey.getState(),
+    // Slow motion and a per-frame trace of where you are on screen, for the strips (scene/surveyCamState.ts).
+    slow: (n: number) => { surveyCam.slow = Math.max(1, n) },
+    trace: (on: boolean) => { surveyCam.trace = on ? [] : null },
+    traced: () => surveyCam.trace?.slice() ?? [],
+  }
 }

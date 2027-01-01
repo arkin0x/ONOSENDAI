@@ -144,6 +144,7 @@ describe('yours', () => {
     expect(e.content).toBe('Old servers.\nWalk in slowly.')
     expect(ownMarkerIn(me.pk, LOOKUP)?.published).toBe(true)
     // Off, nothing stands for PLACE to aim at; on, yours is there to pick up.
+    setMarkerOnForTest(false)
     expect(ownMarkerStandingAt(at(5n), 0)).toBeNull()
     setMarkerOnForTest(true)
     expect(ownMarkerStandingAt(at(5n), 0)).toBe(LOOKUP)

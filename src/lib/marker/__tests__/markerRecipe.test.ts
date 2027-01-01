@@ -45,14 +45,15 @@ describe('the Region Marker recipe', () => {
 })
 
 describe('the switch', () => {
-  it('is off by default, everywhere, and reads only 0 to 9', () => {
-    expect(MARKER_RELEASED).toBe(false)
-    expect(markerOn()).toBe(false)
+  it('is on for everyone (released 2027-01-01), grants nothing off a preview, and reads only 0 to 9', () => {
+    expect(MARKER_RELEASED).toBe(true)
+    expect(markerOn()).toBe(true)
     expect(markersGranted()).toBe(0)
     expect([markerAsked('3'), markerAsked('0'), markerAsked('10'), markerAsked('x'), markerAsked(null)]).toEqual([3, 0, null, null, null])
   })
 
   it('off: no blueprint, no compile, no slot and none held, the count kept', async () => {
+    setMarkerOnForTest(false)
     expect(gameGifts()).not.toContain(MARKER_GIFT)
     // Its build, smashed while off, is a build like any other: no Region Marker comes of it.
     const { compile } = await import('../../blueprint/smash')
@@ -60,7 +61,7 @@ describe('the switch', () => {
     expect((await compile(MARKER_RECIPE, deps)).found).toEqual([])
     setMarkerOnForTest(true)
     expect((await compile(MARKER_RECIPE, deps)).found.map((f) => f.prize)).toEqual([{ type: 'tool', tool: 'region-marker' }])
-    setMarkerOnForTest(null)
+    setMarkerOnForTest(false)
     const inv = withMarkers(emptyInventory(), 2)
     expect(inv.markers).toBe(2)
     expect(inv.hotbar).not.toContain(MARKER_ID)

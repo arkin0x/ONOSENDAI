@@ -119,6 +119,28 @@ export const FIT_FILL = 0.84
 export interface BandBox { left: number; top: number; right: number; bottom: number }
 
 /**
+ * On a screen taller than wide, the top share the HUD holds (the chips down the left, the compass on the right): the
+ * region is framed below it, so its top edge and its label never sit under them.
+ */
+export const PORTRAIT_TOP_SHARE = 0.11
+/** The least band worth framing in, as a share of the height: less, and the top inset is given up first, then the card. */
+export const SURVEY_MIN_BAND = 0.2
+
+/**
+ * The part of a `width` by `height` canvas the survey frames the region in: above the place card (`card`, canvas
+ * pixels, or null when it is not up) and, upright, below the HUD's top share. Null when that is the whole canvas.
+ */
+export function surveyBand(width: number, height: number, card: BandBox | null): BandBox | null {
+  if (!(width > 0 && height > 0)) return null
+  let bottom = card && card.bottom > height * 0.5 && card.top > 0 ? Math.min(height, card.top) : height
+  let top = height > width ? Math.round(height * PORTRAIT_TOP_SHARE) : 0
+  if (bottom - top < height * SURVEY_MIN_BAND) top = 0
+  if (bottom - top < height * SURVEY_MIN_BAND) bottom = height
+  if (top === 0 && bottom === height) return null
+  return { left: 0, top, right: width, bottom }
+}
+
+/**
  * The tangents of the half-angles the band leaves the picture, across and up, for a camera of vertical field `fovDeg`
  * on a `width` by `height` canvas with the picture centred in `band` (the lens shift does the centring).
  */

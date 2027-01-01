@@ -3,16 +3,18 @@
  * scene/MarkerSurveyBox.tsx; regions/HANDOFF-TIER-PICKER-2026-12-31.md §3). ?marker=3, a preview or localhost only.
  *
  *   node scripts/marker-survey-shots.mjs <app address> <out folder>
- *   Env: SIZES=1440x900,412x915 (the default)   TIERS=12,5,8,16,20,24,30 (the default order)
+ *   Env: SIZES=1440x900,412x915 (the default)   TIERS=12,5,8,16,20,24,30 (the default order)   SLOW=8 (the strips' slow motion)
  *
- * In TERRAIN with a Marker in hand, PLACE's card open, then through the survey's window hook (window.__markerSurvey,
- * dev server or preview only): each tier in turn, a strip of frames while it zooms (as fast as the browser draws them,
- * about every 100 ms, the ms since the tap in each name) and the settled frame; a tier picked mid-move (Sector, then
- * Chunk 0.7 s in); then the card's cancel: the strip home and the frame home, checked against the first-person frame
- * from before (camera place and facing, the 2^x scale back at 2^0, the survey cleared, walking still).
+ * In TERRAIN with a Marker in hand: the first-person frame, then PLACE's card (which starts the survey on the Grid
+ * itself), then through the survey's window hook (window.__markerSurvey, dev server or preview only): each tier in
+ * turn, a strip of frames while it zooms and the settled frame; a tier picked mid-move (Sector, then Chunk); then the
+ * card's close: the strip home and the frame home, checked against the first-person frame (camera place and facing,
+ * the 2^x scale, the survey cleared, walking still). A screenshot here takes longer than a whole move, so the strips
+ * run the survey in slow motion (SLOW times longer; the survey's clock, in each frame's name, is in slow-motion ms).
  *
- * Checks: the card stays up throughout, each tier settles with the scale stepped as far as the fit needs, the camera
- * never jumps between two frames of a strip by more than the move allows (seamless 2^x steps), and home is home.
+ * Checks: the card stays up throughout, each tier settles with the scale stepped as far as the fit needs, your gibson
+ * never jumps on screen between two drawn frames at a 2^x step (the survey's per-frame trace: seamless steps), and
+ * home is home.
  * Nothing reaches a relay: every other host is refused and every socket is answered here. A throwaway key.
  */
 import { chromium } from 'playwright'
@@ -26,6 +28,7 @@ const SIZES = (process.env.SIZES ? process.env.SIZES.split(',') : ['1440x900', '
   .map((n) => { const [w, h] = n.split('x').map(Number); return { name: n, w, h, touch: !(w >= 1200 && h >= 700) } })
 const TIERS = (process.env.TIERS ? process.env.TIERS.split(',') : ['12', '5', '8', '16', '20', '24', '30']).map(Number)
 const STRIP_MS = 100
+const SLOW = Number(process.env.SLOW ?? 8)
 const LOCAL = /^(https?|wss?):\/\/(localhost|127\.0\.0\.1)(:\d+)?\//
 const lines = []
 let failed = 0
@@ -74,18 +77,21 @@ for (const size of SIZES) {
     }
     return got
   }
-  /** The biggest picture jump between two frames of a strip: how far the camera's view point moved, in units of its distance. */
-  const worstJump = (frames) => {
-    let worst = 0
-    for (let i = 1; i < frames.length; i++) {
-      const a = frames[i - 1], b = frames[i]
-      if (!a.pos || !b.pos || a.scale !== b.scale) continue // a step: the units change, the picture should not (checked by eye)
-      const d = Math.hypot(b.pos[0] - a.pos[0], b.pos[1] - a.pos[1], b.pos[2] - a.pos[2])
-      const r = Math.max(1, Math.hypot(...a.pos))
-      worst = Math.max(worst, d / r)
+  /**
+   * The 2^x steps in a trace ([ms, scale, x, y] a drawn frame): how far your gibson moved on screen over each step,
+   * against the most it moved over the frames either side. A seamless step moves it no more than its neighbours do.
+   */
+  const stepJumps = (trace) => {
+    const out = []
+    const move = (i) => (i > 0 && i < trace.length ? Math.hypot(trace[i][2] - trace[i - 1][2], trace[i][3] - trace[i - 1][3]) : 0)
+    for (let i = 1; i < trace.length; i++) {
+      if (trace[i][1] === trace[i - 1][1]) continue
+      const around = Math.max(move(i - 2), move(i - 1), move(i + 1), move(i + 2))
+      out.push({ at: trace[i][0], from: trace[i - 1][1], to: trace[i][1], px: move(i), around })
     }
-    return worst
+    return out
   }
+  const seamless = (jumps) => jumps.every((j) => j.px <= Math.max(6, j.around * 2.5))
 
   await page.goto(URL)
   await page.waitForTimeout(9000)
@@ -117,7 +123,13 @@ for (const size of SIZES) {
   await page.evaluate(async () => { (await import('/src/lib/walkLook.ts')).walkLookBy(0, 10) })
   await page.waitForTimeout(1500)
 
-  // PLACE's card, two cells ahead on the floor, as region-marker-shots.mjs opens it.
+  // First person, before the card: home, as the survey must bring it back.
+  const home = await probe()
+  await shot('0-first-person')
+  note(!home.active && home.scale === 0, `${size.name}: first person at 2^${home.scale} before the card`)
+  await page.evaluate((n) => { window.__markerSurvey.slow(n); window.__markerSurvey.trace(true) }, SLOW)
+
+  // PLACE's card, two cells ahead on the floor, as region-marker-shots.mjs opens it: the card starts the survey on the Grid.
   const begun = await page.evaluate(async (ahead) => {
     const t = await import('/src/store/useTerrain.ts')
     const m = await import('/src/store/useMarkers.ts')
@@ -134,8 +146,8 @@ for (const size of SIZES) {
   }, 2)
   await page.waitForTimeout(900)
   note(begun === 'open' && (await page.locator('.markerplace').count()) === 1, `${size.name}: the card ${begun}`)
-  const home = await probe()
-  await shot('0-first-person')
+  const opening = await strip('open', 2500 * SLOW, (p) => p.settled)
+  note(opening.length > 3 && opening.at(-1).tier === 12, `${size.name}: the card opened the survey on the Grid (${opening.length} frames)`)
 
   const begin = (tier) => page.evaluate(async (tier) => {
     const t = await import('/src/store/useTerrain.ts')
@@ -144,42 +156,50 @@ for (const size of SIZES) {
 
   let prevScale = 0
   for (const tier of TIERS) {
+    await page.evaluate(() => window.__markerSurvey.trace(true))
     await begin(tier)
-    const frames = await strip(`t${tier}`, 3200, (p) => p.settled)
+    const frames = await strip(`t${tier}`, 3200 * SLOW, (p) => p.settled)
+    const trace = await page.evaluate(() => window.__markerSurvey.traced())
     await page.waitForTimeout(400)
     const p = await probe()
     await shot(`t${tier}-settled`)
-    writeFileSync(`${OUT}/${size.name}-t${tier}-frames.json`, JSON.stringify(frames, null, 1))
+    const jumps = stepJumps(trace)
+    writeFileSync(`${OUT}/${size.name}-t${tier}-frames.json`, JSON.stringify({ frames, jumps, trace }, null, 1))
     note(p.settled && p.tier === tier, `${size.name}: h${tier} settled at 2^${p.scale}, ${Math.round(p.gibsons)} g out, ${frames.length} frames`)
     note(frames.every((f) => f.card) && p.card, `${size.name}: h${tier} the card stayed up`)
     note(p.scale >= Math.max(0, tier - 8) && p.scale <= tier, `${size.name}: h${tier} the scale 2^${p.scale} is in reach of the tier`)
-    const jump = worstJump(frames)
-    note(jump < 0.6, `${size.name}: h${tier} no jump between frames at one scale (worst ${jump.toFixed(3)} of the distance)`)
+    note(seamless(jumps), `${size.name}: h${tier} seamless 2^x steps: ${jumps.map((j) => `${j.from}->${j.to} ${j.px.toFixed(1)}px (around ${j.around.toFixed(1)})`).join(', ') || 'none'} over ${trace.length} drawn frames`)
     const steps = frames.map((f) => f.scale).filter((s, i, a) => i === 0 || s !== a[i - 1])
     note(steps.every((s, i) => i === 0 || Math.abs(s - steps[i - 1]) <= 8), `${size.name}: h${tier} the 2^x scale went ${prevScale} -> ${steps.join(' -> ')}`)
     prevScale = p.scale
   }
 
-  // Turned round mid-move: Sector, then Chunk 0.7 s in.
+  // Turned round mid-move: Sector, then Chunk 0.7 s (of survey time) in.
   await begin(12)
-  await page.waitForFunction(() => window.__markerSurvey.state().settled, null, { timeout: 8000 }).catch(() => {})
+  await page.waitForFunction(() => window.__markerSurvey.state().settled, null, { timeout: 8000 * SLOW }).catch(() => {})
+  await page.evaluate(() => window.__markerSurvey.trace(true))
   await begin(30)
-  await page.waitForTimeout(700)
+  await page.waitForTimeout(700 * SLOW)
   await begin(5)
-  const turn = await strip('turn-30-to-5', 3200, (p) => p.settled)
+  const turn = await strip('turn-30-to-5', 3200 * SLOW, (p) => p.settled)
+  const turnJumps = stepJumps(await page.evaluate(() => window.__markerSurvey.traced()))
+  note(seamless(turnJumps), `${size.name}: turned round mid-move, seamless steps (${turnJumps.length})`)
   const tp = await probe()
   await shot('turn-settled')
   note(tp.settled && tp.tier === 5, `${size.name}: Sector then Chunk mid-move settles on Chunk at 2^${tp.scale} (${turn.length} frames)`)
 
-  // The card's cancel: home again, as it was.
-  await page.evaluate(() => window.__markerSurvey.endSurvey())
-  const back = await strip('cancel', 3600, (p) => !p.active)
+  // The card's close (its ✕ and Escape call this): home again, as it was.
+  await page.evaluate(() => window.__markerSurvey.trace(true))
+  await page.evaluate(async () => (await import('/src/store/useMarkers.ts')).cancelMarkerPlacing())
+  const back = await strip('cancel', 3600 * SLOW, (p) => !p.active)
+  const backJumps = stepJumps(await page.evaluate(() => window.__markerSurvey.traced()))
+  note(seamless(backJumps), `${size.name}: home, seamless steps (${backJumps.length})`)
   await page.waitForTimeout(500)
   const h = await probe()
   await shot('cancel-home')
   const moved = home.pos && h.pos ? Math.hypot(h.pos[0] - home.pos[0], h.pos[1] - home.pos[1], h.pos[2] - home.pos[2]) : Infinity
   const turned = home.quat && h.quat ? 2 * Math.acos(Math.min(1, Math.abs(home.quat.reduce((s, q, i) => s + q * h.quat[i], 0)))) * 180 / Math.PI : Infinity
-  note(!h.active && h.scale === home.scale && h.walking, `${size.name}: home: survey cleared, 2^${h.scale}, walking ${h.walking} (${back.length} frames)`)
+  note(!h.active && h.scale === home.scale && h.walking && !h.card, `${size.name}: home: survey cleared ${!h.active}, 2^${h.scale} (was 2^${home.scale}), walking ${h.walking}, card shut ${!h.card} (${back.length} frames)`)
   note(moved < 0.05 && turned < 0.5, `${size.name}: home where it was: moved ${moved.toFixed(4)} cells, turned ${turned.toFixed(3)} degrees`)
 
   if (errors.length) note(false, `${size.name}: page errors: ${[...new Set(errors)].join('; ')}`)

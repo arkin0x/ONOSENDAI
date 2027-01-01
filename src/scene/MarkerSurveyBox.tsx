@@ -65,21 +65,16 @@ function SurveyTier({ height, box, want, fade }: TierProps): JSX.Element | null 
   const camera = useThree((s) => s.camera) as PerspectiveCamera
   const size = useThree((s) => s.size)
   const color = publicTier(height) ? SURVEY_PUBLIC : SURVEY_SEALED
-  // The label over the middle of the top edge nearest the camera, so it reads beside the line it names.
+  // The label beside the middle of the upright edge nearest the camera: that edge stands in the middle of the picture
+  // whatever the tier, clear of the HUD round the screen's edges, and it is an edge of the length it names.
   const spot = useMemo<[number, number, number]>(() => [0, 0, 0], [])
   const follow = useMemo(() => (): [number, number, number] => {
     if (!box) return spot
-    const [cx, cy, cz] = box.centre, [sx, sy, sz] = box.size
+    const [cx, cy, cz] = box.centre, [sx, , sz] = box.size
     const p = camera.position
-    // The four top edges' middles: across x at either z face, across z at either x face. The nearest wins.
-    const top = cy + sy / 2
-    let bestD = Infinity
-    for (let i = 0; i < 4; i++) {
-      const x = i < 2 ? cx + (i === 0 ? -sx / 2 : sx / 2) : cx
-      const z = i < 2 ? cz : cz + (i === 2 ? -sz / 2 : sz / 2)
-      const d = (x - p.x) ** 2 + (top - p.y) ** 2 + (z - p.z) ** 2
-      if (d < bestD) { bestD = d; spot[0] = x; spot[1] = top; spot[2] = z }
-    }
+    spot[0] = cx + (p.x >= cx ? sx / 2 : -sx / 2)
+    spot[1] = cy
+    spot[2] = cz + (p.z >= cz ? sz / 2 : -sz / 2)
     return spot
   }, [box, camera, spot])
 
@@ -108,7 +103,7 @@ function SurveyTier({ height, box, want, fade }: TierProps): JSX.Element | null 
       <lineSegments ref={lines} geometry={EDGES} position={box.centre} scale={box.size} frustumCulled={false} renderOrder={9} visible={false}>
         <lineBasicMaterial color={color} toneMapped={false} transparent opacity={0} depthTest={false} depthWrite={false} fog={false} />
       </lineSegments>
-      <WorldLabel text={edgeLabel(height)} color="#ffffff" follow={follow} offsetPx={[0, 9]} px={12} align="center" fade={labelFade} onTop />
+      <WorldLabel text={edgeLabel(height)} color="#ffffff" follow={follow} offsetPx={[8, 0]} px={12} align="left" fade={labelFade} onTop />
     </group>
   )
 }

@@ -17,4 +17,8 @@ export const surveyCam = {
   gibsons: 0,
   /** The lens shift's band while the survey frames the region (LensShift in scene/Scene.tsx), or null. */
   band: null as Box | null,
+  /** Slow motion for a picture script (scripts/marker-survey-shots.mjs): the survey's moves take this many times longer. */
+  slow: 1,
+  /** A picture script's per-frame trace while set: [ms on the survey's clock, scale drawn, your gibson's x and y on screen in px]. */
+  trace: null as Array<[number, number, number, number]> | null,
 }

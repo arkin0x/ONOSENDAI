@@ -2,10 +2,10 @@
  * markerFlag.ts - whether the Region Marker is on this page at all (DECK-0010 §8.19, draft; the owner's rulings of
  * 2026-12-28), and Markers to test with.
  *
- * OFF by default, everywhere. MARKER_RELEASED, one word, turns it on for everyone once the owner has felt it. Until
- * then a preview build or localhost (lib/blueprint/devGrant.ts previewHost) opened with `?marker=<n>`, n from 1 to 9,
- * turns it on for that device and gives it n Markers to test with; the device remembers both until `?marker=0`. The
- * production host never reads the switch.
+ * ON for everyone (MARKER_RELEASED; the owner, 2027-01-01: "deploy ... the region markers pr"). A preview build or
+ * localhost (lib/blueprint/devGrant.ts previewHost) opened with `?marker=<n>`, n from 1 to 9, also gives that device n
+ * Markers of every size to test with; the device remembers them until `?marker=0`. The production host never reads
+ * the switch, and never grants.
  *
  * OFF IS OFF: no blueprint, no slot, no read of a room's Markers, no chip, no wall, no sync. A bag that already holds a
  * Marker entry is carried as it is by every rewrite (store/useShards.ts gatherInners), so nothing anyone placed is lost.
@@ -19,7 +19,7 @@
 import { previewHost } from '../blueprint/devGrant'
 
 /** The one switch that turns the Region Marker on for everyone. */
-export const MARKER_RELEASED: boolean = false
+export const MARKER_RELEASED: boolean = true
 
 const KEY = 'onosendai:marker-grant'
 

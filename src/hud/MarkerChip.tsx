@@ -27,7 +27,7 @@
  */
 
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { ArrowDownToLine, Ban, Check, CloudOff, EyeOff, Layers, Pencil, Signpost, Timer, Undo2, X } from 'lucide-react'
+import { ArrowDownToLine, Ban, Check, CloudOff, EyeOff, Layers, Pencil, Signpost, Square, Timer, Undo2 } from 'lucide-react'
 import { ModalClose } from './ui/ModalClose'
 import { Switch } from './ui/Switch'
 import { ProfilePic, ProfileTap } from './ProfileBadge'
@@ -369,7 +369,7 @@ export function MarkerLine(): JSX.Element | null {
                 <div className={`markersheet__proof${proof.state === 'failed' ? ' is-failed' : ''}`} role="status">
                   <span className="markersheet__prooftop">
                     <span className="markersheet__proofname">{`${tierName(proof.tier).toUpperCase()} · ${cutTitle(proof.title.toUpperCase(), 20)}`}</span>
-                    {proof.state === 'proving' && <button type="button" className="auroralist__act chamfered" onClick={cancelMarkerProof} aria-label="Stop the proof" title="Stop"><X size={14} strokeWidth={2.25} aria-hidden /></button>}
+                    {proof.state === 'proving' && <button type="button" className="auroralist__act auroralist__act--word chamfered" onClick={cancelMarkerProof} title="Stop the proof: nothing is spent"><Square size={11} strokeWidth={2.25} aria-hidden />STOP</button>}
                   </span>
                   {proof.state === 'failed'
                     ? <span className="markersheet__proofwords">{proof.words}</span>

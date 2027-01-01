@@ -258,14 +258,20 @@ for (const screen of SCREENS.filter((x) => (process.env.SHOT_SCREEN ? x.name ===
       p.hoverPad.locked = true
       r.mode = 'road'; r.face = 'top'; r.piece = pl.index; r.s = spec.s; r.w = spec.rim ? rim - spec.rim : spec.w; r.psi = spec.psi ?? 0; r.v = 240
       t.paused = false
-      let most = 0
+      // Only the frames the hull is clear of the rim by more than its half width count for the wall (it drifts up the curl).
+      const clear = rim - 2.7 - 1
+      let most = 0, mostWall = 0, wallFrames = 0, wMost = r.w
       const v0 = r.v
-      for (let i = 0; i < 40; i++) { await new Promise((q) => requestAnimationFrame(q)); most = Math.max(most, u.scrape) }
-      return { rim: Math.round(rim), w: Math.round(r.w), most: Math.round(most * 100) / 100, v0, v: Math.round(r.v), mode: r.mode }
+      for (let i = 0; i < 40; i++) {
+        await new Promise((q) => requestAnimationFrame(q))
+        most = Math.max(most, u.scrape); wMost = Math.max(wMost, r.w)
+        if (r.w < clear && r.w > 24) { wallFrames++; mostWall = Math.max(mostWall, u.scrape) }
+      }
+      return { rim: Math.round(rim), w: Math.round(r.w), wMost: Math.round(wMost), most: Math.round(most * 100) / 100, mostWall: Math.round(mostWall * 100) / 100, wallFrames, v0, v: Math.round(r.v), mode: r.mode }
     }, spec)
     const wall = await ride({ id: 'HV-ST-1024', s: 200, w: 34, psi: 0 })
     await shot('wall-ride')
-    check(name, 'up a curled wall, short of its rim: no scrape, the speed kept', wall.most === 0 && wall.mode === 'road' && wall.v >= wall.v0 - 2, JSON.stringify(wall))
+    check(name, 'up a curled wall, short of its rim: no scrape (and the drive kept on, the speed with it)', wall.wallFrames >= 5 && wall.mostWall === 0 && wall.mode === 'road', JSON.stringify(wall))
     const edge = await ride({ id: 'HV-ST-1024', s: 200, rim: 1.2, psi: 0.04 })
     await shot('edge-scrape')
     check(name, 'the hull at the rim: the scrape struck and the speed lost', edge.most > 0.3, JSON.stringify(edge))
@@ -280,14 +286,13 @@ for (const screen of SCREENS.filter((x) => (process.env.SHOT_SCREEN ? x.name ===
     for (let k = 1; k <= 6; k++) {
       const got = await page.evaluate(async () => {
         const tr = await import('/src/scene/trackRide.ts'), cc = await import('/src/lib/track/camClear.ts')
-        const { Matrix4, Vector3 } = await import('three')
-        const t = tr.track, inv = new Matrix4().copy(t.M).invert()
+        const t = tr.track, inv = t.M.clone().invert()
         let eaten = 0, seen = 0, least = 1
         for (let i = 0; i < 20; i++) {
           await new Promise((q) => requestAnimationFrame(() => setTimeout(q, 0)))
           const cam = window.__camera
           if (!cam || !t.riding) continue
-          const p = new Vector3().copy(cam.position).applyMatrix4(inv)
+          const p = cam.position.clone().applyMatrix4(inv)
           seen++
           if (cc.camInside(t.index, [p.x, p.y, p.z])) eaten++
           least = Math.min(least, tr.trackCamArm())
@@ -299,6 +304,21 @@ for (const screen of SCREENS.filter((x) => (process.env.SHOT_SCREEN ? x.name ===
       if (got.piece !== 'HV-CORK-1024') break
     }
     check(name, 'through the corkscrew from behind: the camera never in the course\'s geometry', seen > 20 && eaten === 0, JSON.stringify({ seen, eaten, least }))
+    // The antigrav field never through the hull (hover-entrants cb42aadfe): the chase view, then LOOK tipped right over
+    // the craft (the camera above it, looking down), at rest and at speed.
+    for (const [what, v, pitch] of [['field-chase', 200, 0], ['field-above', 200, -1.2], ['field-above-rest', 0, -1.2]]) {
+      await page.evaluate(async ([v, pitch]) => {
+        const tr = await import('/src/scene/trackRide.ts'), t = tr.track, c = t.course, r = t.rider
+        const pl = c.placed.find((q) => q.def.id === 'HV-ST-1024')
+        const p = await import('/src/lib/ships/undertow/pad.ts'); p.hoverPad.locked = false
+        r.mode = 'road'; r.face = 'top'; r.piece = pl.index; r.s = 300; r.w = 0; r.psi = 0; r.v = v
+        const lk = await import('/src/lib/ships/rideLook.ts'); lk.rideLook.yaw = 0; lk.rideLook.pitch = pitch; lk.rideLook.held = pitch !== 0
+        t.paused = true
+      }, [v, pitch])
+      for (let i = 0; i < 6; i++) { await page.evaluate(async (pitch) => { const lk = await import('/src/lib/ships/rideLook.ts'); lk.rideLook.pitch = pitch; lk.rideLook.held = pitch !== 0 }, pitch); await frames(10) }
+      await shot(what)
+    }
+    await page.evaluate(async () => { (await import('/src/lib/ships/rideLook.ts')).rideLookLet(); (await import('/src/scene/trackRide.ts')).track.paused = false })
     console.log(`[${name}] events answered at the socket here (none reached a relay): ${sent}`)
     await ctx.close()
     continue

@@ -136,26 +136,45 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name ==
   const padBox = async (sel) => { const el = page.locator(sel).first(); return (await el.count()) ? await el.boundingBox() : null }
   const drive = await padBox('.hoverdrive'), steerPad = await padBox('.hoverpad.hoversteer')
   if (isPhone) {
-    check(name, 'the pads are up: STEER on the left, DRIVE on the right, no throttle lever', !!drive && !!steerPad && drive.x > steerPad.x && (await page.locator('.ship-throttle').count()) === 0, JSON.stringify({ drive, steerPad }))
+    const lever = await page.evaluate(() => [...document.querySelectorAll('.ship-throttle')].some((e) => e.getBoundingClientRect().width > 0))
+    check(name, 'the pads are up: STEER on the left, DRIVE on the right, no throttle lever', !!drive && !!steerPad && drive.x > steerPad.x && !lever, JSON.stringify({ drive, steerPad, lever }))
     const look = await padBox('.orbsquare.walklook:not(.walklook--picture)'), jump = await padBox('.walkside .touchpad__key--jump')
     check(name, 'LOOK and JUMP stand inboard of DRIVE, clear of it', !!look && !!jump && look.x + look.width <= drive.x && jump.x + jump.width <= drive.x, JSON.stringify({ look, jump }))
-    await page.mouse.move(drive.x + drive.width / 2, drive.y + drive.height * 0.6)
-    await page.mouse.down()
-    await page.mouse.move(drive.x + drive.width / 2, drive.y + drive.height * 0.6 - 90, { steps: 6 })
+    // Real touches (the phone's own pointers, two thumbs at once), never the mouse: DRIVE slid up 90 px and held.
+    var cdp = await ctx.newCDPSession(page)
+    var dx0 = drive.x + drive.width / 2, dy0 = drive.y + drive.height * 0.6
+    var sx0 = steerPad.x + steerPad.width / 2, sy0 = steerPad.y + steerPad.height / 2
+    const touch = (type, pts) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: (type === 'touchEnd' ? [] : pts).map(([x, y, id]) => ({ x, y, id, radiusX: 8, radiusY: 8, force: 1 })) })
+    var thumbs = touch
+    await touch('touchStart', [[dx0, dy0, 1]])
+    for (let k = 1; k <= 6; k++) { await touch('touchMove', [[dx0, dy0 - 15 * k, 1]]); await page.waitForTimeout(30) }
   } else await accel(true)
   const s4 = await until((s) => s.v >= 180 || s.piece !== 'HV-GATE' && s.piece !== 'HV-ST-1024', 40000)
   if (isPhone) {
     // Both thumbs down: DRIVE held up, STEER slid a little right (the layout as it is ridden).
     const tp = await page.evaluate(async () => (await import('/src/lib/ships/undertow/pad.ts')).hoverPad.drive)
     check(name, 'DRIVE slid up asks for full drive', tp > 0.95, String(tp))
-    await page.evaluate(async () => { const m = await import('/src/store/useShip.ts'); m.pushSide(0.35) })
+    // The second thumb on STEER, slid 24 px right while DRIVE stays held.
+    await thumbs('touchStart', [[dx0, dy0 - 90, 1], [sx0, sy0, 2]])
+    for (let k = 1; k <= 4; k++) { await thumbs('touchMove', [[dx0, dy0 - 90, 1], [sx0 + 6 * k, sy0, 2]]); await page.waitForTimeout(30) }
     await page.waitForTimeout(300)
+    const both = await page.evaluate(async () => { const p = (await import('/src/lib/ships/undertow/pad.ts')).hoverPad; return { drive: p.drive, steer: p.steer } })
+    check(name, 'both thumbs at once: DRIVE held up, STEER slid right', both.drive > 0.95 && both.steer > 0.2 && both.steer < 0.6, JSON.stringify(both))
     await shot('pads')
-    await page.evaluate(async () => { const m = await import('/src/store/useShip.ts'); m.pushSide(0) })
+    await thumbs('touchMove', [[dx0, dy0 - 90, 1], [sx0, sy0, 2]])
+    await thumbs('touchMove', [[dx0, dy0 - 90, 1]])
   }
   await shot('straight')
   check(name, (isPhone ? 'DRIVE' : 'ACCEL') + ' held: speed building on the main straight', s4.v > 100 && s4.mode === 'road', JSON.stringify(s4))
-  if (isPhone) await page.mouse.up(); else await accel(false)
+  if (isPhone) {
+    // DRIVE pulled down past its foot: both airbrakes out, the full brake.
+    for (let k = 1; k <= 8; k++) { await thumbs('touchMove', [[dx0, dy0 - 90 + 25 * k, 1]]); await page.waitForTimeout(30) }
+    await page.waitForTimeout(400)
+    const br = await page.evaluate(async () => { const u = (await import('/src/lib/ships/undertow/state.ts')).undertowLive; const p = (await import('/src/lib/ships/undertow/pad.ts')).hoverPad; return { drive: p.drive, l: u.brakeL, r: u.brakeR } })
+    check(name, 'DRIVE pulled down: both airbrakes out', br.drive < -0.9 && br.l > 0.8 && br.r > 0.8, JSON.stringify(br))
+    await shot('padbrake')
+    await thumbs('touchEnd', [])
+  } else await accel(false)
   const put = (spec) => page.evaluate(async ([spec, craft]) => {
     const tr = await import('/src/scene/trackRide.ts')
     const st = await import('/src/lib/ships/undertow/state.ts')

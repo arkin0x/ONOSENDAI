@@ -34,7 +34,7 @@ export function nocturneSvg(o: SpeedInput): string {
   out += `<g filter="url(#nc-sh)">`
   for (let i = 0; i < 5; i++) {
     const ly = low - i * gap
-    out += `<line x1="${f1(x0)}" y1="${f1(ly)}" x2="${f1(x1)}" y2="${f1(ly)}" stroke="${NOCTURNE_ACCENT}" stroke-opacity="${i === 0 ? 0.7 : 0.42}" stroke-width="${f1(lw)}"/>`
+    out += `<line x1="${f1(x0)}" y1="${f1(ly)}" x2="${f1(x1)}" y2="${f1(ly)}" stroke="${NOCTURNE_ACCENT}" stroke-opacity="${i === 0 ? 0.9 : 0.6}" stroke-width="${f1(lw)}"/>`
   }
   // The note: an open oval, slanted as a written note is, from the lowest line to the highest and left to right.
   const nx = x0 + (x1 - x0) * (0.18 + 0.72 * x)
@@ -46,6 +46,6 @@ export function nocturneSvg(o: SpeedInput): string {
   const font = `font-family="'Monaspace Krypton', 'Monaspace Argon', ui-monospace, monospace" font-weight="500"`
   const ty = low - 4 * gap - size * 0.25
   out += `<text x="${f1(x0)}" y="${f1(ty)}" font-size="${f1(size)}" ${font} fill="#fff"><tspan fill="rgba(255,255,255,0.28)">${d.dim}</tspan><tspan>${d.lit}</tspan></text>`
-  out += `<text x="${f1(x0 + size * 1.9)}" y="${f1(ty)}" font-size="${f1(Math.max(9, size * 0.23))}" letter-spacing="1.5" ${font} fill="${NOCTURNE_ACCENT}">G/S</text></g>`
+  out += `<text x="${f1(x0 + size * 1.9)}" y="${f1(ty)}" font-size="${f1(Math.max(9, size * 0.23))}" letter-spacing="1.5" ${font} fill="#fff">G/S</text></g>`
   return out
 }

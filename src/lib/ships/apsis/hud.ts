@@ -59,6 +59,6 @@ export function apsisSvg(o: SpeedInput): string {
     out += `<circle cx="${f1(bx)}" cy="${f1(by)}" r="${f1(r)}" fill="#fff" stroke="${APSIS_ACCENT}" stroke-width="${f1(lw)}"/>`
   }
   out += `<text x="${f1(cx)}" y="${f1(y)}" text-anchor="middle" font-size="${f1(size)}" ${font} fill="#fff"><tspan fill="rgba(255,255,255,0.28)">${d.dim}</tspan><tspan>${d.lit}</tspan></text>`
-  out += `<text x="${f1(cx + size * 0.98)}" y="${f1(y)}" font-size="${f1(Math.max(9, size * 0.23))}" letter-spacing="1.5" ${font} fill="${APSIS_ACCENT}">G/S</text></g>`
+  out += `<text x="${f1(cx + size * 0.98)}" y="${f1(y)}" font-size="${f1(Math.max(9, size * 0.23))}" letter-spacing="1.5" ${font} fill="#fff">G/S</text></g>`
   return out
 }

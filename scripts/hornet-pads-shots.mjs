@@ -182,6 +182,26 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name ==
     check(name, `${where}: STEER, then LOOK and the lever as one cluster, JUMP over LOOK (feet aligned, no overlaps, no ACCEL, no old ball, no key strip)`, ok, JSON.stringify({ steer, lever, look, jump, speed, accelKey, ball, strip, desk }))
   }
 
+  if (PART === 'keys') {
+    for (const behindView of [false, true]) {
+      await view(behindView)
+      await page.waitForTimeout(1200)
+      await page.keyboard.down('KeyA')
+      const rows = await page.evaluate(async () => {
+        const f = (await import('/src/lib/ships/flight.ts')).shipFlight, d = (await import('/src/lib/ships/drive.ts')).shipDrive
+        const wh = await import('/src/store/walkHold.ts'), wi = await import('/src/store/walkInput.ts'), us = (await import('/src/store/useShip.ts')).useShip
+        const out = []
+        for (let i = 0; i < 40; i++) {
+          await new Promise((r) => requestAnimationFrame(r))
+          if (i % 5 === 0) out.push(`${f.strafe.toFixed(2)}/${wh.heldLevel(() => 0).strafe}/${wh.heldLevel().strafe}/${wi.walkInputOpen()}/${d.frozen}/${d.seated}/${us.getState().seated?.id}/${!!us.getState().seated?.ground?.steer?.keys}`)
+        }
+        return out
+      })
+      await page.keyboard.up('KeyA')
+      console.log(`[${name}] keys ${behindView ? 'behind' : 'seat'}: ${rows.join(' ')}`)
+    }
+  }
+
   if (PART === '' || PART === 'pads') {
     await view(true)
     await page.waitForTimeout(1500)

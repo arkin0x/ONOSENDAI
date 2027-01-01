@@ -29,12 +29,22 @@ import { HORNET, SAILFIN } from '../../lib/ships/shipDef'
 let m: Mounted | null = null
 afterEach(async () => { await m?.unmount(); m = null; useShip.setState({ seated: null, step: 0, burn: false }); useShipAccel.setState({ on: false }) })
 
+// The Cyber Hornet prints its keys on its own pads (hud/RacerPads.tsx; owner, 2027-01-01) and has no strip: its keys as a
+// strip are tested on a copy without the pads, as any ground vehicle with keys of its own and no pads would show them.
+const STRIPPED = { ...HORNET, racerPads: false }
+
 const lit = (x: Mounted): number => x.all().filter((h) => h.props.className === 'is-lit').length
 const words = (x: Mounted): string => x.all().filter((h) => h.type !== '#text').slice(0, 1).map(textOf).join('')
 
 describe('the key strip', () => {
-  it("the Cyber Hornet's own: THROTTLE, STEER, ACCEL and JUMP, with their keys; no BURN, no STOP", async () => {
+  it('the Cyber Hornet, its keys on its pads: no strip', async () => {
     useShip.setState({ seated: HORNET, step: 0, burn: false })
+    m = await mount(createElement(ShipKeysChip))
+    expect(m.all().some((h) => String(h.props.className ?? '').includes('terrain-shipkeys'))).toBe(false)
+  })
+
+  it("a ground vehicle's own keys: THROTTLE, STEER, ACCEL and JUMP, with their keys; no BURN, no STOP", async () => {
+    useShip.setState({ seated: STRIPPED, step: 0, burn: false })
     m = await mount(createElement(ShipKeysChip))
     const t = words(m)
     expect(t).toContain('THROTTLEWS')
@@ -55,7 +65,7 @@ describe('the key strip', () => {
   })
 
   it("the bike's four stand each name over its keys, so the strip is no wider than a ship's three in a row", async () => {
-    useShip.setState({ seated: HORNET, step: 0, burn: false })
+    useShip.setState({ seated: STRIPPED, step: 0, burn: false })
     m = await mount(createElement(ShipKeysChip))
     const chip = m.all().find((h) => String(h.props.className ?? '').includes('terrain-shipkeys '))
     expect(String(chip?.props.className)).toContain('terrain-shipkeys--stacked')
@@ -67,7 +77,7 @@ describe('the key strip', () => {
   })
 
   it('ACCEL held lights every pip, as the afterburner does', async () => {
-    useShip.setState({ seated: HORNET, step: 1, burn: false })
+    useShip.setState({ seated: STRIPPED, step: 1, burn: false })
     m = await mount(createElement(ShipKeysChip))
     expect(lit(m)).toBe(1)
     await m.unmount()

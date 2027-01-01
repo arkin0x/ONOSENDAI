@@ -258,34 +258,23 @@ for (const S of SIZES.length ? SIZES : ['412x915', '1440x900']) {
       const side = await where()
       // Up against its side: a jump, W let go over its top, and you come down standing on it.
       // JUMP's own action on a well (store/useWalk.ts press 'up'; the page here has no chain head to press from).
-      // A running jump, as a player takes one: back a little, then W, and JUMP just before its side.
-      await key('KeyS', true)
-      for (let n = 0; n < 300; n++) {
-        const at = await where()
-        if (at && at.d[0] < 3.0) break
-        await page.waitForTimeout(20)
-      }
-      await key('KeyS', false)
-      await page.waitForTimeout(1500)
-      await key('KeyW', true)
-      for (let n = 0; n < 300; n++) {
-        const at = await where()
-        if (at && at.d[0] > 3.7) break
-        await page.waitForTimeout(20)
-      }
-      await page.evaluate(async () => { (await window.__imp('/src/store/wellHold.ts')).wellHold.jump?.() })
-      // W kept held until over its top, then let go.
-      // (A software-drawn page runs its frames slowly: waited for by where the walker is, not by the clock.)
-      for (let n = 0; n < 300; n++) {
-        const at = await where()
-        if (at && at.d[0] > 5 && at.over > 1.6) break
-        await page.waitForTimeout(50)
-      }
-      await key('KeyW', false)
-      for (let n = 0; n < 300; n++) {
-        const at = await where()
-        if (at && at.grounded && at.over > 1) break
-        await page.waitForTimeout(50)
+      // A running jump, as a player takes one: back a little, then W, and JUMP just before its side. Again if it came
+      // down short (a software-drawn page's slow frames can fire the jump from a standstill).
+      const poll = async (done, most = 300, every = 20) => { for (let n = 0; n < most; n++) { const at = await where(); if (at && done(at)) return at; await page.waitForTimeout(every) } return where() }
+      for (let tries = 0; tries < 3; tries++) {
+        await key('KeyS', true)
+        await poll((at) => at.d[0] < 3.0)
+        await key('KeyS', false)
+        await page.waitForTimeout(1500)
+        await key('KeyW', true)
+        await poll((at) => at.d[0] > 3.7)
+        await page.evaluate(async () => { (await window.__imp('/src/store/wellHold.ts')).wellHold.jump?.() })
+        // W kept held until over its top (or back on the ground short of it), then let go.
+        let up = false
+        await poll((at) => { if (at.over > 0.3) up = true; return (at.d[0] > 5 && at.over > 1.6) || (up && at.grounded && at.over < 0.05) }, 300, 30)
+        await key('KeyW', false)
+        const at = await poll((at) => at.grounded, 200, 30)
+        if (at && at.over > 1) break
       }
       await page.waitForTimeout(1000)
       await look([1, -0.35, 0.2])

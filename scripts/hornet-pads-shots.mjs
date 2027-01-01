@@ -190,6 +190,17 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name ==
     await page.waitForTimeout(1500)
     await shot('pads-behind')
     await cluster('behind')
+    // LOOK and the lever take the seat's color from their slots (a painted Hornet's own), never the pads' default yellow.
+    const tone = await page.evaluate(() => {
+      const slot = document.querySelector('.racerlook-slot'), look = document.querySelector('.racerpad.racerlook'), lever = document.querySelector('.racer-speed .ship-throttle'), speed = document.querySelector('.racer-speed')
+      if (!slot || !look || !lever || !speed) return null
+      const was = [slot.getAttribute('style'), speed.getAttribute('style')]
+      slot.setAttribute('style', '--racer-rgb: 1, 2, 3'); speed.setAttribute('style', '--racer-rgb: 1, 2, 3')
+      const got = { look: getComputedStyle(look).getPropertyValue('--racer-rgb').trim(), lever: getComputedStyle(lever).getPropertyValue('--stick-rgb').trim() }
+      was[0] === null ? slot.removeAttribute('style') : slot.setAttribute('style', was[0]); was[1] === null ? speed.removeAttribute('style') : speed.setAttribute('style', was[1])
+      return got
+    })
+    check(name, "LOOK and the lever take the seat's color (a painted Hornet's), not the pads' default", tone?.look === '1, 2, 3' && tone?.lever === '1, 2, 3', JSON.stringify(tone))
     const caps = await visible('.racerpad__caps')
     check(name, touch && !hybrid ? 'a phone prints no keys on the pads' : hybrid ? 'a touch laptop before any press: the pads up' : 'a mouse and keys: the keys printed on the pads', touch && !hybrid ? !caps : hybrid ? true : caps, JSON.stringify({ caps }))
     const steer = await padBox('.racerpad.racersteer'), lever = await padBox('.racer-speed .ship-throttle')

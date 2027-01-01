@@ -2,13 +2,14 @@
  * marker-blueprint-rail-shots.mjs: the size row over the Region Marker's EXAMINE blueprint reaches all seven sizes on
  * every screen (owner, 2027-01-01: "I love the tabs at the top of the blueprint, that is a perfect solution. Only
  * problem is I can't scroll to the right to the 7-voidpearl tab"). On each screen it opens the blueprint from the bag's
- * BLUEPRINTS and checks that the row lies inside the card and the screen, that every tile is at least 44px wide with
- * its name and count inside it, and that all seven are in view; where they cannot all fit, that the row scrolls (by
- * the wheel, by a finger's swipe and by ] up to the Sector, kept in view) with a chevron over the edge that has more.
+ * BLUEPRINTS and checks that the row lies inside the card and the screen, that every tile keeps its full 80px with its
+ * name and count inside it (owner: "the fix is that you can scroll the tabs, not making them always fit on screen"),
+ * and, where seven do not fit, that the row scrolls (by a finger's swipe, by the wheel and by ] up to the Sector, kept
+ * in view) with a chevron over the edge that has more; where they fit, all seven in view.
  *   <screen>-rail        the card's top with the row, as it opens
- *   <screen>-sector      the row with the Sector chosen
+ *   <screen>-sector      the row scrolled to the Sector, chosen
  * Screens: 412x915, 915x412, 832x1000, 1000x832, 1024x768, 1440x900, a narrow desktop window (600x800) and the
- * narrowest phone (320x568, where the row scrolls).
+ * narrowest phone (320x568).
  * In LOCAL with a throwaway key; every socket is answered here and every other host blocked, so nothing reaches a relay.
  *
  *   node scripts/marker-blueprint-rail-shots.mjs http://localhost:5341/ <out dir>      SHOT_SCREEN=412x915 for one screen
@@ -142,7 +143,7 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name ==
   }
   let s = await rail()
   check(name, 'the row inside the card, the card inside the screen', s.inCard)
-  check(name, 'every tile at least 44px wide', s.widths.every((w) => w >= 44), JSON.stringify(s.widths))
+  check(name, 'every tile its full 80px', s.widths.every((w) => w === 80), JSON.stringify(s.widths))
   check(name, 'every name and count inside its tile', s.spill.length === 0, JSON.stringify(s.spill))
   await topShot('rail')
   if (!s.over) {

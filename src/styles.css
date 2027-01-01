@@ -18811,18 +18811,18 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
    smallest first, each its prize's own picture, name and what its build takes, in chamfered tiles; the chosen one lit
    white, the public sizes in the approved amber. Always there, off the sheet, so it never scrolls away and switching
    moves nothing. [ and ] printed beside the heading where a keyboard is the way in.
-   The row always tries to fit: the tiles share its width, 80px at most and 44px at least, and their picture and words
-   shrink with them. Only where seven 44px tiles cannot fit does the row scroll sideways, a fade and a chevron over the
+   The tiles keep their full 80px on every screen (owner, 2027-01-01: "the fix is that you can scroll the tabs, not
+   making them always fit on screen"): where seven do not fit, the row scrolls sideways, a fade and a chevron over the
    edge that has more past it. */
 .bp-ex__sizes { flex: none; container: bp-sizes / inline-size; padding: 10px 12px 0 14px; }
 .bp-ex__sizesin { display: flex; align-items: center; gap: 14px; }
 .bp-ex__sizeshead { flex: none; width: 112px; display: flex; flex-direction: column; gap: 8px; font-family: var(--mono); font-size: 10px; line-height: 1.4; letter-spacing: 0.14em; color: var(--bp-cyan); }
 .bp-ex__keys { display: inline-flex; gap: 4px; }
 .bp-ex__keys kbd { font-size: 10px; padding: 1px 6px; color: #fff; }
-.bp-ex__sizerail { position: relative; flex: 1 1 auto; min-width: 0; container: bp-sizerow / inline-size; }
+.bp-ex__sizerail { position: relative; flex: 1 1 auto; min-width: 0; }
 .bp-ex__sizerow {
   position: relative;
-  display: grid; grid-template-columns: repeat(7, minmax(44px, 80px)); gap: 8px; justify-content: start;
+  display: grid; grid-auto-flow: column; grid-auto-columns: 80px; gap: 8px; justify-content: start;
   overflow-x: auto; overflow-y: hidden; overscroll-behavior-x: contain; touch-action: pan-x;
   scrollbar-width: none;
 }
@@ -18858,37 +18858,14 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
   .bp-ex__sizesin { flex-direction: column; align-items: stretch; gap: 6px; }
   .bp-ex__sizeshead { width: auto; flex-direction: row; justify-content: space-between; align-items: center; font-size: 9.5px; }
 }
-/* Tiles under 80px: shorter, the picture and words smaller, so a name never breaks or spills. */
-@container bp-sizerow (max-width: 599px) {
-  .bp-ex__sizerow { gap: 6px; }
-  .bp-ex__size { height: 68px; --chamfer: 8px; padding: 3px 1px 5px; }
-  .bp-ex__sizeart { width: 36px; height: 36px; }
-  .bp-ex__sizename { font-size: 8.5px; letter-spacing: 0.06em; }
-  .bp-ex__sizesub { font-size: 7.5px; letter-spacing: 0.02em; }
-}
-@container bp-sizerow (max-width: 440px) {
-  .bp-ex__sizerow { gap: 4px; }
-  .bp-ex__size { height: 64px; --chamfer: 7px; padding: 3px 0 5px; }
-  .bp-ex__sizeart { width: 32px; height: 32px; }
-  .bp-ex__sizename { font-size: 7.5px; letter-spacing: 0.04em; }
-  .bp-ex__sizesub { font-size: 7px; letter-spacing: 0; }
-}
-@container bp-sizerow (max-width: 380px) {
-  .bp-ex__sizerow { gap: 3px; }
-  .bp-ex__sizeart { width: 30px; height: 30px; }
-  .bp-ex__sizename { font-size: 7px; letter-spacing: 0.02em; }
-  .bp-ex__sizesub { font-size: 6px; }
-}
 /* A phone held upright: the row nearly edge to edge. */
 @media (max-width: 520px) {
   .bp-ex__sizes { padding: 8px 6px 0; }
 }
-/* A phone on its side: little height, so the tiles are short. */
+/* A phone on its side: the heading short, beside the row. */
 @media (max-height: 520px) and (min-width: 521px) {
   .bp-ex__sizes { padding-top: 6px; }
   .bp-ex__sizeshead { flex-direction: row; align-items: center; width: auto; gap: 8px; }
-  .bp-ex__size { height: 54px; --chamfer: 8px; padding: 3px 2px 4px; }
-  .bp-ex__sizeart { width: 28px; height: 28px; margin-bottom: 1px; }
 }
 /* A drawing in the room the biggest size's takes, standing on its floor and centred. */
 .bp-ex__keep { flex: none; display: flex; align-items: flex-end; justify-content: center; }

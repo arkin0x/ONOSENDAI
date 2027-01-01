@@ -1,9 +1,9 @@
 /**
  * SizeRail.tsx: the row of sizes over a blueprint that has several (the Region Marker's seven), smallest first.
  *
- * The row always tries to fit: the tiles share the card's width, from 80px down to a 44px floor, and their picture and
- * words shrink with them (container queries in styles.css). Only where seven 44px tiles cannot fit does it scroll
- * sideways: by touch, by the wheel or trackpad, by [ and ]. The chosen tile is kept in view, and a fade with a chevron
+ * The tiles keep their full 80px on every screen (owner, 2027-01-01: "the fix is that you can scroll the tabs, not making
+ * them always fit on screen"). Where seven do not fit, the row scrolls sideways: by touch, by the wheel or trackpad (a
+ * wheel turned down over it moves it along), by [ and ]. The chosen tile is kept in view, and a fade with a chevron
  * shows at an edge while tiles lie past it.
  */
 

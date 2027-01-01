@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { hoverFrame, hoverKeys, hoverReset, steerAirbrake } from '../hover'
 import { keySteerOut, keySteerStep } from '../../ground/keySteer'
 import { landingCost, scrapeCost } from '../../../track/follow'
-import { hoverPad, hoverPadLet, padAsk, padBrake, padShare } from '../pad'
+import { hoverDrive, hoverPad, hoverPadLet, padAsk, padBrake, padShare } from '../pad'
 import { undertowLive } from '../state'
 import { UNDERTOW_TUNE as T } from '../tune'
 
@@ -53,12 +53,20 @@ describe('the drive pad', () => {
     expect(braked).toBeCloseTo(240 - T.fullBrake * 0.1, 5)
   })
   it('pulled down puts both airbrakes out: the full brake', () => {
-    hoverPad.on = true; hoverPad.drive = -1
+    hoverPad.on = true; hoverPad.driving = true; hoverPad.drive = -1
     expect(padBrake()).toBe(1)
     let out = hoverFrame(0.016, 0, 0, true, padBrake())
     for (let i = 0; i < 60; i++) out = hoverFrame(0.016, 0, 0, true, padBrake())
     expect(out.full).toBeCloseTo(1, 3)
     expect(Math.abs(out.yaw)).toBeLessThan(1e-6)
+  })
+  it('W drives on a touch laptop whose pads are the finger\'s, whenever no pointer holds DRIVE', () => {
+    hoverPad.on = true
+    hoverKeys.up = true
+    expect(hoverDrive()).toBe(1)
+    hoverPad.driving = true; hoverPad.drive = 0.4
+    expect(hoverDrive()).toBeCloseTo(0.4, 6)
+    hoverKeys.up = false
   })
 })
 

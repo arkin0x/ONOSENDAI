@@ -22,7 +22,7 @@ const f1 = (v: number): string => (Number.isFinite(v) ? v : 0).toFixed(1)
 export function speedSpan(w: number, h: number): [number, number] {
   const phone = w < h
   const size = (phone ? 40 : 48) * (phone ? Math.min(w / 390, h / 844) : Math.min(w / 1440, h / 900))
-  return [w / 2 - size * 0.95, w / 2 + size * 1.7]
+  return [w / 2 - size * 0.95, w / 2 + size * 1.5]
 }
 
 export function speedSvg(o: SpeedInput): string {

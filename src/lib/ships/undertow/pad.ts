@@ -15,8 +15,11 @@ import { hoverKeys } from './hover'
  */
 export const hoverPad = { on: false, drive: 0, steer: 0, driving: false, steering: false }
 
-/** Whether the drive pad asks the speed now: fingers drive the page, or a pointer (a mouse too) holds DRIVE. */
-export const padDrives = (): boolean => hoverPad.on || hoverPad.driving
+/**
+ * Whether the drive pad asks the speed now: a pointer (a thumb, a pen or a mouse) holds DRIVE. Let go, the keys ask
+ * (nothing held is a coast either way), so W drives on a touch laptop whose pads are the finger's too.
+ */
+export const padDrives = (): boolean => hoverPad.driving
 
 const clamp = (x: number, a: number, b: number): number => Math.min(b, Math.max(a, Number.isFinite(x) ? x : 0))
 

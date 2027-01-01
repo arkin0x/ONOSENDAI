@@ -146,7 +146,7 @@ export function HoverSteerPad({ finger = true, rgb }: RacerPadProps): JSX.Elemen
   const H = floats ? FH : SH
   const mid = SW / 2, reach = mid - 34
   // The float's way down the pad: the handle's line from the low mark to the high one.
-  const hiY = 44, loY = H - 56
+  const hiY = 46, loY = H - 66
   const y = floats ? loY + (hiY - loY) * Math.max(0, Math.min(1, level)) : SH / 2 - 6
   const hx = mid + steer * reach
   // The airbrake's point on each side (tune.ts airbrakeFrom): a short mark where it starts to open.

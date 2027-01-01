@@ -294,7 +294,22 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name ==
     await view(true)
     await page.evaluate(async () => { const tq = await import('/src/lib/ships/hover/technique.ts'); tq.hoverExtra.height = 0; tq.heightIn.to = 0 })
     const corkAt = await put({ id: 'HV-CORK-1024', s: 4, w: 0, v: 256 })
-    await page.evaluate(async () => { (await import('/src/scene/trackRide.ts')).track.paused = false })
+    // A pilot holding the middle of the deck, every frame in the page (the steering as a thumb gives it: store/useShip.ts
+    // pushSide), and the lowest up and any time off the road seen while in the corkscrew.
+    await page.evaluate(async (corkAt) => {
+      const t = (await import('/src/scene/trackRide.ts')).track, us = await import('/src/store/useShip.ts')
+      const w = window
+      w.__cork = { on: true, low: 1, off: null }
+      const loop = () => {
+        if (!w.__cork.on) { us.pushSide(0); return }
+        const r = t.rider
+        us.pushSide(Math.max(-1, Math.min(1, -0.06 * r.w - 2 * Math.sin(r.psi))))
+        if (r.piece === corkAt) { w.__cork.low = Math.min(w.__cork.low, r.up[1]); if (r.mode !== 'road' && !w.__cork.off) w.__cork.off = { s: r.s, w: r.w, mode: r.mode } }
+        requestAnimationFrame(loop)
+      }
+      requestAnimationFrame(loop)
+      t.paused = false
+    }, corkAt)
     if (isPhone) await driveUp(); else await accel(true)
     const strip = []
     let lowestUp = 1, offRoad = null
@@ -303,25 +318,19 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name ==
       let st = await state()
       while (Date.now() - t0 < 20000) {
         st = await state()
-        // A pilot holding the middle of the deck (the steering as a thumb gives it: store/useShip.ts pushSide).
-        const info = await page.evaluate(async () => {
-          const t = (await import('/src/scene/trackRide.ts')).track, r = t.rider
-          const push = Math.max(-1, Math.min(1, -0.05 * r.w - 1.5 * Math.sin(r.psi)))
-          ;(await import('/src/store/useShip.ts')).pushSide(push)
-          return { piece: r.piece, s: r.s, L: t.course.placed[r.piece].L, up: r.up[1], mode: r.mode, w: r.w }
-        })
-        if (info.mode !== 'road' && offRoad === null) offRoad = info
-        lowestUp = Math.min(lowestUp, info.up)
+        const info = await page.evaluate(async () => { const t = (await import('/src/scene/trackRide.ts')).track, r = t.rider; return { piece: r.piece, s: r.s, L: t.course.placed[r.piece].L, up: r.up[1], mode: r.mode, w: r.w } })
         if (info.piece !== corkAt || info.s / info.L >= at) break
         await page.waitForTimeout(40)
       }
       strip.push({ at, v: st.v, mode: st.mode, w: st.w })
       await shot(`cork-${Math.round(at * 100)}`)
     }
+    const seen = await page.evaluate(() => { const c = window.__cork; c.on = false; return { low: c.low, off: c.off } })
+    lowestUp = seen.low; offRoad = seen.off
     const fl = await page.evaluate(async () => (await import('/src/lib/ships/undertow/state.ts')).undertowLive.float)
     check(name, 'the corkscrew at the lowest float at speed: held on all the way round, upside down at its middle', offRoad === null && lowestUp < -0.9, JSON.stringify({ strip, lowestUp, offRoad, float: fl }))
     if (isPhone) await thumbs('touchEnd', []).catch(() => undefined); else await accel(false)
-    await page.evaluate(async () => { (await import('/src/lib/ships/hover/technique.ts')).heightIn.to = null; (await import('/src/store/useShip.ts')).pushSide(0) })
+    await page.evaluate(async () => { (await import('/src/lib/ships/hover/technique.ts')).heightIn.to = null })
   }
   console.log(`[${name}] events answered at the socket here (none reached a relay): ${sent}`)
   await ctx.close()

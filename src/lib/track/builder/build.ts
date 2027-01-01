@@ -205,13 +205,15 @@ export const MAX_OPTIONS = 4
  * How the open end `end` (course space) can be closed onto the start's entry (the origin, heading -Z): every one or
  * two closers, then nothing (it closes as laid) or a FIT where the way matches the start's and what is left is a fair
  * straight or S. Best first: no FIT, then fewest pieces, then the least sideways and upward, then the shortest.
+ * Only within the kit's near distance of the start unless `anywhere`.
  */
-export function closeTrack(kit: KitId, end: Matrix4, count: number): CloseReport {
+export function closeTrack(kit: KitId, end: Matrix4, count: number, anywhere = false): CloseReport {
   const k = builderKit(kit)
   const here = gapOf(end)
   const closed = count > 0 && here.g < 1e-4 && here.deg < 1e-3
   const report: CloseReport = { g: here.g, deg: here.deg, closed, near: count > 0 && here.g <= k.near, options: [], nearest: null }
-  if (closed || count < 2) return report
+  // Searched only near the start (it is only offered there), unless asked: a long track's every PLACE stays quick.
+  if (closed || count < 2 || (!report.near && !anywhere)) return report
   const cands = closerSteps(kit)
   const found: Array<{ o: CloseOption; score: number }> = []
   let best: { steps: BuildStep[]; g: number; deg: number; score: number } | null = null

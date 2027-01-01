@@ -34,7 +34,9 @@ export function TrackBuilderScene(): JSX.Element | null {
   useEffect(() => () => { for (const m of Object.values(mats)) m.dispose(); clear(group) }, [mats, group])
   useFrame((state) => {
     const s = useTrackBuilder.getState()
+    // The palette's pictures: the kit being built first; before a track, both kits' start pieces (the kit sheet's).
     if (s.open && s.build) renderThumbs(gl, s.build.kit)
+    else if (s.open) { renderThumbs(gl, 'hornet'); renderThumbs(gl, 'hover') }
     if (!s.open || !s.build || !placeCourse()) { group.visible = false; return }
     // What to draw, as a key: rebuilt only when it changes.
     const at = openSocket(s)

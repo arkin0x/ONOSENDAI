@@ -185,6 +185,15 @@ function exitMatrix(def: PieceDef): Matrix4 {
 /** How close an end must come to the start for the course to be closed, gibsons (TRACK-KIT section 3: within 0.05 g). */
 export const CLOSE_G = 0.05
 
+/** Each piece's own lane (pieceLane), worked out once: a piece is the same shape wherever it is laid (the track builder lays again on every change). */
+const lanes = new Map<string, Lane>()
+const ownLane = (def: PieceDef, under = false): Lane => {
+  const k = `${def.id}|${under ? 1 : 0}`
+  let l = lanes.get(k)
+  if (!l) lanes.set(k, (l = pieceLane(def, under)))
+  return l
+}
+
 function bake(index: number, def: PieceDef, M: Matrix4, rev: boolean, mirror: boolean, course: string, shard: number, part: number): Placed {
   const f = pieceFrames(def), n = f.n
   const out = { p: new Float64Array(n * 3), T: new Float64Array(n * 3), U: new Float64Array(n * 3), R: new Float64Array(n * 3), dir: new Float64Array(n * 3), sec: new Float64Array(n * SEC_N) }
@@ -217,13 +226,13 @@ function bake(index: number, def: PieceDef, M: Matrix4, rev: boolean, mirror: bo
   return {
     index, def, rev, mirror, L: f.L, step: f.step, n, ...out,
     next: null, prev: null, endTo: null, startTo: null, course, shard, part,
-    laneUnder: def.twoFace ? placeLane(pieceLane(def, true), M, rev, mirror) : null,
+    laneUnder: def.twoFace ? placeLane(ownLane(def, true), M, rev, mirror) : null,
     openEnd: rev ? def.ends === 'exit' : def.ends === 'entry',
     openStart: rev ? def.ends === 'entry' : def.ends === 'exit',
     // Room for the widest section and its walls round the line.
     centre, radius: radius + 28,
     line, M: M.clone(),
-    lane: placeLane(pieceLane(def), M, rev, mirror),
+    lane: placeLane(ownLane(def), M, rev, mirror),
   }
 }
 

@@ -138,6 +138,16 @@ export function pickAt(x: number, y: number, w: number, h: number, reach = 36): 
   return got
 }
 
+/** Where placed piece `i`, `frac` of the way along, is on the screen (CSS pixels), as last drawn; null off screen. For the pictures. */
+export function builderScreenPoint(i: number, frac: number, w: number, h: number): [number, number] | null {
+  const pl = useTrackBuilder.getState().laid?.course.placed[i]
+  if (!pickValid || !pl) return null
+  const j = Math.min(pl.n - 1, Math.max(0, Math.round((pl.n - 1) * frac)))
+  clip.set(pl.p[j * 3], pl.p[j * 3 + 1], pl.p[j * 3 + 2]).applyMatrix4(pickVP)
+  if (clip.z < -1 || clip.z > 1) return null
+  return [(clip.x * 0.5 + 0.5) * w, (0.5 - clip.y * 0.5) * h]
+}
+
 const pointers = new Map<number, { x: number; y: number; x0: number; y0: number }>()
 let dragged = false
 let pinch0 = 0

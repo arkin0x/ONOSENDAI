@@ -105,7 +105,7 @@ describe('flip and mirror', () => {
 /** Lays a track, closes it with its best option, and says whether the course closed exactly. */
 function closeWithBest(b: TrackBuild): { b: TrackBuild; closed: boolean; miss: number } | null {
   const laid = layBuild(b)
-  const r = closeTrack(b.kit, laid.course.end, b.steps.length + 1)
+  const r = closeTrack(b.kit, laid.course.end, b.steps.length + 1, true)
   if (!r.options.length) return null
   const done = putStep(b, r.options[0].steps, null)
   const c = layBuild(done).course
@@ -170,11 +170,12 @@ describe('closing a loop', () => {
   })
 
   it('says how far off it is, and the nearest the palette gets, when nothing closes it', () => {
-    const b: TrackBuild = { kit: 'hornet', name: 'T', steps: [{ id: 'ST-256' }, { id: 'TWIST-90' }, { id: 'ST-256' }] }
+    const b: TrackBuild = { kit: 'hornet', name: 'T', steps: [{ id: 'ST-128' }, { id: 'TWIST-90' }, { id: 'ST-128' }] }
     const r = closeTrack('hornet', layBuild(b).course.end, 4)
+    expect(r.near).toBe(true)
     expect(r.options).toHaveLength(0)
     expect(r.nearest).not.toBeNull()
-    expect(r.g).toBeGreaterThan(500)
+    expect(r.g).toBeGreaterThan(400)
     expect(r.nearest!.deg).toBeGreaterThan(45)
   })
 

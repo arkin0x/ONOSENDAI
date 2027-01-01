@@ -247,7 +247,7 @@ function dash(b, col) {
  * the front hoop is a pointed arch that stands clear of the road and the eye has its headroom.
  * Stations [z, half width, shoulder, ridge], the heights from the eye. Flat facets, hard edges.
  */
-const CAB = [[-0.35, 0.5, -0.12, 0.4], [0.9, 0.62, 0, 0.5], [2.3, 0.5, -0.04, 0.2]]
+const CAB = [[-0.35, 0.5, -0.12, 0.3], [0.9, 0.62, 0, 0.46], [2.3, 0.5, -0.04, 0.2]]
 const CAB_TAIL = [3.7, -0.1], CAB_FOOT = -1.3
 /** The coaming's line along the hull, right side: from a point at the dash's wing, round the cab's foot, to the tail's point. */
 const COAMING = [[0.8, 1.42, -1.04], [0.7, 1.47, -0.8], [0.55, 1.505, -0.35], [0.575, 1.61, 0.2], [0.635, 1.715, 0.9], [0.58, 1.8, 1.6], [0.51, 1.795, 2.3], [0.26, 1.765, 3.0], [0, 1.74, 3.7]]

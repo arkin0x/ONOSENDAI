@@ -52,7 +52,7 @@ describe('the words for each size', () => {
     expect(MARKER_BUILD_TIERS.map((t) => markerSizeFacts(t).voidpearls)).toEqual([1, 2, 3, 4, 5, 6, 7])
     expect(markerSizeFacts(20).region).toBe('A Lattice, 1,048,576 gibsons on a side.')
     expect(markerSizeFacts(12).placing).toBe('Instant. No proof of work.')
-    expect(markerSizeFacts(20).placing).toMatch(/^A proof of work, about \d+ (s|min) on a desktop\.$/)
+    expect(markerSizeFacts(20).placing).toMatch(/^A proof of work, about \d+\u00a0(s|min) on a desktop\.$/)
     expect(MARKER_BUILD_TIERS.map((t) => markerSizeFacts(t).desktopOnly)).toEqual([false, false, false, false, false, true, true])
     expect(markerSizeFacts(30).stands).toBe('3.35 gibsons tall, over 3 by 3 gibsons, placed on the middle one.')
     expect(markerSizeFacts(12).item).toBe('The Region Marker')
@@ -97,6 +97,9 @@ describe('the Region Marker\'s blueprint, size by size', () => {
     expect(shownBox(m, 'yields')).toContain('SEALED')
     expect(shownBox(m, 'yields')).toContain('Only people who have been inside the region.')
     expect(shownBox(m, 'placed')).toContain('0.55 gibsons tall, on its own gibson.')
+    // The tiles keep the Grid's order in every size: the Voidpearl stays second though the Chunk takes one.
+    const names = m.all().filter((h) => h.props.className === 'bp-ex__pname').slice(0, 4).map(textOf)
+    expect(names).toEqual(['Chromeblade', 'Voidpearl', 'Strut', 'Lens'])
     await m.unmount()
   })
 

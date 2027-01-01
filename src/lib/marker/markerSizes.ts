@@ -20,11 +20,11 @@ function grouped(n: bigint): string {
   return n.toString().replace(/\B(?=(\d{3})+(?!\d))/g, ',')
 }
 
-/** A duration as the placing card says it: "about 56 s", "about 19 min", "about 30 h" (hud/MarkerTierPicker.tsx aboutWords). */
+/** A duration as the placing card says it, "about 56 s", "about 19 min", "about 30 h" (hud/MarkerTierPicker.tsx aboutWords), the number and its unit never parted at a line's end. */
 export function aboutTime(seconds: number): string {
-  if (seconds < 90) return `about ${Math.max(1, Math.round(seconds))} s`
-  if (seconds < 90 * 60) return `about ${Math.round(seconds / 60)} min`
-  return `about ${Math.round(seconds / 3600)} h`
+  if (seconds < 90) return `about ${Math.max(1, Math.round(seconds))}\u00a0s`
+  if (seconds < 90 * 60) return `about ${Math.round(seconds / 60)}\u00a0min`
+  return `about ${Math.round(seconds / 3600)}\u00a0h`
 }
 
 /** "a Grid, Quarter or Chunk": the sizes a Marker can name besides its own, biggest first. */

@@ -145,7 +145,7 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name ==
     if (all && (size === 'quarter' || size === 'sector')) {
       await toPanel('.bp-ex__panel--views'); await shot(`${i + 1}-${size}-views`)
       await toPanel('.bp-ex__panel--cut'); await page.waitForTimeout(600)
-      const cuts = await page.evaluate(() => [...document.querySelectorAll('.bp-ex__panel--cut canvas')].map((c) => `${c.width}x${c.height}`))
+      const cuts = await page.evaluate(() => [...document.querySelectorAll('.bp-ex__panel--cut canvas:not(.bp-ex__compass)')].map((c) => `${c.width}x${c.height}`))
       check(name, `${size}: the cutaways drawn`, cuts.length === 3 && cuts.every((c) => !c.startsWith('0x')), JSON.stringify(cuts))
       await shot(`${i + 1}-${size}-cut`)
     }

@@ -404,7 +404,15 @@ export function ExamineSheet({ bp: given, maker, onClose, keep, steps }: { bp: E
   const finderShown = total - finderHidden
   // The inside is the shape's, the same in both views.
   const hollow = useMemo(() => enclosedEmpty(view), [view])
-  const parts = useMemo(() => partsOf(view), [view])
+  // Of a blueprint with several sizes, the blocks keep the first size's order in every size, so no tile trades places.
+  const kinds = useMemo(() => (sizes ? partsOf(sizes.list[sizes.start]?.view ?? view).map(([id]) => id) : null), [sizes]) // eslint-disable-line react-hooks/exhaustive-deps
+  const ordered = useCallback((v: FinderView): Array<[number, number]> => {
+    const p = partsOf(v)
+    if (!kinds) return p
+    const at = (id: number): number => { const i = kinds.indexOf(id); return i < 0 ? kinds.length : i }
+    return p.sort((a, b) => at(a[0]) - at(b[0]))
+  }, [kinds])
+  const parts = useMemo(() => ordered(view), [view, ordered])
   // As many part slots as the longer list of the two views, so switching never moves the sheet.
   const slots = useMemo(() => {
     const f = partsOf(finder).length + (finderHidden > 0 ? 1 : 0)
@@ -415,7 +423,7 @@ export function ExamineSheet({ bp: given, maker, onClose, keep, steps }: { bp: E
   // Of a blueprint with several sizes, every size's too, and the layers a smaller size lacks are kept as empty room
   // (`spare`), so the panels after them never move.
   const { layers, spare } = useMemo(() => {
-    const read = (v: FinderView) => { const order = partsOf(v); return Array.from({ length: v.size[1] }, (_, y) => layerParts(v, y, order)) }
+    const read = (v: FinderView) => { const order = ordered(v); return Array.from({ length: v.size[1] }, (_, y) => layerParts(v, y, order)) }
     const length = (l: { parts: unknown[]; hidden: number }): number => l.parts.length + (l.hidden > 0 ? 1 : 0)
     const all = [finder, ...(maker ? [maker.view] : []), ...sizeViews].map(read)
     const most = (y: number): number => Math.max(0, ...all.map((b) => (b[y] ? length(b[y]) : 0)))
@@ -424,7 +432,7 @@ export function ExamineSheet({ bp: given, maker, onClose, keep, steps }: { bp: E
       layers: here.map((l, y) => ({ ...l, pad: most(y) - length(l) })),
       spare: Array.from({ length: Math.max(0, ry - here.length) }, (_, k) => ({ y: here.length + k, pad: most(here.length + k) })),
     }
-  }, [view, finder, maker, sizeViews, ry])
+  }, [view, finder, maker, sizeViews, ry, ordered])
   const pad = Math.max(0, slots - parts.length - (hidden > 0 ? 1 : 0))
   // A size's picture still being drawn is '': its frame is kept, empty.
   const prizeViews = PRIZE_VIEWS_SHOWN.filter((v) => bp.prize.views[v] !== undefined && (bp.prize.views[v] !== '' || !!sizes))

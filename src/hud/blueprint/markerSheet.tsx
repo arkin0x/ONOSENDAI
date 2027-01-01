@@ -6,7 +6,7 @@
  * One blueprint, seven builds (lib/marker/markerRecipe.ts MARKER_TIER_RECIPES): the Voidpearl column over the Lens
  * holds 1 (Chunk) to 7 (Sector), and a build of N Voidpearl yields that size. Each size here is its build, every block
  * shown, its prize (its own name, its hotbar picture, its model drawn as the Grid's pictures are), and two boxes of
- * plain words under the isometric drawings (lib/marker/markerSizes.ts): what it yields (the region, what it names, who
+ * plain words in a panel after the title's (lib/marker/markerSizes.ts): what it yields (the region, what it names, who
  * reads the name, what placing takes) and how it looks placed. The Grid is shown first, the size the blueprint has
  * always shown.
  *
@@ -56,7 +56,7 @@ function picturesOf(tier: number): Promise<Pictures> {
   return p
 }
 
-/** What a size yields, under the isometric drawing. */
+/** What a size yields, in its panel after the title's. */
 function Yields({ f }: { f: MarkerSizeFacts }): JSX.Element {
   return (
     <>
@@ -73,7 +73,7 @@ function Yields({ f }: { f: MarkerSizeFacts }): JSX.Element {
   )
 }
 
-/** How a size looks placed, under the drawing from the opposite corner. */
+/** How a size looks placed, under what it yields. */
 function Placed({ f }: { f: MarkerSizeFacts }): JSX.Element {
   return (
     <>

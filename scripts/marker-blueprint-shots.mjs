@@ -4,7 +4,8 @@
  * understand it. use the vertical space too"). Opens the blueprint from the bag's BLUEPRINTS, then for each size,
  * smallest first:
  *   <screen>-<n>-<size>        the sheet as it opens on that size (the title panel and, on a wide screen, the drawings)
- *   <screen>-<n>-<size>-yields the sheet moved on to the isometric drawings and what that size yields (phones)
+ *   <screen>-<n>-<size>-yields the sheet moved on to what that size yields and how it looks placed (phones)
+ *   <screen>-<n>-<size>-iso    the isometric drawings (the Lattice, and the Sector on phones)
  * plus the layers of the Chunk and of the Sector, and the list row with its SIZES line. Checks that every size
  * switches the sheet and that nothing round the drawings moves between sizes (the layers' and the prize's places).
  * Screens: 1440x900 with a mouse, 412x915 with a finger, and 915x412 (a phone on its side) on one size.
@@ -114,8 +115,10 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name ==
 
   // Where the things after the drawings stand: the same for every size (nothing moves).
   const places = () => page.evaluate(() => {
-    const at = (sel) => { const e = document.querySelector(sel); if (!e) return null; const w = document.querySelector('.bp-ex__wrap'); const r = e.getBoundingClientRect(); return [Math.round(r.left + (w?.scrollLeft ?? 0)), Math.round(r.top + (w?.scrollTop ?? 0)), Math.round(r.width), Math.round(r.height)].join(',') }
-    return { views: at('.bp-ex__panel--views'), layers: at('.bp-ex__panel--layers'), cut: at('.bp-ex__panel--cut'), prize: at('.bp-ex__panel--prize'), tb: at('.bp-ex__panel--tb'), yields: at('.bp-ex__sizebox--yields'), row: at('.bp-ex__sizerow') }
+    // On the sheet, counted from its start (the strip's scroll added back); the size row is off the sheet, as it stands.
+    const w = document.querySelector('.bp-ex__wrap')
+    const at = (sel, onSheet = true) => { const e = document.querySelector(sel); if (!e) return null; const r = e.getBoundingClientRect(); const dx = onSheet ? (w?.scrollLeft ?? 0) : 0, dy = onSheet ? (w?.scrollTop ?? 0) : 0; return [Math.round(r.left + dx), Math.round(r.top + dy), Math.round(r.width), Math.round(r.height)].join(',') }
+    return { iso: at('.bp-ex__panel--iso'), views: at('.bp-ex__panel--views'), layers: at('.bp-ex__panel--layers'), cut: at('.bp-ex__panel--cut'), prize: at('.bp-ex__panel--prize'), tb: at('.bp-ex__panel--tb'), yields: at('.bp-ex__sizebox--yields'), placed: at('.bp-ex__sizebox--placed'), row: at('.bp-ex__sizerow', false) }
   })
   const toPanel = async (sel) => { await page.evaluate((sel) => { const w = document.querySelector('.bp-ex__wrap'); const p = document.querySelector(sel); if (w && p) w.scrollLeft = p.offsetLeft - 10; if (w) w.scrollTop = 0 }, sel); await page.waitForTimeout(900) }
   let first = null
@@ -135,9 +138,17 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name ==
     else check(name, `${size}: nothing moved`, JSON.stringify(p) === JSON.stringify(first), JSON.stringify(p))
     await toPanel('.bp-ex__panel--title')
     await shot(`${i + 1}-${size}`)
-    if (name !== '1440x900') { await toPanel('.bp-ex__panel--iso'); await shot(`${i + 1}-${size}-yields`) }
+    if (name !== '1440x900') { await toPanel('.bp-ex__panel--size'); await shot(`${i + 1}-${size}-yields`) }
+    if (size === 'lattice' || (name !== '1440x900' && size === 'sector')) { await toPanel('.bp-ex__panel--iso'); await shot(`${i + 1}-${size}-iso`) }
     if (all && (size === 'chunk' || size === 'sector')) { await toPanel('.bp-ex__panel--layers'); await shot(`${i + 1}-${size}-layers`) }
     if (all && size === 'nexus') { await toPanel('.bp-ex__panel--prize'); await shot(`${i + 1}-${size}-prize`) }
+    if (all && (size === 'quarter' || size === 'sector')) {
+      await toPanel('.bp-ex__panel--views'); await shot(`${i + 1}-${size}-views`)
+      await toPanel('.bp-ex__panel--cut'); await page.waitForTimeout(600)
+      const cuts = await page.evaluate(() => [...document.querySelectorAll('.bp-ex__panel--cut canvas')].map((c) => `${c.width}x${c.height}`))
+      check(name, `${size}: the cutaways drawn`, cuts.length === 3 && cuts.every((c) => !c.startsWith('0x')), JSON.stringify(cuts))
+      await shot(`${i + 1}-${size}-cut`)
+    }
   }
   // [ and ] on a keyboard: one step each.
   if (!opts.hasTouch) {

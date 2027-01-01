@@ -15,6 +15,8 @@
  *    any block is unknown, how many are known with a bar, how many are
  *    unknown and how many any incorrect block burns on compile (all of
  *    them); KNOWN MATERIALS, the blocks shown by kind; and the maker's note;
+ *    a blueprint with several sizes (the Region Marker's seven) has a row of them over the sheet, and after this panel
+ *    one more: what the size chosen yields and how it looks placed; the rest of the sheet is that size's;
  * 2. isometric: seen from the (+X, +Y, -Z) corner, behind and to the right
  *    of a player facing the sun: +X runs down to the right, +Z up to the
  *    right, the black sun beyond the build. The build opens as an exploded
@@ -140,9 +142,9 @@ export interface SheetSize {
   gamePrize: string
   /** The prize of this size. A picture still being drawn is '' (its frame is kept, empty). */
   prize: ExamineBlueprint['prize']
-  /** What this size yields, under the isometric drawing. */
+  /** What this size yields, in a panel of its own after the title's. */
   yields: ReactNode
-  /** The placed prize of this size, under the drawing from the opposite corner. */
+  /** The placed prize of this size, under what it yields. */
   placed: ReactNode
 }
 
@@ -885,6 +887,14 @@ export function ExamineSheet({ bp: given, maker, onClose, keep, steps }: { bp: E
                 <div className="bp-ex__stamps"><div className="bp-ex__stamp"><b>REV {rev}</b><span>{bp.drawnAt ? `DRAWN ${date}` : 'DRAFT'}</span></div></div>
               </section>
 
+              {/* 1b. Of a blueprint with several sizes: what the size chosen yields, and how it looks placed, beside the title. */}
+              {sizes && (
+                <section className="bp-ex__panel bp-ex__panel--size">
+                  <SizeBoxes list={sizes.list} at={sizeAt} part="yields" />
+                  <SizeBoxes list={sizes.list} at={sizeAt} part="placed" />
+                </section>
+              )}
+
               {/* 2. Isometric, and from the opposite corner */}
               <section className="bp-ex__panel bp-ex__panel--iso">
                 <div className="bp-ex__isocol">
@@ -896,14 +906,12 @@ export function ExamineSheet({ bp: given, maker, onClose, keep, steps }: { bp: E
                     <SheetCanvas w={iso.w} h={iso.h} paint={paintIso} reg={reg} explodes label={`${asMaker ? `Isometric model: all ${total} blocks, as you made it` : `Isometric model: ${shown} of ${total} blocks shown, the rest as smoke`}. Seen from behind and to the right of a player facing the sun: +X runs down to the right, +Z up to the right, the black sun beyond the build`} />
                   </Keep>
                   <div className="bp-ex__foot">1 block = 1 gibson · volume {sx} × {sy} × {sz}</div>
-                  {sizes && <SizeBoxes list={sizes.list} at={sizeAt} part="yields" />}
                 </div>
                 <div className="bp-ex__isocol">
                   <div className="bp-ex__ph"><span>ISOMETRIC VIEW · FROM THE OPPOSITE CORNER</span></div>
                   <Keep on={!!sizes} box={isoBackRoom}>
                     <SheetCanvas w={isoBack.w} h={isoBack.h} paint={paintBack} reg={reg} label="Isometric model from the opposite corner: +X runs up to the left, +Z down to the left, the black sun before the build" />
                   </Keep>
-                  {sizes && <SizeBoxes list={sizes.list} at={sizeAt} part="placed" />}
                 </div>
               </section>
 

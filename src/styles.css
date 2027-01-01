@@ -18839,8 +18839,9 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 /* A layer only a bigger size has: its room kept, nothing drawn. */
 .bp-ex__slice--spare { visibility: hidden; }
 .bp-ex__spacer { display: block; flex: none; }
-/* Under the two isometric drawings, what the size chosen yields and how it looks placed: every size's words in one cell,
-   the others hidden, so the box is as tall as the longest. */
+/* After the title's panel, as wide, what the size chosen yields and how it looks placed: every size's words in one cell,
+   the others hidden, so each box is as tall as its longest. */
+.bp-ex__panel--size { width: min(340px, calc(100vw - 56px)); }
 .bp-ex__sizebox { align-self: stretch; display: grid; border: 1px solid rgba(234, 246, 255, 0.5); background: rgba(2, 10, 24, 0.32); }
 .bp-ex__sizebox > * { grid-area: 1 / 1; min-width: 0; display: flex; flex-direction: column; }
 .bp-ex__sizebox > .is-off { visibility: hidden; }
@@ -18854,7 +18855,6 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 .bp-ex__ylist dd { margin: 0; font-size: 12.5px; line-height: 1.4; color: #fff; overflow-wrap: anywhere; }
 .bp-ex__desk { display: inline-flex; align-items: center; gap: 5px; margin-left: 8px; padding: 1px 6px; font-family: var(--mono); font-size: 9.5px; font-weight: 700; letter-spacing: 0.12em; color: #05070d; background: #ffb547; text-shadow: none; vertical-align: 1px; white-space: nowrap; }
 .bp-ex__placed { display: flex; align-items: flex-start; gap: 12px; padding: 10px 10px 4px; }
-.bp-ex__placed > .chamfer { flex: none; width: 80px; height: 80px; }
 .bp-ex__placed p { margin: 0; font-size: 12.5px; line-height: 1.45; color: #fff; overflow-wrap: anywhere; }
 .bp-ex__stands { padding: 4px 10px 10px; font-family: var(--mono); font-size: 10px; letter-spacing: 0.04em; color: var(--bp-cyan); }
 /* A phone held upright: the seven tiles share the card's width, the heading over them. */

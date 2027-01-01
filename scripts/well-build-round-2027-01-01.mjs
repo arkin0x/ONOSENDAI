@@ -5,7 +5,7 @@
  * | Scene | What |
  * |---|---|
  * | stair | a 5-step stair of blocks ahead; walked up and back down, a frame every few tenths of a second, put together as two strips (stair-up, stair-down) |
- * | origin | a shard whose body floats 2 gibsons over its origin, placed on the ground through the real press: it settles onto the ground, its origin under it (origin-placed); the page reloaded, the same view (origin-reloaded) |
+ * | origin | a shard whose body floats 2 gibsons over its origin, lined up (its ghost already settled: origin-ghost) and placed on the ground through the real press: it settles onto the ground, its origin under it (origin-placed); the page reloaded, the same view (origin-reloaded) |
  * | still | a still shard (a low six-sided platform) ahead: walked into and held at its side (still-side), then a jump onto it and standing on its top (still-top) |
  *
  * Every build is set straight into this device's storage, as the sandbox keeps them. LOCAL: a fresh key, every socket
@@ -70,11 +70,13 @@ for (const S of SIZES.length ? SIZES : ['412x915', '1440x900']) {
       const W = (await window.__imp('/src/store/useWorkshop.ts')).useWorkshop
       const c = [0.3, 0.95, 1], d = [0.1, 0.35, 0.6], e = [0.95, 0.45, 0.2]
       // A crystal whose whole body is 2 to 5 gibsons over its origin: placed, it settles down onto the ground.
-      const fv = [[0, 2, 0], [0.5, 3.2, 0], [0, 3.2, 0.5], [-0.5, 3.2, 0], [0, 3.2, -0.5], [0, 5, 0]].map((p, i) => ({ p: p.map((x) => Math.round(x * 4)), c: i === 5 || i === 0 ? c : d }))
+      // Model units of one gibson at unit 0; a fraction is in ticks (120 a unit).
+      const at = (q) => { const t = q.map((x) => Math.round(x * 120)); const p = t.map((x) => Math.floor(x / 120)); const r = t.map((x, n) => x - p[n] * 120); return r.some((x) => x) ? { p, t: r } : { p } }
+      const fv = [[0, 2, 0], [0.5, 3.2, 0], [0, 3.2, 0.5], [-0.5, 3.2, 0], [0, 3.2, -0.5], [0, 5, 0]].map((q, i) => ({ ...at(q), c: i === 5 || i === 0 ? c : d }))
       const floating = { id: 'wellround-floating', name: 'Floating crystal', unit: 0, extent: 16, mode: 'solid', vertices: fv, faces: [[0, 2, 1], [0, 3, 2], [0, 4, 3], [0, 1, 4], [5, 1, 2], [5, 2, 3], [5, 3, 4], [5, 4, 1]], up: false, spin: 0, extra: { constrain: 'opaque' } }
-      // A low six-sided platform, 1.5 gibsons tall, 2.5 across from its middle: stood on after a jump.
+      // A low six-sided platform, 1.5 gibsons tall, 2.5 from its middle to a corner, a flat side toward you: stood on after a jump.
       const pv = []
-      for (const y of [0, 1.5]) for (let q = 0; q < 6; q++) { const a = (q / 6) * Math.PI * 2; pv.push({ p: [Math.round(Math.cos(a) * 10), Math.round(y * 4), Math.round(Math.sin(a) * 10)], c: y ? c : e }) }
+      for (const y of [0, 1.5]) for (let q = 0; q < 6; q++) { const a = ((q + 0.5) / 6) * Math.PI * 2; pv.push({ ...at([Math.cos(a) * 2.5, y, Math.sin(a) * 2.5]), c: y ? c : e }) }
       const pf = []
       for (let q = 0; q < 6; q++) { const n = (q + 1) % 6; pf.push([q, n, 6 + n], [q, 6 + n, 6 + q]) }
       for (let q = 1; q < 5; q++) { pf.push([0, q + 1, q], [6, 6 + q, 6 + q + 1]) }
@@ -93,8 +95,6 @@ for (const S of SIZES.length ? SIZES : ['412x915', '1440x900']) {
       const well = wb.placedWell(at, C.plane)
       localStorage.setItem(`onosendai:well-build:cells:${well.id}`, JSON.stringify({ v: 1, blocks, shards: shardCells.shards ?? {}, sinks: shardCells.sinks ?? {} }))
       localStorage.setItem('onosendai:well-build:placed', JSON.stringify({ x: at.x.toString(), y: at.y.toString(), z: at.z.toString(), plane: C.plane }))
-      wb.resetWellBuildForTest()
-      wb.startWellBuild()
       return { r: well.grid.r, id: well.id.slice(0, 16) }
     }, [blocks, shardCells])
     const where = () => page.evaluate(async () => {
@@ -108,7 +108,10 @@ for (const S of SIZES.length ? SIZES : ['412x915', '1440x900']) {
       if (slot < 0 || !wellField.centreOf(slot, Cc)) return null
       const d = [wellWalker.p[0] - Cc[0], wellWalker.p[1] - Cc[1], wellWalker.p[2] - Cc[2]]
       const b = wb.buildsOf(w.id)
-      return { over: +(Math.hypot(...d) - w.grid.r).toFixed(3), cell: g.cellOf(w.grid, d[0], d[1], d[2]), d: d.map((x) => +x.toFixed(3)), grounded: wellWalker.grounded, onCore: wellWalker.onCore, shards: [...b.shards.keys()], sinks: Object.fromEntries(b.sinks) }
+      const { wellHold } = await window.__imp('/src/store/wellHold.ts')
+      const { fluidState } = await window.__imp('/src/store/walkFluid.ts')
+      const v = fluidState().v
+      return { walls: wb.shardWallsOf(w).length, hook: !!wellHold.builds, blocks: b.blocks.size, speed: +Math.hypot(v.x, v.y, v.z).toFixed(2), over: +(Math.hypot(...d) - w.grid.r).toFixed(3), cell: g.cellOf(w.grid, d[0], d[1], d[2]), d: d.map((x) => +x.toFixed(3)), grounded: wellWalker.grounded, onCore: wellWalker.onCore, shards: [...b.shards.keys()], sinks: Object.fromEntries(b.sinks) }
     })
     const shot = async (name) => {
       if (await menu()) { await page.keyboard.press('m'); await page.waitForTimeout(800) }
@@ -132,15 +135,21 @@ for (const S of SIZES.length ? SIZES : ['412x915', '1440x900']) {
       await p2.screenshot({ path: `${OUT}/${S}-${name}.png`, fullPage: true })
       await p2.close()
     }
-    /** Floating still, the well planted under you, then gravity on: you come down onto its core. */
+    /**
+     * Floating still, the well and its builds set into this device's storage under you, the page loaded again (as the
+     * sandbox reads them), then gravity on: you come down onto its core.
+     */
     const setUp = async (blocks, shardCells) => {
       await walk(false)
       await page.waitForTimeout(2500)
       console.log(S, 'planted', JSON.stringify(await plant(blocks, shardCells)))
-      await page.waitForTimeout(1000)
+      await arrive()
+      await shards()
       await walk(true)
       await page.waitForTimeout(8000)
     }
+    /** W held for `ms`, then let go and settled: one stretch of the walk. */
+    const stride = async (ms) => { await key('KeyW', true); await page.waitForTimeout(ms); await key('KeyW', false); await page.waitForTimeout(700) }
     // The +y face's middle: cell (2, 32, 32) is under the spawn; i runs along +x there, j along +z.
     const F = 2
 
@@ -152,10 +161,8 @@ for (const S of SIZES.length ? SIZES : ['412x915', '1440x900']) {
       await look([1, -0.12, 0])
       await page.waitForTimeout(2500)
       const up = [await shot('stair-start')]
-      await key('KeyW', true)
-      for (let n = 0; n < 9; n++) { await page.waitForTimeout(350); up.push(await shot(null)) }
-      await key('KeyW', false)
-      await page.waitForTimeout(1500)
+      for (let n = 0; n < 9; n++) { await stride(110); up.push(await shot(null)) }
+      await page.waitForTimeout(800)
       up.push(await shot('stair-top'))
       await strip(up, 'stair-up')
       const top = await where()
@@ -164,10 +171,8 @@ for (const S of SIZES.length ? SIZES : ['412x915', '1440x900']) {
       await look([-1, -0.12, 0])
       await page.waitForTimeout(2000)
       const down = [await shot(null)]
-      await key('KeyW', true)
-      for (let n = 0; n < 9; n++) { await page.waitForTimeout(350); down.push(await shot(null)) }
-      await key('KeyW', false)
-      await page.waitForTimeout(1500)
+      for (let n = 0; n < 11; n++) { await stride(110); down.push(await shot(null)) }
+      await page.waitForTimeout(800)
       down.push(await shot('stair-bottom'))
       await strip(down, 'stair-down')
       const end = await where()
@@ -187,13 +192,25 @@ for (const S of SIZES.length ? SIZES : ['412x915', '1440x900']) {
         T.setState({ inventory: { ...T.getState().inventory, slot: 5 } })
         await new Promise((r) => setTimeout(r, 1500))
         const aim = wb.wellAim.now
+        // The first press lines it up (the cards, its ghost where it will stand), the second places it.
+        terrainInput.action = { kind: 'place', at: null }
+        await new Promise((r) => setTimeout(r, 2500))
+        return { target: aim?.target ?? null, ghost: wb.wellShardAim()?.target ?? null }
+      })
+      await shot('origin-ghost')
+      Object.assign(placed, await page.evaluate(async () => {
+        const wb = await window.__imp('/src/store/wellBuilds.ts')
+        const T = (await window.__imp('/src/store/useTerrain.ts')).useTerrain
+        const { terrainInput } = await window.__imp('/src/terrain/terrainInput.ts')
         terrainInput.action = { kind: 'place', at: null }
         await new Promise((r) => setTimeout(r, 1500))
-        // Empty hands for the picture.
+        // The cards closed and empty hands, for the picture.
+        ;(await window.__imp('/src/store/useShards.ts')).useShards.getState().cancelDeploy()
         T.setState({ inventory: { ...T.getState().inventory, slot: 8 } })
+        await new Promise((r) => setTimeout(r, 800))
         const w = wb.useWellBuilds.getState().wells[0]
-        return { target: aim?.target ?? null, shards: [...wb.buildsOf(w.id).shards.keys()] }
-      })
+        return { shards: [...wb.buildsOf(w.id).shards.keys()], sinks: Object.fromEntries(wb.buildsOf(w.id).sinks) }
+      }))
       console.log(S, 'origin press', JSON.stringify(placed))
       if (!placed.shards.some((k) => Number(k.split(':')[3]) < 0)) { console.log(S, 'FAIL origin: not kept under the ground'); failed = true }
       await look([1, -0.15, 0])
@@ -216,15 +233,49 @@ for (const S of SIZES.length ? SIZES : ['412x915', '1440x900']) {
       await setUp({}, { shards: { [`${F}:40:32:0`]: 'wellround-platform' }, sinks: { [`${F}:40:32:0`]: 0 } })
       await look([1, -0.1, 0])
       await page.waitForTimeout(2500)
-      await key('KeyW', true)
-      await page.waitForTimeout(3500)
+      // Up to its side in strides, until a stride moves you no further (held there; W held long against a face you
+      // slide along it, as anywhere, and round its corner).
+      let last = -1
+      for (let n = 0; n < 30; n++) {
+        await stride(150)
+        const at = await where()
+        if (at && at.d[0] > 4 && Math.abs(at.d[0] - last) < 0.02) break
+        last = at ? at.d[0] : -1
+      }
       await shot('still-side')
       const side = await where()
       // Up against its side: a jump, W let go over its top, and you come down standing on it.
-      await key('Space', true); await page.waitForTimeout(80); await key('Space', false)
-      await page.waitForTimeout(450)
+      // JUMP's own action on a well (store/useWalk.ts press 'up'; the page here has no chain head to press from).
+      // A running jump, as a player takes one: back a little, then W, and JUMP just before its side.
+      await key('KeyS', true)
+      for (let n = 0; n < 300; n++) {
+        const at = await where()
+        if (at && at.d[0] < 2.6) break
+        await page.waitForTimeout(20)
+      }
+      await key('KeyS', false)
+      await page.waitForTimeout(1500)
+      await key('KeyW', true)
+      for (let n = 0; n < 300; n++) {
+        const at = await where()
+        if (at && at.d[0] > 3.7) break
+        await page.waitForTimeout(20)
+      }
+      await page.evaluate(async () => { (await window.__imp('/src/store/wellHold.ts')).wellHold.jump?.() })
+      // W kept held until over its top, then let go.
+      // (A software-drawn page runs its frames slowly: waited for by where the walker is, not by the clock.)
+      for (let n = 0; n < 300; n++) {
+        const at = await where()
+        if (at && at.d[0] > 5.6) break
+        await page.waitForTimeout(50)
+      }
       await key('KeyW', false)
-      await page.waitForTimeout(2500)
+      for (let n = 0; n < 300; n++) {
+        const at = await where()
+        if (at && at.grounded && at.over > 1) break
+        await page.waitForTimeout(50)
+      }
+      await page.waitForTimeout(1000)
       await look([1, -0.35, 0.2])
       await page.waitForTimeout(1500)
       await shot('still-top')

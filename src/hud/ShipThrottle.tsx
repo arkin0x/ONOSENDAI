@@ -256,7 +256,8 @@ export function ShipThrottle({ finger, terrain, racer = false }: { finger: boole
         <svg viewBox="-28 -11 56 22"><polygon points="-21,-10 21,-10 27,-4 27,4 21,10 -21,10 -27,4 -27,-4" /><line x1={-10} y1={0} x2={10} y2={0} /></svg>
       </div>
       <span className="ship-throttle__word" aria-hidden>THROTTLE</span>
-      {racer && !finger && <span className="racerpad__caps racerpad__caps--speed" aria-hidden><span className="racerpad__cap racerpad__cap--top"><Key>W</Key></span><span className="racerpad__cap racerpad__cap--bottom"><Key>S</Key></span></span>}
+      {/* W up a stage, SHIFT (ACCEL) climbing to the top while held, S down (owner, 2027-01-01: "SHIFT accelerates but that isn't on the key hints"). */}
+      {racer && !finger && <span className="racerpad__caps racerpad__caps--speed" aria-hidden><span className="racerpad__cap racerpad__cap--top"><Key>W</Key><Key>SHIFT</Key></span><span className="racerpad__cap racerpad__cap--bottom"><Key>S</Key></span></span>}
     </div>
   )
 }

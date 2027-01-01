@@ -25432,6 +25432,7 @@ body:has(.terrainview.is-behind) :is(.terrain-held, .terrain-compiler, .terrain-
 .racerpad__cap--r { right: 19px; }
 .racerpad__caps--speed .racerpad__cap { right: 18px; }
 .racerpad__cap--top { top: 8px; }
+.racerpad__caps--speed .racerpad__cap--top { flex-direction: column; align-items: flex-end; }
 .racerpad__caps--speed .racerpad__cap--bottom { bottom: 30px; }
 /* A desktop keeps a racer's pads (no thumb buttons otherwise): STEER's box and JUMP stay. */
 @media (hover: hover) and (pointer: fine) {

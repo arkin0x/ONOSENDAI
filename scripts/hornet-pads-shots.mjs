@@ -203,6 +203,7 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name ==
     })
     check(name, "LOOK and the lever take the seat's color (a painted Hornet's), not the pads' default", tone?.look === '1, 2, 3' && tone?.lever === '1, 2, 3', JSON.stringify(tone))
     const caps = await visible('.racerpad__caps')
+    if (!touch) check(name, 'the lever prints W, SHIFT (ACCEL) and S', await page.evaluate(() => /W.*SHIFT.*S/.test(document.querySelector('.racerpad__caps--speed')?.textContent ?? '')))
     check(name, touch && !hybrid ? 'a phone prints no keys on the pads' : hybrid ? 'a touch laptop before any press: the pads up' : 'a mouse and keys: the keys printed on the pads', touch && !hybrid ? !caps : hybrid ? true : caps, JSON.stringify({ caps }))
     const steer = await padBox('.racerpad.racersteer'), lever = await padBox('.racer-speed .ship-throttle')
     if (touch) {

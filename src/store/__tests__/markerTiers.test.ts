@@ -21,6 +21,7 @@ import { faceWords, nextKey, tierFaces, tierRoomKey, wallLabels } from '../../li
 import { roomBaseAt } from '../../lib/marker/markerEntry'
 import { nameLookup, regionBaseHex } from '../../lib/marker/nameRecord'
 import type { PublishResult } from '../../lib/relay'
+import { useShards } from '../useShards'
 
 const GRID = 'f'.repeat(63) + '1'
 const KEY = new Uint8Array(32).fill(7)
@@ -30,6 +31,7 @@ const T = 1_797_600_000
 const lookupAt = (h: number): string => h.toString(16).padStart(2, '0').repeat(32)
 const FAKE_PROOF = { proof: 'a'.repeat(64), mn: '0', mp: 'b' }
 const wait = async (): Promise<void> => { for (let i = 0; i < 6; i++) await new Promise((r) => setTimeout(r, 0)) }
+type MarkerDepsPart = NonNullable<Parameters<typeof setMarkerDeps>[0]>
 
 let sk: Uint8Array
 let me: string
@@ -50,12 +52,12 @@ beforeEach(() => {
   answer = { ok: true }
   setMarkerDeps(testDeps())
 })
-const testDeps = (): Parameters<typeof setMarkerDeps>[0] & object => ({
+const testDeps = (): MarkerDepsPart => ({
     now: () => clock,
     me: () => me,
     head: () => at(0n),
     sign: async (t: EventTemplate) => finalizeEvent(t, sk) as NostrEvent,
-    write: async (entry, _key, lookupId, _place, height) => { written.push({ entry, lookupId, height }); return { published: true } },
+    write: async (entry: NostrEvent, _key: Uint8Array, lookupId: string, _place: unknown, height?: number) => { written.push({ entry, lookupId, height }); return { published: true } },
     regionKey: async () => ({ key: KEY, lookupId: GRID }),
     regionKeyAt: async (_at, h) => ({ key: KEY, lookupId: h === 12 ? GRID : lookupAt(h) }),
     room: () => ({ lookupId: GRID, key: KEY, base }),
@@ -114,6 +116,23 @@ describe('the picker', () => {
 })
 
 describe('a sealed tier', () => {
+  it('reaches the bag writer with its height: the app\'s own write passes it on', async () => {
+    const heights: Array<number | undefined> = []
+    const real = useShards.getState().writeMarker
+    useShards.setState({ writeMarker: async (_e, _k, _l, _p, height) => { heights.push(height); return { published: true } } })
+    try {
+      const { write: _w, ...rest } = testDeps()
+      setMarkerDeps(rest)
+      const held = { markers: 0, markerTiers: { '5': 1 } }
+      expect(beginMarkerPlacing(at(5n), 0, at(0n), held)).toBeNull()
+      setPlacingTier(5)
+      expect(placeMarker('Quiet Corner', '', held)).toBeNull()
+      await wait()
+      expect(heights).toEqual([5])
+    } finally {
+      useShards.setState({ writeMarker: real })
+    }
+  })
   it('goes into its own room\'s bag at its own height, keeping the size it took', async () => {
     const held = { markers: 0, markerTiers: { '8': 1 } }
     expect(beginMarkerPlacing(at(5n), 0, at(0n), held)).toBeNull()

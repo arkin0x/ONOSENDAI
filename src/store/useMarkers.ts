@@ -169,7 +169,7 @@ export interface MarkerDeps {
   me: () => string
   head: () => Position
   sign: (t: EventTemplate) => Promise<NostrEvent>
-  write: (entry: NostrEvent, key: Uint8Array, lookupId: string, place: { at: Position; plane: Plane }) => Promise<{ published: boolean; reason?: string }>
+  write: (entry: NostrEvent, key: Uint8Array, lookupId: string, place: { at: Position; plane: Plane }, height?: number) => Promise<{ published: boolean; reason?: string }>
   regionKey: (at: Position) => Promise<{ key: Uint8Array; lookupId: string }>
   room: () => { lookupId: string; key: Uint8Array; base: Position } | null
   readAgain: () => void
@@ -199,7 +199,7 @@ const APP_DEPS: MarkerDeps = {
   me: () => useCyberspace.getState().identity.pubkey,
   head: () => roomHead(),
   sign: (t) => useCyberspace.getState().signEvent(t),
-  write: (entry, key, lookupId, place) => useShards.getState().writeMarker(entry, key, lookupId, place),
+  write: (entry, key, lookupId, place, height) => useShards.getState().writeMarker(entry, key, lookupId, place, height),
   regionKey: (at) => regionKeyOffThread(at, MARKER_HEIGHT, MAX_COMPUTE_HEIGHT),
   room: () => roomNow(),
   readAgain: () => readRoomAgain(),

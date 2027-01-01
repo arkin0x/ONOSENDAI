@@ -84,7 +84,7 @@ describe('the card is modal', () => {
     expect(walkInputOpen()).toBe(before)
   })
   it('ends with the card shut some other way', () => {
-    useMarkers.setState({ placing: { at, plane: 0 } })
+    useMarkers.setState({ placing: { at, plane: 0, tier: 12 } })
     beginSurvey(12, at, 0)
     useMarkers.setState({ placing: null })
     expect(useMarkerSurvey.getState().active).toBe(false)

@@ -11,7 +11,7 @@
  * Scenes (SCENES=well,strip,turn,shard,track, all when left out):
  *   well   a 32-core well under you, the Hornet driven from its top at 32 g/s and stopped at 0, 90 and 180 degrees
  *          round: third person (3p) and the saddle (1p) at each
- *   strip  from the top over the side at 32 g/s, a picture every 250 ms of game time (3p), and one sheet of them
+ *   strip  from the top over the side at 32 g/s, a picture every 250 ms of game time (3p, eight), and one sheet of them
  *   turn   D held at 32 g/s on the well: the path must curve off the great circle it was on (logged, checked)
  *   shard  a round shard 20 across under you, ridden off its top round onto its side and under (3p)
  *   track  THE GAUNTLET's corkscrew, halfway round it (?track=1&course=gauntlet), 3p and 1p
@@ -149,10 +149,10 @@ async function installLog(page) {
   })
 }
 const sample = (page) => page.evaluate(() => window.__wsample())
-/** A picture; if the paused clock gives the page no frame to take in 30 s, the clock is let run for it and paused again (logged). */
+/** A picture, the clock paused (a software-drawn frame can take a minute or two here); if none comes in 4 min, the clock is let run for it (logged). */
 const shot = async (page, name, what) => {
   const path = `${OUT}/${TAG}${what}-${name}.png`
-  try { await page.screenshot({ path, timeout: 30000 }) } catch {
+  try { await page.screenshot({ path, timeout: 240000 }) } catch {
     const t0 = Date.now()
     await page.clock.resume()
     await page.screenshot({ path, timeout: 120000 })
@@ -203,7 +203,7 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name ==
       await throttle(page, 1)
       await page.clock.runFor(1200)
       const files = [], seen = []
-      for (let k = 0; k < 10; k++) {
+      for (let k = 0; k < 8; k++) {
         const s = await sample(page)
         seen.push(s)
         console.log(`[${name}] strip ${k * 250} ms ${JSON.stringify(s)}`)
@@ -330,7 +330,7 @@ for (const { label, files, seen, wide } of sheets) {
   const p = await sheetCtx.newPage()
   const { readFileSync } = await import('node:fs')
   const cells = files.map((f, i) => `<figure><img src="data:image/png;base64,${readFileSync(f).toString('base64')}"><figcaption>${i * 250} ms, ${seen[i].lat ?? '?'} deg round, ${seen[i].speed} g/s</figcaption></figure>`).join('')
-  await p.setContent(`<html><body style="margin:0;background:#000;color:#fff;font:14px monospace"><div style="display:grid;grid-template-columns:repeat(5,1fr);gap:4px">${cells}</div><style>img{width:100%;display:block}figure{margin:0}figcaption{padding:2px 4px}</style></body></html>`)
+  await p.setContent(`<html><body style="margin:0;background:#000;color:#fff;font:14px monospace"><div style="display:grid;grid-template-columns:repeat(4,1fr);gap:4px">${cells}</div><style>img{width:100%;display:block}figure{margin:0}figcaption{padding:2px 4px}</style></body></html>`)
   await p.setViewportSize({ width: wide ? 1500 : 1100, height: 400 })
   await p.screenshot({ path: `${OUT}/${label}-sheet.png`, fullPage: true })
   await p.close()

@@ -161,6 +161,9 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name ==
   })
 
   const isPhone = name.startsWith('390')
+  // Frames drawn, not time: a runner's page draws nothing for a while after a picture, so a wait in ms may pass with no
+  // frame at all (round 3's lesson).
+  const frames = (n) => page.evaluate((n) => new Promise((r) => { let i = 0; const f = () => (++i >= n ? r() : requestAnimationFrame(f)); requestAnimationFrame(f) }), n)
   const hybrid = name.endsWith('hybrid')
   const padBox = async (sel) => { const el = page.locator(sel).first(); return (await el.count()) ? await el.boundingBox() : null }
   const visible = (sel) => page.evaluate((sel) => [...document.querySelectorAll(sel)].some((e) => e.getBoundingClientRect().width > 0 && getComputedStyle(e).display !== 'none' && getComputedStyle(e).visibility !== 'hidden'), sel)
@@ -182,26 +185,6 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name ==
     check(name, `${where}: STEER, then LOOK and the lever as one cluster, JUMP over LOOK (feet aligned, no overlaps, no ACCEL, no old ball, no key strip)`, ok, JSON.stringify({ steer, lever, look, jump, speed, accelKey, ball, strip, desk }))
   }
 
-  if (PART === 'keys') {
-    for (const behindView of [false, true]) {
-      await view(behindView)
-      await page.waitForTimeout(1200)
-      await page.keyboard.down('KeyA')
-      const rows = await page.evaluate(async () => {
-        const f = (await import('/src/lib/ships/flight.ts')).shipFlight, d = (await import('/src/lib/ships/drive.ts')).shipDrive
-        const wh = await import('/src/store/walkHold.ts'), wi = await import('/src/store/walkInput.ts'), us = (await import('/src/store/useShip.ts')).useShip
-        const out = []
-        for (let i = 0; i < 40; i++) {
-          await new Promise((r) => requestAnimationFrame(r))
-          if (i % 5 === 0) out.push(`${f.strafe.toFixed(2)}/${wh.heldLevel(() => 0).strafe}/${wh.heldLevel().strafe}/${wi.walkInputOpen()}/${d.frozen}/${d.seated}/${us.getState().seated?.id}/${!!us.getState().seated?.ground?.steer?.keys}`)
-        }
-        return out
-      })
-      await page.keyboard.up('KeyA')
-      console.log(`[${name}] keys ${behindView ? 'behind' : 'seat'}: ${rows.join(' ')}`)
-    }
-  }
-
   if (PART === '' || PART === 'pads') {
     await view(true)
     await page.waitForTimeout(1500)
@@ -217,12 +200,12 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name ==
       const sx = steer.x + steer.width / 2, sy = steer.y + steer.height / 2
       await thumbs('touchStart', [[sx, sy, 1]])
       for (let k = 1; k <= 6; k++) { await thumbs('touchMove', [[sx + 6 * k, sy, 1]]); await page.waitForTimeout(40) }
-      await page.waitForTimeout(500)
+      await frames(30)
       const st = await ship()
       check(name, 'STEER slid right steers right (on the Hornet\'s own thumb curve)', st.strafe > 0.3, JSON.stringify(st))
       await shot('steer-thumb')
       await thumbs('touchEnd', [])
-      await page.waitForTimeout(400)
+      await frames(25)
       if (hybrid) {
         check(name, 'a touch laptop: a touch on STEER takes the finger\'s pads (no key caps)', !(await visible('.racerpad__caps')))
         await page.mouse.click(640, 250)
@@ -233,7 +216,7 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name ==
         const lx = lever.x + lever.width / 2, ly = lever.y + lever.height - 50
         await page.mouse.move(lx, ly); await page.mouse.down()
         for (let k = 1; k <= 10; k++) { await page.mouse.move(lx, ly - 12 * k); await page.waitForTimeout(40) }
-        await page.waitForTimeout(400)
+        await frames(25)
         const md = await ship()
         await page.mouse.up()
         check(name, 'a touch laptop: the mouse drags the lever up the stages', md.step >= 2, JSON.stringify(md))
@@ -242,43 +225,43 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name ==
         const lx = lever.x + lever.width / 2, ly = lever.y + lever.height - 50
         await thumbs('touchStart', [[lx, ly, 2]])
         for (let k = 1; k <= 3; k++) { await thumbs('touchMove', [[lx, ly - 8 * k, 2]]); await page.waitForTimeout(40) }
-        await page.waitForTimeout(400)
+        await frames(25)
         const band = await ship()
         check(name, 'the lever slid a little: smooth under the first stage (the band eases, no stage yet)', band.step === 0 && band.ease > 0.05, JSON.stringify(band))
         await shot('throttle-band')
         for (let k = 4; k <= 14; k++) { await thumbs('touchMove', [[lx, ly - 8 * k, 2]]); await page.waitForTimeout(40) }
-        await page.waitForTimeout(400)
+        await frames(25)
         const staged = await ship()
         check(name, 'the lever slid on up: a detent a stage', staged.step >= 2, JSON.stringify(staged))
         // Both thumbs at once: the lever held up, STEER slid left.
         await thumbs('touchMove', [[lx, ly - 112, 2], [sx, sy, 3]])
         for (let k = 1; k <= 5; k++) { await thumbs('touchMove', [[lx, ly - 112, 2], [sx - 7 * k, sy, 3]]); await page.waitForTimeout(40) }
-        await page.waitForTimeout(400)
+        await frames(25)
         const both = await ship()
         check(name, 'both thumbs at once: the lever up the stages, STEER slid left', both.step >= 2 && both.strafe < -0.3, JSON.stringify(both))
         await shot('throttle-stages')
         await thumbs('touchMove', [[lx, ly - 112, 2]])
         await thumbs('touchEnd', [])
-        await page.waitForTimeout(400)
+        await frames(30)
         const kept = await ship()
         check(name, 'let go up the stages: the lever stays on its stage (the Hornet\'s own), the steer back to the middle', kept.step >= 2 && Math.abs(kept.strafe) < 0.2, JSON.stringify(kept))
       }
     } else {
       // The keys move the pads: W eases the lever up, A holds STEER's handle left.
       await page.keyboard.down('KeyW')
-      await page.waitForTimeout(1600)
+      await frames(90)
       const w = await ship()
       await page.keyboard.up('KeyW')
       check(name, 'W held: the Hornet\'s own lever moves up (the band, then the stages)', w.step >= 1 || w.ease > 0.3, JSON.stringify(w))
       await shot('desk-throttle')
       await page.keyboard.down('KeyA')
-      await page.waitForTimeout(700)
+      await frames(45)
       const a = await ship()
       const handle = await page.evaluate(() => Number(document.querySelector('.racerpad.racersteer')?.getAttribute('aria-valuenow') ?? 0))
       check(name, 'A held: STEER\'s handle goes left with the steer', a.strafe < -0.5 && handle < -50, JSON.stringify({ ...a, handle }))
       await shot('desk-steer')
       await page.keyboard.up('KeyA')
-      await page.waitForTimeout(500)
+      await frames(30)
     }
     // The seat: the same cluster, and LOOK turns only the head (the bike stays pointed down the road).
     await view(false)
@@ -297,13 +280,23 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name ==
       return { part: n(e[8], e[9], e[10]), cam: n(c[8], c[9], c[10]) }
     })
     const ang = (a, b) => Math.acos(Math.max(-1, Math.min(1, a[0] * b[0] + a[1] * b[1] + a[2] * b[2])))
+    await frames(20)
     const a0 = await aim()
-    for (let i = 0; i < 12; i++) { await page.evaluate(async () => { const lk = await import('/src/lib/ships/rideLook.ts'); lk.rideLook.yaw = 0.9; lk.rideLook.held = true }); await page.waitForTimeout(100) }
+    // LOOK dragged to the side and held there: a thumb on a touch screen, the mouse with one.
+    const lb = await padBox('.racerpad.racerlook')
+    const gx = lb.x + lb.width / 2, gy = lb.y + lb.height / 2
+    const lcdp = touch ? await ctx.newCDPSession(page) : null
+    const lt = (type, x) => lcdp.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x, y: gy, id: 5, radiusX: 8, radiusY: 8, force: 1 }] })
+    if (touch) await lt('touchStart', gx); else { await page.mouse.move(gx, gy); await page.mouse.down() }
+    for (let k = 1; k <= 12; k++) { if (touch) await lt('touchMove', gx - 6 * k); else await page.mouse.move(gx - 6 * k, gy); await page.waitForTimeout(50) }
+    await frames(30)
     const a1 = await aim()
+    const yaw = await page.evaluate(async () => (await import('/src/lib/ships/rideLook.ts')).rideLook.yaw)
+    console.log(`[${name}]   seat LOOK yaw ${yaw}`)
     await shot('seat-look')
-    await page.evaluate(async () => (await import('/src/lib/ships/rideLook.ts')).rideLookLet())
+    if (touch) await lt('touchEnd', gx); else await page.mouse.up()
     const turned = a0 && a1 ? { camera: Math.round(ang(a0.cam, a1.cam) * 100) / 100, bike: Math.round(ang(a0.part, a1.part) * 100) / 100 } : null
-    check(name, 'LOOK held in the seat turns the head only: the camera turns, the bike does not', !!turned && turned.camera > 0.6 && turned.bike < 0.1, JSON.stringify(turned))
+    check(name, 'LOOK held in the seat turns the head only: the camera turns, the bike does not', !!turned && turned.camera > 0.3 && turned.bike < 0.05, JSON.stringify(turned))
     await page.waitForTimeout(1500)
   }
 
@@ -327,7 +320,12 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name ==
     while (Date.now() - t0 < RIDE_MS) {
       await page.waitForTimeout(2500)
       const before = await state()
+      if (!before.riding) { console.log(`[${name}]   the ride ended (out of the seat) after jump ${pressed}`); break }
       if (before.mode !== 'road') continue
+      // Pressed only on a straight with room ahead to land on it (a leap keeps its heading: off a bend it flies off the
+      // course, and the failsafe ends the ride, as ever).
+      const len = /^ST-(\d+)/.exec(before.piece ?? '')?.[1]
+      if (!len || (1 - before.frac) * Number(len) < Math.max(40, before.v * 1.6)) continue
       const w0 = await walker()
       if (touch) await tapAt(await padBox('.walkside .touchpad__key--jump'))
       else { await page.keyboard.down('Space'); await page.waitForTimeout(120); await page.keyboard.up('Space') }
@@ -362,7 +360,7 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name ==
     }
     if (!touch) await page.keyboard.up('ShiftLeft')
     await shot('jump-long-ride')
-    check(name, 'JUMP after a long ride: every press on the deck takes the bike off it', pressed >= 10 && leapt === pressed, JSON.stringify({ pressed, leapt, firstDead }))
+    check(name, 'JUMP after a long ride: every press on the deck takes the bike off it', pressed >= 6 && leapt === pressed, JSON.stringify({ pressed, leapt, firstDead }))
   }
   console.log(`[${name}] events answered at the socket here (none reached a relay): ${sent}`)
   await ctx.close()

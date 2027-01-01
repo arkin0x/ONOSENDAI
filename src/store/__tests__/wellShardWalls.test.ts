@@ -237,7 +237,7 @@ describe('still shards on a well stop a walker (owner, 2027-01-01)', () => {
       const well = shardWell(box('Wall', lo, hi))
       enterWalk()
       const rig = new WalkEyeRig()
-      let nearest = Infinity, worstRoom = Infinity
+      let nearest = Infinity, worstRoom = Infinity, lowestEye = Infinity
       walkKeyDown(key('KeyW'))
       for (let t = 0; t < 3000 / ms; t++) {
         frame(ms)
@@ -245,7 +245,12 @@ describe('still shards on a well stop a walker (owner, 2027-01-01)', () => {
         // Never inside it (the feet a hair over the ground, up to the head).
         expect(outside(q, lo, hi)).toBeGreaterThan(0)
         nearest = Math.min(nearest, outside(q, lo, hi))
-        worstRoom = Math.min(worstRoom, clearance(camera(rig, null), 1))
+        const c = camera(rig, null)
+        worstRoom = Math.min(worstRoom, clearance(c, 1))
+        // Never down at the feet: the eye stays up at its height, along the feet's own up.
+        const p = drawn()
+        const u = p.map((x) => x / len(p)) as V3
+        lowestEye = Math.min(lowestEye, (c[0] - p[0]) * u[0] + (c[1] - p[1]) * u[1] + (c[2] - p[2]) * u[2])
       }
       walkKeyUp('KeyW')
       // It walked right up to the face, and stopped there, on the core.
@@ -253,6 +258,7 @@ describe('still shards on a well stop a walker (owner, 2027-01-01)', () => {
       expect(wellWalker.onCore).toBe(true)
       expect(over(well.grid)).toBeLessThan(1e-3)
       expect(worstRoom).toBeGreaterThan(ROOM_KEPT)
+      expect(lowestEye).toBeGreaterThan(0.875 - 0.1)
     })
   }
 

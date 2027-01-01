@@ -143,9 +143,14 @@ function bodyHit(walls: readonly ShardWall[], a: V, p: V, height: number): { s: 
   return firstShardWall(walls, SO, SD)
 }
 
-const HEIGHTS = [FOOT, BODY / 2, HEAD]
+/**
+ * The heights over the feet the body's sweep asks at: its feet, a quarter up, its middle and its head. The quarter: a
+ * flat base is a plane on the curve, so near its edge the ground falls away under it, and the feet alone passed under
+ * its lip there (the eye then under the shard, 2027-01-01).
+ */
+const HEIGHTS = [FOOT, BODY / 4, BODY / 2, HEAD]
 
-/** The first face the body meets moving from `a` to `p`: its feet, its middle or its head (`at`: 0, 1, 2). */
+/** The first face the body meets moving from `a` to `p`: the index into HEIGHTS it met at (`at`), `feet` for 0. */
 function bodyFirst(walls: readonly ShardWall[], a: V, p: V): { s: number; n: [number, number, number]; feet: boolean; at: number } | null {
   let best: { s: number; n: [number, number, number]; feet: boolean; at: number } | null = null
   for (let q = 0; q < HEIGHTS.length; q++) {
@@ -193,10 +198,10 @@ export function sweepShardWalls(walls: readonly ShardWall[], p0: V, p: V, v: V, 
     upAt(a)
     const along = hit.n[0] * UP[0] + hit.n[1] * UP[1] + hit.n[2] * UP[2]
     const ground = along >= GROUND
-    if (hit.at < 2 && !ground && (grounded || standing) && !stepped) {
+    if (hit.at < HEIGHTS.length - 1 && !ground && (grounded || standing) && !stepped) {
       // A low edge in the way: the same move a step up, when nothing of the body meets a face there and on the way up,
-      // and a top to stand on no higher than the step. The feet or the middle: a flat base is a plane on the curve, so
-      // near its edge the ground falls away under it and the feet can pass under its lip while the middle meets it.
+      // and a top to stand on no higher than the step. Met anywhere under the head: a flat base is a plane on the curve,
+      // so near its edge the ground falls away under it and the feet can pass under its lip while higher up meets it.
       const ua = [UP[0], UP[1], UP[2]]
       const a2 = [a[0] + ua[0] * step, a[1] + ua[1] * step, a[2] + ua[2] * step]
       upAt(p)

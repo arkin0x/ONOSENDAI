@@ -199,6 +199,8 @@ export class WalkEyeRig {
 
 /** How far over the feet the eye is reached from (wellEye), gibsons: clear of the top a walker stands on, far under any eye. */
 const FOOT_LIFT = 0.01
+/** The other height it is reached from, a quarter of the body up (wellEye): the higher of the two eyes is taken. */
+const QUARTER_LIFT = 0.25
 
 /** Ways round the eye a face is looked for in (wellEye): eight across the walker's up (level and on a slant up and down), and up and down along it. */
 const AROUND = 8
@@ -224,28 +226,42 @@ export function wellEye(cursor: Position, plane: number, lead: readonly number[]
   // Reached from a hair over the feet, along up: feet standing on a build's top are on its outer sphere, which the ray
   // walk counts as inside that build, and the eye was then held at the feet, down in the step (owner, 2027-01-01: "the
   // camera clips into the block face").
-  const foot = [u[0] * FOOT_LIFT, u[1] * FOOT_LIFT, u[2] * FOOT_LIFT]
-  const rel = [eye[0] - foot[0], eye[1] - foot[1], eye[2] - foot[2]]
-  const len = Math.hypot(rel[0], rel[1], rel[2])
-  if (len > 1e-9) {
-    const s = along(foot, [rel[0] / len, rel[1] / len, rel[2] / len], len) / len
-    if (s < 1) {
-      const straight = [foot[0] + rel[0] * s, foot[1] + rel[1] * s, foot[2] + rel[2] * s]
-      // Up, then over, as eyePlace reaches a head over the feet: straight up to its height, then level out to it; which
-      // ever keeps the eye higher.
-      const ev = rel[0] * u[0] + rel[1] * u[1] + rel[2] * u[2]
-      const flat = [rel[0] - u[0] * ev, rel[1] - u[1] * ev, rel[2] - u[2] * ev]
-      const fl = Math.hypot(flat[0], flat[1], flat[2])
-      let best = straight
-      if (ev > 0 && fl <= ev) {
-        const rv = along(foot, u, ev)
-        if (rv > s * ev + 1e-9) {
-          const top = [foot[0] + u[0] * rv, foot[1] + u[1] * rv, foot[2] + u[2] * rv]
-          const rl = fl > 0 ? along(top, [flat[0] / fl, flat[1] / fl, flat[2] / fl], fl) : 0
-          best = fl > 0 ? [top[0] + (flat[0] / fl) * rl, top[1] + (flat[1] / fl) * rl, top[2] + (flat[2] / fl) * rl] : top
+  // Or from a quarter of the body up, whichever reaches higher: a shard's flat base is a plane on the curve, and at its
+  // edge the feet can be under its lip, where the reach from the feet meets the base at once (2027-01-01).
+  const reach = (lift: number): number[] => {
+    const e = [eye[0], eye[1], eye[2]]
+    reachFrom(lift, e)
+    return e
+  }
+  const low = reach(FOOT_LIFT)
+  const high = reach(QUARTER_LIFT)
+  const upOf = (e: readonly number[]): number => e[0] * u[0] + e[1] * u[1] + e[2] * u[2]
+  const best0 = upOf(high) > upOf(low) + 1e-9 ? high : low
+  eye[0] = best0[0]; eye[1] = best0[1]; eye[2] = best0[2]
+  function reachFrom(lift: number, eye: number[]): void {
+    const foot = [u[0] * lift, u[1] * lift, u[2] * lift]
+    const rel = [eye[0] - foot[0], eye[1] - foot[1], eye[2] - foot[2]]
+    const len = Math.hypot(rel[0], rel[1], rel[2])
+    if (len > 1e-9) {
+      const s = along(foot, [rel[0] / len, rel[1] / len, rel[2] / len], len) / len
+      if (s < 1) {
+        const straight = [foot[0] + rel[0] * s, foot[1] + rel[1] * s, foot[2] + rel[2] * s]
+        // Up, then over, as eyePlace reaches a head over the feet: straight up to its height, then level out to it; which
+        // ever keeps the eye higher.
+        const ev = rel[0] * u[0] + rel[1] * u[1] + rel[2] * u[2]
+        const flat = [rel[0] - u[0] * ev, rel[1] - u[1] * ev, rel[2] - u[2] * ev]
+        const fl = Math.hypot(flat[0], flat[1], flat[2])
+        let best = straight
+        if (ev > 0 && fl <= ev) {
+          const rv = along(foot, u, ev)
+          if (rv > s * ev + 1e-9) {
+            const top = [foot[0] + u[0] * rv, foot[1] + u[1] * rv, foot[2] + u[2] * rv]
+            const rl = fl > 0 ? along(top, [flat[0] / fl, flat[1] / fl, flat[2] / fl], fl) : 0
+            best = fl > 0 ? [top[0] + (flat[0] / fl) * rl, top[1] + (flat[1] / fl) * rl, top[2] + (flat[2] / fl) * rl] : top
+          }
         }
+        eye[0] = best[0]; eye[1] = best[1]; eye[2] = best[2]
       }
-      eye[0] = best[0]; eye[1] = best[1]; eye[2] = best[2]
     }
   }
   // Two ways across up: where it looks, laid flat, and square to that.
@@ -277,6 +293,8 @@ export function wellEye(cursor: Position, plane: number, lead: readonly number[]
     if (from === null || !(dist > 1e-9)) break
     const by = margin - dist + margin / 64
     const move = [-from[0] * by, -from[1] * by, -from[2] * by]
+    // Never down past the feet: under a shard's lip the nearest face is over the eye, and off it is into the ground.
+    if ((eye[0] + move[0]) * u[0] + (eye[1] + move[1]) * u[1] + (eye[2] + move[2]) * u[2] < FOOT_LIFT) break
     if (wellBuildsOpen(cursor, plane, here, move) < 1) break
     eye[0] += move[0]; eye[1] += move[1]; eye[2] += move[2]
   }

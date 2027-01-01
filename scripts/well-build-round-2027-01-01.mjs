@@ -111,7 +111,14 @@ for (const S of SIZES.length ? SIZES : ['412x915', '1440x900']) {
       const { wellHold } = await window.__imp('/src/store/wellHold.ts')
       const { fluidState } = await window.__imp('/src/store/walkFluid.ts')
       const v = fluidState().v
-      return { walls: wb.shardWallsOf(w).length, hook: !!wellHold.builds, blocks: b.blocks.size, speed: +Math.hypot(v.x, v.y, v.z).toFixed(2), over: +(Math.hypot(...d) - w.grid.r).toFixed(3), cell: g.cellOf(w.grid, d[0], d[1], d[2]), d: d.map((x) => +x.toFixed(3)), grounded: wellWalker.grounded, onCore: wellWalker.onCore, shards: [...b.shards.keys()], sinks: Object.fromEntries(b.sinks) }
+      // The camera in the well's frame (the builds' group is drawn in it): where the picture is taken from.
+      let cam = null
+      window.__scene?.traverse?.((o) => {
+        if (cam || o.name !== 'well-builds' || !window.__camera) return
+        const q = window.__camera.position.clone().applyMatrix4(o.matrixWorld.clone().invert())
+        cam = { at: [q.x, q.y, q.z].map((x) => +x.toFixed(3)), over: +(Math.hypot(q.x, q.y, q.z) - w.grid.r).toFixed(3) }
+      })
+      return { cam, walls: wb.shardWallsOf(w).length, hook: !!wellHold.builds, blocks: b.blocks.size, speed: +Math.hypot(v.x, v.y, v.z).toFixed(2), over: +(Math.hypot(...d) - w.grid.r).toFixed(3), cell: g.cellOf(w.grid, d[0], d[1], d[2]), d: d.map((x) => +x.toFixed(3)), grounded: wellWalker.grounded, onCore: wellWalker.onCore, shards: [...b.shards.keys()], sinks: Object.fromEntries(b.sinks) }
     })
     const shot = async (name) => {
       if (await menu()) { await page.keyboard.press('m'); await page.waitForTimeout(800) }
@@ -247,34 +254,54 @@ for (const S of SIZES.length ? SIZES : ['412x915', '1440x900']) {
       await page.waitForTimeout(2500)
       // Up to its side in strides, until a stride moves you no further (held there; W held long against a face you
       // slide along it, as anywhere, and round its corner).
-      let last = -1
-      for (let n = 0; n < 30; n++) {
-        await stride(0.5, 4)
-        const at = await where()
-        if (at && at.d[0] > 4 && Math.abs(at.d[0] - last) < 0.02) break
-        last = at ? at.d[0] : -1
+      const toSide = async () => {
+        let last = -1
+        for (let n = 0; n < 30; n++) {
+          await stride(0.5, 4)
+          const at = await where()
+          if (at && at.d[0] > 4 && Math.abs(at.d[0] - last) < 0.02) break
+          last = at ? at.d[0] : -1
+        }
       }
+      await toSide()
+      // Looked along the face (at it square on, it fills the picture), then back at it for the jump.
+      await look([0.55, -0.35, 0.75])
+      await page.waitForTimeout(1500)
       await shot('still-side')
       const side = await where()
-      // Up against its side: a jump, W let go over its top, and you come down standing on it.
-      // JUMP's own action on a well (store/useWalk.ts press 'up'; the page here has no chain head to press from).
-      // A running jump, as a player takes one: back a little, then W, and JUMP just before its side. Again if it came
-      // down short (a software-drawn page's slow frames can fire the jump from a standstill).
-      const poll = async (done, most = 300, every = 20) => { for (let n = 0; n < most; n++) { const at = await where(); if (at && done(at)) return at; await page.waitForTimeout(every) } return where() }
+      await look([1, -0.1, 0])
+      await page.waitForTimeout(800)
+      // Up against its side: JUMP, W once over its top's height, let go over its top, and you come down standing on it.
+      // JUMP's own action on a well (store/useWalk.ts press 'up'; the page here has no chain head to press from). Watched
+      // in the page each frame: a walk covers most of a gibson in one of a slow runner's round trips. Again from its side
+      // if it came down elsewhere.
       for (let tries = 0; tries < 3; tries++) {
-        await key('KeyS', true)
-        await poll((at) => at.d[0] < 3.0)
-        await key('KeyS', false)
-        await page.waitForTimeout(1500)
-        await key('KeyW', true)
-        await poll((at) => at.d[0] > 3.7)
-        await page.evaluate(async () => { (await window.__imp('/src/store/wellHold.ts')).wellHold.jump?.() })
-        // W kept held until over its top (or back on the ground short of it), then let go.
-        let up = false
-        await poll((at) => { if (at.over > 0.3) up = true; return (at.d[0] > 5 && at.over > 1.6) || (up && at.grounded && at.over < 0.05) }, 300, 30)
-        await key('KeyW', false)
-        const at = await poll((at) => at.grounded, 200, 30)
-        if (at && at.over > 1) break
+        const jumped = await page.evaluate(async () => {
+          const { wellWalker, wellField, wellHold } = await window.__imp('/src/store/wellHold.ts')
+          const k = await window.__imp('/src/hooks/useKeyboard.ts')
+          const wb = await window.__imp('/src/store/wellBuilds.ts')
+          const w = wb.useWellBuilds.getState().wells[0]
+          const C = new Float64Array(3)
+          const at = () => { wellField.centreOf(wellField.slotOf(w.key), C); const q = [wellWalker.p[0] - C[0], wellWalker.p[1] - C[1], wellWalker.p[2] - C[2]]; return { x: q[0], over: Math.hypot(...q) - w.grid.r } }
+          const until = async (done, ms) => { const t0 = performance.now(); while (!done() && performance.now() - t0 < ms) await new Promise((r) => requestAnimationFrame(r)) }
+          wellHold.jump?.()
+          let top = 0
+          await until(() => { top = Math.max(top, at().over); return at().over > 1.7 }, 3000)
+          k.walkKeyDown({ code: 'KeyW', ctrlKey: false, shiftKey: false, altKey: false, metaKey: false, preventDefault: () => {} })
+          await until(() => at().x > 5.6 || (wellWalker.grounded && at().over < 0.05), 3000)
+          k.walkKeyUp('KeyW')
+          await until(() => wellWalker.grounded, 5000)
+          const e = at()
+          return { top: +top.toFixed(3), x: +e.x.toFixed(3), over: +e.over.toFixed(3) }
+        })
+        console.log(S, 'jump', tries, JSON.stringify(jumped))
+        if (jumped.over > 1) break
+        // Back off and up to its side again.
+        await key('KeyS', true); await page.waitForTimeout(250); await key('KeyS', false)
+        await page.waitForTimeout(800)
+        await look([1, -0.1, 0])
+        await page.waitForTimeout(800)
+        await toSide()
       }
       await page.waitForTimeout(1000)
       await look([1, -0.35, 0.2])

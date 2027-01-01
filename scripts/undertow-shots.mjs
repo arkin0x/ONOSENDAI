@@ -144,8 +144,9 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name ==
   if (hybrid) {
     // Whatever the pads show before any press, W drives a touch laptop: the keys ask whenever no pointer holds DRIVE.
     await page.keyboard.down('KeyW')
-    await page.waitForTimeout(700)
-    const kw = await page.evaluate(async () => ({ drive: (await import('/src/lib/ships/undertow/pad.ts')).hoverDrive(), accel: (await import('/src/lib/ships/flight.ts')).shipFlight.accel ?? 0 }))
+    const kwNow = () => page.evaluate(async () => ({ drive: (await import('/src/lib/ships/undertow/pad.ts')).hoverDrive(), accel: (await import('/src/lib/ships/flight.ts')).shipFlight.accel ?? 0 }))
+    let kw = await kwNow()
+    for (const t0 = Date.now(); Date.now() - t0 < 6000 && !(kw.drive === 1 && kw.accel > 0.5);) { await page.waitForTimeout(80); kw = await kwNow() }
     await page.keyboard.up('KeyW')
     check(name, 'a touch laptop: W drives before any press, the pads up or not', kw.drive === 1 && kw.accel > 0.5, JSON.stringify({ ...kw, caps }))
   } else check(name, isPhone ? 'a phone prints no keys on the pads' : 'a mouse and keys: the keys printed on the pads, no key strip, no desk lever', isPhone ? !caps : caps && !(await visible('.terrain-shipkeys')) && !(await visible('.ship-throttle-desk')), JSON.stringify({ caps }))

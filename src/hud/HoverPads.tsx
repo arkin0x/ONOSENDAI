@@ -189,6 +189,19 @@ export function HoverDrivePad({ finger = true, rgb }: RacerPadProps): JSX.Elemen
  * anywhere on the plate turns the head round the craft, never the craft (lib/ships/rideLook.ts), as the ball did
  * (hud/WalkLookSphere.tsx rideTurn).
  */
+/**
+ * A racer's own control in the cluster's middle, standing over LOOK (APSIS's FLOAT rocker where JUMP was): keyed by the
+ * seat's kind (shipDef.ts), one line each; a kind with none has nothing there. It takes the seat's colours as the pads do.
+ */
+export const RACER_MIDDLE: Partial<Record<string, () => JSX.Element>> = {}
+
+/** The seat's middle control, if its kind has one (RACER_MIDDLE), in the cluster's slot over LOOK. */
+export function RacerMiddle({ kind, rgb }: { kind: string | null; rgb?: string }): JSX.Element | null {
+  const Middle = kind ? RACER_MIDDLE[kind] : undefined
+  if (!Middle) return null
+  return <div className="racer-middle" style={tone(rgb)}><Middle /></div>
+}
+
 export function HoverLook({ rgb }: Pick<RacerPadProps, 'rgb'> = {}): JSX.Element {
   const [held, setHeld] = useState(false)
   const turn = (dx: number, dy: number, size: number): void => {

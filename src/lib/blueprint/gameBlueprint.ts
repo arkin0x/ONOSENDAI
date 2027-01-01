@@ -52,7 +52,7 @@ import { MISSILE_BATTERY_COUNT, MISSILE_COUNT } from '../swarm/swarmRules'
 import { CANOPY_GLASS, COBALTINE, FLARE_RECIPE, LUMENWOOD, GLOWCORE as FLARE_GLOWCORE } from '../flare/flareRecipe'
 import { AURORA_KEY_HEX, AURORA_LOOKUP, AURORA_RECIPE, AURORA_TYPES } from '../aurora/auroraRecipe'
 import { MARKER_KEY_HEX, MARKER_LOOKUP, MARKER_RECIPE, MARKER_TYPES } from '../marker/markerRecipe'
-import { markerOn } from '../marker/markerFlag'
+import { markerOn, markersGranted } from '../marker/markerFlag'
 import { MARKER_CARD_ID, MARKER_PRIZE_NAME, MARKER_WHAT } from './gameCard'
 import { AURORA_CARD_ID, AURORA_NAME, SALVAGE_CARD_IDS, SALVAGE_KEYS, VOIDSIREN_CARD_ID, salvageWhat } from './gameCard'
 import { VOIDPEARL, VOIDSIREN_KEY_HEX, VOIDSIREN_LOOKUP, VOIDSIREN_NAME, VOIDSIREN_RECIPE } from '../voidsiren/recipe'
@@ -344,7 +344,7 @@ export const MARKER_FOUND = 'You found the Region Marker blueprint'
 
 /**
  * The Region Marker's (DECK-0010 §8.19; owner, 2026-12-27; lib/marker/markerRecipe.ts): shown once you hold any one of
- * its four blocks, as every blueprint is, and only while the Marker is on (lib/marker/markerFlag.ts). Not among
+ * its four blocks, as every blueprint is (on a preview opened with `?marker=<n>`, at once), and only while the Marker is on (lib/marker/markerFlag.ts). Not among
  * GAME_GIFTS while it is behind its switch: a build of it is named only for somebody who has its card (knownBuilds.ts
  * CARD_BUILDS). Its pictures are the Tablet Disc itself (lib/marker/markerModel.ts).
  */
@@ -352,6 +352,9 @@ export const MARKER_GIFT: GameGift = {
   cardId: MARKER_CARD_ID, title: MARKER_PRIZE_NAME, text: `${MARKER_PRIZE_NAME}: ${MARKER_WHAT}`,
   recipe: MARKER_RECIPE, keyHex: MARKER_KEY_HEX, lookup: MARKER_LOOKUP, prize: { type: 'tool', tool: 'region-marker' },
   types: MARKER_TYPES, found: MARKER_FOUND, lookAt: 1_798_300_000,
+  // Due once you hold any of its four blocks, or at once on a preview opened with `?marker=<n>`, which grants Markers to
+  // test with (lib/marker/markerFlag.ts markersGranted: never on the production host), so the blueprint is there to examine.
+  due: (_owner, counts) => markersGranted() > 0 || MARKER_TYPES.some((id) => (counts[id] ?? 0) > 0),
   draw: () => drawModel(async () => (await import('../marker/markerModel')).markerModel()),
 }
 

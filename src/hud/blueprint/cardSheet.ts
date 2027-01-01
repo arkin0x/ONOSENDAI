@@ -8,11 +8,12 @@ import { useProfile } from '../../hooks/useProfile'
 import { nameLabel } from '../../lib/nameLabel'
 import type { BlueprintCard } from '../../lib/blueprint/blueprintDb'
 import { cellsFromBytes, finderView, fromBase64, fullView, readRecord, type FinderView, type RecordView } from '../../lib/blueprint/format'
-import { GAME_MAKER, gameNoDeploy, gamePrizeName, gameRequires, isGameCard } from '../../lib/blueprint/gameCard'
+import { GAME_MAKER, MARKER_CARD_ID, gameNoDeploy, gamePrizeName, gameRequires, isGameCard } from '../../lib/blueprint/gameCard'
 import { blueprintMark } from '../../lib/blueprint/itemMark'
 import { useCyberspace } from '../../store/useCyberspace'
 import { usePrizeFaces } from '../../terrain/PrizeIcon'
 import type { ExamineBlueprint, ExamineMaker } from './ExamineSheet'
+import { useMarkerSizes } from './markerSheet'
 
 /** A card read for drawing: its record, what a finder sees, and for its maker the whole arrangement. */
 export interface CardViews {
@@ -62,6 +63,9 @@ export function useCardSheet(card: BlueprintCard, views: CardViews): { bp: Exami
   // FINDER on your own shows what a finder gets, MAKER what you have.
   const isMine = !!views.full
   const game = isGameCard(card)
+  const sheetPrize: ExamineBlueprint['prize'] = { reveal: prize.reveal, text: prize.text, views: views.record.views, name: views.record.prizeName, slot: isMine ? faces.finder : faces.holder }
+  // The Region Marker's blueprint carries all seven of its sizes (hud/blueprint/markerSheet.tsx).
+  const sizes = useMarkerSizes(game && card.record.id === MARKER_CARD_ID, sheetPrize)
   return {
     maker: views.full ? { view: views.full, prizeName: views.record.prizeName, slot: faces.holder } : undefined,
     bp: {
@@ -74,7 +78,8 @@ export function useCardSheet(card: BlueprintCard, views: CardViews): { bp: Exami
       requires: game ? gameRequires(card.record.id) : undefined,
       description: prize.text ?? '',
       view: views.finder,
-      prize: { reveal: prize.reveal, text: prize.text, views: views.record.views, name: views.record.prizeName, slot: isMine ? faces.finder : faces.holder },
+      prize: sheetPrize,
+      sizes: sizes ?? undefined,
       lock: views.record.sheet.lock,
       height: views.record.sheet.height,
       drawnAt: card.record.created_at,

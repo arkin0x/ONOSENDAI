@@ -151,8 +151,11 @@ for (let i = 0; i < 4; i++) { await W.keyboard.down('KeyW'); await sleep(90); aw
 await sleep(2_000)
 st = await own()
 ok('still on the ceiling after a few steps along it', st.caught && st.up === '-y', st)
-const moves = await until(() => r.log.some((e) => e.kind === 3333 && e.pubkey === walker.pk), 60_000)
-ok('the walker\'s moves are on the relay', !!moves)
+// Their walk landed on the chain (store/useWalk.ts flushWalk), so its head is the cell under the ceiling.
+const movesBefore = r.log.filter((e) => e.kind === 3333 && e.pubkey === walker.pk).length
+const landed = await W.evaluate(async () => (await import('/src/store/useWalk.ts')).flushWalk(60_000))
+const moves = await until(() => r.log.filter((e) => e.kind === 3333 && e.pubkey === walker.pk).length > movesBefore, 60_000)
+ok('the walker\'s walk on the ceiling landed on the relay', landed && !!moves, { landed, before: movesBefore, now: r.log.filter((e) => e.kind === 3333 && e.pubkey === walker.pk).length })
 // Their blocks go out once they have stood still a while (store/terrainShare.ts): the spectator's far field reads them.
 const layer = await until(() => r.log.some((e) => e.kind === LAYER && e.who === 'walker'), 120_000)
 ok('the walker\'s blocks are on the relay', !!layer)
@@ -191,9 +194,19 @@ const pose = () => spectator.page.evaluate(async () => {
   const L = (await import('/src/store/liveState.ts')).useLiveDrawn.getState().drawn[s.spectate?.pubkey ?? '']
   return { y: +along('y').toFixed(3), x: +along('x').toFixed(3), z: +along('z').toFixed(3), live: L ? { source: L.source, up: L.up } : null }
 })
+/** What the spectator reads under the walker's chain head: the last two moves, the up they give, and the blocks round the head. */
+const reads = () => spectator.page.evaluate(async () => {
+  const s = window.__store.getState(), chain = s.focusChain(), { spectatedUp, blocksNear } = await import('/src/scene/spectateSurface.ts')
+  const to = chain[chain.length - 1], from = chain[chain.length - 2]
+  if (!to) return null
+  const near = blocksNear(to.position, to.plane), col = []
+  for (let dy = -3; dy <= 3; dy++) col.push(near(0, dy, 0))
+  const rel = from ? ['x', 'y', 'z'].map((k) => Number(to.position[k] - from.position[k])) : null
+  return { links: chain.length, move: rel, up: spectatedUp([from && from.plane === to.plane ? from.position : to.position, to.position], to.plane), column: col }
+})
 let last = null
 const hangs = await until(async () => { last = await pose(); return last && last.y < -0.95 ? last : null }, 60_000)
-ok('the spectator draws the walker hanging from the ceiling: top toward cyberspace down', !!hangs, hangs ?? last)
+ok('the spectator draws the walker hanging from the ceiling: top toward cyberspace down', !!hangs, { pose: hangs ?? last, reads: await reads() })
 await sleep(4_000)
 const sentInRoom = r.log.filter((e) => e.who === 'spectator' && e.kind === LIVE && e.d === room).length
 ok('the spectator sends nothing into the walker\'s room', sentInRoom === 0, { sentInRoom, spectatorLiveBefore: sentBefore, spectatorLiveNow: r.log.filter((e) => e.who === 'spectator' && e.kind === LIVE).length })

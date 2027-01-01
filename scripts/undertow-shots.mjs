@@ -11,6 +11,10 @@
  *   bank       on the BANK 512
  *   seat       the seat view on the straight at 224 (the HUD, THE KEEL)
  *   seatbrake  the seat view with the left airbrake out
+ *   (seat, SHOT_PART=seat) the cab from within: forward, up, left, right, back and down from the seat, parked, 128, 256,
+ *   an airbrake out, and the Cyber Hornet's seat beside it
+ *   (round 4, SHOT_PART=r4) DRIVE's top detent (a thumb, or W and SHIFT, then a slide down or S); a curled wall ridden
+ *   free against the hull at its rim scraping; the camera through the corkscrew from behind, never in the geometry
  *   (round 3) the cluster checked from behind and from the seat; a desk's keys (W set, A, S, Space); a hard landing, a
  *   wall scrape, parked and 128 and 256 from the seat, the black sun; a touch screen laptop switching to the finger
  * In LOCAL with a throwaway key; every socket is answered here, so nothing reaches a relay.
@@ -31,11 +35,13 @@ const check = (screen, what, ok, extra = '') => { if (!ok) bad++; console.log(`[
 const SCREENS = [
   { name: '412x915', viewport: { width: 412, height: 915 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 },
   { name: '1440x900', viewport: { width: 1440, height: 900 }, hasTouch: false, isMobile: false, deviceScaleFactor: 1 },
+  // A narrower phone, only when asked for by name (SHOT_SCREEN=390x844).
+  { name: '390x844', viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, deviceScaleFactor: 3, asked: true },
   // A touch screen laptop: a fine main pointer (a trackpad) and a touch screen as well (owner, 2027-01-01).
   { name: '1280x800-hybrid', viewport: { width: 1280, height: 800 }, hasTouch: true, isMobile: false, deviceScaleFactor: 1 },
 ]
-for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name === process.env.SHOT_SCREEN)) {
-  const { name, ...opts } = screen
+for (const screen of SCREENS.filter((x) => (process.env.SHOT_SCREEN ? x.name === process.env.SHOT_SCREEN : !x.asked))) {
+  const { name, asked: _asked, ...opts } = screen
   const touch = opts.hasTouch
   const ctx = await browser.newContext(opts)
   await ctx.route((u) => !/^(https?:\/\/(localhost|127\.0\.0\.1)|data:|blob:)/.test(u.toString()), (r) => r.abort())
@@ -138,6 +144,211 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name ==
   }
   await view(true)
   await page.waitForTimeout(2500)
+  // Frames drawn, not time: a runner's page draws nothing for a while after a picture.
+  const frames = (n) => page.evaluate((n) => new Promise((r) => { let i = 0; const f = () => (++i >= n ? r() : requestAnimationFrame(f)); requestAnimationFrame(f) }), n)
+  if (PART === 'seat') {
+    // (seat, owner 2027-01-01: "the Cyber Hornet first person view is really well done, so use that as a model") The
+    // cab from within: looking forward, up, left, right and back from the seat on the main straight, parked, at 128 and
+    // at 256, an airbrake out; then the Cyber Hornet's own seat beside it, for the comparison.
+    const pose = (spec) => page.evaluate(async (spec) => {
+      const tr = await import('/src/scene/trackRide.ts')
+      const u = (await import('/src/lib/ships/undertow/state.ts')).undertowLive
+      const t = tr.track, c = t.course, r = t.rider
+      const pl = c.placed.find((q) => q.def.id === 'HV-ST-1024')
+      r.mode = 'road'; r.face = 'top'; r.piece = pl.index; r.s = 300; r.w = 0; r.psi = 0; r.v = spec.v
+      u.brakeL = spec.bl ?? 0; u.brakeR = spec.br ?? 0; u.turn = 0; u.slide = 0
+      u.float = 0.9 - 0.3 * Math.min(1, spec.v / 256); u.speed = spec.v; u.top = 256; u.squeeze = 0.25; u.accel = spec.v === 0 ? 0 : 1; u.scrape = 0
+      const lk = (await import('/src/lib/ships/rideLook.ts')).rideLook
+      lk.yaw = spec.yaw ?? 0; lk.pitch = spec.pitch ?? 0; lk.held = !!(spec.yaw || spec.pitch)
+      t.paused = true
+      const f = await import('/src/lib/track/follow.ts')
+      f.stepRider(c, t.index, r, 0, { target: r.v, accel: 1, decel: 1, yawRate: 0, push: 0, laneOn: false, laneStrength: 1, jump: 0 })
+    }, spec)
+    await view(false)
+    const cost = await page.evaluate(async () => { const c = (await import('/src/lib/ships/undertow/undertowCockpit.ts')).buildUndertowCockpit(); const s = c.stats(); c.dispose(); return s })
+    console.log(`[${name}] the seat as built: ${JSON.stringify(cost)}`)
+    check(name, 'the seat is built: its parts counted', cost.draws > 0 && cost.triangles > 0, JSON.stringify(cost))
+    const looks = [
+      ['seat-fwd', { v: 128 }], ['seat-up', { v: 128, pitch: 0.8 }], ['seat-left', { v: 128, yaw: -1.4 }], ['seat-right', { v: 128, yaw: 1.4 }],
+      ['seat-back', { v: 128, yaw: 2.9 }], ['seat-down', { v: 128, pitch: -0.6 }], ['seat-park', { v: 0 }], ['seat-brake', { v: 200, bl: 1, br: 1 }], ['seat-brake-left', { v: 200, bl: 1 }], ['seat-v256', { v: 256 }],
+    ]
+    for (const [what, spec] of looks) {
+      // set twice with frames between: the look is held where it is put, and a slow runner has drawn it before the picture
+      await pose(spec); await frames(30); await pose(spec); await frames(8)
+      await shot(what)
+      await frames(4)
+    }
+    // The Cyber Hornet's seat, the model: out of UNDERTOW where it stands and into the Hornet on the same deck.
+    const hornet = await page.evaluate(async () => {
+      try {
+        const lk = await import('/src/lib/ships/rideLook.ts'); lk.rideLookReset()
+        const tr = await import('/src/scene/trackRide.ts'); tr.track.paused = false
+        const t = (await import('/src/store/useTerrain.ts')).useTerrain
+        const { HORNET } = await import('/src/lib/ships/shipDef.ts')
+        await (await import('/src/lib/ships/hornet/data.ts')).loadHornet()
+        const sh = await import('/src/store/useShip.ts')
+        sh.exitShip()
+        await new Promise((r) => setTimeout(r, 2000))
+        const i = t.getState().inventory.hotbar.indexOf(HORNET.itemId)
+        if (i < 0) return 'not on the bar'
+        t.getState().selectSlot(i)
+        await new Promise((r) => setTimeout(r, 800))
+        ;(await import('/src/terrain/Hotbar.tsx')).pressSlot(i)
+        await new Promise((r) => setTimeout(r, 1500))
+        if (!sh.useShip.getState().seated) sh.enterShip(HORNET)
+        await new Promise((r) => setTimeout(r, 3500))
+        return sh.useShip.getState().seated?.id ?? 'not seated'
+      } catch (e) { return `failed: ${e?.message ?? e}` }
+    })
+    console.log(`[${name}] the Cyber Hornet for the comparison: ${hornet}`)
+    if (hornet === 'hornet') { await view(false); await frames(60); await shot('hornet-seat-fwd') }
+    console.log(`[${name}] events answered at the socket here (none reached a relay): ${sent}`)
+    await ctx.close()
+    continue
+  }
+  if (PART === 'r4') {
+    // (round 4, owner 2027-01-01) THE TOP DETENT on DRIVE; the edge scrapes and the walls ride free; the camera through
+    // the corkscrew never eaten.
+    const lockNow = () => page.evaluate(async () => { const p = await import('/src/lib/ships/undertow/pad.ts'); const f = (await import('/src/lib/ships/flight.ts')).shipFlight; const u = (await import('/src/lib/ships/undertow/state.ts')).undertowLive; return { locked: p.hoverPad.locked, drive: p.hoverDrive(), asked: Math.round(f.asked), speed: Math.round(f.speed), brakes: Math.round(Math.max(u.brakeL, u.brakeR) * 100) / 100 } })
+    const drive = await padBox('.hoverdrive')
+    if (isPhone || hybrid) {
+      const cdp = await ctx.newCDPSession(page)
+      const tp = (type, x, y) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x, y, id: 1, radiusX: 8, radiusY: 8, force: 1 }] })
+      const x0 = drive.x + drive.width / 2, y0 = drive.y + drive.height * 0.62
+      await tp('touchStart', x0, y0)
+      for (let k = 1; k <= 10; k++) { await tp('touchMove', x0, y0 - 10 * k); await page.waitForTimeout(30) }
+      await tp('touchEnd', x0, y0)
+      await frames(60)
+      const lk = await lockNow()
+      check(name, 'DRIVE pushed on past full drops into the top detent: full with the thumb gone', lk.locked && lk.drive === 1, JSON.stringify(lk))
+      await shot('drive-locked')
+      await tp('touchStart', x0, y0 - 40)
+      let during = null
+      for (let k = 1; k <= 4; k++) { await tp('touchMove', x0, y0 - 40 + 6 * k); await frames(3); during = await lockNow() }
+      await tp('touchEnd', x0, y0)
+      await frames(30)
+      const rel = await lockNow()
+      check(name, 'a slide down on DRIVE lets the detent go: a coast, no brake while that slide lasts, nothing asked after', !rel.locked && rel.drive === 0 && during.drive === 0 && during.brakes < 0.3, JSON.stringify({ during, rel }))
+      await shot('drive-released')
+    } else {
+      await page.keyboard.down('KeyW')
+      await frames(90)
+      await page.keyboard.up('KeyW')
+      await frames(30)
+      const lk = await lockNow()
+      check(name, 'W held at full a moment drops DRIVE into the top detent: full with W let go', lk.locked && lk.drive === 1, JSON.stringify(lk))
+      await shot('drive-locked')
+      await page.keyboard.down('KeyS'); await frames(8)
+      const during = await lockNow()
+      await page.keyboard.up('KeyS')
+      await frames(30)
+      const rel = await lockNow()
+      check(name, 'S lets the detent go: a coast, no brake while that press lasts, nothing asked after', !rel.locked && rel.drive === 0 && during.drive === 0 && during.brakes < 0.3, JSON.stringify({ during, rel }))
+      await shot('drive-released')
+      await page.keyboard.down('ShiftLeft'); await frames(90); await page.keyboard.up('ShiftLeft'); await frames(20)
+      const sh = await lockNow()
+      check(name, 'SHIFT held at full a moment locks it the same way', sh.locked && sh.drive === 1, JSON.stringify(sh))
+      await page.keyboard.down('KeyS'); await frames(8); await page.keyboard.up('KeyS')
+    }
+    // The edge scrapes, the walls ride free: the ride running, set on a curled wall well short of its rim, then with the
+    // hull at the rim; the strongest scrape over 40 frames and the speed's change.
+    const ride = (spec) => page.evaluate(async (spec) => {
+      const tr = await import('/src/scene/trackRide.ts'), f = await import('/src/lib/track/follow.ts'), u = (await import('/src/lib/ships/undertow/state.ts')).undertowLive
+      const p = await import('/src/lib/ships/undertow/pad.ts')
+      const t = tr.track, c = t.course, r = t.rider
+      const pl = c.placed.find((q) => q.def.id === spec.id)
+      const rim = f.edgeGap(pl, spec.s, 0).gap
+      p.hoverPad.locked = true
+      r.mode = 'road'; r.face = 'top'; r.piece = pl.index; r.s = spec.s; r.w = spec.rim ? rim - spec.rim : spec.w; r.psi = spec.psi ?? 0; r.v = 240
+      t.paused = false
+      // Only the frames the hull is clear of the rim by more than its half width count for the wall (it drifts up the curl).
+      const clear = rim - 2.7 - 1
+      let most = 0, mostWall = 0, wallFrames = 0, wMost = r.w
+      const v0 = r.v
+      for (let i = 0; i < 40; i++) {
+        await new Promise((q) => requestAnimationFrame(q))
+        most = Math.max(most, u.scrape); wMost = Math.max(wMost, r.w)
+        if (r.w < clear && r.w > 24) { wallFrames++; mostWall = Math.max(mostWall, u.scrape) }
+      }
+      return { rim: Math.round(rim), w: Math.round(r.w), wMost: Math.round(wMost), most: Math.round(most * 100) / 100, mostWall: Math.round(mostWall * 100) / 100, wallFrames, v0, v: Math.round(r.v), mode: r.mode }
+    }, spec)
+    // The pictures held (the ride paused) where each check rode: high on the curl, then the hull on the rim, scraping.
+    const hold = (w, scrape) => page.evaluate(async ([w, scrape]) => {
+      const tr = await import('/src/scene/trackRide.ts'), f = await import('/src/lib/track/follow.ts'), u = (await import('/src/lib/ships/undertow/state.ts')).undertowLive
+      const t = tr.track, c = t.course, r = t.rider
+      const pl = c.placed.find((q) => q.def.id === 'HV-ST-1024')
+      r.mode = 'road'; r.face = 'top'; r.piece = pl.index; r.s = 200; r.w = w < 0 ? f.edgeGap(pl, 200, 0).gap + w : w; r.psi = 0; r.v = 240
+      t.paused = true
+      f.stepRider(c, t.index, r, 0, { target: r.v, accel: 1, decel: 1, yawRate: 0, push: 0, laneOn: false, laneStrength: 1, jump: 0 })
+      u.scrape = scrape; u.scrapeSide = scrape ? 1 : 0
+    }, [w, scrape])
+    const wall = await ride({ id: 'HV-ST-1024', s: 200, w: 34, psi: 0 })
+    await hold(46, 0); await frames(30); await shot('wall-ride')
+    check(name, 'up a curled wall, short of its rim: no scrape (and the drive kept on, the speed with it)', wall.wallFrames >= 5 && wall.mostWall === 0 && wall.mode === 'road', JSON.stringify(wall))
+    const edge = await ride({ id: 'HV-ST-1024', s: 200, rim: 1.2, psi: 0.04 })
+    for (let i = 0; i < 8; i++) { await hold(-1.35, edge.most); await frames(4) }
+    await shot('edge-scrape')
+    check(name, 'the hull at the rim: the scrape struck and the speed lost', edge.most > 0.3, JSON.stringify(edge))
+    // The corkscrew from behind at 256, the ride running: every frame's camera out of the course's geometry.
+    await page.evaluate(async () => {
+      const tr = await import('/src/scene/trackRide.ts'), t = tr.track, c = t.course, r = t.rider
+      const pl = c.placed.find((q) => q.def.id === 'HV-CORK-1024')
+      r.mode = 'road'; r.face = 'top'; r.piece = pl.index; r.s = 0; r.w = 0; r.psi = 0; r.v = 256
+      t.paused = false
+    })
+    // Every frame of the pass, the ride running from the corkscrew's start until it leaves it: the camera in course space.
+    const inside = `async (stop) => {
+      const tr = await import('/src/scene/trackRide.ts'), cc = await import('/src/lib/track/camClear.ts')
+      const t = tr.track, inv = t.M.clone().invert()
+      let eaten = 0, seen = 0, least = 1
+      for (let i = 0; i < stop; i++) {
+        await new Promise((q) => requestAnimationFrame(() => setTimeout(q, 0)))
+        const cam = window.__camera
+        if (!cam || !t.riding || t.course.placed[t.rider.piece].def.id !== 'HV-CORK-1024') { if (seen) break; continue }
+        const p = cam.position.clone().applyMatrix4(inv)
+        seen++
+        if (cc.camInside(t.index, [p.x, p.y, p.z])) eaten++
+        least = Math.min(least, tr.trackCamArm())
+      }
+      return { eaten, seen, least }
+    }`
+    const run = await page.evaluate(`(${inside})(900)`)
+    check(name, 'through the corkscrew from behind at 256, every frame: the camera never in the course\'s geometry', run.seen >= 10 && run.eaten === 0, JSON.stringify(run))
+    // And a strip: the craft put at stations round the twist (paused), the camera settled, its place checked and drawn.
+    let eaten = 0, seen = 0, least = 1
+    for (const [k, f] of [[1, 0.15], [2, 0.35], [3, 0.5], [4, 0.65], [5, 0.85]]) {
+      await page.evaluate(async (f) => {
+        const tr = await import('/src/scene/trackRide.ts'), t = tr.track, c = t.course, r = t.rider
+        const pl = c.placed.find((q) => q.def.id === 'HV-CORK-1024')
+        r.mode = 'road'; r.face = 'top'; r.piece = pl.index; r.s = f * pl.L; r.w = 0; r.psi = 0; r.v = 256
+        t.paused = true
+      }, f)
+      await frames(40)
+      const got = await page.evaluate(`(${inside})(6)`)
+      eaten += got.eaten; seen += got.seen; least = Math.min(least, got.least)
+      await shot(`cork-${k}`)
+    }
+    await page.evaluate(async () => { (await import('/src/scene/trackRide.ts')).track.paused = false })
+    check(name, 'the corkscrew strip (5 stations round the twist): the camera never in the course\'s geometry', seen >= 15 && eaten === 0, JSON.stringify({ seen, eaten, least }))
+    // The antigrav field never through the hull (hover-entrants cb42aadfe): the chase view, then LOOK tipped right over
+    // the craft (the camera above it, looking down), at rest and at speed.
+    for (const [what, v, pitch] of [['field-chase', 200, 0], ['field-above', 200, -1.2], ['field-above-rest', 0, -1.2]]) {
+      await page.evaluate(async ([v, pitch]) => {
+        const tr = await import('/src/scene/trackRide.ts'), t = tr.track, c = t.course, r = t.rider
+        const pl = c.placed.find((q) => q.def.id === 'HV-ST-1024')
+        const p = await import('/src/lib/ships/undertow/pad.ts'); p.hoverPad.locked = false
+        r.mode = 'road'; r.face = 'top'; r.piece = pl.index; r.s = 300; r.w = 0; r.psi = 0; r.v = v
+        const lk = await import('/src/lib/ships/rideLook.ts'); lk.rideLook.yaw = 0; lk.rideLook.pitch = pitch; lk.rideLook.held = pitch !== 0
+        t.paused = true
+      }, [v, pitch])
+      for (let i = 0; i < 6; i++) { await page.evaluate(async (pitch) => { const lk = await import('/src/lib/ships/rideLook.ts'); lk.rideLook.pitch = pitch; lk.rideLook.held = pitch !== 0 }, pitch); await frames(10) }
+      await shot(what)
+    }
+    await page.evaluate(async () => { (await import('/src/lib/ships/rideLook.ts')).rideLookLet(); (await import('/src/scene/trackRide.ts')).track.paused = false })
+    console.log(`[${name}] events answered at the socket here (none reached a relay): ${sent}`)
+    await ctx.close()
+    continue
+  }
   await shot('grid')
   await cluster('behind')
   const caps = await visible('.hoverpad__caps')

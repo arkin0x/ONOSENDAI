@@ -63,7 +63,7 @@ import { EMPTY_CRAWL, EMPTY_DECEL } from '../lib/ships/fuel'
 import { askedSpeed, bandEase, bandLocks, springEase, axisFrame, newAxis } from '../lib/ships/analogThrottle'
 import { hover, hoverKeys } from '../lib/ships/undertow/hover'
 import { heightIn } from '../lib/ships/hover/technique'
-import { hoverDrive, padAsk, padDrives } from '../lib/ships/undertow/pad'
+import { hoverDrive, hoverLockFrame, hoverPad, padAsk, padDrives } from '../lib/ships/undertow/pad'
 import { undertowLive } from '../lib/ships/undertow/state'
 import { accelFrame, chaseStep, fanOpen, fansStep, freshAccel, freshChase, leanStep, leanTarget, ridePitch, steerRate, tanHalfFor } from '../lib/ships/ground/ride'
 import { faceWalkToward, walkSteerBy } from '../lib/walkLook'
@@ -120,7 +120,7 @@ let steer = 0
 const STEER_TAU_S = 0.03
 /** The turn the steering asks now, radians a second, positive to the right: what a ground vehicle leans by. */
 let steerYaw = 0
-const clearGround = (): void => { accel.asked = null; accel.heldS = null; steer = 0; steerYaw = 0; if (useShipAccel.getState().on) useShipAccel.setState({ on: false }) }
+const clearGround = (): void => { hoverPad.locked = false; accel.asked = null; accel.heldS = null; steer = 0; steerYaw = 0; if (useShipAccel.getState().on) useShipAccel.setState({ on: false }) }
 
 /** W held up the band (its press time, ms), and the lever let go (when, and from where), for an analog band. */
 const band = { heldAt: null as number | null, springAt: null as number | null, springFrom: 0, letAt: null as number | null, letHeldAt: null as number | null }
@@ -552,6 +552,8 @@ function groundFrame(dt: number): void {
   const padded = !!g.hover
   if (padded) {
     accel.heldS = null
+    // The top detent (lib/ships/undertow/pad.ts hoverLock): W or Shift held at full long enough locks; S lets go.
+    if (open) hoverLockFrame(dt, useShipAccel.getState().on)
     const d = hoverDriveNow()
     accel.asked = padAsk(accel.asked, open && engineRunning() ? d : Math.min(0, d), dt, speed, k.burn)
   }
@@ -598,7 +600,7 @@ export function shipKeysReleased(now: number = performance.now()): void {
   holdReverse(false, now)
   holdAccel(false)
   // A hovercraft's Q, E and S (hooks/useKeyboard.ts): no keyup will come for them either.
-  hoverKeys.left = false; hoverKeys.right = false; hoverKeys.both = false; hoverKeys.up = false
+  hoverKeys.left = false; hoverKeys.right = false; hoverKeys.both = false; hoverKeys.up = false; hoverKeys.release = false
   // APSIS's Space and C (FLOAT HEIGHT): no keyup will come for them either.
   heightIn.up = false; heightIn.down = false
 }
@@ -798,7 +800,7 @@ function writeFlight(dt: number): void {
   // A hovercraft's thrusters burn with the drive asked on every input (owner, 2027-01-01: "on mobile I have to hold the
   // throttle, and therefore the thrusters are going full tilt the whole time, which feels awesome"): DRIVE as far as it
   // is slid, W (or Shift) held full tilt. Only coasting (let go) or braking (S, both airbrakes out) dims them.
-  const braking = !!g.hover && (hoverKeys.both || Math.min(undertowLive.brakeL, undertowLive.brakeR) > 0.5)
+  const braking = !!g.hover && (hoverKeys.both && !hoverKeys.release || Math.min(undertowLive.brakeL, undertowLive.brakeR) > 0.5)
   const held = braking ? 0 : Math.max(useShipAccel.getState().on ? 1 : 0, g.hover ? Math.max(0, hoverDriveNow()) : 0)
   const ak = dt > 0 ? Math.min(1, dt / 0.15) : 1
   f.accel = (f.accel ?? 0) + (held - (f.accel ?? 0)) * ak

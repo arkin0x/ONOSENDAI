@@ -18,6 +18,7 @@
  * behind you is: this is a picture of the frame, never a change to where the rig thinks you are.
  */
 
+import { camArmClear, camArmStep } from '../lib/track/camClear'
 import { Matrix4, Quaternion, Vector3, type Camera, type Object3D } from 'three'
 import { MERIDIAN } from '../lib/track/course'
 import { courseOf, stackChecks, trackStack, type Stack } from '../lib/track/stack'
@@ -461,7 +462,8 @@ function followWalker(): void {
 }
 
 // The camera behind you on the course, eased in time.
-const cam = { fresh: true, up: new Vector3(0, 1, 0), fwd: new Vector3(0, 0, -1), q: new Quaternion(), savedPos: new Vector3(), savedQuat: new Quaternion(), saved: false }
+const armEye = [0, 0, 0], armCam = [0, 0, 0]
+const cam = { arm: 1, fresh: true, up: new Vector3(0, 1, 0), fwd: new Vector3(0, 0, -1), q: new Quaternion(), savedPos: new Vector3(), savedQuat: new Quaternion(), saved: false }
 const camWant = new Quaternion(), camM = new Matrix4(), camF = new Vector3(), camU = new Vector3(), camR = new Vector3()
 const cEye = new Vector3(), cPos = new Vector3(), cLook = new Vector3(), cRight = new Vector3(), cUp = new Vector3(), basisM = new Matrix4(), rollQ = new Quaternion(), courseQ = new Quaternion(), localQ = new Quaternion()
 const Z = new Vector3(0, 0, 1)
@@ -501,6 +503,7 @@ export function trackFrame(camera: Camera, dt: number): void {
   if (!track.paused) stepRide(dt)
   if (!track.riding) return
   const r = track.rider
+  const fresh = cam.fresh
   const k = cam.fresh ? 1 : 1 - Math.exp(-Math.max(0, dt) / FRAME_TAU)
   cam.fresh = false
   // The ride's camera frame (lib/track/follow.ts camUp, camFwd): the bike's surface frame on the road, in the air the up
@@ -533,6 +536,14 @@ export function trackFrame(camera: Camera, dt: number): void {
     cPos.copy(cEye)
     cLook.copy(cam.fwd)
   }
+  // Kept out of the course's own geometry (lib/track/camClear.ts; owner, 2027-01-01: "the camera gets eaten by the
+  // corkscrew"): the arm from the eye is cut short where it first meets a deck, pulled in at once, let out smoothly.
+  if (behind > 0.5 && track.index && !track.shot) {
+    armEye[0] = cEye.x; armEye[1] = cEye.y; armEye[2] = cEye.z
+    armCam[0] = cPos.x; armCam[1] = cPos.y; armCam[2] = cPos.z
+    cam.arm = camArmStep(cam.arm, camArmClear(track.index, armEye, armCam), dt, fresh)
+    if (cam.arm < 1) cPos.sub(cEye).multiplyScalar(cam.arm).add(cEye)
+  } else cam.arm = 1
   // A hard landing jolts the view down and back (landJolt), in the seat and behind, never rolled.
   if (chase?.hover) cPos.addScaledVector(cUp, -landJolt(track.clock - undertowLive.landedAt, undertowLive.impact))
   if (track.shot) {
@@ -561,6 +572,9 @@ export function trackFrame(camera: Camera, dt: number): void {
   rideLookAbout.pivot.copy(cEye).applyMatrix4(track.M)
   rideLookAbout.up.set(r.camUp[0], r.camUp[1], r.camUp[2]).applyQuaternion(courseQ).normalize()
 }
+
+/** The share of the chase arm the camera keeps now (lib/track/camClear.ts), for a picture run's log. */
+export const trackCamArm = (): number => cam.arm
 
 /** The camera as the rig left it, before the rig's next frame (scene/Scene.tsx, first thing). */
 export function trackRestore(camera: Camera): void {

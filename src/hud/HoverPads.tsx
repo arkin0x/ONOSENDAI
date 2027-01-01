@@ -22,7 +22,7 @@
 
 import { useEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from 'react'
 import { pushSide, shipThumb } from '../store/useShip'
-import { hoverDrive, hoverPad, hoverPadLet, padShare } from '../lib/ships/undertow/pad'
+import { hoverDrive, hoverPad, hoverPadLet, padDriveMove, padShare } from '../lib/ships/undertow/pad'
 import { shipFlight } from '../lib/ships/flight'
 import { sphereRadPerPx } from '../lib/walkLook'
 import { rideLookBy, rideLookLet } from '../lib/ships/rideLook'
@@ -184,30 +184,39 @@ export function HoverSteerPad({ finger = true, rgb }: RacerPadProps): JSX.Elemen
 }
 
 const DW = 122, DH = 236
-/** The right pad: the drive up, the brake down. */
+/**
+ * The right pad: the drive up, the brake down, and THE TOP DETENT over full (lib/ships/undertow/pad.ts hoverLock): pushed
+ * on past full the handle drops into it and the drive stays at full with the thumb gone; a slide down lets it go.
+ */
 export function HoverDrivePad({ finger = true, rgb }: RacerPadProps): JSX.Element {
   const [thumb, setDrive] = useState(0)
   const cover = useCover('right', true)
   useEffect(() => () => { hoverPad.drive = 0; hoverPad.driving = false }, [])
   const t = useThumb(
-    (_dx, dy) => { const d = padShare(-dy, T.pads.drivePx); hoverPad.drive = d; hoverPad.driving = true; shipThumb.on = true; setDrive(d) },
+    (_dx, dy) => { const d = padDriveMove(-dy); shipThumb.on = true; setDrive(d) },
     () => { hoverPad.drive = 0; hoverPad.driving = false; shipThumb.on = hoverPad.steering; setDrive(0) },
   )
-  // Held, the thumb's slide; with the keys, the drive they ask (W all the way up, S all the way down, let go 0).
+  const locked = useFrameValue(() => (hoverPad.locked ? 1 : 0), true) === 1
+  // Held, the thumb's slide; with the keys, the drive they ask (W all the way up, S all the way down, let go 0); locked,
+  // full, the handle in the detent.
   const keyed = useFrameValue(hoverDrive, !t.held && !finger)
-  const drive = t.held ? thumb : finger ? 0 : keyed
-  const mid = DW / 2, zero = DH * 0.62, upReach = zero - 30, downReach = DH - 34 - zero
-  const hy = drive >= 0 ? zero - drive * upReach : zero - drive * downReach
+  const drive = t.held ? (locked && thumb >= 0 ? 1 : thumb) : locked ? 1 : finger ? 0 : keyed
+  const mid = DW / 2, zero = DH * 0.62, upReach = zero - 46, downReach = DH - 34 - zero, detentY = 24
+  const hy = locked && drive >= 1 ? detentY : drive >= 0 ? zero - drive * upReach : zero - drive * downReach
   // The drive's wedge widening toward the top, filled to the thumb; the brake's bars under the line.
   const wedge = (to: number): string => { const w = (yy: number): number => 4 + ((zero - yy) / Math.max(1, upReach)) * 14; return `${mid - w(to)},${to} ${mid + w(to)},${to} ${mid + 4},${zero} ${mid - 4},${zero}` }
   return (
-    <div ref={cover} className={`hoverpad hoverdrive${t.held ? ' is-held' : ''}${drive < 0 ? ' is-brake' : ''}`} style={{ width: DW, height: DH, ...tone(rgb) }} role="slider" aria-orientation="vertical" aria-label="Drive and brake"
-      aria-valuemin={-100} aria-valuemax={100} aria-valuenow={Math.round(drive * 100)} {...noCallout} onPointerDown={t.down} onPointerMove={t.move}>
+    <div ref={cover} className={`hoverpad hoverdrive${t.held ? ' is-held' : ''}${drive < 0 ? ' is-brake' : ''}${locked ? ' is-locked' : ''}`} style={{ width: DW, height: DH, ...tone(rgb) }} role="slider" aria-orientation="vertical" aria-label="Drive and brake"
+      aria-valuemin={-100} aria-valuemax={100} aria-valuenow={Math.round(drive * 100)} aria-valuetext={locked ? 'locked at full' : undefined} {...noCallout} onPointerDown={t.down} onPointerMove={t.move}>
       <svg className="hoverpad__face" viewBox={`0 0 ${DW} ${DH}`} aria-hidden>
         <polygon className="hoverpad__plate" points={plate(DW, DH)} />
         <polygon className="hoverpad__wedge" points={wedge(zero - upReach)} />
         {drive > 0 && <polygon className="hoverpad__wedge is-lit" points={wedge(hy)} />}
         <line className="hoverpad__zero" x1={mid - 14} y1={zero} x2={mid + 14} y2={zero} />
+        {/* The top detent: a notch over full, its jaws either side of where the handle sits locked. */}
+        <polyline className="hoverpad__detent" points={`${mid - 38},${detentY - 11} ${mid - 33},${detentY - 11} ${mid - 33},${detentY + 11} ${mid - 38},${detentY + 11}`} />
+        <polyline className="hoverpad__detent" points={`${mid + 38},${detentY - 11} ${mid + 33},${detentY - 11} ${mid + 33},${detentY + 11} ${mid + 38},${detentY + 11}`} />
+        <line className="hoverpad__detent" x1={mid - 12} y1={zero - upReach - 8} x2={mid + 12} y2={zero - upReach - 8} />
         {[0.34, 0.67, 1].map((k) => <line key={k} className={`hoverpad__brake${drive < 0 && -drive >= k - 0.2 ? ' is-lit' : ''}`} x1={mid - 8 - 6 * k} y1={zero + k * downReach} x2={mid + 8 + 6 * k} y2={zero + k * downReach} />)}
         <g transform={`translate(${mid} ${hy.toFixed(1)})`} className="hoverpad__handle">
           <polygon points="-21,-10 21,-10 27,-4 27,4 21,10 -21,10 -27,4 -27,-4" />
@@ -215,7 +224,8 @@ export function HoverDrivePad({ finger = true, rgb }: RacerPadProps): JSX.Elemen
         </g>
       </svg>
       <span className="hoverpad__word" aria-hidden>DRIVE</span>
-      {!finger && <span className="hoverpad__caps hoverpad__caps--drive" aria-hidden><span className="hoverpad__cap hoverpad__cap--top"><Key>W</Key></span><span className="hoverpad__cap hoverpad__cap--bottom"><Key>S</Key></span></span>}
+      {/* W or SHIFT drives (held at full a moment, it locks in the detent); S brakes and lets the lock go. */}
+      {!finger && <span className="hoverpad__caps hoverpad__caps--drive" aria-hidden><span className="hoverpad__cap hoverpad__cap--top"><Key>W</Key><Key>SHIFT</Key></span><span className="hoverpad__cap hoverpad__cap--bottom"><Key>S</Key></span></span>}
     </div>
   )
 }

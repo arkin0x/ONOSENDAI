@@ -5,6 +5,14 @@
  * edges and the nose pads either side, and the airbrake flaps standing up at the view's edges when they are out
  * (state.ts undertowLive). The middle of the view is clear: the road is seen over the hood.
  *
+ * You sit inside the cab (model.ts cab; owner, 2027-01-01: the Cyber Hornet's seat as the model): its front hoop's
+ * pointed arch in the view's top corners, dark faceted glass overhead and behind that clears toward the front, the
+ * headrest and the two hoops behind you, a coaming low along each side. Looking round with LOOK turns the head inside
+ * it: the pods and the engine deck are seen through its framed glass. Looking forward nothing of it is over the road:
+ * no glass ahead of the eye (it comes in as the head turns), only the front hoop's thin lines in the top corners. The
+ * cab is lifted with the eye by what the craft is lowered under it and drawn taller on an upright screen (body.ts
+ * fitCab), so the hoop keeps to the top corners on every screen.
+ *
  * Drawn in the eye's own space after the world (as every cockpit is: look/cockpit.ts), kept level on the surface you
  * ride whatever way you look (shipFlight.pitch, or the camera against the craft's own up on a course), and banked by
  * the share of the bank the camera does not take, as the Cyber Hornet's is (hornet/hornetCockpit.ts).
@@ -25,6 +33,10 @@ import { undertowLive } from './state'
 
 /** The seat's share of the craft's reflections: the hood fills the lower view under the studio's overhead light. */
 export const SEAT_ENV = 0.35
+/** The seat's share of the hull's own lit lines (the glow along the hood, the pods and the pads): close to the eye, they are fine lines on black, never a wash. */
+export const SEAT_GLOW = 0.6
+/** LOOK's turn, radians, over which the cab's glass ahead of the eye comes in: none looking forward, all of it from the second on. */
+export const LOOK_GLASS = [0.12, 0.5] as const
 
 const ease = (now: number, to: number, dt: number, tau: number): number => now + (to - now) * (1 - Math.exp(-dt / tau))
 const num = (v: number | undefined): number => (typeof v === 'number' && Number.isFinite(v) ? v : 0)
@@ -35,6 +47,7 @@ export function buildUndertowCockpit(): Cockpit {
   if (!mod) return { group, layout() { /* empty */ }, update() { /* empty */ }, stats: () => ({ draws: 0, triangles: 0 }), dispose() { /* empty */ } }
   const body = mod.buildUndertowBody({ seat: true })
   for (const m of body.materials) { const lit = m as MeshStandardMaterial; if (lit.isMeshStandardMaterial) lit.envMapIntensity *= SEAT_ENV }
+  { const dimmed = new Set<Material>(); body.group.traverse((o) => { const m = o as Mesh; if (!m.isMesh || (m.name !== 'glow' && m.name !== 'glowSoft')) return; const mat = m.material as MeshBasicMaterial; if (dimmed.has(mat)) return; dimmed.add(mat); mat.color.multiplyScalar(SEAT_GLOW) }) }
   const ride = UNDERTOW.ground!
   // The craft's pose from the eye: level, banked, the eye at the origin; each part's own place in the craft after it.
   const root = body.group
@@ -67,7 +80,8 @@ export function buildUndertowCockpit(): Cockpit {
     const mat = m.material as Material | Material[] | undefined
     const solid = !!mat && !Array.isArray(mat) && !mat.transparent
     if (solid) seeList(mat as Material)
-    m.renderOrder = COCKPIT_ORDER + (solid ? 0 : 10000) + order++
+    // The cab's glass is the last of them: everything outside it is seen through it.
+    m.renderOrder = COCKPIT_ORDER + (solid ? 0 : 10000) + (m.name === 'cabGlass' ? 5000 : 0) + order++
     m.onBeforeRender = (r: WebGLRenderer, _s, camera: Camera) => {
       if (r.info.render.frame !== drawnFrame) { drawnFrame = r.info.render.frame; ownPitch(camera) }
       m.matrixWorld.multiplyMatrices(camera.matrixWorld, eyeOf.get(m)!)
@@ -113,6 +127,10 @@ export function buildUndertowCockpit(): Cockpit {
   // The front as seen from the seat's own eye (ride.seat): farther ahead and less under it.
   const seatFront = { ...UNDERTOW_FRONT, ahead: UNDERTOW_FRONT.ahead + (ride.seat?.back ?? 0), under: UNDERTOW_FRONT.under - (ride.seat?.down ?? 0) }
   const set = (): void => {
+    // The cab's glass ahead of the eye comes in as the head turns up or aside; looking forward there is none of it.
+    const turned = Math.max(Math.abs(num(rideLook.yaw)), Math.max(0, num(rideLook.pitch)))
+    const k = Math.min(1, Math.max(0, (turned - LOOK_GLASS[0]) / (LOOK_GLASS[1] - LOOK_GLASS[0])))
+    body.lookCab(k * k * (3 - 2 * k))
     pose.identity()
     pose.multiply(turn.makeRotationX(-pitch))
     // LOOK's turn undone on the craft (owner, 2026-12-31: "when you're in first person and you use the look sphere, it
@@ -133,6 +151,8 @@ export function buildUndertowCockpit(): Cockpit {
       if (!(tan > 0) || Math.abs(tan - tanWas) < 1e-4 || !ride.view) return
       tanWas = tan
       drop = saddleDrop(tan, ride.view, seatFront)
+      // The cab stays round the eye: lifted by what the craft is lowered, taller on an upright screen (its legs and its glass run down into the hull).
+      body.fitCab(tan, drop)
       set()
     },
     update(state: ShipFlightState, dt: number, still: boolean) {

@@ -119,11 +119,13 @@ export interface RideInput {
      */
     land?: { perS: number; freeDeg: number; perDeg: number; most: number }
     /**
-     * A curled wall scrapes (owner, 2027-01-01: "it only slows you down if you really angle into it, but you can ride
-     * against it with no issues"): any contact costs `base` of the speed a second and `decel` g/s, `angle` more at a
-     * heading straight into it (by the sine of the heading into the wall), more the higher up it (`high` at the top).
+     * A piece's EDGE scrapes, never its walls (owner, 2027-01-01: "I only want punishment for touching the edge of the
+     * track piece, not going off the main course. Riding on walls is a very effective strategy, and it should be
+     * encouraged in an antigravity context"): a floor, a bank, a curled wall and a half-pipe ride free; the hull within
+     * `touch` gibsons of the surface's edge (a wall's rim, a slab's side, a declared lip) costs `base` of the speed a
+     * second and `decel` g/s, `angle` more at a heading straight into it (by the sine of the heading into the edge).
      */
-    scrape?: { base: number; decel: number; angle: number; high: number }
+    scrape?: { touch: number; base: number; decel: number; angle: number }
   }
 }
 
@@ -342,31 +344,51 @@ export function landingCost(airS: number, deg: number, land: NonNullable<NonNull
 }
 
 /**
- * The share of the speed a second a wall's scrape costs, and the g/s a second besides: `into` the sine of the heading
- * into the wall (0 along it, 1 straight in; negative, away from it, counts as along), `high` how far up it, 0 to 1.
+ * The share of the speed a second an edge's scrape costs, and the g/s a second besides: `into` the sine of the heading
+ * into the edge (0 along it, 1 straight in; negative, away from it, counts as along).
  */
-export function scrapeCost(into: number, high: number, sc: NonNullable<NonNullable<RideInput['hover']>['scrape']>): { share: number; decel: number; strength: number } {
-  const i = Math.max(0, Math.min(1, Number.isFinite(into) ? into : 0)), u = Math.max(0, Math.min(1, Number.isFinite(high) ? high : 0))
-  const share = (sc.base + sc.angle * i) * (1 + sc.high * u)
+export function scrapeCost(into: number, sc: NonNullable<NonNullable<RideInput['hover']>['scrape']>): { share: number; decel: number; strength: number } {
+  const i = Math.max(0, Math.min(1, Number.isFinite(into) ? into : 0))
+  const share = sc.base + sc.angle * i
   // How hard it scrapes, 0 to 1, for the sparks and the sound: light along it, full angled in hard.
-  const strength = Math.min(1, 0.35 + 0.45 * Math.sqrt(i) + 0.2 * u)
+  const strength = Math.min(1, 0.4 + 0.6 * Math.sqrt(i))
   return { share, decel: sc.decel, strength }
 }
 
-/** The hover hold on a curled wall (RideInput hover): gravity down the curl, the scrape, and the lip at its top. After basis(). */
+/**
+ * How far the rider is from the surface's edge on its nearer side here, gibsons, and which side (1 right, -1 left): the
+ * section's own edge (a wall's rim, a slab's side) or the lane's declared lip, whichever is nearer; Infinity where the
+ * edges meet (a tube) and no lip is declared.
+ */
+export function edgeGap(pl: Placed, s: number, w: number): { gap: number; side: 1 | -1 } {
+  surfAt(pl, 'top', Math.max(0, Math.min(pl.L, s)), 0, S4)
+  const closed = edgesMeet(pl, s)
+  let eL = closed ? -Infinity : edgeL(S4.sec), eR = closed ? Infinity : edgeR(S4.sec)
+  const x = Math.max(0, Math.min(pl.n - 1, s / pl.step)), i = Math.min(pl.n - 2, Math.floor(x))
+  laneEdges(pl.lane, i, x - i, railEdges)
+  if (railEdges[0] !== null) eL = Math.max(eL, railEdges[0])
+  if (railEdges[1] !== null) eR = Math.min(eR, railEdges[1])
+  const toR = eR - w, toL = w - eL
+  return toR <= toL ? { gap: toR, side: 1 } : { gap: toL, side: -1 }
+}
+
+/** A hovercraft touching a piece's edge (RideInput hover.scrape): the scrape's cost, its strength and side for the sparks. */
+function hoverEdge(pl: Placed, r: Rider, h: number, sc: NonNullable<NonNullable<RideInput['hover']>['scrape']>): void {
+  const e = edgeGap(pl, r.s, r.w)
+  if (!(e.gap < sc.touch)) return
+  const c = scrapeCost(Math.sin(r.psi) * e.side, sc)
+  r.v = Math.max(0, r.v * (1 - c.share * h) - c.decel * h)
+  if (c.strength >= hoverHit.scrape) { hoverHit.scrape = c.strength; hoverHit.scrapeSide = e.side }
+}
+
+/** The hover hold on a curled wall (RideInput hover): gravity down the curl, and the lip at its top; riding it is free. After basis(). */
 function hoverWall(pl: Placed, r: Rider, h: number, hv: NonNullable<RideInput['hover']>, at: number): void {
+  // The edge's scrape first, wherever the rider is across (a flat slab's side as much as a wall's rim).
+  if (hv.scrape) hoverEdge(pl, r, h, hv.scrape)
   surfAt(pl, 'top', Math.max(0, Math.min(pl.L, r.s)), 0, S4)
   const sec = S4.sec
   const onCurl = r.w > sec.aR || r.w < -sec.aL
   if (!onCurl) return
-  // Any contact with the wall scrapes, along it too; more angled in, more up it (RideInput hover.scrape).
-  if (hv.scrape) {
-    const side = r.w > 0 ? 1 : -1
-    const high = side > 0 ? (r.w - sec.aR) / Math.max(1e-3, edgeR(sec) - sec.aR) : (-sec.aL - r.w) / Math.max(1e-3, -sec.aL - edgeL(sec))
-    const c = scrapeCost(Math.sin(r.psi) * side, high, hv.scrape)
-    r.v = Math.max(0, r.v * (1 - c.share * h) - c.decel * h)
-    if (c.strength >= hoverHit.scrape) { hoverHit.scrape = c.strength; hoverHit.scrapeSide = side }
-  }
   // Gravity across the curl, only where the road's line is upright (not in the corkscrew's roll or a loop).
   const i = Math.max(0, Math.min(pl.n - 1, Math.round(r.s / pl.step)))
   if (pl.U[i * 3 + 1] > Math.SQRT1_2 && hv.wallGravity > 0) {

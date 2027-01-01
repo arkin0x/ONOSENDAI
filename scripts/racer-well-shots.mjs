@@ -80,7 +80,7 @@ async function open(screen, query) {
       ;(await import('/src/lib/walkLook.ts')).faceWalkToward({ x: 0, y: 0, z: -1 })
     }
     return t.useTerrain.getState().active && !!t.terrainSession
-  }, !query.includes('track=1'))
+  }, !query.includes('track=1') && !query.includes('undertow=1'))
   check(name, `GO opened (${query})`, entered)
   await page.waitForTimeout(2500)
   await dismiss(page)
@@ -175,6 +175,18 @@ async function setWell(page) {
     const { useGravityWells } = await import('/src/store/useGravityWells.ts')
     const { wellField } = await import('/src/store/wellHold.ts')
     const { placementKey } = await import('/src/lib/gravityWell/wellRules.ts')
+    // With ?undertow=1 its course is laid at your feet: the well 300 gibsons to one side, clear of it, all round empty.
+    if (new URLSearchParams(location.search).get('undertow') === '1') {
+      const C = (await import('/src/store/useCyberspace.ts')).useCyberspace
+      const h0 = headNow(), far = { x: h0.x + 300n, y: h0.y, z: h0.z }
+      C.setState({ position: { ...far }, cursor: { ...far } })
+      await new Promise((r) => setTimeout(r, 2500))
+      const t = await import('/src/store/useTerrain.ts')
+      await t.syncTerrain()
+      const ts = t.terrainSession, w = ts.world
+      for (const slot of w.slots) { const b = new Uint8Array(32768); w.setBlocks(slot.key, b.slice(), b); slot.surveyed = true; slot.generated = b.slice(); slot.own = b.slice(); ts.surveyedKeys.add(slot.key) }
+      ts.version++; t.useTerrain.setState({})
+    }
     const h = headNow()
     const well = { owner: 'f'.repeat(64), id: 'e'.repeat(64), at: { x: h.x, y: h.y - BigInt(cores + 1), z: h.z }, plane: cs.plane, cores, strength: '1', placed: 1, createdAt: 1, out: false }
     const set = () => {
@@ -205,7 +217,7 @@ async function sweep(page, ms) {
 }
 
 for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name === process.env.SHOT_SCREEN)) {
-  const { ctx, page, name } = await open(screen, '?ship=1')
+  const { ctx, page, name } = await open(screen, SHIP === 'undertow' ? '?ship=1&undertow=1' : '?ship=1')
   await setWell(page)
   await page.waitForTimeout(5000)
   await seat(page, name)

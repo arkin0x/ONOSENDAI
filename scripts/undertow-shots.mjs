@@ -269,10 +269,21 @@ for (const screen of SCREENS.filter((x) => (process.env.SHOT_SCREEN ? x.name ===
       }
       return { rim: Math.round(rim), w: Math.round(r.w), wMost: Math.round(wMost), most: Math.round(most * 100) / 100, mostWall: Math.round(mostWall * 100) / 100, wallFrames, v0, v: Math.round(r.v), mode: r.mode }
     }, spec)
+    // The pictures held (the ride paused) where each check rode: high on the curl, then the hull on the rim, scraping.
+    const hold = (w, scrape) => page.evaluate(async ([w, scrape]) => {
+      const tr = await import('/src/scene/trackRide.ts'), f = await import('/src/lib/track/follow.ts'), u = (await import('/src/lib/ships/undertow/state.ts')).undertowLive
+      const t = tr.track, c = t.course, r = t.rider
+      const pl = c.placed.find((q) => q.def.id === 'HV-ST-1024')
+      r.mode = 'road'; r.face = 'top'; r.piece = pl.index; r.s = 200; r.w = w < 0 ? f.edgeGap(pl, 200, 0).gap + w : w; r.psi = 0; r.v = 240
+      t.paused = true
+      f.stepRider(c, t.index, r, 0, { target: r.v, accel: 1, decel: 1, yawRate: 0, push: 0, laneOn: false, laneStrength: 1, jump: 0 })
+      u.scrape = scrape; u.scrapeSide = scrape ? 1 : 0
+    }, [w, scrape])
     const wall = await ride({ id: 'HV-ST-1024', s: 200, w: 34, psi: 0 })
-    await shot('wall-ride')
+    await hold(46, 0); await frames(30); await shot('wall-ride')
     check(name, 'up a curled wall, short of its rim: no scrape (and the drive kept on, the speed with it)', wall.wallFrames >= 5 && wall.mostWall === 0 && wall.mode === 'road', JSON.stringify(wall))
     const edge = await ride({ id: 'HV-ST-1024', s: 200, rim: 1.2, psi: 0.04 })
+    for (let i = 0; i < 8; i++) { await hold(-1.35, edge.most); await frames(4) }
     await shot('edge-scrape')
     check(name, 'the hull at the rim: the scrape struck and the speed lost', edge.most > 0.3, JSON.stringify(edge))
     // The corkscrew from behind at 256, the ride running: every frame's camera out of the course's geometry.
@@ -282,28 +293,40 @@ for (const screen of SCREENS.filter((x) => (process.env.SHOT_SCREEN ? x.name ===
       r.mode = 'road'; r.face = 'top'; r.piece = pl.index; r.s = 0; r.w = 0; r.psi = 0; r.v = 256
       t.paused = false
     })
+    // Every frame of the pass, the ride running from the corkscrew's start until it leaves it: the camera in course space.
+    const inside = `async (stop) => {
+      const tr = await import('/src/scene/trackRide.ts'), cc = await import('/src/lib/track/camClear.ts')
+      const t = tr.track, inv = t.M.clone().invert()
+      let eaten = 0, seen = 0, least = 1
+      for (let i = 0; i < stop; i++) {
+        await new Promise((q) => requestAnimationFrame(() => setTimeout(q, 0)))
+        const cam = window.__camera
+        if (!cam || !t.riding || t.course.placed[t.rider.piece].def.id !== 'HV-CORK-1024') { if (seen) break; continue }
+        const p = cam.position.clone().applyMatrix4(inv)
+        seen++
+        if (cc.camInside(t.index, [p.x, p.y, p.z])) eaten++
+        least = Math.min(least, tr.trackCamArm())
+      }
+      return { eaten, seen, least }
+    }`
+    const run = await page.evaluate(`(${inside})(900)`)
+    check(name, 'through the corkscrew from behind at 256, every frame: the camera never in the course\'s geometry', run.seen >= 10 && run.eaten === 0, JSON.stringify(run))
+    // And a strip: the craft put at stations round the twist (paused), the camera settled, its place checked and drawn.
     let eaten = 0, seen = 0, least = 1
-    for (let k = 1; k <= 6; k++) {
-      const got = await page.evaluate(async () => {
-        const tr = await import('/src/scene/trackRide.ts'), cc = await import('/src/lib/track/camClear.ts')
-        const t = tr.track, inv = t.M.clone().invert()
-        let eaten = 0, seen = 0, least = 1
-        for (let i = 0; i < 20; i++) {
-          await new Promise((q) => requestAnimationFrame(() => setTimeout(q, 0)))
-          const cam = window.__camera
-          if (!cam || !t.riding) continue
-          const p = cam.position.clone().applyMatrix4(inv)
-          seen++
-          if (cc.camInside(t.index, [p.x, p.y, p.z])) eaten++
-          least = Math.min(least, tr.trackCamArm())
-        }
-        return { eaten, seen, least, piece: t.course.placed[t.rider.piece].def.id }
-      })
+    for (const [k, f] of [[1, 0.15], [2, 0.35], [3, 0.5], [4, 0.65], [5, 0.85]]) {
+      await page.evaluate(async (f) => {
+        const tr = await import('/src/scene/trackRide.ts'), t = tr.track, c = t.course, r = t.rider
+        const pl = c.placed.find((q) => q.def.id === 'HV-CORK-1024')
+        r.mode = 'road'; r.face = 'top'; r.piece = pl.index; r.s = f * pl.L; r.w = 0; r.psi = 0; r.v = 256
+        t.paused = true
+      }, f)
+      await frames(40)
+      const got = await page.evaluate(`(${inside})(6)`)
       eaten += got.eaten; seen += got.seen; least = Math.min(least, got.least)
       await shot(`cork-${k}`)
-      if (got.piece !== 'HV-CORK-1024') break
     }
-    check(name, 'through the corkscrew from behind: the camera never in the course\'s geometry', seen > 20 && eaten === 0, JSON.stringify({ seen, eaten, least }))
+    await page.evaluate(async () => { (await import('/src/scene/trackRide.ts')).track.paused = false })
+    check(name, 'the corkscrew strip (5 stations round the twist): the camera never in the course\'s geometry', seen >= 15 && eaten === 0, JSON.stringify({ seen, eaten, least }))
     // The antigrav field never through the hull (hover-entrants cb42aadfe): the chase view, then LOOK tipped right over
     // the craft (the camera above it, looking down), at rest and at speed.
     for (const [what, v, pitch] of [['field-chase', 200, 0], ['field-above', 200, -1.2], ['field-above-rest', 0, -1.2]]) {

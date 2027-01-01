@@ -97,3 +97,18 @@ describe('NOCTURNE display, THE RAIL', () => {
     }
   })
 })
+
+describe('each racer keeps its own airbrake indicator (UNDERTOW\'s chevrons are its own)', () => {
+  afterEach(() => { undertowLive.brakeL = 0; undertowLive.brakeR = 0 })
+  it('APSIS\'s display draws no chevrons (its airbrakes show on its dash); NOCTURNE\'s blades read the shares the screen passes', () => {
+    for (const s of screens) {
+      expect(apsisSvg({ ...s, speed: 200, top: 256, airL: 1, airR: 1 } as Parameters<typeof apsisSvg>[0])).not.toContain('<polygon')
+      undertowLive.brakeL = 0; undertowLive.brakeR = 0
+      const shut = nocturneSvg({ ...s, speed: 200, top: 256, airL: 0, airR: 0 })
+      const out = nocturneSvg({ ...s, speed: 200, top: 256, airL: 1, airR: 0 })
+      expect(shut).not.toContain('#ffb000')
+      expect(out).toContain('#ffb000')
+    }
+  })
+})
+

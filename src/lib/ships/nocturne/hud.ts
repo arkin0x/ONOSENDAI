@@ -21,6 +21,9 @@ export interface SpeedInput {
   /** Each airbrake panel, 0 folded to 1 fully out (not given: the ride's, undertow/state.ts undertowLive). */
   brakeL?: number
   brakeR?: number
+  /** The same shares as the screen's display passes them (terrain/ShipScreenHud.tsx), when `brakeL`/`brakeR` are not given. */
+  airL?: number
+  airR?: number
 }
 
 /** Singularity chrome, NOCTURNE's color. */
@@ -47,8 +50,8 @@ export function nocturneSvg(o: SpeedInput): string {
   const speed = Math.max(0, Number.isFinite(o.speed) ? o.speed : 0)
   const top = Number.isFinite(o.top) && o.top > 0 ? o.top : 256
   const x = Math.min(1, speed / top)
-  const bl = unit(o.brakeL ?? undertowLive.brakeL)
-  const br = unit(o.brakeR ?? undertowLive.brakeR)
+  const bl = unit(o.brakeL ?? o.airL ?? undertowLive.brakeL)
+  const br = unit(o.brakeR ?? o.airR ?? undertowLive.brakeR)
   const s = phone ? Math.min(w / 390, h / 844) : Math.min(w / 1440, h / 900)
   const bottom = h * (1 - Math.min(0.6, Math.max(0, o.clearBottom ?? 0)))
   const size = (phone ? 38 : 46) * s

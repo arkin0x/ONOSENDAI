@@ -69,6 +69,7 @@ import type { Position } from '../lib/space'
 import { walkFacing } from '../lib/walkEye'
 import { upOf } from '../lib/walkDown'
 import { shipAtt, shipAttBegin, shipAttEnd } from './shipAttitude'
+import { lockUprightOn } from './lockUpright'
 import { useCyberspace } from './useCyberspace'
 import { rideUnderWay } from './rideRun'
 import { fallState, shipGravityHold, useWalk, walkDown } from './useWalk'
@@ -278,7 +279,8 @@ export function enterShip(kind: ShipKind): boolean {
   if (kind.ground?.view) tipLook(kind.ground.view)
   // A ship that flies turns as one whole attitude from here, starting as you looked (store/shipAttitude.ts); a ground
   // vehicle keeps the walk's own frame.
-  if (!kind.ground && walkFacing.valid) shipAttBegin(walkFacing.forward, walkFacing.right, upOf(walkDown()))
+  // LOCK UPRIGHT on (store/lockUpright.ts): the walk's upright look flies it instead.
+  if (!kind.ground && walkFacing.valid && !lockUprightOn()) shipAttBegin(walkFacing.forward, walkFacing.right, upOf(walkDown()))
   try { shipLook(kind.id).sound?.enter() } catch { /* a sound that fails never keeps you out */ }
   startFrames()
   seatHooks.boarded?.(kind)

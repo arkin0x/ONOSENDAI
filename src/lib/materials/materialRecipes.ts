@@ -12,6 +12,7 @@
 import { arrangementFrom } from '../blueprint/arrangement'
 import type { Arrangement } from '../blueprint/format'
 import { WELL_CORES, coreBox, wellCoreAbout, wellCoresOpen } from '../gravityWell/wellCore'
+import { wellItemAbout, wellItemById } from '../gravityWell/wellItem'
 import { CINDERROCK, COBALTINE, FERROVEIN, FROSTSHALE, GLOWCORE, GRIDSTONE, MOSSVEIL, PRISMITE, UMBERSLATE, sameArrangement } from '../blueprint/recipes'
 
 export const HULLPLATE = 64
@@ -99,5 +100,8 @@ export const WELL_CORE_MATERIALS: readonly MaterialRecipe[] = WELL_CORES.map((w)
 export const materialRecipeOf = (a: Arrangement): MaterialRecipe | null => MATERIAL_RECIPES.find((r) => sameArrangement(a, r.recipe)) ?? null
 export const materialByCard = (cardId: string | undefined): MaterialRecipe | null =>
   MATERIAL_RECIPES.find((r) => r.cardId === cardId) ?? (wellCoresOpen() ? WELL_CORE_MATERIALS.find((r) => r.cardId === cardId) : undefined) ?? null
-/** What a made block does, from its blueprint: a material's or a Well Core's. */
-export const madeAbout = (id: number): string | undefined => (MATERIAL_RECIPES.find((m) => m.id === id) ?? WELL_CORE_MATERIALS.find((m) => m.id === id))?.about
+/** What a made block does: a material's or a Well Core's, from its blueprint, or a Well's (lib/gravityWell/wellItem.ts: one blueprint for the six). */
+export const madeAbout = (id: number): string | undefined => {
+  const w = wellItemById(id)
+  return w ? wellItemAbout(w) : (MATERIAL_RECIPES.find((m) => m.id === id) ?? WELL_CORE_MATERIALS.find((m) => m.id === id))?.about
+}

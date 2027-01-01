@@ -8,7 +8,7 @@
  * Pure: runs in the blocks worker, and on the page for WALK.
  */
 
-import { CHROME, COIL, CONNECT, crafted, fieldSide, GLASS, HULL, isWellCell, LENS, MOSS, PAD, STRUT, THRUSTER, thrusterOpen, WELL_LO, type CraftField } from './cells'
+import { CHROME, COIL, CONNECT, crafted, fieldSide, GLASS, HULL, isWellCell, isWellItemCell, LENS, MOSS, PAD, STRUT, THRUSTER, thrusterOpen, WELL_ITEM_HI, WELL_ITEM_LO, WELL_LO, type CraftField } from './cells'
 import type { Kit, Mat, V } from './kit'
 import { BLACK, GUN, MIRROR, PANELS, STEEL, VELVET, mul } from './kit'
 
@@ -31,6 +31,8 @@ export const cubeAt = (x: number, y: number, z: number): number => (x >> 3) + 4 
 function price(b: Uint8Array, i: number, n: number): number {
   // A Well Core: its heart, its rings and its points (build.ts wellCore), more of each as it grows; in either look.
   if (isWellCell(b[i])) return 760 + 110 * (b[i] - WELL_LO)
+  // A Well: its housing, six vents, its rings and its blades (build.ts wellItem), more of them as it grows; in either look.
+  if (isWellItemCell(b[i])) return 1100 + 160 * (b[i] - WELL_ITEM_LO)
   if (!CONNECT.on) return blockPrice(b, i, n)
   const v = b[i], x0 = b[i - 1], x1 = b[i + 1], z0 = b[i - n], z1 = b[i + n], y0 = b[i - n * n], y1 = b[i + n * n]
   const sx = x0 === v || x1 === v ? 1 : 0, sy = y0 === v || y1 === v ? 1 : 0, sz = z0 === v || z1 === v ? 1 : 0, same = sx + sy + sz
@@ -67,7 +69,7 @@ function price(b: Uint8Array, i: number, n: number): number {
 }
 
 /** Whether an id glows (build.ts GLOW): a Lens beside one is lit, and its lenses draw more. */
-const glows = (q: number): boolean => q === 8 || q === 12 || q === 13 || q === 42 || q === 43 || (q >= 192 && q <= 197)
+const glows = (q: number): boolean => q === 8 || q === 12 || q === 13 || q === 42 || q === 43 || (q >= 192 && q <= 197) || (q >= WELL_LO && q <= WELL_ITEM_HI)
 /** A neighbour a block of the blocks look draws no face against: rock (any block not crafted, near enough), Hullplate, Chromeblade, Mossweave. */
 const closes = (q: number): boolean => q !== 0 && (!crafted(q) || q === HULL || q === CHROME || q === MOSS)
 
@@ -164,6 +166,8 @@ const SEALED: Readonly<Record<number, Mat>> = {
   [STRUT]: { ...BLACK, c: mul(BLACK.c, 0.75), rough: 0.2 }, [COIL]: { ...STEEL, c: mul(STEEL.c, 0.55) }, [THRUSTER]: GUN, [LENS]: { c: [0.05, 0.08, 0.15], rough: 0.06, sat: 0.6 },
   [MOSS]: { c: [0.02, 0.3, 0.17], rough: 0.92, mode: VELVET, sat: 1 },
   ...Object.fromEntries([72, 73, 74, 75, 76, 77].map((id) => [id, { c: [0.04, 0.03, 0.07], rough: 0.06, sat: 0.6 }])),
+  // The Wells: their steel housing.
+  ...Object.fromEntries([78, 79, 80, 81, 82, 83].map((id) => [id, { c: [0.86, 0.88, 0.92], rough: 0.24 }])),
 }
 
 /**

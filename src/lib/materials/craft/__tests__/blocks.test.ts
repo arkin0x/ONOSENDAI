@@ -17,8 +17,8 @@ vi.hoisted(() => {
   }
 })
 
-import { BLOCK_RUN, buildCraft, wellHeart, type CraftPiece } from '../build'
-import { Cells, CHROME, COIL, CONNECT, crafted, fieldOf, GLASS, HULL, LENS, MOSS, STRUT, THRUSTER, WELL_HI, WELL_LO, type CraftField } from '../cells'
+import { BLOCK_RUN, buildCraft, WELL_HOUSING, wellHeart, type CraftPiece } from '../build'
+import { Cells, CHROME, COIL, CONNECT, crafted, fieldOf, GLASS, HULL, LENS, MOSS, STRUT, THRUSTER, WELL_HI, WELL_ITEM_HI, WELL_ITEM_LO, WELL_LO, type CraftField } from '../cells'
 import { BYTES, CUBE, EMIT_SCALE, FLOATS, Kit, SHADE, SIGNED, STEEL, type CraftFacets } from '../kit'
 import { askOf, CORNERS_CHUNK, CORNERS_VIEW, planOf } from '../limit'
 import { solidBoxes } from '../solid'
@@ -373,6 +373,20 @@ describe('facing out (the field draws the solid pieces front faces only)', () =>
         const w = q.mid.map((v) => v - 5.5)
         if (q.pts.every((t) => Math.abs(Math.hypot(...t.map((v) => v - 5.5)) - r) < 2e-4)) expect(dot(q.stored, w)).toBeGreaterThan(0)
       }
+    }
+  })
+  it('a Well in the blocks look is drawn, wound the way its normals point, its housing facing out', () => {
+    for (let id = WELL_ITEM_LO; id <= WELL_ITEM_HI; id++) {
+      const pc = built(buildCraft(fieldOf(32, [0, 0, 0], (x, y, z) => (x === 5 && y === 5 && z === 5 ? id : x === 20 && y === 20 && z === 20 ? 1 : 0)), see))
+      const all = tris(pc.solid)
+      expect(all.length).toBeGreaterThan(100)
+      for (const q of all) {
+        expect(dot(q.stored, q.wound)).toBeGreaterThan(0)
+        // The housing's frame on each face: all three corners on the face's plane.
+        const w = q.mid.map((v) => v - 5.5)
+        for (let a = 0; a < 3; a++) if (q.pts.every((t) => Math.abs(Math.abs(t[a] - 5.5) - WELL_HOUSING) < 1e-4 && Math.sign(t[a] - 5.5) === Math.sign(w[a]))) expect(Math.sign(q.stored[a])).toBe(Math.sign(w[a]))
+      }
+      expect(solidBoxes(new Cells(fieldOf(32, [0, 0, 0], (x, y, z) => (x === 5 && y === 5 && z === 5 ? id : 0)), see), [5, 5, 5])[0][3]).toBeCloseTo(WELL_HOUSING + 0.02, 5)
     }
   })
 })

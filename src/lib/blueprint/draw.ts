@@ -1039,3 +1039,16 @@ export const CYCLING_TILES: TileImages = {
     return TILE_IMAGES.get(id, face)
   },
 }
+
+/** The six Well Cores, 72 to 77 (lib/gravityWell/wellCore.ts WELL_CORES; checked by test). */
+export const WELL_CORE_IDS: readonly number[] = [72, 73, 74, 75, 76, 77]
+/**
+ * The tiles for the Gravity Well's guide alone (lib/gravityWell/wellItem.ts isWellGuideView): its middle, the unknown id
+ * standing for "a Well Core of your choice", cycles slowly through the six; still under reduced motion, hatched.
+ */
+export const WELL_CORE_TILES: TileImages = {
+  get(id: number, face: number): CanvasImageSource | null {
+    if (id === 255 && !reducedMotion()) id = WELL_CORE_IDS[Math.floor(Date.now() / ANY_CYCLE_MS) % WELL_CORE_IDS.length]
+    return TILE_IMAGES.get(id, face)
+  },
+}

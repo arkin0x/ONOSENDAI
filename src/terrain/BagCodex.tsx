@@ -31,6 +31,7 @@
  */
 
 import { isWellCore, wellCoresOpen } from '../lib/gravityWell/wellCore'
+import { isWellItem, wellItemsOpen } from '../lib/gravityWell/wellItem'
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { ChartColumn, Landmark, Layers, Bird, Pin, PinOff } from 'lucide-react'
 import {
@@ -213,7 +214,8 @@ function groupsOf(section: Exclude<CodexSection, 'stats' | 'sprites' | 'wells'>,
     if (materialsOn()) {
       const had = collectedFor(me)
       // The Well Cores (lib/gravityWell/wellCore.ts) only where they are open, as their blueprints are.
-      const made = wellCoresOpen() ? MADE_ENTRIES : MADE_ENTRIES.filter((e) => !isWellCore(e.block))
+      // The Wells likewise (lib/gravityWell/wellItem.ts).
+      const made = MADE_ENTRIES.filter((e) => (wellCoresOpen() || !isWellCore(e.block)) && (wellItemsOpen() || !isWellItem(e.block)))
       groups.push({
         word: 'MATERIALS',
         total: made.length,

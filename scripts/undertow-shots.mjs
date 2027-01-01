@@ -230,6 +230,12 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name ==
     check(name, 'S held: both airbrakes out, the full brake, and the thrusters dim', b.l > 0.8 && b.r > 0.8 && b.accel < 0.2, JSON.stringify(b))
     await shot('desk-brake')
     await page.keyboard.up('KeyS')
+    // Q held in TERRAIN reaches the ride: the left airbrake alone (the tools' key handler leaves Q, E and F to a hovercraft).
+    await flUntil((v) => v.l < 0.2 && v.r < 0.2, 6000)
+    await page.keyboard.down('KeyQ')
+    const q = await flUntil((v) => v.l > 0.8, 6000)
+    await page.keyboard.up('KeyQ')
+    check(name, 'Q held: the left airbrake out, the right in', q.l > 0.8 && q.r < 0.2, JSON.stringify(q))
     // Space does nothing in a hovercraft: no JUMP.
     await page.waitForTimeout(600)
     const before = await state()

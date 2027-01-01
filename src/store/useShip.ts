@@ -82,6 +82,7 @@ import { fuelEnter, fuelExit, fuelFrame, fuelNews, fuelStop, shipFuel } from './
 import { BRIEF_TOAST_MS, useToast } from './useToast'
 import { endShipWells, shipForgotten, shipTouched, shipWellsSeat, slingAsked } from './shipWells'
 import { wellHold } from './wellHold'
+import { groundWellUp } from './groundWell'
 import { orbitHeld, orbitTube } from './shipOrbit'
 import { useFluidWalk } from './fluidSwitch'
 import { saveGravity } from './walkGravity'
@@ -762,7 +763,12 @@ function writeFlight(dt: number): void {
   // share of the turn about up that is not a spin about the nose: all of it level, none looking straight down or up.
   const up = upOf(walkDown())
   const fw = walkFacing.forward, rt = walkFacing.right
-  const pitch = walkFacing.valid ? Math.asin(Math.max(-1, Math.min(1, fw[up.axis] * up.dir))) : 0
+  // A ground vehicle on a gravity well (store/groundWell.ts): against the well's up where it rides, never the world's.
+  // Read against the world's, off the well's top the surface's own curve was read as the look's pitch, and the bike
+  // drawn from the saddle was swung up into the eye, as up a course's loop before (owner, 2027-01-01).
+  const onWell = k.ground ? groundWellUp() : null
+  const upDot = (v: { x: number; y: number; z: number }): number => (onWell ? v.x * onWell[0] + v.y * onWell[1] + v.z * onWell[2] : v[up.axis] * up.dir)
+  const pitch = walkFacing.valid ? Math.asin(Math.max(-1, Math.min(1, upDot(fw)))) : 0
   // A ship that flies as one attitude (store/shipAttitude.ts): its turn rates are about its OWN axes, the yaw about its
   // up and the pitch about its right, whichever way up it is. Read against the world's up, a loop or an orbit round a
   // well read as wild yaws as the nose passed straight up, and the ship leaned hard over on its own (owner, 2026-12-31:
@@ -786,7 +792,7 @@ function writeFlight(dt: number): void {
   f.forward = trackHold.on ? trackHold.speed : walkFacing.valid ? (m.velocity.x * fw.x + m.velocity.y * fw.y + m.velocity.z * fw.z) * m.stepGibsons : 0
   // The level forward (the nose's pitch taken out), so a pitch alone reads as no yaw.
   const lv = { x: fw.x, y: fw.y, z: fw.z }
-  lv[up.axis] = 0
+  if (onWell) { const d = upDot(fw); lv.x -= d * onWell[0]; lv.y -= d * onWell[1]; lv.z -= d * onWell[2] } else lv[up.axis] = 0
   const ln = Math.hypot(lv.x, lv.y, lv.z) || 1
   last.fx = lv.x / ln; last.fy = lv.y / ln; last.fz = lv.z / ln
   last.rx = rt.x; last.ry = rt.y; last.rz = rt.z

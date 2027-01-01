@@ -1659,6 +1659,7 @@ function wellWalk(dt: number, now: number, length: bigint, plane: number): void 
   env.decel = ride ? shipDrive.decel : FLUID_DECEL * k
   env.airAccel = FLUID_AIR_ACCEL * k
   env.airDecel = FLUID_AIR_DECEL * k
+  env.carry = ride
   wellWishNow(now, ride ? Math.min(Math.max(0, shipDrive.cruise), shipDrive.cap, shipDrive.ahead) : capFor(st.run) * factor * k)
   // The substep's numbers go in subIo, not as arguments: a double handed to a call is a number boxed on the heap.
   subIo[SUB_NOW] = now
@@ -1675,10 +1676,13 @@ function wellWalk(dt: number, now: number, length: bigint, plane: number): void 
   carryNext()
   // Standing again: the double jump is back.
   if (b.grounded) wellAir.spent = false
-  // The up, once a frame, toward -G (§8.12.7).
+  // The up, once a frame, toward -G (§8.12.7). A ground vehicle standing on a core takes the core's own normal where it
+  // stands, at once (store/groundWell.ts): eased, it lagged the surface turning under it at speed (22 degrees at 128 on
+  // a 32-core well), and the bike was drawn and driven nose down into the core. Everywhere else, eased as ever.
   wellEase.dt = dt
   wellEase.tau = UP_TAU_S
-  easeUp(b.up, wellScratch.G, wellEase)
+  if (ride && b.onCore && b.grounded) { const n = wellScratch.n; b.up[0] = n[0]; b.up[1] = n[1]; b.up[2] = n[2] }
+  else easeUp(b.up, wellScratch.G, wellEase)
   wellView.up.set(b.up)
   wellView.turned = true
   tellPull(dt)

@@ -244,7 +244,11 @@ export function wellStep(b: WellBody, env: WellStepEnv): void {
   // walker is leaving it on purpose (a jump) or G no longer presses it there. Its speed turns with the surface.
   if (b.onCore) {
     const out = v[0] * n[0] + v[1] * n[1] + v[2] * n[2]
-    const at = out < LEAVE_SPEED ? env.field.snapToCore(p, env.plane, n) : -1
+    // A ground vehicle's step along the surface rises off a small core by more than the walker's snap at racing speed
+    // (over 0.4 on an 8-core well from about 155 g/s, so it flew off; owner, 2027-01-01: every racer rides a well all
+    // the way round). A straight step of length L never rises more than L over the surface it left: that far is kept.
+    const reach = env.carry ? Math.sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]) * dt : 0
+    const at = out < LEAVE_SPEED ? env.field.snapToCore(p, env.plane, n, reach) : -1
     if (at >= 0 && G[0] * n[0] + G[1] * n[1] + G[2] * n[2] < 0) {
       const radial = v[0] * n[0] + v[1] * n[1] + v[2] * n[2]
       const whole = env.carry ? Math.sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]) : 0

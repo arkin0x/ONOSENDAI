@@ -11,6 +11,8 @@
  *   bank       on the BANK 512
  *   seat       the seat view on the straight at 224 (the HUD, THE KEEL)
  *   seatbrake  the seat view with the left airbrake out
+ *   (seat, SHOT_PART=seat) the cab from within: forward, up, left, right, back and down from the seat, parked, 128, 256,
+ *   an airbrake out, and the Cyber Hornet's seat beside it
  *   (round 4, SHOT_PART=r4) DRIVE's top detent (a thumb, or W and SHIFT, then a slide down or S); a curled wall ridden
  *   free against the hull at its rim scraping; the camera through the corkscrew from behind, never in the geometry
  *   (round 3) the cluster checked from behind and from the seat; a desk's keys (W set, A, S, Space); a hard landing, a
@@ -142,6 +144,66 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name ==
   await page.waitForTimeout(2500)
   // Frames drawn, not time: a runner's page draws nothing for a while after a picture.
   const frames = (n) => page.evaluate((n) => new Promise((r) => { let i = 0; const f = () => (++i >= n ? r() : requestAnimationFrame(f)); requestAnimationFrame(f) }), n)
+  if (PART === 'seat') {
+    // (seat, owner 2027-01-01: "the Cyber Hornet first person view is really well done, so use that as a model") The
+    // cab from within: looking forward, up, left, right and back from the seat on the main straight, parked, at 128 and
+    // at 256, an airbrake out; then the Cyber Hornet's own seat beside it, for the comparison.
+    const pose = (spec) => page.evaluate(async (spec) => {
+      const tr = await import('/src/scene/trackRide.ts')
+      const u = (await import('/src/lib/ships/undertow/state.ts')).undertowLive
+      const t = tr.track, c = t.course, r = t.rider
+      const pl = c.placed.find((q) => q.def.id === 'HV-ST-1024')
+      r.mode = 'road'; r.face = 'top'; r.piece = pl.index; r.s = 300; r.w = 0; r.psi = 0; r.v = spec.v
+      u.brakeL = spec.bl ?? 0; u.brakeR = spec.br ?? 0; u.turn = 0; u.slide = 0
+      u.float = 0.9 - 0.3 * Math.min(1, spec.v / 256); u.speed = spec.v; u.top = 256; u.squeeze = 0.25; u.accel = spec.v === 0 ? 0 : 1; u.scrape = 0
+      const lk = (await import('/src/lib/ships/rideLook.ts')).rideLook
+      lk.yaw = spec.yaw ?? 0; lk.pitch = spec.pitch ?? 0; lk.held = !!(spec.yaw || spec.pitch)
+      t.paused = true
+      const f = await import('/src/lib/track/follow.ts')
+      f.stepRider(c, t.index, r, 0, { target: r.v, accel: 1, decel: 1, yawRate: 0, push: 0, laneOn: false, laneStrength: 1, jump: 0 })
+    }, spec)
+    await view(false)
+    const cost = await page.evaluate(async () => { const c = (await import('/src/lib/ships/undertow/undertowCockpit.ts')).buildUndertowCockpit(); const s = c.stats(); c.dispose(); return s })
+    console.log(`[${name}] the seat as built: ${JSON.stringify(cost)}`)
+    check(name, 'the seat is built: its parts counted', cost.draws > 0 && cost.triangles > 0, JSON.stringify(cost))
+    const looks = [
+      ['seat-fwd', { v: 128 }], ['seat-up', { v: 128, pitch: 0.8 }], ['seat-left', { v: 128, yaw: -1.4 }], ['seat-right', { v: 128, yaw: 1.4 }],
+      ['seat-back', { v: 128, yaw: 2.9 }], ['seat-down', { v: 128, pitch: -0.6 }], ['seat-park', { v: 0 }], ['seat-brake', { v: 200, bl: 1 }], ['seat-v256', { v: 256 }],
+    ]
+    for (const [what, spec] of looks) {
+      // set twice with frames between: the look is held where it is put, and a slow runner has drawn it before the picture
+      await pose(spec); await frames(30); await pose(spec); await frames(8)
+      await shot(what)
+      await frames(4)
+    }
+    // The Cyber Hornet's seat, the model: out of UNDERTOW where it stands and into the Hornet on the same deck.
+    const hornet = await page.evaluate(async () => {
+      try {
+        const lk = await import('/src/lib/ships/rideLook.ts'); lk.rideLookReset()
+        const tr = await import('/src/scene/trackRide.ts'); tr.track.paused = false
+        const t = (await import('/src/store/useTerrain.ts')).useTerrain
+        const { HORNET } = await import('/src/lib/ships/shipDef.ts')
+        await (await import('/src/lib/ships/hornet/data.ts')).loadHornet()
+        const sh = await import('/src/store/useShip.ts')
+        sh.exitShip()
+        await new Promise((r) => setTimeout(r, 2000))
+        const i = t.getState().inventory.hotbar.indexOf(HORNET.itemId)
+        if (i < 0) return 'not on the bar'
+        t.getState().selectSlot(i)
+        await new Promise((r) => setTimeout(r, 800))
+        ;(await import('/src/terrain/Hotbar.tsx')).pressSlot(i)
+        await new Promise((r) => setTimeout(r, 1500))
+        if (!sh.useShip.getState().seated) sh.enterShip(HORNET)
+        await new Promise((r) => setTimeout(r, 3500))
+        return sh.useShip.getState().seated?.id ?? 'not seated'
+      } catch (e) { return `failed: ${e?.message ?? e}` }
+    })
+    console.log(`[${name}] the Cyber Hornet for the comparison: ${hornet}`)
+    if (hornet === 'hornet') { await view(false); await frames(60); await shot('hornet-seat-fwd') }
+    console.log(`[${name}] events answered at the socket here (none reached a relay): ${sent}`)
+    await ctx.close()
+    continue
+  }
   if (PART === 'r4') {
     // (round 4, owner 2027-01-01) THE TOP DETENT on DRIVE; the edge scrapes and the walls ride free; the camera through
     // the corkscrew never eaten.

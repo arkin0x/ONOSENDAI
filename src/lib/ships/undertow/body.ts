@@ -9,6 +9,7 @@
  * | `eye` | where the pilot's eye is in it |
  * | `live(s)` | the airbrake flaps and their struts (from the seat, an amber bar on each pod's knife edge), the speed as one smooth fill along the hood's two lamps (dark glass unlit), the dash, the engines' light, the violet light under the hull, the antigrav field from the pads down to the track with its pools and the turn's waves (field.ts), the hull's float and slide, the tail light, a landing's hit (sparks.ts: a spray of sparks from under the pads; the field squashed flat and a hard flash in its pools, field.ts; a flash in the hollow) and a wall's scrape (a stream of sparks off that side's outer edge, the lip's skim a small one): moved and relit, never built again |
  * | `glass` | its see-through parts |
+ * | `cab` | from the seat only: the cab from within (model.ts cab: its glass, hoops, rails and headrest), a part of its own so the seat can lift it with the eye; its color line brightens with ACCEL and the front hoop's lamps light amber with the airbrakes |
  */
 
 import { CanvasTexture, Color, CubeTexture, Mesh, SRGBColorSpace, type Group, type Material, type MeshBasicMaterial, type MeshStandardMaterial, type Object3D, type Texture } from 'three'
@@ -23,6 +24,8 @@ export const GAME_ENV = 0.4
 export const GAME_GLOW = 0.5
 /** The speed light's own share: it is read from the seat, so it stays bright. */
 const LAMP_GLOW = 0.75
+/** The cab's color line from the seat: dim at rest, this at full ACCEL (it is close to the eye). */
+const CAB_LINE = 0.5
 
 /** What the craft shows this frame. Every number is checked: a NaN never reaches a color or a matrix. */
 export interface UndertowShow {
@@ -75,6 +78,8 @@ export interface UndertowBody {
   eye: readonly [number, number, number]
   live(s: UndertowShow): void
   glass: Mesh[]
+  /** From the seat only: the cab from within, a part of its own (the seat lifts it with the eye on a tall screen). */
+  cab: Object3D | null
   materials: Material[]
   dispose(): void
 }
@@ -82,6 +87,7 @@ export interface UndertowBody {
 interface Built {
   group: Group; body: Group; flaps: Object3D[]; struts: Mesh[]; tells: Array<Mesh | null>; speed: Material
   dash: { canvas: HTMLCanvasElement; tex: CanvasTexture } | null
+  cab: { group: Group; line: MeshBasicMaterial; lamps: MeshBasicMaterial[] } | null
   plumes: Group | null; under: Mesh | null
   sole: MeshBasicMaterial; core: MeshBasicMaterial; tail: MeshBasicMaterial; engine: MeshBasicMaterial[]
 }
@@ -137,7 +143,7 @@ export function buildUndertowBody(opts: { lite?: boolean; seat?: boolean } = {})
   const lampOf = (k: readonly (string | number)[]): Color => new Color(k[0] as string).multiplyScalar((k[1] as number) * LAMP_GLOW)
   // The light craft keeps the plain dim amber (model.ts): no shader of its own.
   const speedM = opts.lite ? null : speedMaterial(lampOf(LAMP.off), lampOf(LAMP.on), lampOf(LAMP.max))
-  const built = (undertow as unknown as (m: unknown, c: unknown, o: unknown) => Built)(mats, col, { lite: !!opts.lite, cockpit: !!opts.seat, speed: speedM ?? undefined })
+  const built = (undertow as unknown as (m: unknown, c: unknown, o: unknown) => Built)(mats, col, { lite: !!opts.lite, cockpit: !!opts.seat, speed: speedM ?? undefined, eye: [UNDERTOW_EYE[0], UNDERTOW_EYE[1] - LIFT - UNDERTOW_TUNE.seat.down, UNDERTOW_EYE[2] + UNDERTOW_TUNE.seat.back] })
   const group = built.group
   // The antigrav field, in the track's space beside the hull (never on the light craft). From the seat: the nose pads' and the waves.
   const aura: UndertowField | null = opts.lite ? null : buildField(opts.seat ? FIELD_PADS.filter((p) => p[1] < 0) : FIELD_PADS, VIOLET, { seat: !!opts.seat })
@@ -148,7 +154,7 @@ export function buildUndertowBody(opts: { lite?: boolean; seat?: boolean } = {})
   const hullRest = built.body.position.y
   const glass = meshesOf(group).filter((m) => m.name === 'glass' || m.name === 'slot')
   // Toned for the game's light, once a material. The lights this file drives are set by `live`, from their own colors.
-  const driven = new Set<Material>([built.speed, built.sole, built.core, built.tail, ...built.engine])
+  const driven = new Set<Material>([built.speed, built.sole, built.core, built.tail, ...built.engine, ...(built.cab ? [built.cab.line, ...built.cab.lamps] : [])])
   const materials = new Set<Material>()
   for (const m of meshesOf(group)) for (const x of Array.isArray(m.material) ? m.material : [m.material]) {
     if (materials.has(x)) continue
@@ -158,7 +164,7 @@ export function buildUndertowBody(opts: { lite?: boolean; seat?: boolean } = {})
     else if ((x as MeshBasicMaterial).isMeshBasicMaterial && !driven.has(x) && !(x as MeshBasicMaterial).map && !x.transparent) (x as MeshBasicMaterial).color.multiplyScalar(GAME_GLOW)
   }
   // ---- the driven lights' own colors
-  const violet = new Color(VIOLET)
+  const violet = new Color(VIOLET), accentC = new Color(ACCENT)
   const lampC = { on: lampOf(LAMP.on) }
   const engineC = built.engine.map((m) => m.color.clone().multiplyScalar(GAME_GLOW))
   const plumeM = built.plumes ? (built.plumes.children as Mesh[]).map((c) => c.material as MeshBasicMaterial) : []
@@ -202,6 +208,11 @@ export function buildUndertowBody(opts: { lite?: boolean; seat?: boolean } = {})
       tl.visible = brake[k] > 0.02
       ;(tl.material as MeshBasicMaterial).color.copy(lampC.on).multiplyScalar(0.25 + 1.1 * brake[k])
     })
+    // from the seat: the cab's color line comes up with ACCEL, and each side of the front hoop lights amber with its airbrake
+    if (built.cab) {
+      built.cab.line.color.copy(accentC).multiplyScalar(CAB_LINE * (0.4 + 0.6 * accel))
+      built.cab.lamps.forEach((m, k) => m.color.copy(lampC.on).multiplyScalar(0.04 + 1.1 * brake[k]))
+    }
     // speed as light on the craft: one smooth fill along the hood, white-hot and gently pulsing at the top
     if (speedM) {
       speedM.uniforms.uFill.value = Math.min(1, speed / top)
@@ -258,6 +269,7 @@ export function buildUndertowBody(opts: { lite?: boolean; seat?: boolean } = {})
     eye: UNDERTOW_EYE,
     live,
     glass,
+    cab: built.cab ? built.cab.group : null,
     get materials() { return [...materials] },
     dispose() {
       aura?.dispose()

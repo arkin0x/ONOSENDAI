@@ -50,7 +50,7 @@ import { readItem, SHARD_KIND } from '../hidden'
 import { heldFromEntry } from '../inventory'
 import { BARE_HOLD_MS, COMPILER_HOLD_MS, RESOLVE_AFTER_MS, SWING_MS, compile, compiles, dropStep, missLine, relayAsker, smashGroup, type Found, type SmashDeps } from './smash'
 import { isPrize, readRecord, toolCount, type Arrangement, type Prize, type RecordEvent } from './format'
-import { QUARRY_ID, QUARRY_PLUS_ID, isAurora, isCompiler, isPod, putSmash, shipsHeld, voidsirensHeld, type SmashNote } from '../terrain/terrainDb'
+import { QUARRY_ID, QUARRY_PLUS_ID, isAurora, isMarker, isCompiler, isPod, putSmash, shipsHeld, voidsirensHeld, type SmashNote } from '../terrain/terrainDb'
 import { shipOpen, shipReleased } from '../ships/released'
 import { shipKind } from '../ships/shipDef'
 import { blockName } from '../terrain/blocks'
@@ -67,6 +67,7 @@ import { VOIDSIREN_ID, VOIDSIREN_NAME } from '../voidsiren/item'
 import { TOUR_BUILDS_NOTHING, tourBuildsNothing } from '../../store/tourBuilds'
 import { TOO_BIG_LINE, nearMiss, nearMissLine, naturalOf, tooBigBare } from './nearMiss'
 import { askBeforeSmash, askDue, dropSmashAsk, smashAsk, smashAsking } from './smashConfirm'
+import { markerItemName } from '../marker/markerRecipe'
 
 // Whether the Compiler is the chosen slot: with the terrain store, where the preview asks it too.
 export { compilerInHand } from '../../store/useTerrain'
@@ -451,6 +452,12 @@ async function takeNow(rowKey: string): Promise<boolean> {
       // One more each compile (DECK-0010 §8.8): never spent by placing, so the slot shows those not standing in a room.
       useTerrain.getState().gainAurora()
       useTerrain.getState().say(`The Aurora${slotWord(useTerrain.getState().inventory.hotbar.findIndex(isAurora))}.`)
+    } else if (toy.prize.type === 'tool' && toy.prize.tool === 'region-marker') {
+      // One more each compile (DECK-0010 §8.19), as the Aurora: never spent by placing.
+      // One build per size (lib/marker/markerRecipe.ts): the prize names its tier, the Grid's none.
+      const tier = toy.prize.tier ?? 12
+      useTerrain.getState().gainMarker(tier)
+      useTerrain.getState().say(`${markerItemName(tier)}${slotWord(useTerrain.getState().inventory.hotbar.findIndex(isMarker))}.`)
     } else if (toy.prize.type === 'tool' && toy.prize.tool === 'salvage') {
       // Into the bag, on no tool until you fit it there (terrain/SalvageCard.tsx); one prize makes one, however often it is taken.
       useTerrain.getState().gainSalvage(toy.prize.tier, toy.rowKey)

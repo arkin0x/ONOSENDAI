@@ -166,6 +166,11 @@ export function roomFocus(cs: CyberspaceState): Position {
 /** For tests: replace what the store reaches (null for the app's own). */
 export function setAuroraDeps(next: Partial<AuroraDeps> | null): void { deps = next ? { ...APP_DEPS, ...next } : APP_DEPS }
 
+/** Where you stand, as the room read takes it (the Region Marker reads the rooms next door from here). */
+export const roomHead = (): Position => deps.head()
+/** A bag's entries with its own sealed entries opened, as the room read opens them (a room next door's, for the Region Marker). */
+export const openRoomBag = (bag: NostrEvent, key: Uint8Array): Promise<unknown[]> => deps.openBag(bag, key)
+
 /** A bag's entries, with the items of its own sealed entries opened (§8.8.7: a reader reads both). */
 async function openWithSealed(bag: NostrEvent, key: Uint8Array): Promise<unknown[]> {
   const entries = await bagEntries(bag, key)

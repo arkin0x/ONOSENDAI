@@ -78,7 +78,7 @@ import { MATERIALS_RELEASED, materialsSwitched } from '../lib/materials/released
 import { withMaterialKit } from '../lib/materials/materialGrant'
 import { terrainWallItems, wallsHeld } from '../lib/terrain/walls'
 import {
-  coresBack, coresSpent, testCoresOf, wellCoresOf, withCoreGrant, withTestCoresClamped, AURORA_ID, COMPILER_ID, FOLD_AT, HOTBAR_SLOTS, POD_ID, QUARRY_ID, QUARRY_PLUS_ID, chargesOf, chargesPlusOnBar, aurorasHeld, isAurora, carriedInto, isPod, isShip, ownsShip, shipsOpened, withBuiltShip, withShip, withBuiltVoidsiren, withoutGrantedShips, missilesHeld, ownsPod, spentMissile, roundsHeld, spentRounds, ammoCansHeld, openedCan, withAmmoCans, withMissiles, withPod, withoutPod, emptyInventory, isCompiler, isHammer, isQuarry, withHammer, HAMMER_ID, openTerrainDb, placeable, readOwner, slotsFromNewer, withCharges, withChargesPlus, withCompiler, withoutCompiler, writeSurveyed, readDestroyedRow, readSwarmWall, writeDestroyed, writeMadeHeld, writeSwarmWall, writeBag, putInventory,
+  coresBack, coresSpent, testCoresOf, wellCoresOf, withCoreGrant, withTestCoresClamped, AURORA_ID, MARKER_ID, isMarker, markersHeld, COMPILER_ID, FOLD_AT, HOTBAR_SLOTS, POD_ID, QUARRY_ID, QUARRY_PLUS_ID, chargesOf, chargesPlusOnBar, aurorasHeld, isAurora, carriedInto, isPod, isShip, ownsShip, shipsOpened, withBuiltShip, withShip, withBuiltVoidsiren, withoutGrantedShips, missilesHeld, ownsPod, spentMissile, roundsHeld, spentRounds, ammoCansHeld, openedCan, withAmmoCans, withMissiles, withPod, withoutPod, emptyInventory, isCompiler, isHammer, isQuarry, withHammer, HAMMER_ID, openTerrainDb, placeable, readOwner, slotsFromNewer, withCharges, withChargesPlus, withCompiler, withoutCompiler, writeSurveyed, readDestroyedRow, readSwarmWall, writeDestroyed, writeMadeHeld, writeSwarmWall, writeBag, putInventory,
   type ChunkSurvey, type Inventory, type OpRow,
 } from '../lib/terrain/terrainDb'
 import { foldStored, onChunkNote, readChunk, writeEdits, type CellEdit, type ChunkEdits, type EditsKept, type FoldAsk, type Owed, type PutRows, type StepRow } from '../lib/terrain/chunkStore'
@@ -94,6 +94,7 @@ import { VOIDSIREN_ID, isVoidsiren, noteVoidsirenBar, withCovered, withVoidsiren
 import { flaresHeld } from '../lib/flare/flareGrant'
 import { lightFlare, ownFlareAt, putOutFlare, setFlareSay } from './useFlares'
 import { ownAuroraStandingAt, pickUpAurora, placeAurora, setAuroraSay } from './useAuroras'
+import { beginMarkerPlacing, ownMarkerStandingAt, pickUpMarker, setMarkerSay } from './useMarkers'
 import { beginWellPlacing, cancelWellPlacing, ownWellStandingAt, pickUpWell, setWellCores, setWellItems, setWellSay, useGravityWells } from './useGravityWells'
 import { isWellItem, wellItemById, wellItemOfCores, wellItemsOpen } from '../lib/gravityWell/wellItem'
 import { withWellKit } from '../lib/gravityWell/wellKit'
@@ -372,6 +373,8 @@ export interface TerrainState {
   gainHammer: () => void
   /** One more Aurora (DECK-0010 §8.8): on the bar in the first empty slot when it is not there yet. */
   gainAurora: () => void
+  /** One more Region Marker (DECK-0010 §8.19) of size `tier` (12, the Grid's, by default; lib/marker/markerRecipe.ts): on the bar in the first empty slot when it is not there yet. */
+  gainMarker: (tier?: number) => void
   /** A Salvage taken (lib/salvage/salvage.ts), into the bag, on no tool yet: the prize `prize` makes one however often it is taken. */
   gainSalvage: (tier: SalvageTier, prize: string) => void
   /** The next Salvage fitted to a tool you own, for good: its tier, or null when there is none for it. */
@@ -570,7 +573,7 @@ export function strikerName(inv: Pick<Inventory, 'compiler'> = useTerrain.getSta
  */
 export function pickUpHand(inv: Pick<Inventory, 'counts'>, id: number | undefined): boolean {
   if (!id) return true
-  if (isFlareSlot(id) || isAurora(id)) return true
+  if (isFlareSlot(id) || isAurora(id) || isMarker(id)) return true
   // A Well in hand picks your own well up, as a flare or an Aurora in hand does theirs (lib/gravityWell/wellItem.ts).
   if (isWellItem(id) && wellItemsOpen()) return true
   if (isCompiler(id) || isHammer(id) || isQuarry(id) || isPod(id) || isShip(id) || isVoidsiren(id)) return false
@@ -1119,6 +1122,12 @@ export const useTerrain = create<TerrainState>((set, get) => ({
         if (pickUpHand(inv, id) && cellInReach(s, target.cell)) { void pickUpAurora(auroraRoom); return true }
         return false
       }
+      // Your own Region Marker where PLACE aims, the same way: picked up, back in the bag (DECK-0010 §8.19.6).
+      const markerRoom = ownMarkerStandingAt(at, s.plane as Plane)
+      if (markerRoom) {
+        if (pickUpHand(inv, id) && cellInReach(s, target.cell)) { void pickUpMarker(markerRoom); return true }
+        return false
+      }
       // Your own gravity well's centre where PLACE aims, the same way: picked up, its Well back (its cores, for one placed with cores before the Wells; DECK-0010 §8.12.9).
       const well = ownWellStandingAt(at, s.plane as Plane)
       if (well) {
@@ -1140,14 +1149,15 @@ export const useTerrain = create<TerrainState>((set, get) => ({
     if (isQuarry(id) && chargesOf(inv, id) <= 0) { get().say(id === QUARRY_PLUS_ID ? NO_CHARGES_PLUS : NO_CHARGES); return false }
     if (isFlareSlot(id) && flaresHeld(inv, flareBlockOfSlot(id)) <= 0) return false
     if (isAurora(id) && aurorasHeld(inv) <= 0) return false
-    if (!isQuarry(id) && !isFlareSlot(id) && !isAurora(id) && (!id || !(inv.counts[id] > 0))) { get().say(id ? `No ${blockName(id)} left.` : 'Nothing to place: mine a block.'); return false }
+    if (isMarker(id) && markersHeld(inv) <= 0) return false
+    if (!isQuarry(id) && !isFlareSlot(id) && !isAurora(id) && !isMarker(id) && (!id || !(inv.counts[id] > 0))) { get().say(id ? `No ${blockName(id)} left.` : 'Nothing to place: mine a block.'); return false }
     const cell = target.cell
     const [dx, dy, dz] = cell
     // PLACE's one rule, the cursor's ghost's too (placeRule): refused with its word, or a block of the pad's own.
     const rule = placeRule(s, cell, id, target.kind === 'air' ? air?.eye ?? null : undefined)
     if (rule.why !== null) { if (rule.why) get().say(rule.why); return false }
     // In a ship's WORK PAD (store/workPadStore.ts): a block placed there is the pad's own, kept with the ship in your bag,
-    // never the chunks', never published (owner, RULED 2026-12-29). Flares, Auroras and charges stand as anywhere.
+    // never the chunks', never published (owner, RULED 2026-12-29). Flares, Auroras, Region Markers and charges stand as anywhere.
     {
       const pad = rule.pad
       if (pad) {
@@ -1193,6 +1203,16 @@ export const useTerrain = create<TerrainState>((set, get) => ({
       const o = s.world.origin
       const at = { x: o.x + BigInt(dx), y: o.y + BigInt(dy), z: o.z + BigInt(dz) }
       const why = placeAurora(at, s.plane as Plane, headNow(), aurorasHeld(inv))
+      if (why) { get().say(why); return false }
+      return true
+    }
+    if (isMarker(id)) {
+      // A Region Marker stands in the cell as an Aurora does and writes no block: PLACE opens its card for the name
+      // (hud/MarkerPlaceCard.tsx), then it goes into your bag of the room as an entry (store/useMarkers.ts placeMarker).
+      // Only near where you stand (DECK-0010 §8.19.3: 16 gibsons on each axis).
+      const o = s.world.origin
+      const at = { x: o.x + BigInt(dx), y: o.y + BigInt(dy), z: o.z + BigInt(dz) }
+      const why = beginMarkerPlacing(at, s.plane as Plane, headNow(), inv)
       if (why) { get().say(why); return false }
       return true
     }
@@ -1390,6 +1410,13 @@ export const useTerrain = create<TerrainState>((set, get) => ({
     const inv = get().inventory
     let next: Inventory = { ...inv, auroras: (inv.auroras ?? 0) + 1 }
     if (!next.hotbar.includes(AURORA_ID)) next = backOnBar(next, AURORA_ID)
+    saveInventory(next)
+  },
+
+  gainMarker: (tier = 12) => {
+    const inv = get().inventory
+    let next: Inventory = tier === 12 ? { ...inv, markers: (inv.markers ?? 0) + 1 } : { ...inv, markerTiers: { ...inv.markerTiers, [String(tier)]: (inv.markerTiers?.[String(tier)] ?? 0) + 1 } }
+    if (!next.hotbar.includes(MARKER_ID)) next = backOnBar(next, MARKER_ID)
     saveInventory(next)
   },
 
@@ -1614,6 +1641,7 @@ export const useTerrain = create<TerrainState>((set, get) => ({
 setFlareSay((w) => useTerrain.getState().say(w))
 // An Aurora's words on the same line (store/useAuroras.ts).
 setAuroraSay((w) => useTerrain.getState().say(w))
+setMarkerSay((w) => useTerrain.getState().say(w))
 // A gravity well's too, and its cores: held, spent when one is placed, back when it is picked up (store/useGravityWells.ts).
 setWellSay((w) => useTerrain.getState().say(w))
 // A preview's test cores while you hold any (terrainDb.ts wellCoresOf): a well then takes those only and is a test well,
@@ -1710,7 +1738,7 @@ const TAKEN = 'Something is already there.'
  * | a block of the field already there | nothing said ('') |
  * | in the room of a ship left standing by its WORK PAD | SHIP_IN_WAY |
  * | the walk's own gibson | STEP_BACK |
- * | in a WORK PAD's area (a block, not a flare, core, Aurora or charge): a block of the pad's there, or the pad full | nothing said (''), or PAD_FULL |
+ * | in a WORK PAD's area (a block, not a flare, core, Aurora, Region Marker or charge): a block of the pad's there, or the pad full | nothing said (''), or PAD_FULL |
  *
  * Otherwise `why` is null, and `pad` is the pad's cell when the block would be the pad's own (nothing of the chunk's has
  * a say there); else what the chunk says (a survey, a newer build) is each caller's to ask, as before.
@@ -1728,7 +1756,7 @@ export function placeRule(s: TerrainSession, cell: readonly [number, number, num
   // Never where you stand: the walk's own gibson. Asked before the chunk's say, so a refused place never surveys it for you.
   if (walkerAt(s, cell)) return { why: STEP_BACK, pad: null }
   const pad = padAreaAt(s, x, y, z)
-  if (!pad || isFlareSlot(id) || isAurora(id) || isQuarry(id) || isWellItem(id)) return { why: null, pad: null }
+  if (!pad || isFlareSlot(id) || isAurora(id) || isMarker(id) || isQuarry(id) || isWellItem(id)) return { why: null, pad: null }
   const inv = useTerrain.getState().inventory
   if (layoutAt(inv.pads?.[pad.kind], pad.u, pad.h, pad.v)) return { why: '', pad: null }
   if (layoutCount(inv.pads?.[pad.kind]) >= PAD_MAX_BLOCKS) return { why: PAD_FULL, pad: null }
@@ -1762,6 +1790,8 @@ export function airRefusal(s: TerrainSession, air: AirAim): string | null {
   if (isFlareSlot(inv.hotbar[inv.slot])) return null
   // An Aurora in hand too, within its 16 gibsons (store/useAuroras.ts), and a Well (store/useGravityWells.ts).
   if (isAurora(inv.hotbar[inv.slot])) return null
+  // A Region Marker in hand the same (store/useMarkers.ts).
+  if (isMarker(inv.hotbar[inv.slot])) return null
   if (isWellItem(inv.hotbar[inv.slot])) return null
   const slot = s.world.slotAtCs(air.cell[0], air.cell[1], air.cell[2])
   if (!slot) return 'Survey this chunk first.'
@@ -2709,6 +2739,8 @@ function showBag(s: TerrainSession, row: Inventory, inventory: Inventory): void 
   inventory = withCoreGrant(inventory)
   // A preview build's Auroras to test with (lib/aurora/auroraGrant.ts): on the bar once, never synced.
   if (aurorasHeld(inventory) > 0 && inventory.auroras === undefined && !inventory.hotbar.includes(AURORA_ID)) inventory = backOnBar(inventory, AURORA_ID)
+  // A preview build's Region Markers to test with (lib/marker/markerFlag.ts), the same way.
+  if (markersHeld(inventory) > 0 && inventory.markers === undefined && !inventory.hotbar.includes(MARKER_ID)) inventory = backOnBar(inventory, MARKER_ID)
   // A preview build's ingredients for the materials (lib/materials/materialGrant.ts), recorded as gains so a merge keeps
   // them: the device is held first, so the record never leaves it.
   holdMade(inventory, s)

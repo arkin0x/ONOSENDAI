@@ -69,6 +69,7 @@ export class FollowRoom {
   /** How far from `from` along the unit `dir` is open, up to `length` (render cells, which are gibsons in GO). */
   readonly free = (from: Vector3, dir: Vector3, length: number, right: Vector3, up: Vector3): number => {
     let best = length
+    const dbg = (globalThis as { __roomDbg?: Record<string, number> }).__roomDbg
     if (this.blocks) {
       o.copy(from).applyMatrix4(inverse)
       for (let n = 0; n < 5; n++) {
@@ -81,9 +82,12 @@ export class FollowRoom {
     if (this.axes && this.cursor && best > 0) {
       csDirectionInto(sweepFrom, this.axes, from.x - this.gibson.x, from.y - this.gibson.y, from.z - this.gibson.z)
       csDirectionInto(sweepWay, this.axes, dir.x * best, dir.y * best, dir.z * best)
+      if (dbg) dbg.blocks = best / length
       const s = cameraSweep(this.plane, this.cursor, sweepFrom, sweepWay)
       if (s !== null) best *= s
-      best *= this.coreRoom()
+      const core = this.coreRoom()
+      if (dbg) { dbg.sweep = s ?? 1; dbg.core = core; dbg.away = Math.hypot(sweepFrom[0] - coreAt[0], sweepFrom[1] - coreAt[1], sweepFrom[2] - coreAt[2]); dbg.rc = coreAt[3]; dbg.len = length }
+      best *= core
     }
     return best
   }

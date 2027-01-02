@@ -119,6 +119,7 @@ async function installLog(page) {
     const { renderDirection } = await import('/src/lib/space.ts')
     const cs = (await import('/src/store/useCyberspace.ts')).useCyberspace
     const { followCam } = await import('/src/scene/followCam.ts')
+    window.__roomDbg = {}
     const { useFollowView } = await import('/src/store/followView.ts')
     const dot = (a, q) => a[0] * q[0] + a[1] * q[1] + a[2] * q[2]
     const deg = (x) => Math.round((Math.acos(Math.max(-1, Math.min(1, x))) * 180) / Math.PI * 10) / 10
@@ -157,6 +158,7 @@ async function installLog(page) {
       out.fUpOff = deg(dot([followCam.up.x, followCam.up.y, followCam.up.z], nr))
       out.lagP = +(followCam.lagPitch * 57.3).toFixed(1); out.lagY = +(followCam.lagYaw * 57.3).toFixed(1); out.lag = +followCam.lag.length().toFixed(2)
       out.squeezed = followCam.squeezed; out.armGoal = +(followCam.arm ?? 0).toFixed(2)
+      if (window.__roomDbg) out.room = Object.fromEntries(Object.entries(window.__roomDbg).map(([k, v]) => [k, +(+v).toFixed(3)]))
       out.outside = useFollowView.getState().outside
       return out
     }
@@ -234,7 +236,7 @@ async function sweep(page, ms) {
     if (s.active === false) { gone++; continue }
     least = Math.min(least, s.camShare); hi = Math.max(hi, s.walkH); lo = Math.min(lo, s.walkH); upOff = Math.max(upOff, s.walkUpOff)
     shortest = Math.min(shortest, s.camArm); behindAll &&= s.outside
-    if (process.env.ARMLOG && (t % 160 === 0 || s.squeezed)) console.log(`arm t=${t} ${JSON.stringify({ lat: s.lat, speed: s.speed, arm: s.camArm, goal: s.armGoal, sq: s.squeezed, elev: s.armElev, fUpOff: s.fUpOff, lagP: s.lagP, lagY: s.lagY, lag: s.lag, share: s.camShare })}`)
+    if (process.env.ARMLOG && (t % 160 === 0 || s.squeezed)) console.log(`arm t=${t} ${JSON.stringify({ lat: s.lat, speed: s.speed, arm: s.camArm, goal: s.armGoal, sq: s.squeezed, elev: s.armElev, fUpOff: s.fUpOff, lagP: s.lagP, lagY: s.lagY, lag: s.lag, share: s.camShare, room: s.room })}`)
   }
   return { least: +least.toFixed(3), walkHlo: lo, walkHhi: hi, upOff, gone, shortestArm: shortest, behindAll, last: s }
 }

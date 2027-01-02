@@ -1,9 +1,11 @@
 /**
  * trackBuilderCam.ts - the track builder's camera and its touch on the scene (store/trackBuilder.ts), while building:
- * the camera over the open socket, where the next piece goes, or over the whole track; a drag turns it round, a pinch
- * or the wheel brings it nearer or farther, a tap on a placed piece picks it (PLACE then replaces it) and a tap on
+ * the camera over the open socket, where the next piece goes, or over the whole track; a drag (any mouse button, one
+ * finger, or two fingers together) turns it round the piece about to be laid and tilts it from nearly straight down to
+ * just under the deck (lib/track/builder/orbit.ts), a pinch or the wheel brings it nearer or farther, RECENTER (C)
+ * glides it back to the default view, a tap or left click on a placed piece picks it (PLACE then replaces it) and one on
  * nothing goes back to the open end. While building, a press on the scene is the builder's alone (no block is mined or
- * placed under it). LOCAL ONLY, behind a preview's `?trackbuilder=1`. It draws nothing and sends nothing.
+ * placed under it, no menu opens). LOCAL ONLY, behind a preview's `?trackbuilder=1`. It draws nothing and sends nothing.
  *
  * | View | Where the camera is |
  * |---|---|
@@ -15,14 +17,38 @@
  */
 
 import { Matrix4, Quaternion, Vector3, type Camera, type PerspectiveCamera } from 'three'
+import { create } from 'zustand'
 import { trackBuilderOn } from '../lib/track/builder/flag'
 import { builderKit } from '../lib/track/builder/kits'
 import { stepMove } from '../lib/track/builder/build'
+import { FLOOR_CLEAR, ORBIT_HOME, OrbitGestures, clampZoom, glideHome, isHome, orbitEye, orbitTarget } from '../lib/track/builder/orbit'
 import { ghostSteps, openSocket, trackBuilder, useTrackBuilder } from '../store/trackBuilder'
 import { isSceneCanvas } from './sceneCanvas'
 
-/** The camera's own turn and reach, set by a drag, a pinch or the wheel. */
-export const builderOrbit = { yaw: 0, pitch: 0.8, zoom: 1 }
+/** The camera's own turn, tilt and reach, set by a drag, a pinch or the wheel. */
+export const builderOrbit = { ...ORBIT_HOME }
+/** Whether the camera is off its default view: RECENTER shows only then (terrain/TrackBuilderHud.tsx). */
+export const useBuilderOrbitOff = create<{ off: boolean }>(() => ({ off: false }))
+/** RECENTER's glide under way (orbit.ts glideHome). */
+let gliding = false
+
+/** The default view's turn, tilt and zoom, at once (a new track, the builder opened). */
+function orbitHome(): void {
+  Object.assign(builderOrbit, ORBIT_HOME)
+  gliding = false
+  orbitMoved()
+}
+/** The camera's orbit changed: RECENTER shown or not. */
+function orbitMoved(): void {
+  const off = !gliding && !isHome(builderOrbit)
+  if (useBuilderOrbitOff.getState().off !== off) useBuilderOrbitOff.setState({ off })
+}
+/** RECENTER: the camera glides back to the default view round the same piece (C on a desk). */
+export function builderRecenter(): void {
+  if (isHome(builderOrbit)) return
+  gliding = true
+  orbitMoved()
+}
 /** Where the builder's camera stood last frame, course space (for the course's detail levels), and whether it is up. */
 export const builderCamAt = { p: new Vector3(), valid: false }
 
@@ -37,7 +63,7 @@ const eye = new Vector3(), look = new Vector3(), up = new Vector3()
 const curEye = new Vector3(), curLook = new Vector3(), curUp = new Vector3(0, 1, 0)
 let fresh = true
 const p = new Vector3(), T = new Vector3(), U = new Vector3(), R = new Vector3(), tmp = new Vector3()
-const gEnd = new Matrix4(), gP = new Vector3()
+const gEnd = new Matrix4(), gP = new Vector3(), gateP = new Vector3()
 const basis = new Matrix4(), q = new Quaternion(), courseQ = new Quaternion(), mPos = new Vector3(), mScale = new Vector3()
 /** Course space to the camera's clip space, as last drawn (picking a piece by a tap). */
 const pickVP = new Matrix4()
@@ -68,6 +94,7 @@ export function builderCamFrame(camera: Camera, dt: number, M: Matrix4): void {
   const k = builderKit(s.build.kit)
   const scale = k.half / 12
   if (s.view !== lastView) { lastView = s.view }
+  if (gliding && glideHome(builderOrbit, dt)) { gliding = false; orbitMoved() }
   if (s.view === 'overview') {
     trackBox()
     const d = Math.min(4800, (boxR * 1.35 + 120) * builderOrbit.zoom)
@@ -86,11 +113,12 @@ export function builderCamFrame(camera: Camera, dt: number, M: Matrix4): void {
     gP.setFromMatrixPosition(gEnd)
     const reach = gP.distanceTo(p)
     const d = Math.max(220 * scale, reach * 0.85) * builderOrbit.zoom
-    const cp = Math.cos(builderOrbit.pitch), sp = Math.sin(builderOrbit.pitch)
-    // Behind the socket and over it, turned round its up by the drag.
-    tmp.copy(T).multiplyScalar(-cp * Math.cos(builderOrbit.yaw)).addScaledVector(R, cp * Math.sin(builderOrbit.yaw)).addScaledVector(U, sp)
-    look.copy(p).lerp(gP, 0.5).addScaledVector(T, reach < 1 ? 60 * scale : 0)
-    eye.copy(look).addScaledVector(tmp, d)
+    // Round the ghost's middle: behind the socket and over it, turned round its up and tilted over its deck by the drag,
+    // never under the ground where the track was begun (the start gate's deck is the top of the block you stood on).
+    orbitTarget(look, p, gP, T, 60 * scale)
+    const gate = s.laid?.course.placed[s.laid.course.gate]
+    const floor = gate ? gateP.fromArray(gate.p, 0).y + FLOOR_CLEAR * scale : -Infinity
+    orbitEye(eye, look, T, R, U, builderOrbit, d, floor)
     up.copy(U)
   }
   const kk = fresh ? 1 : 1 - Math.exp(-Math.max(0, dt) / TAU)
@@ -155,10 +183,9 @@ export function builderScreenPoint(i: number, frac: number, w: number, h: number
   return [(clip.x * 0.5 + 0.5) * w, (0.5 - clip.y * 0.5) * h]
 }
 
-const pointers = new Map<number, { x: number; y: number; x0: number; y0: number }>()
-let dragged = false
-let pinch0 = 0
-let zoom0 = 1
+const gestures = new OrbitGestures(builderOrbit)
+/** A right (or middle) press the builder took, until a moment after it lifts: its context menu never opens, wherever it lifts. */
+let menuUntil = 0
 
 function onScene(ev: Event): boolean {
   return builderCamOn() && useTrackBuilder.getState().sheet === null && isSceneCanvas(ev.target as HTMLCanvasElement | null)
@@ -167,55 +194,41 @@ function onScene(ev: Event): boolean {
 function down(ev: PointerEvent): void {
   if (!onScene(ev)) return
   ev.stopPropagation()
-  pointers.set(ev.pointerId, { x: ev.clientX, y: ev.clientY, x0: ev.clientX, y0: ev.clientY })
-  if (pointers.size === 1) dragged = false
-  if (pointers.size === 2) { const [a, b] = [...pointers.values()]; pinch0 = Math.hypot(a.x - b.x, a.y - b.y); zoom0 = builderOrbit.zoom; dragged = true }
+  gestures.down(ev.pointerId, ev.clientX, ev.clientY, ev.button, ev.pointerType)
+  if (ev.button !== 0) menuUntil = Infinity
 }
 
 function move(ev: PointerEvent): void {
-  const pt = pointers.get(ev.pointerId)
-  if (!pt) return
+  if (!gestures.has(ev.pointerId)) return
   ev.stopPropagation()
-  const dx = ev.clientX - pt.x, dy = ev.clientY - pt.y
-  pt.x = ev.clientX; pt.y = ev.clientY
-  if (pointers.size === 2) {
-    const [a, b] = [...pointers.values()]
-    const d = Math.hypot(a.x - b.x, a.y - b.y)
-    if (pinch0 > 0 && d > 0) builderOrbit.zoom = clampZoom(zoom0 * (pinch0 / d))
-    return
-  }
-  if (!dragged && Math.hypot(ev.clientX - pt.x0, ev.clientY - pt.y0) > 8) dragged = true
-  if (dragged) {
-    builderOrbit.yaw -= dx * 0.006
-    builderOrbit.pitch = Math.max(0.08, Math.min(1.45, builderOrbit.pitch + dy * 0.005))
-  }
+  if (gestures.move(ev.pointerId, ev.clientX, ev.clientY)) { gliding = false; orbitMoved() }
 }
 
 function lift(ev: PointerEvent): void {
-  const pt = pointers.get(ev.pointerId)
-  if (!pt) return
+  if (!gestures.has(ev.pointerId)) return
   ev.stopPropagation()
-  pointers.delete(ev.pointerId)
-  if (pointers.size === 0 && !dragged && ev.type === 'pointerup') {
+  if (ev.button !== 0 || menuUntil === Infinity) menuUntil = performance.now() + 600
+  if (gestures.lift(ev.pointerId, ev.type !== 'pointerup')) {
     const el = ev.target as HTMLElement | null
     const box = el?.getBoundingClientRect?.() ?? { left: 0, top: 0, width: innerWidth, height: innerHeight }
     trackBuilder.pickStep(pickAt(ev.clientX - box.left, ev.clientY - box.top, box.width, box.height))
   }
-  if (pointers.size < 2) pinch0 = 0
 }
-
-const clampZoom = (z: number): number => Math.max(0.35, Math.min(6, z))
 
 function wheel(ev: WheelEvent): void {
   if (!onScene(ev)) return
   ev.stopPropagation()
   ev.preventDefault()
   builderOrbit.zoom = clampZoom(builderOrbit.zoom * Math.exp(ev.deltaY * 0.0012))
+  gliding = false
+  orbitMoved()
 }
 
 /** A press the builder took is never a click, a tap or a menu on the scene either. */
 function swallow(ev: Event): void {
   if (onScene(ev)) { ev.stopPropagation(); if (ev.type === 'contextmenu') ev.preventDefault() }
+  // A right-button drag that lifts over a control: still no menu.
+  else if (ev.type === 'contextmenu' && builderCamOn() && performance.now() < menuUntil) { ev.stopPropagation(); ev.preventDefault() }
 }
 
 if (typeof window !== 'undefined' && trackBuilderOn()) {
@@ -226,8 +239,8 @@ if (typeof window !== 'undefined' && trackBuilderOn()) {
   window.addEventListener('wheel', wheel, { capture: true, passive: false })
   for (const t of ['click', 'dblclick', 'contextmenu', 'mousedown', 'mouseup', 'touchstart', 'touchend']) window.addEventListener(t, swallow, true)
   useTrackBuilder.subscribe((s, prev) => {
-    if (s.relay !== prev.relay || (s.open && !prev.open)) { fresh = true; builderOrbit.yaw = 0; builderOrbit.pitch = 0.8; builderOrbit.zoom = 1 }
-    if (s.view !== prev.view) { builderOrbit.yaw = 0; builderOrbit.zoom = 1 }
-    if (!s.open) builderCamAt.valid = false
+    if (s.relay !== prev.relay || (s.open && !prev.open)) { fresh = true; orbitHome() }
+    if (s.view !== prev.view) { builderOrbit.yaw = 0; builderOrbit.zoom = 1; gliding = false; orbitMoved() }
+    if (!s.open) { builderCamAt.valid = false; gestures.clear(); menuUntil = 0 }
   })
 }

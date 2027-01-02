@@ -8,22 +8,24 @@
  * | TRACK | a chamfered plate that opens the builder (a new track's kit first); hidden while you ride |
  * | the top plate | the track's name, its pieces and length, whether it closes (near the start), RIDE, and the shared close |
  * | the dock | the groups, the palette (80 px chamfered thumbnails rendered from the real pieces), and FLIP, MIRROR, UNDO, PLACE, REMOVE, VIEW and the menu |
+ * | RECENTER | under the top plate at the right, only while the camera is turned, tilted or zoomed off its default view: back to it |
  * | the sheets | the kit for a new track; the menu (name, new, save, tracks kept on this device, the track as text) |
  *
  * Desktop keys, each printed on its control: 1 to 9 and 0 the palette, Q and E the groups, F flip, M mirror,
- * Backspace undo, Enter place, Delete remove, V view, Escape back. No hint text anywhere: every control is its label,
- * its icon and its key. While it is up the walking controls and the bar step aside (body.track-building).
+ * Backspace undo, Enter place, Delete remove, V view, C recenter, Escape back. No hint text anywhere: every control is
+ * its label, its icon and its key. The scene's drags, pinch and wheel move the camera (scene/trackBuilderCam.ts). While it is up the walking controls and the bar step aside (body.track-building).
  */
 
 import { useEffect, useRef, useState, type CSSProperties } from 'react'
 import { createPortal } from 'react-dom'
-import { ArrowDownUp, Check, CircleCheck, ClipboardCopy, Eye, FlipHorizontal2, Link2, Map as MapIcon, Menu, Plus, Repeat, Save, Spline, Trash2, Undo2, Upload, Flag } from 'lucide-react'
+import { ArrowDownUp, Check, CircleCheck, ClipboardCopy, Eye, FlipHorizontal2, Link2, LocateFixed, Map as MapIcon, Menu, Plus, Repeat, Save, Spline, Trash2, Undo2, Upload, Flag } from 'lucide-react'
 import { trackBuilderOn } from '../lib/track/builder/flag'
 import { builderKit, builderKits, GROUPS, paletteItem, type GroupId, type KitId } from '../lib/track/builder/kits'
 import { FIT, fmtG, stepName, type BuildStep } from '../lib/track/builder/build'
 import { READY_MADE, readKept } from '../lib/track/builder/share'
 import { fitsHere, paletteKit, trackBuilder, useTrackBuilder } from '../store/trackBuilder'
 import { thumbKey, useBuilderThumbs } from '../scene/trackBuilderThumbs'
+import { builderRecenter, useBuilderOrbitOff } from '../scene/trackBuilderCam'
 import { useShip } from '../store/useShip'
 import { ModalClose } from '../hud/ui/ModalClose'
 import { rideBuilt } from '../store/trackBuilderRide'
@@ -56,6 +58,7 @@ function BuilderHud(): JSX.Element | null {
     <>
       {!open && !riding && <EntryPlate />}
       {open && <BuilderPanel />}
+      {open && !sheet && <Recenter />}
       {open && sheet === 'kit' && <KitSheet />}
       {open && sheet === 'menu' && <MenuSheet />}
       {open && sheet === 'text' && <TextSheet />}
@@ -192,6 +195,27 @@ function BuilderPanel(): JSX.Element | null {
         </div>
       </div>
     </>
+  )
+}
+
+/**
+ * RECENTER: the camera back to its default view round the same piece, the plate the VIEW camera's RECENTER is
+ * (hud/RecentreButton.tsx): the crosshair over the word, its key on a desk. Only while the camera is off that view,
+ * fixed in its place, so nothing moves as it comes and goes.
+ */
+function Recenter(): JSX.Element | null {
+  const off = useBuilderOrbitOff((s) => s.off)
+  if (!off) return null
+  return (
+    <button type="button" className="tb-recenter chamfered" aria-label="Recenter" title="Recenter" aria-keyshortcuts="C"
+      onContextMenu={(e) => e.preventDefault()}
+      onPointerDown={(e) => { e.preventDefault(); e.stopPropagation(); builderRecenter() }}
+      // Enter or Space on the focused button (a press already went on pointerdown).
+      onClick={(e) => { if (e.detail === 0) builderRecenter() }}>
+      <LocateFixed size={15} strokeWidth={2.25} aria-hidden />
+      <span className="tb-recenter__word" aria-hidden>RECENTER</span>
+      <span className="tb-key" aria-hidden>C</span>
+    </button>
   )
 }
 
@@ -341,6 +365,7 @@ function onKey(ev: KeyboardEvent): void {
   else if (k === 'q' || k === 'Q') trackBuilder.stepGroup(-1, groupsOf(paletteKit(s) ?? s.build.kit).filter((g) => g !== 'close' || (s.close?.near && !s.close.closed)))
   else if (k === 'e' || k === 'E') trackBuilder.stepGroup(1, groupsOf(paletteKit(s) ?? s.build.kit).filter((g) => g !== 'close' || (s.close?.near && !s.close.closed)))
   else if (k === 'v' || k === 'V') trackBuilder.setView(s.view === 'follow' ? 'overview' : 'follow')
+  else if (k === 'c' || k === 'C') builderRecenter()
   else if (k === 'Escape') { if (s.cursor !== null) trackBuilder.pickStep(null); else trackBuilder.closeBuilder() }
   // The walk's and the ship's keys do nothing while building (the camera is the builder's).
   else if (/^(Key[WASDCZRGX]|Space|Shift(Left|Right)|Tab|Arrow)/.test(ev.code)) done = true

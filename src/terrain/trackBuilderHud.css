@@ -101,6 +101,39 @@ body.track-building .walkstick *, body.track-building .chipfold *, body.track-bu
 .tb-ride:hover { --border-c: #fff; }
 .tb-top .modal-close { flex: none; }
 
+/* RECENTER: under the top plate at the right, only while the camera is off its default view (TrackBuilderHud.tsx
+   Recenter). Fixed, so its coming and going moves nothing; the plate of the VIEW camera's RECENTER, in this dock's line. */
+.tb-recenter {
+  --chamfer: 6px;
+  --border-c: rgba(143, 247, 255, 0.45);
+  --fill: rgba(5, 6, 8, 0.7);
+  position: fixed;
+  z-index: 4;
+  top: calc(env(safe-area-inset-top, 0px) + 64px);
+  right: calc(env(safe-area-inset-right, 0px) + 8px);
+  width: 76px;
+  height: 46px;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  font-family: inherit;
+  color: #fff;
+  cursor: pointer;
+  pointer-events: auto;
+  touch-action: none;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+}
+.tb-recenter svg { filter: drop-shadow(0 1px 1px rgba(0, 0, 0, 0.9)); }
+.tb-recenter__word { font-size: 8.5px; font-weight: 700; letter-spacing: 0.08em; }
+.tb-recenter:hover { --border-c: #8ff7ff; }
+.tb-recenter:active { --fill: rgba(143, 247, 255, 0.16); }
+.tb-recenter:focus-visible { outline: none; --border-w: 2px; --border-c: #fff; }
+
 /* The dock: groups, palette, actions. */
 .tb-dock {
   position: fixed;
@@ -226,6 +259,7 @@ body.track-building .walkstick *, body.track-building .chipfold *, body.track-bu
 }
 
 @media (min-width: 900px) {
+  .tb-recenter { top: calc(env(safe-area-inset-top, 0px) + 16px); right: 16px; }
   .tb-top { left: 50%; right: auto; translate: -50% 0; width: min(720px, calc(100vw - 32px)); top: calc(env(safe-area-inset-top, 0px) + 16px); }
   .tb-dock { left: 50%; right: auto; translate: -50% 0; width: min(920px, calc(100vw - 32px)); bottom: 18px; }
   .tb-acts { grid-template-columns: repeat(7, minmax(0, 96px)); justify-content: center; }

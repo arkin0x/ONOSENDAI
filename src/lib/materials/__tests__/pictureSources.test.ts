@@ -34,6 +34,7 @@ import type { FinderView } from '../../blueprint/format'
 import { THUMB_PX } from '../../../hud/ui/Chamfer'
 import { DropField, dropShape } from '../../../scene/quarryDrops'
 import { makeDrop } from '../../terrain/quarry'
+import { faceLight } from '../../blueprint/prizeViews'
 
 const MADE = KINDS.filter((k) => crafted(k.id) && PIECE_PICTURES[k.id]).map((k) => k.id)
 const ROOT = join(__dirname, '../../../..')
@@ -142,6 +143,12 @@ describe('a block taken, floating and flying to you', () => {
       expect(g, String(id)).not.toBeNull()
       expect(g!.getAttribute('position').count, String(id)).toBe(materialShape(id)!.index.length)
       expect(g!.getAttribute('color'), String(id)).toBeTruthy()
+      // In its pictures' colours: each facet's colour as the card draws it (the card's light taken off), never lifted.
+      const pos = g!.getAttribute('position').array as Float32Array, col = g!.getAttribute('color').array as Float32Array, s = materialShape(id)!
+      for (let t = 0; t < s.index.length; t += 3) {
+        const v = s.index[t], at = (i: number): number[] => Array.from(pos.subarray(t * 3 + i, t * 3 + i + 3)), lit = faceLight(at(0), at(3), at(6))
+        for (let k = 0; k < 3; k++) expect(col[t * 3 + k], `${id} facet ${t / 3}`).toBeCloseTo(s.colors[v * 3 + k] * lit, 5)
+      }
     }
     expect(dropShape(1)).toBeNull()
     const f = new DropField()

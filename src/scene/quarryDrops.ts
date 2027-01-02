@@ -32,6 +32,7 @@ import { BoxGeometry, BufferGeometry, DataTexture, DynamicDrawUsage, Float32Buff
 import { DECK_TO_KIND, UNKNOWN_KIND, type BlockKind } from '../lib/terrain/blocks'
 import { makeTile } from '../lib/terrain/tiles'
 import { crafted } from '../lib/materials/craft/cells'
+import { faceLight } from '../lib/blueprint/prizeViews'
 import { materialShape } from '../lib/materials/materialShape'
 import { DROP_FADE_MS, DROP_SIZE, HOME_ACCEL, dropPlace, HOME_MAX_SPEED, HOME_REDUCED_MS, type Drop } from '../lib/terrain/quarry'
 import type { Flight } from '../store/quarryHoming'
@@ -158,8 +159,9 @@ const DROP_FRAGMENT = /* glsl */ `
   void main() {
     if (vLevel <= 0.01) discard;
     #ifdef USE_COLOR
-    // A crafted material: its block's own faces and colours, lit as the drops are; its facets are its edges, so no rim.
-    gl_FragColor = vec4(clamp(vColor * vShade * 1.2 * vLight, 0.0, 64.0), vLevel);
+    // A crafted material: its block's own faces in its pictures' colours (shaded already, facet by facet), lit by the
+    // field as the drops are; its facets are its edges, so no rim.
+    gl_FragColor = vec4(clamp(vColor * 1.1 * vLight, 0.0, 64.0), vLevel);
     return;
     #endif
     vec4 t = texture2D(uMap, vUv);
@@ -201,10 +203,18 @@ export function dropShape(id: number): BufferGeometry | null {
   if (shape && shape.index.length) {
     // materialShape is in render axes (z the other way): back to the field's, each triangle turned to face out again.
     const n = shape.index.length, pos = new Float32Array(n * 3), col = new Float32Array(n * 3)
-    for (let t = 0; t < n; t += 3) for (let k = 0; k < 3; k++) {
-      const v = shape.index[t + (k === 0 ? 0 : 3 - k)], o = (t + k) * 3
-      pos[o] = shape.positions[v * 3]; pos[o + 1] = shape.positions[v * 3 + 1]; pos[o + 2] = -shape.positions[v * 3 + 2]
-      col[o] = shape.colors[v * 3]; col[o + 1] = shape.colors[v * 3 + 1]; col[o + 2] = shape.colors[v * 3 + 2]
+    for (let t = 0; t < n; t += 3) {
+      for (let k = 0; k < 3; k++) {
+        const v = shape.index[t + (k === 0 ? 0 : 3 - k)], o = (t + k) * 3
+        pos[o] = shape.positions[v * 3]; pos[o + 1] = shape.positions[v * 3 + 1]; pos[o + 2] = -shape.positions[v * 3 + 2]
+      }
+      // Its colours are lifted by the light a card's picture takes off each facet (prizeViews.ts faceLight): taken
+      // off here too, so the drop is the colour of its pictures, lit only by the field's light in the shader.
+      const o = t * 3, at = (i: number): number[] => [pos[o + i], pos[o + i + 1], pos[o + i + 2]], lit = faceLight(at(0), at(3), at(6))
+      for (let k = 0; k < 3; k++) {
+        const v = shape.index[t + (k === 0 ? 0 : 3 - k)], q = (t + k) * 3
+        col[q] = shape.colors[v * 3] * lit; col[q + 1] = shape.colors[v * 3 + 1] * lit; col[q + 2] = shape.colors[v * 3 + 2] * lit
+      }
     }
     made = new BufferGeometry()
     made.setAttribute('position', new Float32BufferAttribute(pos, 3))

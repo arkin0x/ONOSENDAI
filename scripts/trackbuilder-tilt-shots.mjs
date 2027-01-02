@@ -11,6 +11,7 @@
  *   e-home      RECENTER (a tap on a phone, C on a desk): back to the default view
  *   f-glass-ghost  WALLS, BARREL: the glass tube's ghost before it is placed (f-glass-ghost-before: its road alone, as drawn until now)
  *   g-glass-ghost-turned  the same ghost turned and tilted by the drag; h-glass-placed once placed
+ *   i-glass-thumbs  the WALLS palette: THE BARREL, BARREL BEND and THE BORE's pictures, glass drawn
  * Also checked: the angle stays after the drag ends, a pinch (phone) or the wheel (desk) still zooms, a one-finger or
  * left-button drag still turns and tilts, a right-click over the scene opens no menu and picks nothing.
  * PROBE=1 only logs what each gesture did to the camera (for a build from before this).
@@ -241,6 +242,25 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name ==
 
   // ---- the glass tube's ghost (owner, 2027-01-02: "glass track tube pieces are invisible until placed")
   await tap(says('tb-group', 'WALLS'))
+  await page.waitForTimeout(1500)
+  // The glass tubes' palette pictures: how much of each is drawn (lit pixels), beside a road piece's.
+  const lit = await page.evaluate(async () => {
+    const out = {}
+    for (const b of document.querySelectorAll('.tb-strip .tb-thumb')) {
+      const name = b.getAttribute('aria-label'), img = b.querySelector('img')
+      if (!img || !['THE BARREL', 'BARREL BEND', 'THE BORE', 'TUNNEL'].includes(name)) continue
+      await img.decode().catch(() => undefined)
+      const c = document.createElement('canvas'); c.width = img.naturalWidth; c.height = img.naturalHeight
+      const x = c.getContext('2d'); x.drawImage(img, 0, 0)
+      const d = x.getImageData(0, 0, c.width, c.height).data
+      let n = 0; for (let i = 0; i < d.length; i += 4) if (d[i + 3] > 40 && d[i] + d[i + 1] + d[i + 2] > 120) n++
+      out[name] = +(n / (c.width * c.height)).toFixed(3)
+    }
+    return out
+  })
+  check(name, 'the glass tubes\' palette pictures read: each as much drawn as a road piece\'s', ['THE BARREL', 'BARREL BEND', 'THE BORE'].every((k) => lit[k] > 0.08 && lit[k] > lit.TUNNEL * 0.5), JSON.stringify(lit))
+  const strip = await page.evaluate(() => { document.querySelector('.tb-thumb[aria-label="THE BORE"]')?.scrollIntoView({ block: 'nearest', inline: 'end' }); const r = document.querySelector('.tb-strip').getBoundingClientRect(); return { x: r.x, y: r.y - 40, width: r.width, height: r.height + 40 } })
+  await page.screenshot({ path: `${OUT}/i-glass-thumbs-${name}.png`, clip: strip })
   await tap(['tb-thumb', null, 'THE BARREL'])
   await page.waitForTimeout(2500)
   const glassOf = () => page.evaluate(() => {

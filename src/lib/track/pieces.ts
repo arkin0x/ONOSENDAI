@@ -349,9 +349,14 @@ export interface PieceFrames {
 
 const ready = new Map<string, PieceFrames>()
 
-/** A piece's frames, worked out once. */
-export function pieceFrames(def: PieceDef): PieceFrames {
-  const got = ready.get(def.id)
+/**
+ * A piece's frames, worked out once. `exact` (the default): its two ends snapped onto their exact frames (snapEnds), so
+ * the track builder's pieces meet and close to the hundred-thousandth; false: as drawn, for the courses recorded on v2
+ * (CourseDef asDrawn), so a ride on them is number for number what it was there.
+ */
+export function pieceFrames(def: PieceDef, exact = true): PieceFrames {
+  const key = exact ? def.id : `${def.id}|drawn`
+  const got = ready.get(key)
   if (got) return got
   const raw = def.path.kind === 'turtle' ? turtle(def.path.segs) : funcPath(def.path.f, def.path.up)
   const acc = [0]
@@ -375,13 +380,13 @@ export function pieceFrames(def: PieceDef): PieceFrames {
     const sec = { ...SECTION, ...(def.sec ? def.sec(s, L, pp) : {}) }
     for (let q = 0; q < SEC_N; q++) out.sec[i * SEC_N + q] = sec[SEC_KEYS[q]]
   }
-  snapEnds(def, out)
+  if (exact) snapEnds(def, out)
   for (let i = 0; i < n; i++) {
     const a = Math.max(0, i - 1), b = Math.min(n - 1, i + 1)
     TT.set(out.p[b * 3] - out.p[a * 3], out.p[b * 3 + 1] - out.p[a * 3 + 1], out.p[b * 3 + 2] - out.p[a * 3 + 2]).normalize()
     TT.toArray(out.dir, i * 3)
   }
-  ready.set(def.id, out)
+  ready.set(key, out)
   return out
 }
 

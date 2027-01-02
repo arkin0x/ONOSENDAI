@@ -32,8 +32,8 @@
  * owner, 2026-12-21), captured or free: a captured one is the middle of the
  * screen's, and in MAIN it is a sprite's only where it would mine nothing.
  *
- * Each kind has its own soft sound, heard only within a few gibsons of your avatar (further for a big or fast one) and the loudest few at once
- * (owner, 2026-12-25; lib/sprites/spriteSoundBank.ts): read off the frame drawn, a few times a second.
+ * Each kind has its own sound, heard from 48 gibsons of your avatar (further for a big one, and for a fast one far enough
+ * to hear it coming) and the loudest few at once (owner, 2026-12-25 and 2027-01-01; lib/sprites/spriteSoundBank.ts): read off the frame drawn, a few times a second.
  *
  * Not here yet: its codex card, bookmarks, sightings and firsts.
  */

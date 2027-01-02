@@ -9,8 +9,8 @@
  *   <LABEL>-<size>-pair<n>-held.png     the drops held where they float (homing waits while a pickup waits for storage:
  *                                       store/quarryHoming.ts; a stand-in drop far off "landing" holds them)
  *   <LABEL>-<size>-pair<n>-held-zoom.png  the same, the middle of the screen
- *   <LABEL>-<size>-pair<n>-flight.png   let go, then the page's clock stopped a moment into their flight (Date.now held),
- *                                       so they hang mid-air; the clock runs again after
+ *   <LABEL>-<size>-pair<n>-flight.png   let go, then the page's clock held two fifths into the first drop's flight
+ *                                       (Date.now held), so they hang mid-air; the clock runs again after
  *   <LABEL>-<size>-pair<n>-flight-zoom.png
  *
  * Usage: start the dev server, then LABEL=after SIZES=412x915,1440x900 node scripts/drop-look-shots.mjs [address] [out dir]
@@ -116,15 +116,12 @@ for (const name of (process.env.SIZES ?? '412x915,1440x900').split(',')) {
     const flying = await page.evaluate(async () => {
       const q = await import('/src/store/useQuarry.ts'), H = await import('/src/store/quarryHoming.ts')
       q.useQuarry.setState({ landing: [], version: q.useQuarry.getState().version + 1 })
+      // As soon as a frame sets them off (polled between frames), the clock is held two fifths into the first's flight.
       const real = Date.now
-      const until = real() + 1500
-      // Stopped once both have set off and made a third of the way or so (or after a second and a half).
-      while (real() < until) {
-        await new Promise((r) => requestAnimationFrame(r))
-        const f = [...H.flights.values()]
-        if (f.length >= 2 && f.every((x) => real() - x.start > 110)) break
-      }
-      const t = real()
+      const until = real() + 8000
+      while (real() < until && H.flights.size < 2) await new Promise((r) => setTimeout(r, 4))
+      const f = [...H.flights.values()].sort((x, y) => x.start - y.start)[0]
+      const t = f ? Math.max(real(), f.start + 0.4 * (f.arrive - f.start)) : real()
       window.__realNow = real
       Date.now = () => t
       return H.flights.size

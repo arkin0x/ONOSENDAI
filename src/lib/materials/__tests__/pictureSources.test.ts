@@ -160,6 +160,11 @@ describe('a block taken, floating and flying to you', () => {
     expect(metal.vertexShader).toContain('dropPose()')
     expect(metal.fragmentShader).toContain('col *= vDropLight')
     expect(metal.uniforms.uTime).toBe(f.time)
+    // Within what every GPU takes (16 attributes, and some keep one back): the piece's own, the drop's, and its place
+    // (aPlace, not its instance's matrix of four).
+    const slots = [...metal.vertexShader.matchAll(/attribute\s+\w+\s+(\w+)/g)].map((m) => m[1]).concat(['position', 'normal'])
+    expect(slots).toContain('aPlace')
+    expect(slots.length).toBeLessThanOrEqual(14)
     expect(dark.glass).not.toBeNull()
     expect(dark.glass!.instanceMatrix).toBe(dark.mesh.instanceMatrix)
     expect((dark.glass!.material as ShaderMaterial).defines.GLASSY).toBe('')

@@ -59,6 +59,16 @@ export const secondsOf = (wallMs: number): number => (wallMs - EPOCH) / 1000
  * time uniform and its instance, worked out in one place so every kind moves alike.
  */
 export const DROP_MOTION = /* glsl */ `
+  // Where it floats and its size: its instance's matrix for the tiled cube; for a crafted piece (DROP) its own aPlace, so
+  // the piece's many attributes and the drop's stay within what every GPU takes (16).
+  #ifdef DROP
+  attribute vec4 aPlace;
+  #define DROP_AT_NOW aPlace.xyz
+  #define DROP_SIZE_NOW aPlace.w
+  #else
+  #define DROP_AT_NOW instanceMatrix[3].xyz
+  #define DROP_SIZE_NOW length(instanceMatrix[0].xyz)
+  #endif
   attribute vec2 aDrop;
   // The light of its cell (DropLight), 0 to DROP_SHINE.most a channel.
   attribute vec3 aLight;
@@ -96,11 +106,11 @@ export const DROP_MOTION = /* glsl */ `
     o.spin = uTime * 0.9 + aDrop.x + flying * flying * 6.0;
     // Whole until its last seconds, then shrinking as it fades; gone once it arrives (or, reduced, as it fades out).
     float lv = clamp((aDrop.y - uTime) / uFade, 0.0, 1.0);
-    o.size = length(instanceMatrix[0].xyz) * (0.35 + 0.65 * lv) * (1.0 - 0.45 * flying * flying);
+    o.size = DROP_SIZE_NOW * (0.35 + 0.65 * lv) * (1.0 - 0.45 * flying * flying);
     // Reduced motion: only its light goes, where it is (no shrink, no rise).
     o.level = reduced ? lv * (1.0 - prog) : lv;
     if (prog >= 0.999) o.level = 0.0;
-    vec3 p0 = instanceMatrix[3].xyz;
+    vec3 p0 = DROP_AT_NOW;
     o.mid = p0;
     // The bob, in cells, and a little rise as it evaporates; the bob settles as it flies.
     o.mid.y += (0.07 * sin(uTime * 2.1 + aDrop.x * 1.7)) * (1.0 - flying) + 0.25 * (1.0 - lv);
@@ -222,7 +232,7 @@ function raw(hex: string): Vector3 {
 
 /** One kind's drops on the GPU. */
 /** A crafted material's `mesh` is its piece's metal in the craft look, `glass` its glass (a child, so it shows with it), `material` null: the field's one craft pair. */
-export interface KindDrops { mesh: InstancedMesh; glass: InstancedMesh | null; drop: InstancedBufferAttribute; home: InstancedBufferAttribute; light: InstancedBufferAttribute; material: ShaderMaterial | null; texture: DataTexture | null; capacity: number }
+export interface KindDrops { mesh: InstancedMesh; glass: InstancedMesh | null; drop: InstancedBufferAttribute; home: InstancedBufferAttribute; light: InstancedBufferAttribute; place: InstancedBufferAttribute; material: ShaderMaterial | null; texture: DataTexture | null; capacity: number }
 
 const UNIT_BOX = new BoxGeometry(1, 1, 1)
 const scratch = new Matrix4()
@@ -363,6 +373,9 @@ export class DropField {
     const light = new InstancedBufferAttribute(new Float32Array(capacity * 3).fill(1), 3)
     light.setUsage(DynamicDrawUsage)
     geometry.setAttribute('aLight', light)
+    const place = new InstancedBufferAttribute(new Float32Array(capacity * 4), 4)
+    place.setUsage(DynamicDrawUsage)
+    geometry.setAttribute('aPlace', place)
     const craft = piece ? this.craft! : null
     const mesh = new InstancedMesh(geometry, material ?? craft!.solid, capacity)
     mesh.instanceMatrix.setUsage(DynamicDrawUsage)
@@ -371,7 +384,7 @@ export class DropField {
     let glass: InstancedMesh | null = null
     if (craft && piece!.glass) {
       const gg = piece!.glass.clone()
-      gg.setAttribute('aDrop', drop); gg.setAttribute('aHome', home); gg.setAttribute('aLight', light)
+      gg.setAttribute('aDrop', drop); gg.setAttribute('aHome', home); gg.setAttribute('aLight', light); gg.setAttribute('aPlace', place)
       glass = new InstancedMesh(gg, craft.glass, capacity)
       // The same instances as the metal's: its matrices, and how many, set before each draw.
       glass.instanceMatrix = mesh.instanceMatrix
@@ -389,7 +402,7 @@ export class DropField {
     mesh.count = 0
     mesh.visible = false
     this.group.add(mesh)
-    const k = { mesh, glass, drop, home, light, material, texture, capacity }
+    const k = { mesh, glass, drop, home, light, place, material, texture, capacity }
     this.kinds.set(id, k)
     return k
   }
@@ -409,6 +422,7 @@ export class DropField {
     const x = at.x - 0.5, y = at.y - 0.5, z = at.z - 0.5
     scratch.makeScale(DROP_SIZE, DROP_SIZE, DROP_SIZE).setPosition(at.x, at.y, at.z)
     k.mesh.setMatrixAt(i, scratch)
+    k.place.setXYZW(i, at.x, at.y, at.z, DROP_SIZE)
     // A phase from its cell, so neighbours never bob in step.
     k.drop.setXY(i, (((x * 12.9898 + y * 78.233 + z * 37.719) % 6.2832) + 6.2832) % 6.2832, secondsOf(d.expires))
     this.putLight(k, i, at)
@@ -427,6 +441,8 @@ export class DropField {
     k.drop.addUpdateRange(i * 2, 2)
     k.home.addUpdateRange(i * 4, 4)
     k.light.addUpdateRange(i * 3, 3)
+    k.place.addUpdateRange(i * 4, 4)
+    k.place.needsUpdate = true
     k.mesh.instanceMatrix.needsUpdate = true
     k.drop.needsUpdate = true
     k.home.needsUpdate = true
@@ -457,7 +473,8 @@ export class DropField {
     k.mesh.count = list.length
     k.mesh.visible = list.length > 0
     // The whole arrays: no ranges, so nothing of an earlier partial write is kept waiting.
-    k.mesh.instanceMatrix.clearUpdateRanges(); k.drop.clearUpdateRanges(); k.home.clearUpdateRanges(); k.light.clearUpdateRanges()
+    k.mesh.instanceMatrix.clearUpdateRanges(); k.drop.clearUpdateRanges(); k.home.clearUpdateRanges(); k.light.clearUpdateRanges(); k.place.clearUpdateRanges()
+    k.place.needsUpdate = true
     k.mesh.instanceMatrix.needsUpdate = true
     k.drop.needsUpdate = true
     k.home.needsUpdate = true
@@ -515,6 +532,7 @@ export class DropField {
       ;(k.drop.array as Float32Array).copyWithin(i * 2, last * 2, last * 2 + 2)
       ;(k.home.array as Float32Array).copyWithin(i * 4, last * 4, last * 4 + 4)
       ;(k.light.array as Float32Array).copyWithin(i * 3, last * 3, last * 3 + 3)
+      ;(k.place.array as Float32Array).copyWithin(i * 4, last * 4, last * 4 + 4)
       this.instancesWritten++
       this.dirty(k, i)
     }

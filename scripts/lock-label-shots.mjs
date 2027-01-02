@@ -88,7 +88,7 @@ async function fly(size) {
   const measure = async (name) => {
     const m = await page.evaluate(() => {
       const b = document.querySelector('.rightship')
-      const w = b.querySelector('.rightship__word:not(.is-spare)'), ic = b.querySelector('svg'), k = b.querySelector('.rightship__key')
+      const w = b.querySelector('.compasschip__word:not(.is-spare)'), ic = b.querySelector('svg'), k = b.querySelector('.compasschip__key:not(.is-spare)')
       const box = (el) => { const r = el.getBoundingClientRect(); return [r.left, r.top, r.right, r.bottom] }
       const mark = document.createElement('span')
       mark.style.cssText = 'display:inline-block;width:0;height:0;vertical-align:baseline'

@@ -74,6 +74,7 @@ import { tickWalkClock } from '../lib/stallDt'
 import { tickFall, tickRide, useWalk, walkDown } from '../store/useWalk'
 import { groundFluid, stepFloor, tickFluid } from '../store/walkFluid'
 import { rollCamera, walkerUp, unrollCamera, wellTurn, wellUp } from './wellRoll'
+import { groundOnWell, groundWellFollows } from '../store/groundWell'
 import { orbitCamera, orbitUp, unOrbitCamera } from './orbitRoll'
 import { OrbitTube } from './OrbitTube'
 import { orbitsOn } from '../lib/ships/orbitSwitch'
@@ -1626,7 +1627,9 @@ export function Rig(): JSX.Element {
     // is already smooth. A jump of the target it did not make (more than a
     // few cells in one frame) still eases.
     // Nor is the body in contact with a moving object (walkRide): it moves as smoothly as what carries it.
-    if (s.walking && (walkGlide.exact || walkRide.active) && Math.abs(tx - smooth.current.x) + Math.abs(ty - smooth.current.y) + Math.abs(tz - smooth.current.z) < 3) {
+    // A ground vehicle round a gravity well's core follows exactly at any speed (store/groundWell.ts groundWellFollows).
+    const gap = Math.abs(tx - smooth.current.x) + Math.abs(ty - smooth.current.y) + Math.abs(tz - smooth.current.z)
+    if (s.walking && (walkGlide.exact || walkRide.active) && (gap < 3 || groundWellFollows(gap))) {
       dx = tx - smooth.current.x
       dy = ty - smooth.current.y
       dz = tz - smooth.current.z
@@ -1999,8 +2002,13 @@ export function Rig(): JSX.Element {
       // The saddle's feel (its roll into a lean, its nod and buzz) by how near the seat the camera is: all of it there,
       // none behind, faded on the way (lib/ships/rideLook.ts seatFeel).
       rideLookAbout.seat = followCam.applied ? 1 - followCam.share : 1
-      rideLookAbout.own = false
+      // On a gravity well the bike's own up is the well's where it rides (store/groundWell.ts), as a course's is its own
+      // (scene/trackRide.ts): the saddle's bike is pitched by the look against it, never against the world's level, which
+      // off the well's top swung the bike up into the eye (owner, 2027-01-01). Everywhere else, as it was.
+      const wellUpOwn = !!ship?.ground && groundOnWell()
+      rideLookAbout.own = wellUpOwn
       if (followCam.applied) { rideLookAbout.pivot.copy(followCam.eye); rideLookAbout.up.copy(followCam.up) }
+      else if (wellUpOwn) walkerUp(rideLookAbout.up)
       else rideLookAbout.up.set(0, 1, 0).applyQuaternion(state.camera.quaternion)
       if (followCam.applied && followUp.y > 0.999) {
         b.valid = true

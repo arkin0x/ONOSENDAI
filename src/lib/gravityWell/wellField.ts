@@ -290,6 +290,11 @@ export class WellField {
     return this.to[i] === 1
   }
 
+  /** Slot `i`'s core radius, gibsons: 0 when there is no such slot. For a ground vehicle's turn (store/groundWell.ts). */
+  coreRadius(i: number): number {
+    return i >= 0 && i < this.n ? this.rc[i] : 0
+  }
+
   /**
    * Slot `i`'s centre less the cell `p`, in gibsons, into `out`, and in out[3] its core's radius: false, and nothing
    * written, when it is ramping out, or in another plane or room. For the compass (scene/compassGravity.ts wellChunk):

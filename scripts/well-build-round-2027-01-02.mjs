@@ -368,6 +368,69 @@ for (const S of SIZES.length ? SIZES : ['412x915', '1440x900']) {
       }
     }
 
+    if (ONLY.includes('nudge')) {
+      // In MAIN (first person), where a player builds; VIEW is for looking.
+      for (const view of ['1p']) {
+        await setUp('top')
+        const at = await here()
+        if (!at || !at.held) { fail(S, 'nudge: not on the well', at); continue }
+        await toView(view)
+        await levelLook(view === '3p' ? 20 : 45)
+        await page.waitForTimeout(1500)
+        // The spire in hand (slot 6), as a player keeps it there.
+        await page.evaluate(async () => {
+          const T = (await window.__imp('/src/store/useTerrain.ts')).useTerrain
+          T.getState().toSlot({ kind: 'shard', id: 'wellround2-spire' }, 5)
+        })
+        await page.waitForTimeout(800)
+        if (touch) await tapSel('[aria-label^="Spire"]', 'slot 6 (Spire)'); else { await page.keyboard.press('6'); console.log(S, '  key 6') }
+        await page.waitForTimeout(1200)
+        const aimed = () => page.evaluate(async () => { const wb = await window.__imp('/src/store/wellBuilds.ts'); const a = wb.wellShardAim(); return a?.target ?? null })
+        await place()
+        await page.waitForTimeout(1500)
+        const first = await aimed()
+        console.log(S, `nudge-${view} lined up at`, JSON.stringify(first))
+        await shot(`nudge-${view}-1-lined-up`)
+        if (!(await tapSel('.nudgebtn', 'NUDGE'))) console.log(S, '  touch ui:', await ui())
+        const ks = []
+        for (let n = 0; n < 6; n++) {
+          await tapSel('.touchpad--nudge .touchpad__key--down, .touchpad.is-open .touchpad__key--down', 'nudge down')
+          await page.waitForTimeout(600)
+          ks.push((await aimed())?.k ?? null)
+        }
+        console.log(S, `nudge-${view} layers after each down`, JSON.stringify(ks))
+        await shot(`nudge-${view}-2-nudged-down`)
+        // Placed: the cards' main button.
+        await tapSel('.deploybar__deploy', 'cards main button')
+        await page.waitForTimeout(2000)
+        const kept = () => page.evaluate(async () => { const wb = await window.__imp('/src/store/wellBuilds.ts'); const w = wb.useWellBuilds.getState().wells[0]; return w ? [...wb.buildsOf(w.id).shards.keys()] : null })
+        const placed = await kept()
+        console.log(S, `nudge-${view} kept`, JSON.stringify(placed))
+        await page.evaluate(async () => { (await window.__imp('/src/store/useShards.ts')).useShards.getState().cancelDeploy() })
+        await page.waitForTimeout(1000)
+        await shot(`nudge-${view}-3-placed`)
+        // Reloaded: the same well from this device's storage, the same view.
+        await arrive()
+        await shards()
+        await float()
+        await page.waitForTimeout(1500)
+        await fall()
+        await page.waitForTimeout(8000)
+        await toView(view)
+        await levelLook(view === '3p' ? 20 : 45)
+        await page.waitForTimeout(2500)
+        await shot(`nudge-${view}-4-reloaded`)
+        const after = await kept()
+        console.log(S, `nudge-${view} after the reload`, JSON.stringify(after))
+        const low = Math.min(...ks.filter((k) => k !== null))
+        if (!(low < 0)) fail(S, `nudge ${view}: never below the ground`, ks)
+        if (!placed || placed.length !== 1 || Number(placed[0].split(':')[3]) !== low) fail(S, `nudge ${view}: not kept at the nudged layer`, { placed, low })
+        if (!after || after.join() !== (placed ?? []).join()) fail(S, `nudge ${view}: not the same after the reload`, { placed, after })
+        await toView('1p')
+      }
+    }
+
+    // After the nudge: the off-well scene leaves surveyed ground round you.
     if (ONLY.includes('offwell')) {
       // The same framing off the well, for comparison: floating in the world, the well planted far away, the preview's
       // aiming wall (store/useTerrain.ts testWall, kept on this device, never published) three cells ahead; W and D
@@ -431,68 +494,6 @@ for (const S of SIZES.length ? SIZES : ['412x915', '1440x900']) {
       await strip(bufs, 'offwell-walk')
       await toView('1p')
       await arrive()
-    }
-
-    if (ONLY.includes('nudge')) {
-      // In MAIN (first person), where a player builds; VIEW is for looking.
-      for (const view of ['1p']) {
-        await setUp('top')
-        const at = await here()
-        if (!at || !at.held) { fail(S, 'nudge: not on the well', at); continue }
-        await toView(view)
-        await levelLook(view === '3p' ? 20 : 45)
-        await page.waitForTimeout(1500)
-        // The spire in hand (slot 6), as a player keeps it there.
-        await page.evaluate(async () => {
-          const T = (await window.__imp('/src/store/useTerrain.ts')).useTerrain
-          T.getState().toSlot({ kind: 'shard', id: 'wellround2-spire' }, 5)
-        })
-        await page.waitForTimeout(800)
-        if (touch) await tapSel('[aria-label^="Spire"]', 'slot 6 (Spire)'); else { await page.keyboard.press('6'); console.log(S, '  key 6') }
-        await page.waitForTimeout(1200)
-        const aimed = () => page.evaluate(async () => { const wb = await window.__imp('/src/store/wellBuilds.ts'); const a = wb.wellShardAim(); return a?.target ?? null })
-        await place()
-        await page.waitForTimeout(1500)
-        const first = await aimed()
-        console.log(S, `nudge-${view} lined up at`, JSON.stringify(first))
-        await shot(`nudge-${view}-1-lined-up`)
-        if (!(await tapSel('.nudgebtn', 'NUDGE'))) console.log(S, '  touch ui:', await ui())
-        const ks = []
-        for (let n = 0; n < 6; n++) {
-          await tapSel('.touchpad--nudge .touchpad__key--down, .touchpad.is-open .touchpad__key--down', 'nudge down')
-          await page.waitForTimeout(600)
-          ks.push((await aimed())?.k ?? null)
-        }
-        console.log(S, `nudge-${view} layers after each down`, JSON.stringify(ks))
-        await shot(`nudge-${view}-2-nudged-down`)
-        // Placed: the cards' main button.
-        await tapSel('.deploybar__deploy', 'cards main button')
-        await page.waitForTimeout(2000)
-        const kept = () => page.evaluate(async () => { const wb = await window.__imp('/src/store/wellBuilds.ts'); const w = wb.useWellBuilds.getState().wells[0]; return w ? [...wb.buildsOf(w.id).shards.keys()] : null })
-        const placed = await kept()
-        console.log(S, `nudge-${view} kept`, JSON.stringify(placed))
-        await page.evaluate(async () => { (await window.__imp('/src/store/useShards.ts')).useShards.getState().cancelDeploy() })
-        await page.waitForTimeout(1000)
-        await shot(`nudge-${view}-3-placed`)
-        // Reloaded: the same well from this device's storage, the same view.
-        await arrive()
-        await shards()
-        await float()
-        await page.waitForTimeout(1500)
-        await fall()
-        await page.waitForTimeout(8000)
-        await toView(view)
-        await levelLook(view === '3p' ? 20 : 45)
-        await page.waitForTimeout(2500)
-        await shot(`nudge-${view}-4-reloaded`)
-        const after = await kept()
-        console.log(S, `nudge-${view} after the reload`, JSON.stringify(after))
-        const low = Math.min(...ks.filter((k) => k !== null))
-        if (!(low < 0)) fail(S, `nudge ${view}: never below the ground`, ks)
-        if (!placed || placed.length !== 1 || Number(placed[0].split(':')[3]) !== low) fail(S, `nudge ${view}: not kept at the nudged layer`, { placed, low })
-        if (!after || after.join() !== (placed ?? []).join()) fail(S, `nudge ${view}: not the same after the reload`, { placed, after })
-        await toView('1p')
-      }
     }
   } finally {
     await browser.close()

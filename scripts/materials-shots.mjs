@@ -118,7 +118,7 @@ for (const size of SIZES) {
   if (await page.locator('.terrain-sheet__tab', { hasText: 'BLUEPRINTS' }).count()) {
     await page.locator('.terrain-sheet__tab', { hasText: 'BLUEPRINTS' }).first().click({ force: true })
     await page.waitForTimeout(1500)
-    await page.locator('button', { hasText: 'OBTAINED' }).first().click({ force: true }).catch(() => {})
+    await page.locator('button', { hasText: /^\s*ALL\b/ }).first().click({ force: true }).catch(() => {})
     await page.waitForTimeout(1500)
     await shot('blueprints')
     if (TAG !== 'before') {

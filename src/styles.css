@@ -17178,7 +17178,7 @@ body:has(.terrainview.is-bag) :is(.terrain-crosshair, .terrain-crosshair-ring) {
 .chiptabs__count { font-variant-numeric: tabular-nums; color: rgba(255, 255, 255, 0.6); }
 .chiptabs__tab.is-on .chiptabs__count { color: inherit; }
 /* BLUEPRINTS' seven tabs (hud/blueprint/BlueprintsModal.tsx; owner, 2026-12-23, and VEHICLES 2026-12-29): two rows at
-   every size, TOOLS VEHICLES MATERIALS SHARDS over OBTAINED MY DESIGNS BUILT (seven in one row no longer fit the card on
+   every size, TOOLS VEHICLES MATERIALS SHARDS over ALL MY DESIGNS BUILT (seven in one row no longer fit the card on
    a desktop), each row filling the card's width with tabs of one width, none narrower than its words; never a sideways
    scroll. The break between the rows is the strip's own ::after, ordered between them. */
 .bp-lists__tab { gap: 4px; padding: 0 2px; letter-spacing: 0; }
@@ -17187,8 +17187,17 @@ body:has(.terrainview.is-bag) :is(.terrain-crosshair, .terrain-crosshair-ring) {
 .bp-lists > .bp-lists__tab { flex: 1 1 0; min-width: max-content; }
 .bp-lists > .bp-lists__tab:nth-child(n + 5) { order: 2; }
 .bagpick > .bp-lists__tab { flex: none; padding: 0 8px; }
+/* Each tab's icon (2027-01-01) sits left of its words; on a phone it, its gap and the gap between tabs shrink so four
+   buttons with two-digit counts still fit a row at 360px (bagLayout2Browser's blueprints-two-digits), and
+   under 360px wide, where four tabs' words alone fill a row, the words stand alone. */
+@media (max-width: 419.98px) {
+  .bp-lists { column-gap: 2px; }
+  .bp-lists__tab { gap: 2px; padding: 0 1px; }
+  .bp-lists__tab > svg { width: 9px; height: 9px; }
+}
 @media (max-width: 359.98px) {
   .bp-lists__tab { padding: 0 1px; font-size: 10px; letter-spacing: 0; }
+  .bp-lists__tab > svg { display: none; }
 }
 /* FEED (hud/StashModals.tsx BagFeed, the Shard Feed's body): the feed's own list is what scrolls, filling the room under
    the bar (its observer reads more as its end comes near), its REFRESH and EXPLAIN under it. */

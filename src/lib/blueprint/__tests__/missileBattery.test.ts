@@ -146,7 +146,7 @@ describe('the Missile Battery card', () => {
     expect(gameRequires(BATTERY_CARD_ID)).toBe(POD_NAME)
     expect(gameRequires(MISSILE_CARD_ID)).toBe(POD_NAME)
     expect(gameRequires(POD_CARD_ID)).toBeUndefined()
-    expect(gameNoDeploy({ record: { id: BATTERY_CARD_ID } })).toBe('Everyone gets this one. Four hundred missiles for the Swarm Pod in one smash.')
+    expect(gameNoDeploy({ record: { id: BATTERY_CARD_ID } })).toBe('Four hundred missiles for the Swarm Pod in one smash.')
   })
 
   it('its prize is missiles: named, said and counted as 400', () => {

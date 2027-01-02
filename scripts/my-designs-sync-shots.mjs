@@ -118,7 +118,7 @@ for (const screen of SCREENS) {
     await tab.click({ timeout: 15_000 }).then(() => clicked.push('BLUEPRINTS tab'), (e) => console.log(`[${name}] BLUEPRINTS tab not clicked: ${e.message.split('\n').slice(0, 4).join(' | ')}`))
     await page.waitForTimeout(1000)
   }
-  const words = await page.evaluate(() => [...document.querySelectorAll('.terrain-sheet button')].map((b) => (b.textContent ?? '').trim()).filter((t) => /^(TOOLS|VEHICLES|MATERIALS|SHARDS|OBTAINED|MY DESIGNS|BUILT|ARCHIVED) \d+$/.test(t)))
+  const words = await page.evaluate(() => [...document.querySelectorAll('.terrain-sheet button')].map((b) => (b.textContent ?? '').trim()).filter((t) => /^(TOOLS|VEHICLES|MATERIALS|SHARDS|ALL|MY DESIGNS|BUILT|ARCHIVED) \d+$/.test(t)))
   console.log(`[${name}] list tabs: ${JSON.stringify(words)}`)
   const mineTab = page.locator('.terrain-sheet button', { hasText: /^\s*MY DESIGNS \d+\s*$/ }).first()
   const mineWords = ((await mineTab.textContent().catch(() => '')) ?? '').trim()

@@ -115,7 +115,7 @@ const cardOf = (rowKey: string) => useBlueprints.getState().cards.find((c) => c.
 /** This identity's seen record read, nothing seen since NEW began. */
 /**
  * A blueprint somebody else made, found by `pk` (a chest, a bag): not a tool. Made from another identity's Compiler
- * record under an id of its own, and taken into OBTAINED, which raises its moment as any find's.
+ * record under an id of its own, and taken into ALL, which raises its moment as any find's.
  */
 async function findOne(pk: string): Promise<string> {
   const maker = fresh()

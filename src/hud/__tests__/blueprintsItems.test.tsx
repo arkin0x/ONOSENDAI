@@ -4,7 +4,7 @@
  * LOOT, KEY ITEMS and BLUEPRINTS, BLUEPRINTS a well of six smoke-model tiles
  * with NEW on unseen cards. A button or a tile opens the BAG on its BLUEPRINTS
  * tab (unified BAG plan, PR 5: the window went), which lists TOOLS, MATERIALS and SHARDS (what the obtained
- * ones make), OBTAINED (all of them) and MY DESIGNS (made) from the store with each row's three settings in a line, who made it and
+ * ones make), ALL (all of them) and MY DESIGNS (made) from the store with each row's three settings in a line, who made it and
  * who left it there; BUILT has the prizes waiting with TAKE and the
  * blueprints built; ARCHIVED holds what was filed away. A row tapped is
  * picked: the bag's line has its EQUIP and PLACE. A row's own actions,
@@ -203,7 +203,7 @@ async function openBlueprints(focus: string | null = null): Promise<Awaited<Retu
 }
 
 describe('the bag\'s BLUEPRINTS', () => {
-  it('lists MY DESIGNS and OBTAINED from the store, each row with its maker, who left it, and its three settings; opening it sees every card', async () => {
+  it('lists MY DESIGNS and ALL from the store, each row with its maker, who left it, and its three settings; opening it sees every card', async () => {
     const maker = generateSecretKey()
     const placer = getPublicKey(generateSecretKey())
     const shrine = made('Sky Shrine', SEEN_SINCE + 5)
@@ -214,7 +214,7 @@ describe('the bag\'s BLUEPRINTS', () => {
     expect(useTerrain.getState().sheet).toBe(true)
     expect(useBagOpen.getState().tab).toBe('blueprints')
     expect(m.all().find((h) => String(h.props.className ?? '').includes('bagitems--blueprints'))?.props['aria-label']).toBe('Blueprints')
-    expect(m.buttons(/^(TOOLS|MATERIALS|SHARDS|OBTAINED|MY DESIGNS|BUILT|ARCHIVED) \d+$/).map(textOf)).toEqual(['TOOLS 0', 'MATERIALS 0', 'SHARDS 1', 'OBTAINED 1', 'MY DESIGNS 1', 'BUILT 0'])
+    expect(m.buttons(/^(TOOLS|MATERIALS|SHARDS|ALL|MY DESIGNS|BUILT|ARCHIVED) \d+$/).map(textOf)).toEqual(['TOOLS 0', 'MATERIALS 0', 'SHARDS 1', 'ALL 1', 'MY DESIGNS 1', 'BUILT 0'])
     expect(m.buttons('✕')).toHaveLength(1)
     // MY DESIGNS: yours, by you, its settings as a finder sees them, NEW while the list is open.
     expect(rows(m).map((r) => r.props['data-blueprint'])).toEqual([shrine.rowKey])
@@ -225,8 +225,8 @@ describe('the bag\'s BLUEPRINTS', () => {
     expect(textOf(mine)).toContain(NEW_MARK)
     expect(isNewBlueprint(useItemsSeen.getState().seen, shrine)).toBe(false)
     expect(isNewBlueprint(useItemsSeen.getState().seen, cipher)).toBe(false)
-    // OBTAINED: found, its maker named, and who left it there.
-    await m.press(/^OBTAINED 1$/)
+    // ALL: found, its maker named, and who left it there.
+    await m.press(/^ALL 1$/)
     const held = rowOf(m, cipher.rowKey)
     expect(textOf(held)).toMatch(/^Pocket CipherBLUEPRINT · by npub1/)
     expect(textOf(held)).toContain('left here by npub1')
@@ -236,7 +236,7 @@ describe('the bag\'s BLUEPRINTS', () => {
     await m.unmount()
   })
 
-  it('a design signed by you but made on another device (no arrangement here) is in MY DESIGNS, by you, once; one found signed by you too; someone else\'s stays in OBTAINED', async () => {
+  it('a design signed by you but made on another device (no arrangement here) is in MY DESIGNS, by you, once; one found signed by you too; someone else\'s stays in ALL', async () => {
     // From the relays: yours, made elsewhere, so only what a finder sees (store/designsSync.ts).
     const elsewhere = { ...made('Snowman', SEEN_SINCE + 5), secret: undefined, published: true }
     // Your own design, taken in the world on this device: it was found, but it is yours.
@@ -245,13 +245,13 @@ describe('the bag\'s BLUEPRINTS', () => {
     holdBlueprints([elsewhere, taken, cipher])
     const m = await mountItemsAndBag()
     await m.press(/^BLUEPRINTS · 3$/)
-    expect(m.buttons(/^(TOOLS|MATERIALS|SHARDS|OBTAINED|MY DESIGNS|BUILT|ARCHIVED) \d+$/).map(textOf)).toEqual(['TOOLS 0', 'MATERIALS 0', 'SHARDS 1', 'OBTAINED 1', 'MY DESIGNS 2', 'BUILT 0'])
+    expect(m.buttons(/^(TOOLS|MATERIALS|SHARDS|ALL|MY DESIGNS|BUILT|ARCHIVED) \d+$/).map(textOf)).toEqual(['TOOLS 0', 'MATERIALS 0', 'SHARDS 1', 'ALL 1', 'MY DESIGNS 2', 'BUILT 0'])
     await m.press(/^MY DESIGNS 2$/)
     expect(rows(m).map((r) => r.props['data-blueprint'])).toEqual([taken.rowKey, elsewhere.rowKey])
     for (const key of [taken.rowKey, elsewhere.rowKey]) expect(textOf(rowOf(m, key))).toContain('by you')
     // No arrangement on this device: the picture is what a finder sees, the Glowcore alone.
     expect(under(rowOf(m, elsewhere.rowKey), (n) => n.type === 'i')[0]!.props['data-shown']).toBe(1)
-    await m.press(/^OBTAINED 1$/)
+    await m.press(/^ALL 1$/)
     expect(rows(m).map((r) => r.props['data-blueprint'])).toEqual([cipher.rowKey])
     await m.unmount()
   })
@@ -415,7 +415,7 @@ describe('the bag\'s BLUEPRINTS', () => {
     const m = await openBlueprints(shrine.rowKey)
     await press(buttonIn(rowOf(m, shrine.rowKey), 'ARCHIVE'))
     expect(useBlueprints.getState().cards[0]!.archived).toBeTypeOf('number')
-    expect(m.buttons(/^(TOOLS|MATERIALS|SHARDS|OBTAINED|MY DESIGNS|BUILT|ARCHIVED) \d+$/).map(textOf)).toEqual(['TOOLS 0', 'MATERIALS 0', 'SHARDS 0', 'OBTAINED 0', 'MY DESIGNS 0', 'BUILT 0', 'ARCHIVED 1'])
+    expect(m.buttons(/^(TOOLS|MATERIALS|SHARDS|ALL|MY DESIGNS|BUILT|ARCHIVED) \d+$/).map(textOf)).toEqual(['TOOLS 0', 'MATERIALS 0', 'SHARDS 0', 'ALL 0', 'MY DESIGNS 0', 'BUILT 0', 'ARCHIVED 1'])
     expect(rows(m)).toHaveLength(0)
     expect(m.buttons(/^UNDO$/)).toHaveLength(1)
     expect(m.buttons(/^BLUEPRINTS · 0$/)).toHaveLength(1)
@@ -437,7 +437,7 @@ describe('the bag\'s BLUEPRINTS', () => {
     await m.press(/^ARCHIVED 1$/)
     await press(buttonIn(rowOf(m, shrine.rowKey), 'UNARCHIVE'))
     // ARCHIVED is gone: MY DESIGNS is lit, though the list kept is still ARCHIVED.
-    const lit = (): string[] => m.buttons(/^(TOOLS|MATERIALS|SHARDS|OBTAINED|MY DESIGNS|BUILT|ARCHIVED) \d+$/).filter((b) => b.props['aria-selected'] === true).map(textOf)
+    const lit = (): string[] => m.buttons(/^(TOOLS|MATERIALS|SHARDS|ALL|MY DESIGNS|BUILT|ARCHIVED) \d+$/).filter((b) => b.props['aria-selected'] === true).map(textOf)
     expect(lit()).toEqual(['MY DESIGNS 2'])
     expect(useBagOpen.getState().blueprintsList).toBe('archived')
     // Tapping the lit MY DESIGNS keeps it.
@@ -519,10 +519,10 @@ describe('the bag\'s BLUEPRINTS', () => {
     await m.unmount()
   })
 
-  it('an empty OBTAINED says where blueprints are found', async () => {
+  it('an empty ALL says where blueprints are found', async () => {
     holdBlueprints([])
     const m = await openBlueprints(null)
-    await m.press(/^OBTAINED 0$/)
+    await m.press(/^ALL 0$/)
     expect(m.says(NO_HELD)).toBe(true)
     await m.unmount()
   })
@@ -546,7 +546,7 @@ describe('tool blueprints first (owner, 2026-12-17: "tool blueprints should be p
   }
   const listedKeys = (m: { all: () => Host[] }): string[] => rows(m).map((r) => r.props['data-blueprint']).filter((k): k is string => typeof k === 'string')
 
-  it('OBTAINED, BUILT and ARCHIVED list the tools first, Compiler, Quarry Charge, Beacon Flare, Swarm Pod, Missile, then the rest newest first', async () => {
+  it('ALL, BUILT and ARCHIVED list the tools first, Compiler, Quarry Charge, Beacon Flare, Swarm Pod, Missile, then the rest newest first', async () => {
     const maker = generateSecretKey()
     // Granted in a jumble, and found blueprints newer than every tool.
     const missile = await tool(4, SEEN_SINCE + 1, { built: 1 })
@@ -560,7 +560,7 @@ describe('tool blueprints first (owner, 2026-12-17: "tool blueprints should be p
     const shrine = made('Sky Shrine', SEEN_SINCE + 70)
     holdBlueprints([older, missile, newer, pod, filed, compiler, shrine, flare, quarry])
     const m = await openBlueprints()
-    await m.press(/^OBTAINED 6$/)
+    await m.press(/^ALL 6$/)
     expect(listedKeys(m)).toEqual([compiler, quarry, pod, missile, newer, older].map((c) => c.rowKey))
     await m.press(/^BUILT 4$/)
     expect(listedKeys(m)).toEqual([compiler, missile, newer, older].map((c) => c.rowKey))
@@ -581,7 +581,7 @@ describe('tool blueprints first (owner, 2026-12-17: "tool blueprints should be p
     const pod = await tool(3, SEEN_SINCE + 2)
     holdBlueprints([a, b, pod])
     const m = await openBlueprints()
-    await m.press(/^OBTAINED 3$/)
+    await m.press(/^ALL 3$/)
     expect(listedKeys(m)).toEqual([pod, b, a].map((c) => c.rowKey))
     await m.unmount()
   })
@@ -601,7 +601,7 @@ describe('TOOLS, MATERIALS and SHARDS: the obtained by what they make (owner, 20
     return { rowKey: `${me}/${rec.id}`, owner: me, lookup: rec.tags[0]![1]!, record: rec, source: 'found', at: held }
   }
   const keys = (m: { all: () => Host[] }): unknown[] => rows(m).map((r) => r.props['data-blueprint'])
-  const lit = (m: { buttons: (re: RegExp) => Host[] }): string[] => m.buttons(/^(TOOLS|MATERIALS|SHARDS|OBTAINED|MY DESIGNS|BUILT) \d+$/).filter((b) => b.props['aria-selected'] === true).map(textOf)
+  const lit = (m: { buttons: (re: RegExp) => Host[] }): string[] => m.buttons(/^(TOOLS|MATERIALS|SHARDS|ALL|MY DESIGNS|BUILT) \d+$/).filter((b) => b.props['aria-selected'] === true).map(textOf)
   /** Everything seen already, so nothing is NEW. */
   const OLD = SEEN_SINCE - 500
 
@@ -617,19 +617,19 @@ describe('TOOLS, MATERIALS and SHARDS: the obtained by what they make (owner, 20
     }
   })
 
-  it('a game card this version does not know stands in OBTAINED alone', async () => {
+  it('a game card this version does not know stands in ALL alone', async () => {
     const known = await game(GAME_GIFTS[0]!, OLD)
     const later: BlueprintCard = { ...known, rowKey: `${me}/game:later`, record: { ...known.record, id: 'game:later' } }
     expect(makesOf(later)).toBeNull()
     holdBlueprints([later])
     const m = await openBlueprints()
-    expect(m.buttons(/ \d+$/).map(textOf)).toEqual(expect.arrayContaining(['TOOLS 0', 'MATERIALS 0', 'SHARDS 0', 'OBTAINED 1', 'MY DESIGNS 0']))
+    expect(m.buttons(/ \d+$/).map(textOf)).toEqual(expect.arrayContaining(['TOOLS 0', 'MATERIALS 0', 'SHARDS 0', 'ALL 1', 'MY DESIGNS 0']))
     // Nothing else to show: it opens where the card is.
-    expect(lit(m)).toEqual(['OBTAINED 1'])
+    expect(lit(m)).toEqual(['ALL 1'])
     await m.unmount()
   })
 
-  it('each tab lists its own, OBTAINED all of them, your own design only in MY DESIGNS; TOOLS opens first', async () => {
+  it('each tab lists its own, ALL all of them, your own design only in MY DESIGNS; TOOLS opens first', async () => {
     const compiler = await game(GAME_GIFTS[0]!, OLD + 1)
     const coil = await game(MATERIAL_GIFTS[4]!, OLD + 2)
     const cipher = theirs('Pocket Cipher', OLD + 3, 'hidden')
@@ -639,7 +639,7 @@ describe('TOOLS, MATERIALS and SHARDS: the obtained by what they make (owner, 20
     const m = await openBlueprints()
     expect(lit(m)).toEqual(['TOOLS 1'])
     expect(keys(m)).toEqual([compiler.rowKey])
-    for (const [tab, held] of [[/^MATERIALS 1$/, [coil]], [/^SHARDS 2$/, [arch, cipher]], [/^OBTAINED 4$/, [compiler, arch, cipher, coil]], [/^MY DESIGNS 1$/, [shrine]]] as const) {
+    for (const [tab, held] of [[/^MATERIALS 1$/, [coil]], [/^SHARDS 2$/, [arch, cipher]], [/^ALL 4$/, [compiler, arch, cipher, coil]], [/^MY DESIGNS 1$/, [shrine]]] as const) {
       await m.press(tab)
       expect(keys(m), String(tab)).toEqual(held.map((c) => c.rowKey))
     }
@@ -661,7 +661,7 @@ describe('TOOLS, MATERIALS and SHARDS: the obtained by what they make (owner, 20
       expect(makesOf(cipher)).toBe('shards')
       holdBlueprints([compiler, ...ships, wreck, cipher])
       const m = await openBlueprints()
-      const tabs = m.buttons(/^(TOOLS|VEHICLES|MATERIALS|SHARDS|OBTAINED|MY DESIGNS|BUILT) \d+$/).map(textOf)
+      const tabs = m.buttons(/^(TOOLS|VEHICLES|MATERIALS|SHARDS|ALL|MY DESIGNS|BUILT) \d+$/).map(textOf)
       expect(tabs.slice(0, 4)).toEqual(['TOOLS 1', 'VEHICLES ' + (ships.length + 1), 'MATERIALS 0', 'SHARDS 1'])
       await m.press(/^VEHICLES \d+$/)
       expect(new Set(keys(m))).toEqual(new Set([...ships, wreck].map((c) => c.rowKey)))
@@ -709,7 +709,7 @@ describe('TOOLS, MATERIALS and SHARDS: the obtained by what they make (owner, 20
     holdBlueprints([compiler, { ...cipher, archived: OLD + 9 }])
     const m = await openBlueprints()
     const row = m.all().find((h) => h.props['aria-label'] === 'Blueprints to show')!
-    expect(under(row, (n) => n.type === 'button').map(textOf)).toEqual(['TOOLS 1', 'VEHICLES 0', 'MATERIALS 0', 'SHARDS 0', 'OBTAINED 1', 'MY DESIGNS 0', 'BUILT 0'])
+    expect(under(row, (n) => n.type === 'button').map(textOf)).toEqual(['TOOLS 1', 'VEHICLES 0', 'MATERIALS 0', 'SHARDS 0', 'ALL 1', 'MY DESIGNS 0', 'BUILT 0'])
     await m.press(/^ARCHIVED 1$/)
     expect(keys(m)).toEqual([cipher.rowKey])
     await press(buttonIn(rowOf(m, cipher.rowKey), 'UNARCHIVE'))

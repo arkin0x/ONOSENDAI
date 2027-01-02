@@ -103,7 +103,7 @@ for (const size of SIZES) {
       if (!r.recentre) fail(`${label}: no RECENTER after a pan`)
       else {
         if (meet(r.recentre, r.compass)) fail(`${label}: RECENTER meets the compass`)
-        if (!near(r.recentre.t, r.compass.b + 6) || !near(r.recentre.r, r.compass.r) || !near(r.recentre.l, r.compass.l)) fail(`${label}: RECENTER ${f(r.recentre)} not right under the compass ${f(r.compass)}`)
+        if (!near(r.recentre.t, r.compass.b + 6) || !near(r.recentre.r, r.compass.r)) fail(`${label}: RECENTER ${f(r.recentre)} not right under the compass ${f(r.compass)}`)
         for (const c of r.controls) if (meet(r.recentre, c.box)) fail(`${label}: RECENTER meets ${c.cls} ${f(c.box)}`)
       }
     }

@@ -93,9 +93,9 @@ async function fly(size) {
     return {
       att: at.on, up: [...at.up], fwd: [f.forward.x, f.forward.y, f.forward.z], right: [f.right.x, f.right.y, f.right.z], locked: lock.on,
       cls: b?.className ?? '', box: r ? [r.left, r.top, r.right, r.bottom] : null, color: cs?.color ?? '', opacity: cs ? Number(cs.opacity) : 0,
-      word: [...(b?.querySelectorAll('.rightship__word:not(.is-spare)') ?? [])].map((e) => e.textContent).join(''),
-      icon: b?.querySelector('svg')?.getAttribute('class') ?? '', key: b?.querySelector('.rightship__key')?.textContent ?? '',
-      keyShown: b?.querySelector('.rightship__key') ? getComputedStyle(b.querySelector('.rightship__key')).display !== 'none' : false,
+      word: [...(b?.querySelectorAll('.compasschip__word:not(.is-spare)') ?? [])].map((e) => e.textContent).join(''),
+      icon: b?.querySelector('svg')?.getAttribute('class') ?? '', key: b?.querySelector('.compasschip__key:not(.is-spare)')?.textContent ?? '',
+      keyShown: b?.querySelector('.compasschip__key:not(.is-spare)') ? b.querySelector('.compasschip__key:not(.is-spare)').getBoundingClientRect().width > 0 : false,
       kept: Object.keys(localStorage).filter((k) => k.startsWith('onosendai:lock-upright:')).map((k) => localStorage.getItem(k)).join(','),
     }
   })

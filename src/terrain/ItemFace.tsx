@@ -21,7 +21,7 @@ import { FlareFace } from '../hud/flare/FlareFace'
 import { Swatch } from './Swatch'
 
 /** The face of hotbar entry `id` (never 0): a block's swatch, a tool's or a ship's picture. */
-export function ItemFace({ id, inv, size }: { id: number; inv: Inventory; size?: number }): JSX.Element {
+export function ItemFace({ id, inv, size, markerTier }: { id: number; inv: Inventory; size?: number; /** The Region Marker's size to show, not the hotbar's (its blueprint's sizes). */ markerTier?: number }): JSX.Element {
   // The Compiler's head close up, filling the slot inside its line, the handle running down and to the left out of the
   // frame (owner, 2026-12-06): a picture drawn once from its model, as the charges' is (styles.css .terrain-slot__compiler).
   if (isCompiler(id)) return <img className="terrain-slot__compiler" src={compilerArt(inv)} alt="" aria-hidden draggable={false} />
@@ -34,8 +34,9 @@ export function ItemFace({ id, inv, size }: { id: number; inv: Inventory; size?:
   if (isFlareSlot(id)) return <FlareFace block={flareBlockOfSlot(id)} size={size ?? 34} />
   // The Aurora: the Sky Projector, drawn once from its model (assets/aurora.png, by scripts/aurora-icon.mjs), as the pod's picture is.
   if (isAurora(id)) return <img className="terrain-slot__aurora-art" src={auroraIcon} alt="" aria-hidden draggable={false} />
-  // The Region Marker: its designer's render, of the biggest size free (lib/marker/markerIcons.ts, lib/marker/markerItems.ts).
-  if (isMarker(id)) return <img className="terrain-slot__aurora-art" src={markerIconOf(markerSlotSize(inv, useCyberspace.getState().identity.pubkey))} alt="" aria-hidden draggable={false} />
+  // The Region Marker: its designer's render, of the biggest size free (lib/marker/markerIcons.ts, lib/marker/markerItems.ts),
+  // or of the size asked for (a size of its blueprint).
+  if (isMarker(id)) return <img className="terrain-slot__aurora-art" src={markerIconOf(markerTier ?? markerSlotSize(inv, useCyberspace.getState().identity.pubkey))} alt="" aria-hidden draggable={false} />
   // The Voidsiren, drawn once from its model (assets/voidsiren.png, by scripts/voidsiren-icon.mjs).
   if (isVoidsiren(id)) return <img className="terrain-slot__aurora-art" src={voidsirenIcon} alt="" aria-hidden draggable={false} />
   return <Swatch id={id} />

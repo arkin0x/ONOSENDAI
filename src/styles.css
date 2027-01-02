@@ -6957,7 +6957,13 @@ input.dcard__typed { box-sizing: content-box; height: 1em; background: rgba(6, 1
   transition: opacity 220ms ease, visibility 0s, var(--compass-ease);
 }
 .rightship__icon { flex: none; display: block; filter: drop-shadow(0 1px 1px rgba(0, 0, 0, 0.9)); }
-.rightship__word { display: block; padding-left: 0.1em; }
+/* LOCK UPRIGHT in RIGHT SHIP's slot (owner, 2027-01-01): both words in one cell, the one not shown kept for its width,
+ * so the button never changes size; locked, the line, the icon and the words go gold (the saved chunk's gold). */
+.rightship__words { display: grid; }
+.rightship__word { display: block; grid-area: 1 / 1; padding-left: 0.1em; text-align: left; }
+.rightship__word.is-spare { visibility: hidden; }
+.rightship.is-locked { --border-c: #ffcf4a; color: #ffcf4a; }
+.rightship.is-locked .rightship__key { color: #ffcf4a; border-color: rgba(255, 207, 74, 0.45); background: rgba(255, 207, 74, 0.08); }
 .rightship__key { display: none; font-size: 7px; line-height: 1; padding: 1px 3px; color: #fff; opacity: 0.75; }
 @media (hover: hover) and (pointer: fine) { .rightship__key { display: block; } }
 .rightship:active { --fill: var(--hudplate-press); }
@@ -18807,6 +18813,89 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
   .bp-ex__as { gap: 6px; padding: 8px 8px 0; }
   .bp-ex__asbtn { padding: 6px 8px; font-size: 9.5px; letter-spacing: 0.05em; }
 }
+/* A blueprint with several sizes (the Region Marker's seven; hud/blueprint/SizeRail.tsx): a row of them over the sheet,
+   smallest first, each its prize's own picture, name and what its build takes, in chamfered tiles; the chosen one lit
+   white, the public sizes in the approved amber. Always there, off the sheet, so it never scrolls away and switching
+   moves nothing. [ and ] printed beside the heading where a keyboard is the way in.
+   The tiles keep their full 80px on every screen (owner, 2027-01-01: "the fix is that you can scroll the tabs, not
+   making them always fit on screen"): where seven do not fit, the row scrolls sideways, a fade and a chevron over the
+   edge that has more past it. */
+.bp-ex__sizes { flex: none; container: bp-sizes / inline-size; padding: 10px 12px 0 14px; }
+.bp-ex__sizesin { display: flex; align-items: center; gap: 14px; }
+.bp-ex__sizeshead { flex: none; width: 112px; display: flex; flex-direction: column; gap: 8px; font-family: var(--mono); font-size: 10px; line-height: 1.4; letter-spacing: 0.14em; color: var(--bp-cyan); }
+.bp-ex__keys { display: inline-flex; gap: 4px; }
+.bp-ex__keys kbd { font-size: 10px; padding: 1px 6px; color: #fff; }
+.bp-ex__sizerail { position: relative; flex: 1 1 auto; min-width: 0; }
+.bp-ex__sizerow {
+  position: relative;
+  display: grid; grid-auto-flow: column; grid-auto-columns: 80px; gap: 8px; justify-content: start;
+  overflow-x: auto; overflow-y: hidden; overscroll-behavior-x: contain; touch-action: pan-x;
+  scrollbar-width: none;
+}
+.bp-ex__sizerow::-webkit-scrollbar { display: none; }
+.bp-ex__size {
+  position: relative;
+  display: flex; flex-direction: column; align-items: center; justify-content: flex-end; gap: 1px;
+  height: 80px; min-width: 0; padding: 4px 2px 6px; overflow: hidden;
+  --chamfer: 10px; --border-c: rgba(127, 240, 255, 0.32); --fill: rgba(2, 10, 24, 0.62);
+  border: 0; color: #fff; font: inherit; text-shadow: 0 1px 2px rgba(0, 0, 0, 0.8); cursor: pointer;
+  touch-action: pan-x; -webkit-tap-highlight-color: transparent;
+  transition: --border-c 0.15s, --fill 0.15s;
+}
+.bp-ex__sizeart { width: 44px; height: 44px; flex: none; margin-bottom: 2px; object-fit: contain; filter: drop-shadow(0 0 3px rgba(0, 0, 0, 0.7)); }
+.bp-ex__sizename { font-family: var(--mono); font-size: 9.5px; font-weight: 700; letter-spacing: 0.1em; line-height: 1.15; white-space: nowrap; }
+.bp-ex__sizesub { font-family: var(--mono); font-size: 8px; letter-spacing: 0.06em; line-height: 1.15; color: var(--bp-dim); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.bp-ex__size:hover, .bp-ex__size:focus-visible { --border-c: rgba(127, 240, 255, 0.75); }
+.bp-ex__size:focus-visible { outline: none; }
+.bp-ex__size.is-on { --border-c: #fff; --border-w: 1.5px; --fill: rgba(14, 58, 104, 0.82); }
+.bp-ex__size.is-on .bp-ex__sizesub { color: #fff; }
+.bp-ex__size.is-public .bp-ex__sizename { color: #ffc56b; }
+.bp-ex__size.is-public.is-on { --border-c: #ffb547; --fill: rgba(64, 44, 12, 0.78); }
+/* Over an edge with tiles past it: the sheet's own dark fading in, and a chevron that moves the row on. */
+.bp-ex__sizemore {
+  position: absolute; top: 0; bottom: 0; z-index: 1; width: 40px;
+  display: flex; align-items: center; padding: 0; border: 0; color: #fff; cursor: pointer;
+  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.9)); -webkit-tap-highlight-color: transparent;
+}
+.bp-ex__sizemore--left { left: 0; justify-content: flex-start; background: linear-gradient(90deg, rgba(5, 12, 24, 0.97) 35%, rgba(5, 12, 24, 0)); }
+.bp-ex__sizemore--right { right: 0; justify-content: flex-end; background: linear-gradient(270deg, rgba(5, 12, 24, 0.97) 35%, rgba(5, 12, 24, 0)); }
+/* Too narrow for the heading beside the row: the heading over it, the keys at its end. */
+@container bp-sizes (max-width: 640px) {
+  .bp-ex__sizesin { flex-direction: column; align-items: stretch; gap: 6px; }
+  .bp-ex__sizeshead { width: auto; flex-direction: row; justify-content: space-between; align-items: center; font-size: 9.5px; }
+}
+/* A phone held upright: the row nearly edge to edge. */
+@media (max-width: 520px) {
+  .bp-ex__sizes { padding: 8px 6px 0; }
+}
+/* A phone on its side: the heading short, beside the row. */
+@media (max-height: 520px) and (min-width: 521px) {
+  .bp-ex__sizes { padding-top: 6px; }
+  .bp-ex__sizeshead { flex-direction: row; align-items: center; width: auto; gap: 8px; }
+}
+/* A drawing in the room the biggest size's takes, standing on its floor and centred. */
+.bp-ex__keep { flex: none; display: flex; align-items: flex-end; justify-content: center; }
+/* A layer only a bigger size has: its room kept, nothing drawn. */
+.bp-ex__slice--spare { visibility: hidden; }
+.bp-ex__spacer { display: block; flex: none; }
+/* After the title's panel, as wide, what the size chosen yields and how it looks placed: every size's words in one cell,
+   the others hidden, so each box is as tall as its longest. */
+.bp-ex__panel--size { width: min(340px, calc(100vw - 56px)); }
+.bp-ex__sizebox { align-self: stretch; display: grid; border: 1px solid rgba(234, 246, 255, 0.5); background: rgba(2, 10, 24, 0.32); }
+.bp-ex__sizebox > * { grid-area: 1 / 1; min-width: 0; display: flex; flex-direction: column; }
+.bp-ex__sizebox > .is-off { visibility: hidden; }
+.bp-ex__sizebox.is-public { border-color: rgba(255, 197, 107, 0.7); }
+.bp-ex__sizebox.is-public .bp-ex__bh b { color: #ffc56b; }
+.bp-ex__kept { display: inline-flex; align-items: center; gap: 5px; font-weight: 700 !important; letter-spacing: 0.14em; }
+.bp-ex__ytitle { font-family: var(--mono); font-weight: 700; font-size: 15px; letter-spacing: 0.06em; text-transform: uppercase; padding: 9px 10px 2px; color: #fff; overflow-wrap: anywhere; }
+.bp-ex__ylist { margin: 0; padding: 6px 10px 10px; display: grid; gap: 7px; }
+.bp-ex__ylist div { display: grid; grid-template-columns: 74px 1fr; gap: 8px; align-items: baseline; }
+.bp-ex__ylist dt { font-family: var(--mono); font-size: 9.5px; letter-spacing: 0.08em; color: var(--bp-cyan); }
+.bp-ex__ylist dd { margin: 0; font-size: 12.5px; line-height: 1.4; color: #fff; overflow-wrap: anywhere; }
+.bp-ex__desk { display: inline-flex; align-items: center; gap: 5px; margin-left: 8px; padding: 1px 6px; font-family: var(--mono); font-size: 9.5px; font-weight: 700; letter-spacing: 0.12em; color: #05070d; background: #ffb547; text-shadow: none; vertical-align: 1px; white-space: nowrap; }
+.bp-ex__placed { display: flex; align-items: flex-start; gap: 12px; padding: 10px 10px 4px; }
+.bp-ex__placed p { margin: 0; font-size: 12.5px; line-height: 1.45; color: #fff; overflow-wrap: anywhere; }
+.bp-ex__stands { padding: 4px 10px 10px; font-family: var(--mono); font-size: 10px; letter-spacing: 0.04em; color: var(--bp-cyan); }
 /* The narrowest phones: the list's tiles are 64px there, and a ten-letter name broke before its last letter. */
 @media (max-width: 340px) {
   .bp-ex__panel--title .bp-ex__pname { font-size: 10px; }
@@ -25141,7 +25230,7 @@ body:has(.terrainview.is-behind) :is(.terrain-held, .terrain-compiler, .terrain-
 .terrain-slot--hammer.is-on { --terrain-line: #e8c25a; }
 
 /* ---------- The Region Marker (hud/MarkerChip.tsx; DECK-0010 §8.19, owner 2026-12-28) ----------
- * Its own line above the status row, kept while the Marker is on so nothing under it moves as a name comes and goes.
+ * Its own line above the status row, drawn only while a name (or a proof) shows, so the row keeps its place at the top otherwise.
  * The chip: the status row's plate and height, a Signpost and the name in the HUD's capitals, cut with "..." when long;
  * one glow as you cross into a named room. The sheet opens under it as the Aurora's list does. */
 .markerline {
@@ -25287,8 +25376,12 @@ body:has(.terrainview.is-behind) :is(.terrain-held, .terrain-compiler, .terrain-
 .markertier.is-public.is-on { --border-c: #ffb547; }
 .markertier.is-locked .markertier__art { opacity: 0.38; filter: grayscale(0.6) drop-shadow(0 0 2px rgba(0, 0, 0, 0.6)); }
 .markertier.is-locked .markertier__name, .markertier.is-locked .markertier__side { opacity: 0.55; }
-.markertiers__facts { display: flex; flex-direction: column; gap: 2px; min-height: 28px; font-size: 9.5px; letter-spacing: 0.1em; }
+.markertiers__facts { display: flex; flex-direction: column; gap: 2px; min-height: 42px; font-size: 9.5px; letter-spacing: 0.1em; }
 .markertiers__line { color: #fff; }
+/* Who reads the name: one line always, so no size moves the card (public amber with a globe, sealed as the facts). */
+.markertiers__reach { display: inline-flex; align-items: center; gap: 5px; color: var(--fg); min-height: 12px; white-space: nowrap; }
+.markertiers__reach svg { flex: none; }
+.markertiers__facts.is-public .markertiers__reach { color: #ffc56b; }
 .markertiers__note { display: inline-flex; align-items: center; gap: 5px; color: var(--fg); min-height: 12px; }
 .markertiers__note svg { flex: none; }
 .markertiers__facts.is-public .markertiers__note { color: #ffc56b; }

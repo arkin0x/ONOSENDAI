@@ -46,7 +46,7 @@ import { fitStyle, readsInSlot, useSlotFit } from './slotFit'
 
 /** What stands in a prize's slot: a hotbar entry, something held, a shard waiting to be taken, the maker's own picture of it (`outline`: its silhouette alone), the game's picture of what has no slot of its own, or not known. */
 export type PrizeFace =
-  | { kind: 'entry'; id: number }
+  | { kind: 'entry'; id: number; /** A Region Marker of this size, whatever the hotbar holds (its blueprint's sizes). */ tier?: number }
   | { kind: 'held'; e: HeldEntry }
   | { kind: 'shard'; shard: ShardModel }
   | { kind: 'picture'; src: string; outline: boolean }
@@ -72,7 +72,7 @@ function SlotArt({ children, of }: { children: ReactNode; of: unknown }): JSX.El
 
 function Face({ face }: { face: PrizeFace }): JSX.Element {
   const inv = useTerrain((s) => s.inventory)
-  if (face.kind === 'entry') return <ItemFace id={face.id} inv={inv} />
+  if (face.kind === 'entry') return <ItemFace id={face.id} inv={inv} markerTier={face.tier} />
   if (face.kind === 'held') return <HeldFace e={face.e} />
   if (face.kind === 'shard') return <SlotArt of={face.shard}><ShardThumb shard={face.shard} size={SLOT_ART_PX} className="terrain-slot__thumb" /></SlotArt>
   if (face.kind === 'unknown') return <Unknown />

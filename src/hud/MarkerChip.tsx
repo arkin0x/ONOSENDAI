@@ -4,8 +4,9 @@
  * (lib/marker/markerFlag.ts), and nothing during the tutorial.
  *
  * THE CHIP. While you stand in a named h12, in its own line at the top left, above the status row: lucide Signpost and
- * the name in the HUD's capitals, cut with "..." when long. The line is kept whether or not a name is shown, so nothing
- * under it moves as you walk in and out of named rooms. It shows once the room's bags are read, however you came (a
+ * the name in the HUD's capitals, cut with "..." when long. With no name to show the line is not drawn at all, so the
+ * status row sits at the top of the screen as it did before the Marker (owner, 2027-01-01: "chips have a gap between
+ * the top row and top of screen. make it what it was before"). It shows once the room's bags are read, however you came (a
  * walk, a hop, a jump), and glows once each time you cross into a named room. A tap, or Y with nothing else on offer
  * (hud/blueprintUnlockKey.ts), opens the sheet.
  *
@@ -280,7 +281,7 @@ function namedTiers(here: Readonly<Record<number, TierHere>>): TierHere[] {
   return Object.values(here).filter((h) => !!h.title).sort((a, b) => a.tier - b.tier)
 }
 
-/** The Marker's line above the status row: its chip while you stand in a named region, and the sheet under it. */
+/** The Marker's line above the status row: its chip while you stand in a named region, and the sheet under it; nothing otherwise. */
 export function MarkerLine(): JSX.Element | null {
   const tutorial = useTutorial((s) => s.active)
   const seen = useMarkers((s) => s.seen)
@@ -314,7 +315,8 @@ export function MarkerLine(): JSX.Element | null {
   useEscape('chip', open && shown, () => { if (editing) setEditing(false); else showMarkerSheet(false) })
   useEffect(() => { if (!shown && open) showMarkerSheet(false) }, [shown, open])
   useEffect(() => { if (!open) { setEditing(false); setPicked(null) } }, [open])
-  if (!markerOn() || tutorial) return null
+  // No name and no proof: no line, so the status row keeps its place at the top (owner, 2027-01-01).
+  if (!markerOn() || !shown) return null
   const lookupId = room?.lookupId ?? ''
   const gridShown = tier === 12 && !!seen && !!room
   const own = tier === 12 ? ownMarkerHere() : ownMarkerWhereYouStand(tier)

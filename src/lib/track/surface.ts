@@ -227,6 +227,12 @@ export class CourseIndex {
     return out
   }
 
+  /** How thick a piece's deck is `s` along it (its section's slab, under the top), gibsons. */
+  thickAt(piece: number, s: number): number {
+    const pl = this.placed[piece]
+    return pl ? frameAt(pl, Math.max(0, Math.min(pl.L, s)), fr).sec.th : 0
+  }
+
   /** The nearest point of any piece's top to `p` (curls, walls and tubes too), or null where no piece is near. */
   near(p: V3, out: Near): Near | null {
     let bd = Infinity, got = false

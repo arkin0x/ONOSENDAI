@@ -81,3 +81,51 @@ describe('the chase camera through a corkscrew', () => {
     expect(got.leastArm).toBe(1)
   })
 })
+
+describe('the chase camera with the bike wrapped under a deck', () => {
+  // Owner, 2027-01-02: "When I go over the edge in a Hornet, the camera goes WAY WAY close to the back end of the Hornet
+  // and I can barely see. Fixes when I come over the edge to the right side again."
+  const gauntlet = layCourse(GAUNTLET)
+  const index = new CourseIndex(gauntlet.placed)
+
+  it('the Cyber Hornet riding a straight\'s underside at speed keeps its whole chase arm, at every arm', () => {
+    const pl = gauntlet.placed.find((q) => q.def.id === 'ST-64') ?? gauntlet.placed.find((q) => /^ST/.test(q.def.id))!
+    for (const [behind, rise] of [[10, 2], [20, 4], [32, 6]] as const) {
+      const r = freshRider()
+      placeRider(gauntlet, r, pl.index, 4)
+      r.face = 'under'
+      r.v = 128
+      const q = new Quaternion(), fwd = new Vector3(), up = new Vector3(), right = new Vector3(), upSq = new Vector3()
+      let least = 1, frames = 0
+      for (let t = 0; t < 0.4; t += 1 / 60) {
+        stepRider(gauntlet, index, r, 1 / 60, { target: 128, accel: 40, decel: 22, yawRate: 0, push: 0, laneOn: false, laneStrength: 1, jump: 0, top: 128 }, t)
+        if (r.mode !== 'road' || r.face !== 'under' || r.piece !== pl.index) break
+        camFrame(r.camFwd, r.camUp, q)
+        fwd.set(0, 0, -1).applyQuaternion(q)
+        up.set(0, 1, 0).applyQuaternion(q)
+        right.crossVectors(fwd, up).normalize()
+        upSq.crossVectors(right, fwd).normalize()
+        const eye = [r.at[0] + r.camUp[0], r.at[1] + r.camUp[1], r.at[2] + r.camUp[2]]
+        const cam = [0, 1, 2].map((i) => eye[i] - fwd.getComponent(i) * behind + upSq.getComponent(i) * rise)
+        least = Math.min(least, camArmClear(index, eye, cam))
+        frames++
+      }
+      expect(frames, 'frames riding the underside').toBeGreaterThan(10)
+      // Upside down: its up is the world's down.
+      expect(r.camUp[1]).toBeLessThan(-0.9)
+      expect(least, `the arm kept at ${behind} behind`).toBe(1)
+    }
+  })
+
+  it('a camera put through the deck from the underside is still cut', () => {
+    const pl = gauntlet.placed.find((q) => /^ST/.test(q.def.id))!
+    const r = freshRider()
+    placeRider(gauntlet, r, pl.index, 4)
+    r.face = 'under'
+    stepRider(gauntlet, index, r, 1 / 60, { target: 0, accel: 40, decel: 22, yawRate: 0, push: 0, laneOn: false, laneStrength: 1, jump: 0, top: 128 }, 0)
+    const eye = [r.at[0] + r.camUp[0], r.at[1] + r.camUp[1], r.at[2] + r.camUp[2]]
+    // Straight up through the deck to the open air over its top.
+    const cam = [eye[0] - r.camUp[0] * 6, eye[1] - r.camUp[1] * 6, eye[2] - r.camUp[2] * 6]
+    expect(camArmClear(index, eye, cam)).toBeLessThan(0.5)
+  })
+})

@@ -5,8 +5,9 @@
  *
  *   <size>-1-right-ship, -2-lock-upright, -3-locked       each state close up (and the whole screen, -full)
  *
- * Measured from the pixels at twice the size: the space between the button's line and the top of the ink of the word
- * (and of the icon) against the space below it, the width of the button in each state, and that it stays on screen
+ * Measured from the layout to a fraction of a pixel: the space between the button's line and the top of the ink of the
+ * word (its capitals, from the font's own glyph boxes at its baseline) and of the icon (its drawn paths and their
+ * stroke) against the space below it, the width of the button in each state, and that it stays on screen
  * and clear of the compass.
  *
  * LOCAL only: a throwaway identity, every other host refused, every socket answered here, nothing published.
@@ -16,7 +17,6 @@
  */
 import { chromium } from 'playwright'
 import { mkdirSync, writeFileSync } from 'node:fs'
-import { PNG } from 'pngjs'
 import { generateSecretKey, getPublicKey, nip19 } from 'nostr-tools'
 
 const URL = (process.argv[2] ?? 'http://localhost:5300/').replace(/\/?$/, '/'), OUT = process.argv[3] ?? 'lock-label-shots'
@@ -32,8 +32,7 @@ const log = (s) => console.log(`${((Date.now() - began) / 1000).toFixed(0).padSt
 async function fly(size) {
   const phone = size.startsWith('phone')
   const vp = size === 'phone360' ? { width: 360, height: 780 } : phone ? { width: 412, height: 915 } : { width: 1440, height: 900 }
-  // Twice the pixels, so the label's ink is measured to half a CSS pixel.
-  const ctx = await browser.newContext(phone ? { viewport: vp, hasTouch: true, isMobile: true, deviceScaleFactor: 2 } : { viewport: vp, deviceScaleFactor: 2 })
+  const ctx = await browser.newContext(phone ? { viewport: vp, hasTouch: true, isMobile: true, deviceScaleFactor: 1 } : { viewport: vp, deviceScaleFactor: 1 })
   await ctx.route((u) => !/^(https?:\/\/(localhost|127\.0\.0\.1)|data:|blob:)/.test(u.toString()), (r) => r.abort())
   await ctx.routeWebSocket(/.*/, (ws) => {
     if (/^wss?:\/\/(localhost|127\.0\.0\.1)(:\d+)?\//.test(ws.url())) { ws.connectToServer(); return }
@@ -84,38 +83,37 @@ async function fly(size) {
   await run(2000)
   await page.evaluate(() => { const m = document.querySelector('.hamburger-menu[aria-expanded="true"]'); if (m) m.click() })
   await run(1200)
-  const dpr = 2
-  // The ink of the word and the icon inside the button's line, from the pixels: rows (CSS px) with bright ink.
+  // The ink of the word and the icon inside the button's line (1px), in CSS px: the word's capitals from the font's
+  // glyph boxes at its baseline (a zero-height mark laid on it), the icon from its paths' box and their stroke.
   const measure = async (name) => {
     const m = await page.evaluate(() => {
       const b = document.querySelector('.rightship')
       const w = b.querySelector('.rightship__word:not(.is-spare)'), ic = b.querySelector('svg'), k = b.querySelector('.rightship__key')
       const box = (el) => { const r = el.getBoundingClientRect(); return [r.left, r.top, r.right, r.bottom] }
+      const mark = document.createElement('span')
+      mark.style.cssText = 'display:inline-block;width:0;height:0;vertical-align:baseline'
+      w.appendChild(mark)
+      const baseline = mark.getBoundingClientRect().top
+      mark.remove()
+      const cs = getComputedStyle(w)
+      const cx = document.createElement('canvas').getContext('2d')
+      cx.font = `${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`
+      const tm = cx.measureText(w.textContent)
+      const br = b.getBoundingClientRect()
+      const inner = [br.top + 1, br.bottom - 1]
+      const wordInk = [baseline - tm.actualBoundingBoxAscent, baseline + tm.actualBoundingBoxDescent]
+      const g = ic.getBBox(), ir = ic.getBoundingClientRect(), vb = ic.viewBox.baseVal, k2 = ir.height / vb.height
+      const sw = Number(ic.getAttribute('stroke-width') ?? 2) * k2 / 2
+      const iconInk = [ir.top + (g.y - vb.y) * k2 - sw, ir.top + (g.y + g.height - vb.y) * k2 + sw]
       const c = document.querySelector('.compass-3d:not(.compass-3d--bench)') ?? document.querySelector('.compassdock')
-      return { btn: box(b), word: box(w), icon: box(ic), key: k && getComputedStyle(k).display !== 'none' ? box(k) : null, compass: c ? box(c) : null, text: w.textContent, fs: getComputedStyle(b).fontSize, vw: innerWidth }
+      const gap = (ink) => ({ above: +(ink[0] - inner[0]).toFixed(2), below: +(inner[1] - ink[1]).toFixed(2), height: +(ink[1] - ink[0]).toFixed(2) })
+      return { btn: box(b), compass: c ? box(c) : null, text: w.textContent, fs: cs.fontSize, vw: innerWidth, inkWord: gap(wordInk), inkIcon: gap(iconInk), key: k && getComputedStyle(k).display !== 'none' ? box(k) : null }
     })
     const [l, t, r, btm] = m.btn
-    const clip = { x: Math.max(0, l - 70), y: Math.max(0, t - 110), width: Math.min(r - l + 90, m.vw - Math.max(0, l - 70)), height: btm - t + 130 }
-    const png = PNG.sync.read(await page.screenshot({ clip }))
-    await page.screenshot({ path: `${OUT}/${size}-${name}.png`, clip })
-    await page.screenshot({ path: `${OUT}/${size}-${name}-full.png`, scale: 'css' })
-    // Inside the line (1px each side), over one element's columns: the first and last rows with ink brighter than the plate.
-    const ink = (x0, x1) => {
-      const rows = []
-      for (let y = Math.ceil((t + 1.5 - clip.y) * dpr); y < Math.floor((btm - 1.5 - clip.y) * dpr); y++) {
-        let on = false
-        for (let x = Math.ceil((x0 - clip.x) * dpr); x < Math.floor((x1 - clip.x) * dpr) && !on; x++) {
-          const i = (y * png.width + x) * 4
-          if (Math.max(png.data[i], png.data[i + 1]) > 140) on = true
-        }
-        if (on) rows.push(y)
-      }
-      if (!rows.length) return null
-      const top = rows[0] / dpr + clip.y, bottom = (rows.at(-1) + 1) / dpr + clip.y
-      return { above: +(top - (t + 1)).toFixed(2), below: +((btm - 1) - bottom).toFixed(2), height: +(bottom - top).toFixed(2) }
-    }
-    const word = ink(m.word[0], m.word[2]), icon = ink(m.icon[0], m.icon[2])
-    return { ...m, inkWord: word, inkIcon: icon }
+    const x = Math.max(0, l - 70)
+    await page.screenshot({ path: `${OUT}/${size}-${name}.png`, clip: { x, y: Math.max(0, t - 110), width: Math.min(r + 20, m.vw) - x, height: btm - t + 130 }, timeout: 180_000 })
+    await page.screenshot({ path: `${OUT}/${size}-${name}-full.png`, timeout: 180_000 })
+    return m
   }
   const press = async () => { if (phone) await page.locator('.rightship.is-on').tap(); else await page.locator('.rightship.is-on').click() }
   await page.evaluate(async () => (await import('/src/store/shipAttitude.ts')).shipTurn(0, -0.25, 0.9))

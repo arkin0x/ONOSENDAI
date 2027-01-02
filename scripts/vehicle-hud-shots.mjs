@@ -48,6 +48,7 @@ const PARTS = {
   look: '.racerpad.racerlook',
   middle: '.racer-middle',
   exit: '.vehicle-exit',
+  view: '.vehicle-view',
   // The seat's display as drawn, whichever craft's (terrain/ShipScreenHud.tsx).
   'speed (seat)': '.ship-screen-hud__box',
   'speed (behind)': '.ship-speed',
@@ -133,7 +134,23 @@ for (const screen of SCREENS.filter((x) => !wanted.length || wanted.includes(x.n
   check(name, 'in the Hornet on the deck (its slot tapped)', s1.seated === 'hornet' && s1.riding, JSON.stringify(s1))
   await dismiss()
   const outside = () => page.evaluate(async () => (await import('/src/store/followView.ts')).useFollowView.getState().outside)
-  const view = async (out) => { if ((await outside()) !== out) await page.keyboard.press('KeyV'); await page.waitForTimeout(1200); await frames(20) }
+  // Seat or behind with VIEW (GO in the seat) at the bike's bottom right, tapped as a finger would; V with the keys.
+  // What the button reads before and after is kept, and whether the view changed.
+  const viewTaps = []
+  const view = async (out) => {
+    const was = await outside()
+    if (was !== out) {
+      const b = page.locator('.vehicle-view .terraindock__btn').first()
+      const word = (await b.count()) ? (await b.innerText()).trim().split(/\s+/)[0] : null
+      if (touch && word) await b.tap(); else await page.keyboard.press('KeyV')
+      await page.waitForTimeout(1200)
+      const now = await outside()
+      const after = (await b.count()) ? (await b.innerText()).trim().split(/\s+/)[0] : null
+      viewTaps.push({ how: touch && word ? `tapped ${word}` : 'V', from: was ? 'behind' : 'seat', to: now ? 'behind' : 'seat', reads: after })
+      check(name, `${touch && word ? `VIEW button (read ${word}) tapped` : 'V pressed'} riding: ${was ? 'behind' : 'seat'} to ${out ? 'behind' : 'seat'}, now reads ${after}`, now === out)
+    } else await page.waitForTimeout(1200)
+    await frames(20)
+  }
   const box = async (sel) => { const el = page.locator(sel).first(); return (await el.count()) ? await el.boundingBox() : null }
 
   // The lever up to the second or third stage: a thumb's slide on a touch screen, W held with the keys.
@@ -223,11 +240,11 @@ for (const screen of SCREENS.filter((x) => !wanted.length || wanted.includes(x.n
     if (passing.length) console.log(`[${name}]   ${where}: a marker on its place passes under: ${passing.join(', ')}`)
     const off = boxes.filter((b) => b.x < -0.5 || b.y < -0.5 || b.x + b.w > vw + 0.5 || b.y + b.h > vh + 0.5).map((b) => b.part)
     const shown = Object.entries(gone).filter(([, v]) => v).map(([k]) => k)
-    const need = ['steer', 'throttle', 'jump', 'look', 'exit', 'lap'].filter((p) => !boxes.some((b) => b.part === p))
+    const need = ['steer', 'throttle', 'jump', 'look', 'exit', 'view', 'lap'].filter((p) => !boxes.some((b) => b.part === p))
     check(name, `${where}: no HUD boxes cross (${boxes.length} boxes)`, hits.length === 0, hits.join(', '))
     check(name, `${where}: nothing off screen`, off.length === 0, off.join(', '))
     check(name, `${where}: hotbar, bottom row, menu, chat and compass gone`, shown.length === 0, shown.join(', '))
-    check(name, `${where}: STEER, THROTTLE, JUMP, LOOK, EXIT and the lap timer all shown`, need.length === 0, need.join(', '))
+    check(name, `${where}: STEER, THROTTLE, JUMP, LOOK, EXIT, VIEW and the lap timer all shown`, need.length === 0, need.join(', '))
     table.push({ size: name, view: where, boxes: boxes.length, crossings: hits, markerPassing: passing, offScreen: off, stillShown: shown, missing: need })
     writeFileSync(`${OUT}/boxes-${where}-${name}.json`, JSON.stringify(got, null, 1))
   }

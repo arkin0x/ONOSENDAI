@@ -202,8 +202,8 @@ function DockView({ veil }: { veil: string }): JSX.Element {
   return <ModeButton veil={veil} behind={useFollowView((s) => s.on)} press={pressViewInGo} />
 }
 
-/** The mode button's two faces in GO's row, GO and VIEW behind you: GO's own (DockView), and a ride's (hud/RideDock.tsx). */
-function ModeButton({ veil, behind, press }: { veil: string; behind: boolean; press: () => void }): JSX.Element {
+/** The mode button's two faces in GO's row, GO and VIEW behind you: GO's own (DockView), a ride's (hud/RideDock.tsx), and a vehicle's (hud/VehicleHud.tsx). */
+export function ModeButton({ veil, behind, press }: { veil: string; behind: boolean; press: () => void }): JSX.Element {
   if (behind) {
     return (
       <button

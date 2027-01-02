@@ -212,7 +212,7 @@ for (const screen of SCREENS.filter((x) => !wanted.length || wanted.includes(x.n
           // 'off') goes where the world puts it and passes under the HUD as you turn: a crossing of it is told, not
           // failed. One behind you stands on the screen's edge where the HUD leaves room ('back'): that one is checked.
           const onWorld = part === 'earth' && e.dataset.mode !== 'back'
-          boxes.push({ part: label + (onWorld ? ` (in front, ${e.dataset.mode})` : ' (behind, on the edge)'), onWorld, x: Math.round(r.left * 10) / 10, y: Math.round(r.top * 10) / 10, w: Math.round(r.width * 10) / 10, h: Math.round(r.height * 10) / 10 })
+          boxes.push({ part: label + (part !== 'earth' ? '' : onWorld ? ` (in front, ${e.dataset.mode})` : ' (behind, on the edge)'), onWorld, x: Math.round(r.left * 10) / 10, y: Math.round(r.top * 10) / 10, w: Math.round(r.width * 10) / 10, h: Math.round(r.height * 10) / 10 })
         }
       }
       const gone = {}

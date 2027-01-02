@@ -21,12 +21,12 @@ import { create } from 'zustand'
 import { trackBuilderOn } from '../lib/track/builder/flag'
 import { builderKit } from '../lib/track/builder/kits'
 import { stepMove } from '../lib/track/builder/build'
-import { FLOOR_CLEAR, ORBIT_HOME, OrbitGestures, clampZoom, glideHome, isHome, orbitEye, orbitTarget } from '../lib/track/builder/orbit'
+import { FLOOR_CLEAR, ORBIT_HOME, OrbitGestures, clampZoom, glideHome, isHome, orbitEye, orbitTarget, type Orbit } from '../lib/track/builder/orbit'
 import { ghostSteps, openSocket, trackBuilder, useTrackBuilder } from '../store/trackBuilder'
 import { isSceneCanvas } from './sceneCanvas'
 
 /** The camera's own turn, tilt and reach, set by a drag, a pinch or the wheel. */
-export const builderOrbit = { ...ORBIT_HOME }
+export const builderOrbit: Orbit = { ...ORBIT_HOME }
 /** Whether the camera is off its default view: RECENTER shows only then (terrain/TrackBuilderHud.tsx). */
 export const useBuilderOrbitOff = create<{ off: boolean }>(() => ({ off: false }))
 /** RECENTER's glide under way (orbit.ts glideHome). */

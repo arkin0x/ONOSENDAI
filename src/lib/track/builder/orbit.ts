@@ -17,8 +17,10 @@
 
 import { Vector3 } from 'three'
 
+export interface Orbit { yaw: number; pitch: number; zoom: number }
+
 /** The default view: behind the open end, 0.8 rad (46 degrees) over its deck, at the ghost's own reach. */
-export const ORBIT_HOME = { yaw: 0, pitch: 0.8, zoom: 1 } as const
+export const ORBIT_HOME: Readonly<Orbit> = { yaw: 0, pitch: 0.8, zoom: 1 }
 /** Nearly straight down (86 degrees): never over the top, where the view would flip. */
 export const PITCH_MAX = 1.5
 /** Just under the deck's level (about 9 degrees below it), to see a piece's underside and a jump's lip side on. */
@@ -34,8 +36,6 @@ export const DRAG_PX = 8
 export const TWO_FINGER_PX = 10
 /** Gibsons at the kit's size (times its scale) the camera keeps over the ground where the track was begun. */
 export const FLOOR_CLEAR = 4
-
-export interface Orbit { yaw: number; pitch: number; zoom: number }
 
 export const clampPitch = (p: number): number => Math.max(PITCH_MIN, Math.min(PITCH_MAX, p))
 export const clampZoom = (z: number): number => Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, z))

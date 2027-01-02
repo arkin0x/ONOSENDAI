@@ -8,10 +8,13 @@
  * each verified blob back as flat columns with transferred buffers, so the
  * handoff is a pointer move rather than a million-object structured clone.
  *
- * Raw blob bytes are kept in the Cache API keyed by URL: a reload skips the
- * network entirely but still re-verifies, which is cheap here and means the
- * cache is never trusted, only reused. Every browser-only API is feature
- * checked so importing this module under node (tests, SSR tooling) is safe.
+ * Raw blob bytes are kept in the Cache API keyed by URL while the page has no
+ * stored snapshot of the built index (lib/hyperspace/lineStore.ts): a reload then
+ * skips the network but still re-verifies, which is cheap here and means the
+ * cache is never trusted, only reused. Once a snapshot was adopted the cache is
+ * only read (`cache: 'read'`), and on a preview host not touched (`'off'`). Every browser-only
+ * API is feature checked so importing this module under node (tests, SSR
+ * tooling) is safe.
  */
 
 import { sha256Hex } from 'cyberspace-core'
@@ -25,6 +28,7 @@ import {
 } from '../lib/hyperspace/headers'
 import { shouldSkipBlob, type HeadersManifest } from '../lib/hyperspace/headerSync'
 import { fetchBytes, type DownloadLimits } from '../lib/hyperspace/download'
+import { HEADERS_CACHE_NAME } from '../lib/hyperspace/lineStore'
 
 export interface HeadersRequest {
   type: 'sync'
@@ -38,7 +42,19 @@ export interface HeadersRequest {
    * hashes into none.
    */
   skip?: Array<[number, number]>
+  /**
+   * What to do with the Cache API (lib/hyperspace/lineStore.ts: one copy, or
+   * none). Absent means 'use'.
+   */
+  cache?: HeaderCacheUse
 }
+
+/**
+ * 'use': look there first and keep each download (no snapshot stored yet).
+ * 'read': look there, keep nothing (a snapshot holds the line; the page drops
+ * the cache after this sync). 'off': neither (a preview host).
+ */
+export type HeaderCacheUse = 'use' | 'read' | 'off'
 
 export type HeadersResponse =
   | { type: 'progress'; startHeight: number; verified: number; count: number }
@@ -47,7 +63,7 @@ export type HeadersResponse =
   | { type: 'blob-failed'; startHeight: number; count: number; reason: string }
   | { type: 'done' }
 
-const CACHE_NAME = 'onosendai:headers-v1'
+const CACHE_NAME = HEADERS_CACHE_NAME
 
 /** Throttle progress posts; per-record reporting would flood the channel. */
 const PROGRESS_INTERVAL_MS = 120
@@ -86,8 +102,10 @@ async function openCache(): Promise<Cache | null> {
  * network. Throws with a human reason; the caller turns that into a
  * blob-failed message.
  */
-async function loadBlobBytes(url: string, expectedSha256: string): Promise<Uint8Array> {
-  const cache = await openCache()
+async function loadBlobBytes(url: string, expectedSha256: string, use: HeaderCacheUse): Promise<Uint8Array> {
+  // 'read' must not make the store again once it is gone: has() before open().
+  const kept = use === 'use' || (use === 'read' && typeof caches !== 'undefined' && await caches.has(CACHE_NAME).catch(() => false))
+  const cache = kept ? await openCache() : null
   if (cache) {
     try {
       const hit = await cache.match(url)
@@ -106,7 +124,7 @@ async function loadBlobBytes(url: string, expectedSha256: string): Promise<Uint8
   if ((await digestHex(bytes)) !== expectedSha256) {
     throw new Error('blob bytes do not match the manifest sha256')
   }
-  if (cache) {
+  if (cache && use === 'use') {
     try {
       await cache.put(url, new Response(bytes))
     } catch { /* cache write is best effort */ }
@@ -120,7 +138,7 @@ function post(msg: HeadersResponse, transfer?: Transferable[]): void {
 }
 
 self.onmessage = async (event: MessageEvent<HeadersRequest>) => {
-  const { manifest, manifestUrl, skip = [] } = event.data
+  const { manifest, manifestUrl, skip = [], cache = 'use' } = event.data
   const embedded = new Map(EMBEDDED_CHECKPOINTS.map((c) => [c.height, c.blockHash]))
   const manifestCp = new Map(manifest.checkpoints.map((c) => [c.height, c.blockHash]))
 
@@ -168,7 +186,7 @@ self.onmessage = async (event: MessageEvent<HeadersRequest>) => {
 
     let bytes: Uint8Array
     try {
-      bytes = await loadBlobBytes(new URL(blob.file, manifestUrl).toString(), blob.sha256)
+      bytes = await loadBlobBytes(new URL(blob.file, manifestUrl).toString(), blob.sha256, cache)
     } catch (err) {
       fail(err instanceof Error ? err.message : String(err))
       continue

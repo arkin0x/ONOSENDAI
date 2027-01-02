@@ -19,11 +19,17 @@
  * the row replay then only covers what arrived after the snapshot. A height the relay has no anchor for still counts as covered;
  * without that, a single genuinely missing block would be re-queried on every
  * load forever. Blob-verified heights are deliberately NOT persisted in
- * 'covered': the Cache API holds the raw blobs and re-verification is cheap,
- * and if the manifest ever vanishes those heights must become the relay's
- * job again. Rows the blobs supersede are pruned from IndexedDB after sync
- * (and subtracted from 'covered') so the stops store holds relay-sourced
- * heights only.
+ * 'covered': the snapshot holds them (or, until one is stored, the Cache API's
+ * raw blobs, which re-verify cheaply), and if the manifest ever vanishes those
+ * heights must become the relay's job again.
+ *
+ * One big copy, not two (lineStore.ts): the raw blobs are cached only while no
+ * snapshot is stored, and dropped once one is written and read back, or
+ * adopted. On a preview host neither is kept; the line lives in memory.
+ *
+ * Rows the blobs supersede are pruned from IndexedDB after sync (and
+ * subtracted from 'covered') so the stops store holds relay-sourced heights
+ * only.
  *
  * The stop index is a module-level mutable singleton, the cameraPose
  * convention: bulk data React must never re-render on. Components watch
@@ -65,7 +71,8 @@ import {
   STOPS_STORE,
 } from './idb'
 import { bootSnapshotDue, copySliced, getSnapshot, putSnapshot, tailSnapshotDue } from './snapshotStore'
-import { errorLine } from './snapshotRecord'
+import { deleteSnapshotRecord, errorLine, verifySnapshotRecord } from './snapshotRecord'
+import { dropHeaderCache, lineInMemory } from './lineStore'
 
 // ---------------------------------------------------------------------------
 // Pure helpers (exported for tests)
@@ -309,8 +316,27 @@ let blobCovered: Array<[number, number]> = []
 /** What the adopted snapshot holds; its rows are in the index, not in IDB. */
 let snapshotCovered: Array<[number, number]> = []
 
-/** How the last boot's header phase went, for the HUD and for tests. */
-export const syncStats = { blobsVerified: 0, blobsSkipped: 0, skippedHeights: 0, cacheCovered: [] as Array<[number, number]> }
+/**
+ * How the last boot's header phase went, for the HUD and for tests. The last
+ * four say which copy of the line this page keeps (lineStore): `headerCacheDropped`
+ * when the raw blob cache was let go because a snapshot holds the line.
+ */
+export const syncStats = {
+  blobsVerified: 0,
+  blobsSkipped: 0,
+  skippedHeights: 0,
+  cacheCovered: [] as Array<[number, number]>,
+  inMemory: false,
+  snapshotAdopted: false,
+  snapshotVerified: false,
+  headerCacheDropped: false,
+}
+
+/** Let the raw blobs go: the snapshot holds every height they would give. */
+async function releaseHeaderCache(): Promise<void> {
+  await dropHeaderCache()
+  syncStats.headerCacheDropped = true
+}
 /** Rows delivered by verified blobs, for the source label. */
 let blobRows = 0
 /** Index size and wall clock at the last snapshot write (or adoption), the
@@ -320,6 +346,10 @@ let snapshotAt = 0
 /** Writes failed in a row (snapshotStore tailSnapshotDue). */
 let snapshotFailures = 0
 let snapshotWriting = false
+/** A preview host: no snapshot and no raw blob cache, the line in memory (lineStore). */
+let inMemory = false
+/** Whether this boot adopted a stored snapshot: then the raw blobs are read if kept, never cached again, and dropped after the header phase. */
+let snapshotAdopted = false
 let knownTip: number | null = null
 let metaChain: Promise<void> = Promise.resolve()
 let currentStatus: 'loading-cache' | 'syncing' | 'ready' | 'error' = 'loading-cache'
@@ -457,7 +487,7 @@ function validSnapshotMeta(v: unknown): v is { snapshot: unknown; coveredAtSnaps
  * quiescent tail) there is at most a sliver pending.
  */
 async function persistSnapshot(): Promise<void> {
-  if (!db || snapshotWriting) return
+  if (!db || snapshotWriting || inMemory) return
   const database = db
   snapshotWriting = true
   try {
@@ -469,13 +499,21 @@ async function persistSnapshot(): Promise<void> {
     const snapshot = await serializeIndexSliced(anchorIndex, copySliced)
     if (snapshot) {
       // Read now: the buffers leave with the worker.
-      const count = snapshot.count
+      const expect = { version: snapshot.version, count: snapshot.count, maxHeight: snapshot.maxHeight }
       // Timed even if it fails: the tail asks again by this clock, and a write
       // that cannot land must not copy the whole index at every new block.
       snapshotAt = Date.now()
       await putSnapshot(database, { snapshot, coveredAtSnapshot })
-      snapshotSize = count
+      snapshotSize = expect.count
       snapshotFailures = 0
+      // Only a snapshot read back lets the raw blobs go: until then they are
+      // what the next boot rebuilds from without the network.
+      if (await verifySnapshotRecord(database, expect)) {
+        syncStats.snapshotVerified = true
+        await releaseHeaderCache()
+      } else {
+        console.warn('[hyperspace] the stored stop index did not read back; keeping the header files')
+      }
     }
   } catch (e) {
     // Best effort, not silent: this catch hid the record outgrowing a put.
@@ -510,18 +548,32 @@ async function loadCache(cb: SyncCallbacks): Promise<void> {
   // to the plain replay unchanged; so does any invalid or missing snapshot.
   let coveredAtSnapshot: Array<[number, number]> = []
   let adopted = 0
-  try {
-    const snapMeta = await getSnapshot(db)
-    if (validSnapshotMeta(snapMeta) && adoptSnapshot(anchorIndex, snapMeta.snapshot)) {
-      adopted = anchorIndex.size - before
-      coveredAtSnapshot = snapMeta.coveredAtSnapshot
-      snapshotCovered = coveredAtSnapshot
-      snapshotSize = anchorIndex.size
-      snapshotAt = Date.now()
-      cb.onLoaded(anchorIndex.size)
-      scheduleBump(cb)
-    }
-  } catch { /* snapshot read is best effort; the row replay below covers it */ }
+  if (inMemory) {
+    // A preview keeps no big copy, and lets go of any an earlier build left.
+    await deleteSnapshotRecord(db).catch(() => { /* best effort */ })
+    await dropHeaderCache()
+  } else {
+    try {
+      const snapMeta = await getSnapshot(db)
+      if (validSnapshotMeta(snapMeta) && adoptSnapshot(anchorIndex, snapMeta.snapshot)) {
+        adopted = anchorIndex.size - before
+        coveredAtSnapshot = snapMeta.coveredAtSnapshot
+        snapshotCovered = coveredAtSnapshot
+        snapshotSize = anchorIndex.size
+        snapshotAt = Date.now()
+        snapshotAdopted = true
+        syncStats.snapshotAdopted = true
+        cb.onLoaded(anchorIndex.size)
+        scheduleBump(cb)
+      } else if (snapMeta !== undefined && before === 0) {
+        // A snapshot this boot refused (corrupt, or an older shape) is only
+        // weight and a wasted read at every boot: the line rebuilds from the
+        // header files, and the next write stores a good one.
+        console.warn('[hyperspace] the stored stop index was unusable; rebuilding it')
+        await deleteSnapshotRecord(db).catch(() => { /* the next write replaces it */ })
+      }
+    } catch { /* snapshot read is best effort; the row replay below covers it */ }
+  }
   // Only replay heights neither the snapshot nor the blobs delivered. With
   // neither this is one unbounded stretch, i.e. exactly the old full replay.
   for (const [start, end] of replayStretches(coveredAtSnapshot, blobCovered)) {
@@ -654,8 +706,8 @@ function startTail(cb: SyncCallbacks): void {
 
 /**
  * After a successful blob sync the IndexedDB rows inside blob ranges are
- * redundant weight (the Cache API already holds those heights in 48 bytes a
- * block); drop them and shrink 'covered' to match, so the stops store holds
+ * redundant weight (the blobs give those heights at every boot the snapshot
+ * does not cover); drop them and shrink 'covered' to match, so the stops store holds
  * relay-sourced heights only. Idempotent, best effort, after ready.
  */
 async function pruneBlobCovered(): Promise<void> {
@@ -688,6 +740,8 @@ export async function runAnchorSync(cb: SyncCallbacks): Promise<void> {
   running = true
 
   setStatus(cb, 'loading-cache')
+  inMemory = lineInMemory()
+  syncStats.inMemory = inMemory
   try {
     db = await openDb()
   } catch {
@@ -745,7 +799,7 @@ export async function runAnchorSync(cb: SyncCallbacks): Promise<void> {
         // Progress counted the discarded blob's verified rows; none of them landed.
         cb.onLoaded(anchorIndex.size)
       },
-    }, syncStats.cacheCovered)
+    }, syncStats.cacheCovered, inMemory ? 'off' : snapshotAdopted ? 'read' : 'use')
     blobCovered = result.covered
     syncStats.blobsSkipped = result.skipped
     syncStats.skippedHeights = result.skippedHeights
@@ -759,6 +813,10 @@ export async function runAnchorSync(cb: SyncCallbacks): Promise<void> {
   } else {
     cb.onSource('relay')
   }
+  // The adopted snapshot holds the line, so raw blobs kept beside it (every
+  // player from before one copy) are a second copy. Dropped only now, so a blob
+  // the snapshot did not reach was read from them rather than downloaded again.
+  if (snapshotAdopted) void releaseHeaderCache()
 
   for (;;) {
     try {

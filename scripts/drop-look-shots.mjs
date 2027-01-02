@@ -5,7 +5,7 @@
  * are answered here).
  *
  * For each pair of the eight materials (Hullplate, Chromeblade, Darkglass, Strut, Coil, Thruster, Lens, Mossweave), in
- * an open cleared to the sky: each placed as a block 3 cells ahead, its drop floating in the cell beside it.
+ * an open cleared to the sky: each placed as a block 5 cells ahead, its drop floating one cell over; one above the other.
  *   <LABEL>-<size>-pair<n>-held.png     the drops held where they float (homing waits while a pickup waits for storage:
  *                                       store/quarryHoming.ts; a stand-in drop far off "landing" holds them)
  *   <LABEL>-<size>-pair<n>-held-zoom.png  the same, the middle of the screen
@@ -43,7 +43,7 @@ for (const name of (process.env.SIZES ?? '412x915,1440x900').split(',')) {
   const page = await ctx.newPage()
   page.setDefaultTimeout(120_000); page.setDefaultNavigationTimeout(120_000)
   page.on('pageerror', (e) => { bad++; console.log(`[${name}] page error: ${e.message}`) })
-  page.on('console', (m) => { if (/shader|WebGLProgram|GLSL|program not valid/i.test(m.text()) && m.type() !== 'log') { bad++; console.log(`[${name}] console ${m.type()}: ${m.text().slice(0, 1500)}`) } })
+  page.on('console', (m) => { if ((m.type() === 'error' && /shader|WebGL|GLSL|program/i.test(m.text())) || /program not valid|Too many attributes/.test(m.text())) { bad++; console.log(`[${name}] console ${m.type()}: ${m.text().slice(0, 1500)}`) } })
   const sk = generateSecretKey(); const pk = getPublicKey(sk); const ns = nip19.nsecEncode(sk)
   await page.addInitScript(([pk, ns]) => { try { localStorage.setItem('onosendai:live', '0'); localStorage.setItem('onosendai:nsec', ns); localStorage.setItem('onosendai:signer', JSON.stringify({ kind: 'local', pubkey: pk, nsec: ns })) } catch {} }, [pk, ns])
   await page.goto(URL)
@@ -80,7 +80,7 @@ for (const name of (process.env.SIZES ?? '412x915,1440x900').split(',')) {
   })
   console.log(`[${name}] walker ${base.at.join(',')} axis ${base.ax} sign ${base.sg}`)
   const v = page.viewportSize()
-  const zoom = (path) => page.screenshot({ path, clip: { x: v.width * 0.15, y: v.height * 0.35, width: v.width * 0.7, height: v.height * 0.3 }, timeout: 90_000 })
+  const zoom = (path) => page.screenshot({ path, clip: { x: v.width * 0.1, y: v.height * 0.27, width: v.width * 0.8, height: v.height * 0.46 }, timeout: 90_000 })
 
   for (let n = 0; n < PAIRS.length; n++) {
     const pair = PAIRS[n]
@@ -90,10 +90,11 @@ for (const name of (process.env.SIZES ?? '412x915,1440x900').split(',')) {
       const s = t.terrainSession
       const { at, ax, sg } = base
       const side = ax === 0 ? 2 : 0
-      const cellAt = (d, o) => { const c = [at[0], at[1], at[2]]; c[ax] += sg * d; c[side] += o; return c }
-      // Each placed 3 cells ahead, its drop in the cell beside it; the two materials three cells apart, so no two pieces join.
-      const placed = pair.map((id, j) => ({ id, c: cellAt(3, j === 0 ? -2 : 1) }))
-      const drops = pair.map((id, j) => ({ id, c: cellAt(3, j === 0 ? -1 : 2) }))
+      const cellAt = (d, o, up) => { const c = [at[0], at[1] + up, at[2]]; c[ax] += sg * d; c[side] += o; return c }
+      // Each placed 5 cells ahead, its drop one cell over from it; the first material a row above the second, a cell
+      // between, so no two pieces join and both fit a phone's narrow view.
+      const placed = pair.map((id, j) => ({ id, c: cellAt(5, -1, j === 0 ? 1 : -1) }))
+      const drops = pair.map((id, j) => ({ id, c: cellAt(5, 1, j === 0 ? 1 : -1) }))
       for (const slot of s.world.slots) {
         const gen = new Uint8Array(32768).fill(1)
         for (let y = 0; y < 32; y++) for (let z = 0; z < 32; z++) for (let x = 0; x < 32; x++) if (32 * slot.off[1] + y - at[1] > -3) gen[x | (z << 5) | (y << 10)] = 0

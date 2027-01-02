@@ -8,7 +8,7 @@
  * | moving | along and across in the piece's own two numbers, by your speed and heading, in substeps of at most 1 g |
  * | your heading | kept against the road's way, carried along the surface as you go (a flat curve drifts you outward unless you steer or the lane holds you), turned by the steering |
  * | the lane | LANE's pull (lib/track/lane.ts) on the top face only: the underside is not the lane's side |
- * | joints | past a piece's end you are on the next one, the same distance across: a hand-over, not a search |
+ * | joints | past a piece's end you are on the next one, the same distance across: a hand-over, not a search (between glass tubes at a roll, the same place round the ring, on the same side of the glass) |
  * | edges | over a thick edge (2 g) you wrap round it onto the underside and ride on, upside down; where a tunnel closes overhead you come out at the other edge |
  * | open ends | off a kicker's lip, a landing's mouth or a blade edge you are in the air: you keep your speed and fall at the walk's gravity until a deck catches you (its top or its underside, flat or curled: whichever face you come down on) |
  * | several parts | where a piece's parts part (the Braid's barrel into three tubes, the Island's two roads) you go on to the one under you (lib/track/course.ts handOver) |
@@ -191,6 +191,12 @@ function takeOff(r: Rider, launch: number): void {
   r.lane = 0
 }
 
+/** Across a glass tube's joint where one end lays its line on the crown and the other on the floor: the same glass, the other face of it. */
+function flipFace(r: Rider): void {
+  if (r.face === 'top') r.face = 'under'
+  else if (r.face === 'under') r.face = 'top'
+}
+
 /**
  * Over an edge or along the section: the face you are on after a move across, or 'air' at a blade. Mutates r.face, r.w.
  */
@@ -206,7 +212,8 @@ function settleFace(pl: Placed, r: Rider, ds = 0, dw = 0, noWrap = false): 'ok' 
       // A tube piece (its curls rise into a glass tube: the Barrel, its Bend, the Bore, the Braids, the Drop) is one
       // surface: across its weld you go on round on the face you are on; where its curls have not met, off a tip you
       // leave the surface, never round the edge onto the other face (inside the Bore, that was the outside of the pipe).
-      const tube = !!pl.def.open || !!pl.def.glassAll
+      // The glass tube set's open pieces (`wrap`) wrap over their thick lips onto the other face: the way out of a channel onto its skin.
+      const tube = (!!pl.def.open || !!pl.def.glassAll || !!pl.def.glassTube) && !pl.def.wrap
       if (edgesMeet(pl, r.s)) { r.w = r.w > eR ? eL + over : eR - over; continue }
       // Where a tube opens out under you (its tip drawing back across faster than you are going out across), you ride
       // the tip as it unwinds; steered off it, you leave.
@@ -285,6 +292,7 @@ function roadStep(course: Ridden, r: Rider, h: number, input: RideInput, at: num
     r.s -= pl.L
     r.piece = to.piece
     r.w = to.w
+    if (to.flip) flipFace(r)
     pl = course.placed[r.piece]
   } else if (r.s < 0) {
     const to = handOver(course, pl, false, r.w)
@@ -293,6 +301,7 @@ function roadStep(course: Ridden, r: Rider, h: number, input: RideInput, at: num
     r.s += prev.L
     r.piece = prev.index
     r.w = to.w
+    if (to.flip) flipFace(r)
     pl = prev
   }
   if (settleFace(pl, r, ds, dw, !!input.hover) === 'air') {

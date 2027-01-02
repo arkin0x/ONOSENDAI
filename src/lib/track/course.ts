@@ -18,9 +18,14 @@ import { Matrix4, Vector3 } from 'three'
 import { CHECK_LINE_S, GATE_LINE_S, SEC_N, edgeL, edgeR, pieceDef, pieceFrames, sectionOf, type PieceDef, type Section } from './pieces'
 import { pieceLane, placeLane, type Lane } from './laneData'
 import { kitPiece, type RoundJoin } from './showoff'
+import { GT_OUT, GT_R, connectorDrop, glassSide, type GlassSide } from './glassTubes'
 
-/** A piece, or the air after a kicker's lip: `gap` gibsons forward to the landing's mouth, level again and back down at the height the kicker began. */
-export type CourseStep = { id: string; m?: boolean; rev?: boolean } | { gap: number }
+/**
+ * A piece, or the air after a kicker's lip: `gap` gibsons forward to the landing's mouth, level again and back down at
+ * the height the kicker began. A glass tube (lib/track/glassTubes.ts) may be laid rolled round the ring's axis, `roll`
+ * degrees to the right: the ring turned round its own middle is the same ring, so it joins at any roll.
+ */
+export type CourseStep = { id: string; m?: boolean; rev?: boolean; roll?: number } | { gap: number }
 
 export interface CourseDef {
   id: string
@@ -37,7 +42,15 @@ export interface CourseDef {
  * at `from` and each of `to`'s at `at` (radians toward the rider's right): the nearest round, as far across as it was
  * round it (the Braid's barrel and its three tubes).
  */
-export type Hand = { to: number[]; kind: 'same' } | { to: number[]; kind: 'round'; R: number; from: number; at: number[] }
+export type Hand =
+  | { to: number[]; kind: 'same' }
+  | { to: number[]; kind: 'round'; R: number; from: number; at: number[] }
+  /**
+   * 'ring': between two glass tubes (lib/track/glassTubes.ts) laid at a roll round the ring's axis (`roll` radians to the
+   * right), or whose ends lay their lines on different sides of the glass (`from`, `at`: 'in' the floor, 'out' the
+   * crown): the same place round the ring, on the same side of the glass (ringHand).
+   */
+  | { to: number[]; kind: 'ring'; roll: number; from: GlassSide; at: GlassSide }
 
 const p = (id: string, o: { m?: boolean; rev?: boolean } = {}): CourseStep => ({ id, ...o })
 
@@ -132,6 +145,11 @@ export interface Placed {
   course: string
   shard: number
   part: number
+  /** A glass tube's ends as laid (lib/track/glassTubes.ts glassSide): which side of the glass each lays its line on; null off the set. */
+  ringStart: GlassSide | null
+  ringEnd: GlassSide | null
+  /** The roll it was laid at round the ring's axis, radians to the right (CourseStep roll). */
+  roll: number
   /** The lane of its underside, a road too (a piece with two faces: the Pane), else null. */
   laneUnder: Lane | null
   /** The end you leave by is a lip, the end you come in by a mouth: you fly off either, never wrap. */
@@ -176,11 +194,28 @@ export interface Course {
 const S = new Matrix4().makeScale(-1, 1, 1)
 const Y180 = new Matrix4().makeRotationY(Math.PI)
 
+/** A piece's exit connector in its own space: its path's end, moved down to the floor line at a glass tube's crown end. */
 function exitMatrix(def: PieceDef): Matrix4 {
   const f = pieceFrames(def), i = (f.n - 1) * 3
   const R = new Vector3().fromArray(f.R, i), U = new Vector3().fromArray(f.U, i), T = new Vector3().fromArray(f.T, i)
-  return new Matrix4().makeBasis(R, U, T.negate()).setPosition(new Vector3().fromArray(f.p, i))
+  const m = new Matrix4().makeBasis(R, U, T.negate()).setPosition(new Vector3().fromArray(f.p, i))
+  const drop = connectorDrop(glassSide(def, 'exit'))
+  return drop ? m.multiply(new Matrix4().makeTranslation(0, drop, 0)) : m
 }
+/** A piece's entry connector in its own space: the origin, or the floor line under a crown entry. */
+function entryMatrix(def: PieceDef): Matrix4 {
+  return new Matrix4().makeTranslation(0, connectorDrop(glassSide(def, 'entry')), 0)
+}
+/** The roll of a socket round the glass ring's axis (GT_R over its floor), `deg` to the right. */
+export function ringRoll(deg: number): Matrix4 {
+  return new Matrix4().makeTranslation(0, GT_R, 0).multiply(new Matrix4().makeRotationZ((deg * Math.PI) / 180)).multiply(new Matrix4().makeTranslation(0, -GT_R, 0))
+}
+
+const wrapAngle = (a: number): number => { let x = a % (2 * Math.PI); if (x > Math.PI) x -= 2 * Math.PI; if (x <= -Math.PI) x += 2 * Math.PI; return x }
+/** Where `w` across is round a glass ring, radians to the right of its floor, from an end laying its line on `side`. */
+export const ringAngle = (side: GlassSide, w: number): number => (side === 'out' ? Math.PI - w / GT_OUT : w / GT_R)
+/** The `w` across at `angle` round the ring, on an end laying its line on `side`. */
+export const ringAcross = (side: GlassSide, angle: number): number => (side === 'out' ? wrapAngle(Math.PI - angle) * GT_OUT : wrapAngle(angle) * GT_R)
 
 /** How close an end must come to the start for the course to be closed, gibsons (TRACK-KIT section 3: within 0.05 g). */
 export const CLOSE_G = 0.05
@@ -226,6 +261,7 @@ function bake(index: number, def: PieceDef, M: Matrix4, rev: boolean, mirror: bo
   return {
     index, def, rev, mirror, L: f.L, step: f.step, n, ...out,
     next: null, prev: null, endTo: null, startTo: null, course, shard, part,
+    ringStart: glassSide(def, rev ? 'exit' : 'entry'), ringEnd: glassSide(def, rev ? 'entry' : 'exit'), roll: 0,
     laneUnder: def.twoFace ? placeLane(ownLane(def, true), M, rev, mirror) : null,
     openEnd: rev ? def.ends === 'exit' : def.ends === 'entry',
     openStart: rev ? def.ends === 'entry' : def.ends === 'exit',
@@ -250,7 +286,7 @@ const wrapPi = (a: number): number => { let x = a % (2 * Math.PI); if (x > Math.
  * Past the end of `pl` (or, `end` false, before its start), at `w` across: the part a rider goes on to and how far
  * across on it, or null where there is none (an open end).
  */
-export function handOver(course: { placed: readonly Placed[] }, pl: Placed, end: boolean, w: number): { piece: number; w: number } | null {
+export function handOver(course: { placed: readonly Placed[] }, pl: Placed, end: boolean, w: number): { piece: number; w: number; flip?: boolean } | null {
   const one = end ? pl.next : pl.prev
   const h = end ? pl.endTo : pl.startTo
   if (!h) return one === null ? null : { piece: one, w }
@@ -263,16 +299,47 @@ export function handOver(course: { placed: readonly Placed[] }, pl: Placed, end:
     }
     return { piece: best, w }
   }
+  if (h.kind === 'ring') return ringHand(h, w)
   const a = h.from + w / h.R
   let best = 0, bd = Infinity
   for (let k = 0; k < h.to.length; k++) { const d = Math.abs(wrapPi(a - h.at[k])); if (d < bd) { bd = d; best = k } }
   return { piece: h.to[best], w: wrapPi(a - h.at[best]) * h.R }
 }
 
+/**
+ * Across a 'ring' joint: the same place round the ring, on the same side of the glass. Where the two ends lay their lines
+ * on different sides (a crown end met by a floor end), the face you are on is the other one there (`flip`): the glass's
+ * inside is one end's top and the other's underside.
+ */
+export function ringHand(h: Extract<Hand, { kind: 'ring' }>, w: number): { piece: number; w: number; flip: boolean } {
+  return { piece: h.to[0], w: ringAcross(h.at, ringAngle(h.from, w) - h.roll), flip: h.from !== h.at }
+}
+
+/** Two glass tube ends (a's exit, b's entry) joined at b's roll: the 'ring' hands each way, or null where a plain joint does (the same side, no roll). */
+function ringJoin(a: Placed, b: Placed, roll: number): [Hand, Hand] | null {
+  const x = a.ringEnd, y = b.ringStart
+  if (!x || !y || x === 'road' || y === 'road') return null
+  if (x === y && Math.abs(wrapAngle(roll)) < 1e-9) return null
+  return [{ kind: 'ring', to: [b.index], roll, from: x, at: y }, { kind: 'ring', to: [a.index], roll: -roll, from: y, at: x }]
+}
+
+/**
+ * Whether a course of glass tubes closes on its start where the two rings meet, whatever their roll: the rings' axes
+ * within CLOSE_G and their ways within 0.05 degrees. Then the roll the start is met at (radians to the right), else null.
+ */
+function ringClose(start: Matrix4, end: Matrix4): number | null {
+  const rel = end.clone().invert().multiply(start)
+  const a = new Vector3(0, GT_R, 0).applyMatrix4(rel)
+  const e = rel.elements
+  const fwd = new Vector3(-e[8], -e[9], -e[10]).normalize()
+  if (a.distanceTo(new Vector3(0, GT_R, 0)) > CLOSE_G || fwd.angleTo(new Vector3(0, 0, -1)) * (180 / Math.PI) > 0.05) return null
+  return Math.atan2(-e[4], e[5])
+}
+
 /** Lay a course out (TRACK-KIT's sandbox courses.js layout, one road with no branches), from `start` (course space; the origin heading -Z if left out). */
 export function layCourse(def: CourseDef, start: Matrix4 = new Matrix4()): Course {
   const placed: Placed[] = []
-  const shards: Array<{ id: string; parts: number[]; entry: number[]; exit: number[]; joins: RoundJoin[]; mirror: boolean; len: number; gapAfter: boolean; gapBefore: boolean }> = []
+  const shards: Array<{ id: string; parts: number[]; entry: number[]; exit: number[]; joins: RoundJoin[]; mirror: boolean; len: number; gapAfter: boolean; gapBefore: boolean; roll: number }> = []
   let M = start.clone()
   let gapBefore = false
   for (const st of def.steps) {
@@ -292,20 +359,25 @@ export function layCourse(def: CourseDef, start: Matrix4 = new Matrix4()): Cours
     const kit = kitPiece(st.id)
     if (st.rev && kit.parts.length > 1) throw new Error(`${st.id}: a piece of several parts is not laid turned round`)
     const parts = kit.parts.map((id) => pieceDef(id))
-    const exitDef = parts[kit.exit[0]]
+    const exitDef = parts[kit.exit[0]], entryDef = parts[kit.entry[0]]
+    // A glass tube laid at a roll: the socket turned round the ring's axis first.
+    const roll = st.roll && entryDef.glassTube ? st.roll : 0
+    if (roll) M = M.clone().multiply(ringRoll(roll))
+    // A glass tube's crown end is laid as the set's one connector, the floor line under it (glassTubes.ts).
+    const E = entryMatrix(entryDef), Ei = E.clone().invert()
     let at: Matrix4
     if (st.rev && st.m) {
       // The right-hand twin turned round (the track builder's FLIP and MIRROR together): the twin's exit (S E S) met
       // turned round, its shape drawn through the mirror.
       const P = M.clone().multiply(S.clone().multiply(exitMatrix(exitDef)).multiply(S).multiply(Y180).invert())
-      at = P.clone().multiply(S); M = P.multiply(Y180)
-    } else if (st.rev) { at = M.clone().multiply(exitMatrix(exitDef).multiply(Y180).invert()); M = at.clone().multiply(Y180) }
-    else if (st.m) { at = M.clone().multiply(S); M = M.clone().multiply(S).multiply(exitMatrix(exitDef)).multiply(S) }
-    else { at = M.clone(); M = M.clone().multiply(exitMatrix(exitDef)) }
+      at = P.clone().multiply(S); M = P.multiply(E).multiply(Y180)
+    } else if (st.rev) { at = M.clone().multiply(exitMatrix(exitDef).multiply(Y180).invert()); M = at.clone().multiply(E).multiply(Y180) }
+    else if (st.m) { at = M.clone().multiply(S).multiply(Ei); M = at.clone().multiply(exitMatrix(exitDef)).multiply(S) }
+    else { at = M.clone().multiply(Ei); M = at.clone().multiply(exitMatrix(exitDef)) }
     const ids: number[] = []
-    parts.forEach((pd, k) => { const pl = bake(placed.length, pd, at, !!st.rev, !!st.m, def.id, shards.length, k); placed.push(pl); ids.push(pl.index) })
+    parts.forEach((pd, k) => { const pl = bake(placed.length, pd, at, !!st.rev, !!st.m, def.id, shards.length, k); pl.roll = (roll * Math.PI) / 180; placed.push(pl); ids.push(pl.index) })
     const len = kit.len ?? placed[ids[0]].L
-    shards.push({ id: st.id, parts: ids, entry: kit.entry.map((k) => ids[k]), exit: kit.exit.map((k) => ids[k]), joins: kit.joins, mirror: !!st.m, len, gapAfter: false, gapBefore })
+    shards.push({ id: st.id, parts: ids, entry: kit.entry.map((k) => ids[k]), exit: kit.exit.map((k) => ids[k]), joins: kit.joins, mirror: !!st.m, len, gapAfter: false, gapBefore, roll: (roll * Math.PI) / 180 })
     for (const k of kit.entry) if (gapBefore) placed[ids[k]].openStart = true
     gapBefore = false
   }
@@ -314,7 +386,11 @@ export function layCourse(def: CourseDef, start: Matrix4 = new Matrix4()): Cours
   const miss = Math.hypot(e[12], e[13], e[14])
   // The end's way forward against the start's (-Z).
   const missDeg = Math.acos(Math.max(-1, Math.min(1, e[10] / (Math.hypot(e[8], e[9], e[10]) || 1)))) * (180 / Math.PI)
-  const closed = miss <= CLOSE_G && missDeg < 0.05
+  // A course of glass tubes closes where its two rings meet, at any roll: the start met at that roll.
+  const lastPl = placed[placed.length - 1], firstPl = placed[0]
+  const ringEnds = !!lastPl?.ringEnd && lastPl.ringEnd !== 'road' && !!firstPl?.ringStart && firstPl.ringStart !== 'road'
+  const closeRoll = ringEnds && shards.length > 1 ? ringClose(start, M) : null
+  const closed = (miss <= CLOSE_G && missDeg < 0.05) || closeRoll !== null
   // Inside a piece of several parts: its round joins (the Braid's).
   for (const sh of shards) for (const j of sh.joins) {
     const sg = sh.mirror ? -1 : 1
@@ -340,6 +416,12 @@ export function layCourse(def: CourseDef, start: Matrix4 = new Matrix4()): Cours
     if (a.gapAfter) continue
     const outs = a.exit.filter((k) => !placed[k].openEnd), ins = b.entry.filter((k) => !placed[k].openStart)
     if (!outs.length || !ins.length) continue
+    // Two glass tubes: the same place round the ring, on the same side of the glass (ringJoin), at the roll between them.
+    if (outs.length === 1 && ins.length === 1) {
+      const roll = jn === 0 ? closeRoll ?? 0 : b.roll
+      const h = ringJoin(placed[outs[0]], placed[ins[0]], roll)
+      if (h) { placed[outs[0]].next = ins[0]; placed[outs[0]].endTo = h[0]; placed[ins[0]].prev = outs[0]; placed[ins[0]].startTo = h[1]; continue }
+    }
     for (const k of outs) {
       if (ins.length === 1) placed[k].next = ins[0]
       else placed[k].endTo = { kind: 'same', to: ins }

@@ -53,6 +53,7 @@ import { extraWallsChanged, setExtraWalls, type WallItem } from '../store/walkWa
 import { fluidMotion } from '../store/walkFluid'
 import { JUMP_SPEED } from '../store/walkGravity'
 import { followCam } from './followCam'
+import { keepCamInTube } from '../lib/track/tubeCam'
 import { trackBuilderOn } from '../lib/track/builder/flag'
 import { useTrackBuilder } from '../store/trackBuilder'
 import { builderCamFrame, builderCamOn } from './trackBuilderCam'
@@ -602,6 +603,7 @@ const cam = { fresh: true, up: new Vector3(0, 1, 0), fwd: new Vector3(0, 0, -1),
 const camWant = new Quaternion(), camM = new Matrix4(), camF = new Vector3(), camU = new Vector3(), camR = new Vector3()
 const cEye = new Vector3(), cPos = new Vector3(), cLook = new Vector3(), cRight = new Vector3(), cUp = new Vector3(), basisM = new Matrix4(), rollQ = new Quaternion(), courseQ = new Quaternion(), localQ = new Quaternion()
 const Z = new Vector3(0, 0, 1)
+const camV: [number, number, number] = [0, 0, 0]
 /** How the chase camera looks down on you, radians, and how quickly its up and its way follow yours, seconds. */
 const CAM_DOWN = (11 * Math.PI) / 180
 /**
@@ -678,6 +680,9 @@ export function trackFrame(camera: Camera, dt: number): void {
   }
   // A hard landing jolts the view down and back (landJolt), in the seat and behind, never rolled.
   if (chase?.hover) cPos.addScaledVector(cUp, -landJolt(track.clock - undertowLive.landedAt, undertowLive.impact))
+  // In a closed glass ring the camera stays on your side of the glass: inside it riding the inside, outside riding the skin.
+  const onPl = r.mode === 'road' ? track.course?.placed[r.piece] : undefined
+  if (onPl && behind > 0.5) { camV[0] = cPos.x; camV[1] = cPos.y; camV[2] = cPos.z; if (keepCamInTube(onPl, r.s, r.face, camV)) cPos.set(camV[0], camV[1], camV[2]) }
   if (track.shot) {
     cPos.set(...track.shot.at)
     cLook.set(...track.shot.look).sub(cPos).normalize()

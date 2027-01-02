@@ -16,7 +16,7 @@
 
 import { create } from 'zustand'
 import type { Matrix4 } from 'three'
-import { builderKit, paletteItem, type GroupId, type KitId, type PaletteItem } from '../lib/track/builder/kits'
+import { ROLLS, builderKit, paletteItem, type GroupId, type KitId, type PaletteItem } from '../lib/track/builder/kits'
 import {
   closeTrack, dropStep, fitsSocket, itemStep, layBuild, putStep, socketConns, socketsOf, type BuildStep, type CloseReport, type Laid, type TrackBuild,
 } from '../lib/track/builder/build'
@@ -46,6 +46,8 @@ export interface TrackBuilderState {
   closeAt: number
   flip: boolean
   mirror: boolean
+  /** A glass tube's roll round the ring's axis, degrees to the right (ROLL; kits.ts ROLLS). */
+  roll: number
   view: BuilderView
   history: TrackBuild[]
   /** Bumped when the track is laid again (the course's drawing and walls follow it). */
@@ -56,7 +58,7 @@ export interface TrackBuilderState {
 
 const blank: TrackBuilderState = {
   open: false, sheet: null, build: null, laid: null, sockets: [], conns: [], close: null, cursor: null, group: 'road', item: null, closeAt: 0,
-  flip: false, mirror: false, view: 'follow', history: [], version: 0, relay: 0,
+  flip: false, mirror: false, roll: 0, view: 'follow', history: [], version: 0, relay: 0,
 }
 
 export const useTrackBuilder = create<TrackBuilderState>(() => ({ ...blank }))
@@ -84,7 +86,7 @@ function commit(b: TrackBuild | null, o: Partial<TrackBuilderState> = {}, rememb
   const items = paletteAt(next)
   if (next.group !== 'close' && next.item && !items.some((q) => q.id === next.item)) {
     const first = items.find((q) => q.group === 'road') ?? items[0]
-    next.group = 'road'; next.item = first?.id ?? null; next.flip = false; next.mirror = false
+    next.group = 'road'; next.item = first?.id ?? null; next.flip = false; next.mirror = false; next.roll = 0
   }
   useTrackBuilder.setState(next)
   keepCurrent(b)
@@ -124,7 +126,7 @@ export function ghostSteps(s: TrackBuilderState = useTrackBuilder.getState()): B
   if (s.group === 'close') return s.cursor === null ? s.close?.options[s.closeAt]?.steps ?? [] : []
   const item = s.item ? paletteItem(s.build.kit, s.item) : undefined
   if (!item || !fitsHere(item, s, s.flip)) return []
-  return [itemStep(item, s.flip, s.mirror)]
+  return [itemStep(item, s.flip, s.mirror, s.roll)]
 }
 
 export const trackBuilder = {
@@ -144,20 +146,20 @@ export const trackBuilder = {
   newTrack(kit: KitId): void {
     const s = useTrackBuilder.getState()
     const first = builderKit(kit).items.find((q) => q.group === 'road')
-    commit({ kit, name: 'MY TRACK', steps: [] }, { open: true, sheet: null, cursor: null, group: 'road', item: first?.id ?? null, flip: false, mirror: false, relay: s.relay + 1, history: [] }, false)
+    commit({ kit, name: 'MY TRACK', steps: [] }, { open: true, sheet: null, cursor: null, group: 'road', item: first?.id ?? null, flip: false, mirror: false, roll: 0, relay: s.relay + 1, history: [] }, false)
   },
   pickGroup(group: GroupId | 'close'): void {
     const s = useTrackBuilder.getState()
     if (!s.build) return
     if (group === 'close') { useTrackBuilder.setState({ group, closeAt: 0, cursor: null }); return }
     const first = paletteAt(s).find((q) => q.group === group)
-    useTrackBuilder.setState({ group, item: s.group === group ? s.item : first?.id ?? null, flip: false, mirror: false })
+    useTrackBuilder.setState({ group, item: s.group === group ? s.item : first?.id ?? null, flip: false, mirror: false, roll: 0 })
   },
   /** A palette item picked (the ghost shows it); picked again, it is placed. */
   pickItem(id: string): void {
     const s = useTrackBuilder.getState()
     if (s.item === id && s.group !== 'close') { trackBuilder.place(); return }
-    useTrackBuilder.setState({ item: id, flip: false, mirror: false })
+    useTrackBuilder.setState({ item: id, flip: false, mirror: false, roll: 0 })
   },
   /** The n-th thing in the showing group (the number keys, 0 first). */
   pickNth(n: number): void {
@@ -181,6 +183,14 @@ export const trackBuilder = {
     const s = useTrackBuilder.getState()
     const item = s.build && s.item ? paletteItem(s.build.kit, s.item) : undefined
     if (item?.flip && s.group !== 'close') useTrackBuilder.setState({ flip: !s.flip })
+  },
+  /** The next roll round the glass ring (ROLL), a glass tube only. */
+  stepRoll(dir: 1 | -1 = 1): void {
+    const s = useTrackBuilder.getState()
+    const item = s.build && s.item ? paletteItem(s.build.kit, s.item) : undefined
+    if (!item?.roll || s.group === 'close') return
+    const i = Math.max(0, ROLLS.indexOf(s.roll))
+    useTrackBuilder.setState({ roll: ROLLS[(i + dir + ROLLS.length) % ROLLS.length] })
   },
   toggleMirror(): void {
     const s = useTrackBuilder.getState()
@@ -212,7 +222,7 @@ export const trackBuilder = {
     const cursor = k === null || k < 0 || k >= s.build.steps.length ? null : k
     const next: TrackBuilderState = { ...s, cursor, ...(cursor !== null && s.group === 'close' ? { group: 'road' as const } : {}) }
     const items = paletteAt(next)
-    if (next.group !== 'close' && !items.some((q) => q.id === next.item)) { next.group = 'road'; next.item = items.find((q) => q.group === 'road')?.id ?? null; next.flip = false; next.mirror = false }
+    if (next.group !== 'close' && !items.some((q) => q.id === next.item)) { next.group = 'road'; next.item = items.find((q) => q.group === 'road')?.id ?? null; next.flip = false; next.mirror = false; next.roll = 0 }
     useTrackBuilder.setState(next)
   },
   /** The picked piece taken out (the pieces after it close up behind). */

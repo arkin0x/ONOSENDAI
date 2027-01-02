@@ -28,7 +28,10 @@ export const TRACK_COLOURS = {
 }
 
 /** What a vertex is, for the shader. */
-export const KIND = { deck: 0, hull: 1, capL: 2, capR: 3, steel: 4, glass: 5, glassDeck: 6, glassUnder: 7, column: 8, glowWhite: 10, glowYellow: 11, glowCyan: 12 } as const
+export const KIND = { deck: 0, hull: 1, capL: 2, capR: 3, steel: 4, glass: 5, glassDeck: 6, glassUnder: 7, column: 8, glassBare: 9, glowWhite: 10, glowYellow: 11, glowCyan: 12 } as const
+
+/** Added to a glass tube's marks (lib/track/glassTubes.ts) on its glass: the glass shader draws the set's filaments. */
+export const TUBE_MARK = 16
 
 /** Which marks a piece carries, for the shader. */
 export const MARKS = { plain: 0, gate: 1, check: 2, boost: 3, pace: 4, kicker: 5, landing: 6, tunnel: 7, wall: 8, wide: 9, wideMirror: 10, lip: 11 } as const
@@ -240,7 +243,12 @@ function sweepGlass(b: Build, pl: Placed, near: boolean, s0 = 0, s1 = pl.L): voi
   const nL = cl > 0.01 ? Math.max(near ? 8 : 4, Math.min(near ? 28 : 12, Math.ceil(cl / per))) : 0
   const nR = cr > 0.01 ? Math.max(near ? 8 : 4, Math.min(near ? 28 : 12, Math.ceil(cr / per))) : 0
   const p = [0, 0, 0], n = [0, 0, 0], q = [0, 0, 0], m = [0, 0, 0]
-  const two = !!pl.def.twoFace
+  // A glass tube's two faces are both drawn (its inside and its skin); the lane's dashes only on the faces it is ridden
+  // on (glassTube.faces: both, or the top alone), the other bare.
+  const gt = pl.def.glassTube
+  const two = !!pl.def.twoFace || !!gt
+  const underKind = gt && gt.faces !== 'both' ? KIND.glassBare : KIND.glassUnder
+  const gm = gt ? marks + TUBE_MARK : marks
   for (const run of runs(pl, s0, s1, near)) {
     if (!run.glass) continue
     const top: number[][] = [], under: number[][] = []
@@ -253,10 +261,10 @@ function sweepGlass(b: Build, pl: Placed, near: boolean, s0 = 0, s1 = pl.L): voi
       const row: number[] = [], row2: number[] = []
       for (const u of us) {
         point(f, u, p, n)
-        row.push(b.vert(p, n, s, u, pl.L - s, marks, edges, KIND.glassDeck))
+        row.push(b.vert(p, n, s, u, pl.L - s, gm, edges, KIND.glassDeck))
         if (two) {
           for (let k = 0; k < 3; k++) { q[k] = p[k] - n[k] * sec.th; m[k] = -n[k] }
-          row2.push(b.vert(q, m, s, u, pl.L - s, marks, edges, KIND.glassUnder))
+          row2.push(b.vert(q, m, s, u, pl.L - s, gm, edges, underKind))
         }
       }
       top.push(row)
@@ -337,10 +345,105 @@ function gates(b: Build, pl: Placed): void {
   if (pl.def.gate === 'check') ring(pl.L / 2, k > 1 ? 44 : 17.5, k > 1 ? 20 : 4)
 }
 
+/** The middle of a glass ring at `s` along a laid piece and the radius of its outer skin, or null where its section is open or it has no curl. */
+function ringAt(pl: Placed, s: number): { c: number[]; r: number; f: FrameAt } | null {
+  const f = frameAt(pl, s, fa)
+  const sec = f.sec
+  if (sec.lL < 1 || sec.lR < 1) return null
+  sectionPoint(sec, edgeR(sec), sp)
+  const yTop = sp[1]
+  if (Math.abs(sp[0]) > 1 || Math.abs(yTop) < 4) return null
+  const rt = Math.abs(yTop) / 2
+  return { c: [0, 1, 2].map((k) => f.p[k] + f.U[k] * (yTop / 2)), r: yTop > 0 ? rt + sec.th : rt, f }
+}
+
+/**
+ * A glass tube's lit edges (lib/track/glassTubes.ts): where its ring is open (the channel, the arch, the drain's inner
+ * wall, INSIDE OUT's sheet) a round lip along each edge, cyan on your left and amber on your right; and at each ring end
+ * a collar, a thin steel blade round the skin with a lit hairline and four pointed fins reaching back along the glass.
+ */
+function tubeEdges(b: Build, pl: Placed, near: boolean, s0: number, s1: number): void {
+  if (!pl.def.glassTube) return
+  const marks = marksOf(pl)
+  const NC = near ? 5 : 3
+  const p = [0, 0, 0], n = [0, 0, 0], q = [0, 0, 0], m = [0, 0, 0]
+  for (const side of [-1, 1] as const) {
+    const rows: number[][] = []
+    const flush = (): void => { if (rows.length > 1) b.grid(rows); rows.length = 0 }
+    const step = near ? 2 : 6
+    const k0 = Math.floor(s0 / step), k1 = Math.ceil(s1 / step)
+    for (let k = k0; k <= k1; k++) {
+      const s = Math.min(s1, Math.max(s0, k * step))
+      const f = frameAt(pl, s, fa)
+      const sec = f.sec
+      if (sectionClosed(sec) || (side < 0 ? sec.lL : sec.lR) < 0.5) { flush(); continue }
+      const u = side < 0 ? edgeL(sec) : edgeR(sec)
+      sectionPoint(sec, u, sp)
+      const out = [f.R[0] * sp[4] + f.U[0] * sp[5], f.R[1] * sp[4] + f.U[1] * sp[5], f.R[2] * sp[4] + f.U[2] * sp[5]]
+      point(f, u, p, n)
+      const r = sec.th / 2
+      const ring: number[] = []
+      for (let j = 0; j <= NC * 2; j++) {
+        const a = (Math.PI * j) / NC
+        const c = Math.cos(a), sn = Math.sin(a)
+        for (let t = 0; t < 3; t++) { m[t] = n[t] * c + out[t] * sn; q[t] = p[t] - n[t] * r + m[t] * r * 1.15 }
+        ring.push(b.vert(q, m, s, u, pl.L - s, marks, sec, side < 0 ? KIND.capL : KIND.capR))
+      }
+      rows.push(ring)
+    }
+    flush()
+  }
+  if (!near) return
+  const collar = (s: number, back: number): void => {
+    const at = ringAt(pl, s)
+    if (!at) return
+    const { c, r, f } = at
+    const pts: number[][] = [], lit: number[][] = []
+    for (let i = 0; i < 64; i++) {
+      const a = (i / 64) * 2 * Math.PI, ca = Math.cos(a), sa = Math.sin(a)
+      pts.push([0, 1, 2].map((k) => c[k] + (f.R[k] * ca + f.U[k] * sa) * (r + 0.45)))
+      lit.push([0, 1, 2].map((k) => c[k] + (f.R[k] * ca + f.U[k] * sa) * (r + 0.95) + f.T[k] * back * 0.35))
+    }
+    blade(b, pts, 1.5, 0.7, c, KIND.steel, true)
+    blade(b, lit, 0.22, 0.5, c, KIND.glowCyan, true)
+    // Four pointed fins on the diagonals, along the glass away from the joint.
+    for (let j = 0; j < 4; j++) {
+      const a = Math.PI / 4 + (j * Math.PI) / 2, ca = Math.cos(a), sa = Math.sin(a)
+      const o = [0, 1, 2].map((k) => f.R[k] * ca + f.U[k] * sa)
+      const P = (rr: number, z: number, w: number): number[] => [0, 1, 2].map((k) => c[k] + o[k] * rr + f.T[k] * z * back + (f.R[k] * -sa + f.U[k] * ca) * w)
+      const pp = [P(r + 0.2, 0, -0.9), P(r + 0.2, 0, 0.9), P(r + 0.15, 7, 0), P(r + 1.6, 0.6, 0)]
+      const ids = pp.map((v) => b.vert(v, o, s, 0, 0, 0, null, KIND.steel))
+      b.tri(ids[0], ids[1], ids[3]); b.tri(ids[0], ids[3], ids[2]); b.tri(ids[1], ids[2], ids[3])
+    }
+  }
+  if (s0 <= 0 && !pl.openStart) collar(0.01, 1)
+  if (s1 >= pl.L && !pl.openEnd) collar(pl.L - 0.01, -1)
+}
+
+/** A glass tube's gate and checkpoint: lit rings round its skin where the line is (the road's arches would stand inside the glass). */
+function tubeGates(b: Build, pl: Placed): void {
+  const ring = (s: number, grow: number, glow: number): void => {
+    const at = ringAt(pl, s)
+    if (!at) return
+    const { c, r, f } = at
+    const pts: number[][] = []
+    for (let i = 0; i < 64; i++) { const a = (i / 64) * 2 * Math.PI; pts.push([0, 1, 2].map((k) => c[k] + (f.R[k] * Math.cos(a) + f.U[k] * Math.sin(a)) * (r + grow))) }
+    blade(b, pts, 2.4, 0.9, c, KIND.steel, true)
+    blade(b, pts.map((q) => q.map((v, k) => v + (q[k] - c[k]) / (r + grow) * 1.15)), 0.32, 0.55, c, glow, true)
+  }
+  if (pl.def.gate === 'start') { ring(pl.rev ? pl.L - 58 : 58, 1.2, KIND.glowWhite); ring(pl.rev ? pl.L - 66 : 66, 2.2, KIND.glowYellow) }
+  if (pl.def.gate === 'check') ring(pl.L / 2, 1.4, KIND.glowCyan)
+}
+
 /** One laid piece's road (not its glass) at a level, from `s0` to `s1` along it. */
 export function pieceGeometry(pl: Placed, level: 'near' | 'mid', s0 = 0, s1 = pl.L): BufferGeometry {
   const b = new Build()
   sweep(b, pl, level === 'near', s0, s1)
+  tubeEdges(b, pl, level === 'near', s0, s1)
+  if (pl.def.glassTube) {
+    if (level === 'near' && s0 <= 0) tubeGates(b, pl)
+    return b.geometry()
+  }
   // The gates' arches and rings: on short pieces, always one stretch.
   if (level === 'near' && s0 <= 0) gates(b, pl)
   return b.geometry()
@@ -576,9 +679,12 @@ void main() {
   float nv = abs(dot(n, V));
   float s = vSU.x, u = vSU.y, toEnd = vSU.z, marks = vSU.w;
   float aL = vEdge.x, aR = vEdge.y, eL = vEdge.z, eR = vEdge.w;
+  // A glass tube's glass carries TUBE_MARK over its marks (lib/track/glassTubes.ts).
+  float tube = step(${(TUBE_MARK - 0.5).toFixed(1)}, marks);
+  marks -= ${TUBE_MARK.toFixed(1)} * tube;
   vec3 add;
   float a;
-  if (vKind > 7.5) {
+  if (vKind > 7.5 && vKind < 8.5) {
     // The column: dark glass, a rim where it turns away, four lit rings up it (s is the height here).
     float fr = pow(1.0 - nv, 3.0);
     a = 0.42 + 0.4 * fr;
@@ -602,9 +708,30 @@ void main() {
       add += (u < 0.0 ? cLeft : cRight) * rib * 1.25;
       a = max(a, rib * 0.85);
     }
-    float dash = (band(u, -3.7, -3.3) + band(u, 3.3, 3.7)) * dashes(s - 1.6, 3.2, 6.4);
+    // The lane's two dashed lines, on a face that is ridden (a glass tube's bare face has none).
+    float dash = (band(u, -3.7, -3.3) + band(u, 3.3, 3.7)) * dashes(s - 1.6, 3.2, 6.4) * (vKind < 8.5 ? 1.0 : 0.0);
     add += cDash * dash * 0.95;
     a = max(a, dash * 0.8);
+    if (tube > 0.5) {
+      // The glass tubes: a fine white filament down each side and along the top seam where the ring closes, and a faint
+      // glow toward the skin's edge on, so the ring reads as thick clear glass: the set's own look (TRACK-KIT glass).
+      float au = abs(u);
+      float fil = band(au, ${(Math.PI * 10 - 0.16).toFixed(2)}, ${(Math.PI * 10 + 0.16).toFixed(2)}) * 0.75 + band(au, ${(Math.PI * 20 - 0.22).toFixed(2)}, ${(Math.PI * 20 + 0.22).toFixed(2)}) * 0.6;
+      add += cWhite * fil * 0.9;
+      a = max(a, fil * 0.7);
+      // Fine cross hairlines between the ribs, every 8 g, for the glass's grain.
+      float grain = band(mod(s + 4.0, 8.0), 3.93, 4.07) * 0.18;
+      add += vec3(0.55, 0.9, 1.0) * grain * 0.5;
+      a = max(a, grain * 0.5);
+      // The marks, in light on the glass: the start line, the checkpoint's, a boost's chevrons.
+      float inside = band(u, -9.0, 9.0);
+      float line = 0.0;
+      if (marks > 0.5 && marks < 1.5) line = band(s, 60.0, 62.4) * inside;
+      if (marks > 1.5 && marks < 2.5) line = band(s, 31.0, 33.0) * inside;
+      if (marks > 2.5 && marks < 3.5) { float k = s + abs(u) * 0.75 - 12.0; line = band(mod(k, 16.0), 0.0, 3.0) * band(abs(u), 0.0, 9.2) * band(s, 8.0, 124.0); }
+      add += (marks < 2.5 ? cWhite : vec3(1.0, 0.8, 0.18)) * line * 1.4;
+      a = max(a, line * 0.85);
+    }
     float le = band(u, eL - 0.2, eL + 0.9), re = band(u, eR - 0.9, eR + 0.2);
     add += cLeft * le * 1.35 + cRight * re * 1.35;
     a = max(a, max(le, re) * 0.9);

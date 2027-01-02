@@ -7,11 +7,11 @@
  * |---|---|
  * | TRACK | a chamfered plate that opens the builder (a new track's kit first); hidden while you ride |
  * | the top plate | the track's name, its pieces and length, whether it closes (near the start), RIDE, and the shared close |
- * | the dock | the groups, the palette (80 px chamfered thumbnails rendered from the real pieces), and FLIP, MIRROR, UNDO, PLACE, REMOVE, VIEW and the menu |
+ * | the dock | the groups, the palette (80 px chamfered thumbnails rendered from the real pieces), and FLIP, MIRROR, ROLL (the glass tubes: round the ring, a dial showing how far), UNDO, PLACE, REMOVE, VIEW and the menu |
  * | RECENTER | under the top plate at the right, only while the camera is turned, tilted or zoomed off its default view: back to it |
  * | the sheets | the kit for a new track; the menu (name, new, save, tracks kept on this device, the track as text) |
  *
- * Desktop keys, each printed on its control: 1 to 9 and 0 the palette, Q and E the groups, F flip, M mirror,
+ * Desktop keys, each printed on its control: 1 to 9 and 0 the palette, Q and E the groups, F flip, M mirror, R roll,
  * Backspace undo, Enter place, Delete remove, V view, C recenter, Escape back. No hint text anywhere: every control is
  * its label, its icon and its key. The scene's drags, pinch and wheel move the camera (scene/trackBuilderCam.ts). While it is up the walking controls and the bar step aside (body.track-building).
  */
@@ -20,7 +20,7 @@ import { useEffect, useRef, useState, type CSSProperties } from 'react'
 import { createPortal } from 'react-dom'
 import { ArrowDownUp, Check, CircleCheck, ClipboardCopy, Eye, FlipHorizontal2, Link2, LocateFixed, Map as MapIcon, Menu, Plus, Repeat, Save, Spline, Trash2, Undo2, Upload, Flag } from 'lucide-react'
 import { trackBuilderOn } from '../lib/track/builder/flag'
-import { builderKit, builderKits, GROUPS, paletteItem, type GroupId, type KitId } from '../lib/track/builder/kits'
+import { builderKit, builderKits, GROUPS, KIT_IDS, paletteItem, type GroupId, type KitId } from '../lib/track/builder/kits'
 import { FIT, fmtG, stepName, type BuildStep } from '../lib/track/builder/build'
 import { READY_MADE, readKept } from '../lib/track/builder/share'
 import { fitsHere, paletteKit, trackBuilder, useTrackBuilder } from '../store/trackBuilder'
@@ -117,6 +117,8 @@ function BuilderPanel(): JSX.Element | null {
   const item = s.item ? paletteItem(b.kit, s.item) : undefined
   const canFlip = s.group !== 'close' && !!item?.flip
   const canMirror = s.group !== 'close' && !!item?.mirror
+  const canRoll = s.group !== 'close' && !!item?.roll
+  const ringKit = !!kit.ring
   const canPlace = s.group === 'close' ? s.cursor === null && !!close?.options[s.closeAt] : !!item && fitsHere(item, s, s.flip)
   const length = s.laid.course.length
   const status = close?.closed ? 'closed' : close?.near ? (close.options.length ? 'closes' : 'gap') : 'none'
@@ -139,7 +141,7 @@ function BuilderPanel(): JSX.Element | null {
         <ModalClose onClose={() => trackBuilder.closeBuilder()} label="Close the builder" />
       </div>
 
-      <div className="tb-dock" role="group" aria-label="Track pieces">
+      <div className="tb-dock" role="group" aria-label="Track pieces" style={ringKit ? ({ '--acts': 8 } as CSSProperties) : undefined}>
         <div className="tb-groups">
           <span className="tb-key tb-key--side" aria-hidden>Q</span>
           {groups.map((g) => {
@@ -187,6 +189,7 @@ function BuilderPanel(): JSX.Element | null {
         <div className="tb-acts">
           <Act icon={<ArrowDownUp size={17} strokeWidth={2.25} />} label="FLIP" keyHint="F" on={s.flip} disabled={!canFlip} onTap={() => trackBuilder.toggleFlip()} />
           <Act icon={<FlipHorizontal2 size={17} strokeWidth={2.25} />} label="MIRROR" keyHint="M" on={s.mirror} disabled={!canMirror} onTap={() => trackBuilder.toggleMirror()} />
+          {ringKit && <Act icon={<RollDial deg={canRoll ? s.roll : 0} />} label="ROLL" keyHint="R" on={canRoll && s.roll !== 0} disabled={!canRoll} onTap={() => trackBuilder.stepRoll()} />}
           <Act icon={<Undo2 size={17} strokeWidth={2.25} />} label="UNDO" keyHint="⌫" disabled={!s.history.length && !b.steps.length} onTap={() => trackBuilder.undo()} />
           <Act icon={s.cursor === null ? <Check size={20} strokeWidth={2.5} /> : <Repeat size={19} strokeWidth={2.5} />} label={s.cursor === null ? 'PLACE' : 'REPLACE'} keyHint="↵" primary disabled={!canPlace} onTap={() => trackBuilder.place()} />
           <Act icon={<Trash2 size={17} strokeWidth={2.25} />} label="REMOVE" keyHint="DEL" disabled={s.cursor === null} onTap={() => trackBuilder.removePicked()} />
@@ -219,6 +222,21 @@ function Recenter(): JSX.Element | null {
   )
 }
 
+/**
+ * ROLL's dial: the glass ring seen end on, a lit bead where the floor of the next piece sits round it (at the bottom
+ * unrolled, turning to the right by the roll), so how far round it is shows without a number that changes the label.
+ */
+function RollDial({ deg }: { deg: number }): JSX.Element {
+  const a = (deg * Math.PI) / 180, x = 10 + 6.5 * Math.sin(a), y = 10 + 6.5 * Math.cos(a)
+  return (
+    <svg width="20" height="20" viewBox="0 0 20 20" fill="none" aria-hidden>
+      <circle cx="10" cy="10" r="6.5" stroke="currentColor" strokeWidth="2" opacity="0.9" />
+      <circle cx="10" cy="10" r="2.2" stroke="currentColor" strokeWidth="1.2" opacity="0.5" />
+      <circle cx={x.toFixed(2)} cy={y.toFixed(2)} r="2.6" fill="currentColor" />
+    </svg>
+  )
+}
+
 function Act({ icon, label, keyHint, on, disabled, primary, onTap }: { icon: JSX.Element; label: string; keyHint?: string; on?: boolean; disabled?: boolean; primary?: boolean; onTap: () => void }): JSX.Element {
   return (
     <button type="button" className={`tb-act chamfered${on ? ' is-on' : ''}${primary ? ' tb-act--primary' : ''}`} disabled={disabled} onClick={onTap} aria-label={label} title={label} aria-pressed={on === undefined ? undefined : on}>
@@ -242,14 +260,14 @@ function KitSheet(): JSX.Element {
           <ModalClose onClose={close} />
         </div>
         <div className="tb-kits">
-          {(['hornet', 'hover'] as const).map((id) => {
+          {KIT_IDS.map((id) => {
             const k = kits[id]
             const src = thumbs[thumbKey(id, k.start)]
             return (
               <button key={id} type="button" className="tb-kit chamfered" onClick={() => trackBuilder.newTrack(id)}>
                 {src ? <img src={src} alt="" draggable={false} /> : <Spline size={40} strokeWidth={1.5} aria-hidden />}
                 <span className="tb-kit__name">{k.name}</span>
-                <span className="tb-kit__sub">{id === 'hornet' ? '24 WIDE ROAD' : '48 WIDE CHANNELS'}</span>
+                <span className="tb-kit__sub">{id === 'hornet' ? '24 WIDE ROAD' : id === 'hover' ? '48 WIDE CHANNELS' : '40 ACROSS, INSIDE AND OUT'}</span>
               </button>
             )
           })}
@@ -270,7 +288,7 @@ function KitSheet(): JSX.Element {
 
 /** A kept track's kit and size, for its row. */
 function readySub(text: string): string {
-  try { const v = JSON.parse(text) as { pieces?: unknown[]; kit?: string }; return `${v.kit === 'hover' ? 'UNDERTOW' : 'CYBER HORNET'} · ${(v.pieces?.length ?? 0) + 1} PIECES` } catch { return '' }
+  try { const v = JSON.parse(text) as { pieces?: unknown[]; kit?: string }; return `${v.kit === 'hover' ? 'UNDERTOW' : v.kit === 'glass' ? 'GLASS TUBES' : 'CYBER HORNET'} · ${(v.pieces?.length ?? 0) + 1} PIECES` } catch { return '' }
 }
 
 function MenuSheet(): JSX.Element {
@@ -359,6 +377,7 @@ function onKey(ev: KeyboardEvent): void {
   if (num >= 0) trackBuilder.pickNth(num)
   else if (k === 'f' || k === 'F') trackBuilder.toggleFlip()
   else if (k === 'm' || k === 'M') trackBuilder.toggleMirror()
+  else if (k === 'r' || k === 'R') trackBuilder.stepRoll(ev.shiftKey ? -1 : 1)
   else if (k === 'Backspace') trackBuilder.undo()
   else if (k === 'Enter') trackBuilder.place()
   else if (k === 'Delete') trackBuilder.removePicked()

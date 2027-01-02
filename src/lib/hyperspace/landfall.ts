@@ -224,6 +224,65 @@ export function landfallCoordApprox(blockHashHex: string): bigint {
   return xyzToCoord(x, y, z, PLANE_DATASPACE)
 }
 
+/** A u64 read big-endian as the nearest double: one rounding, as Number(BigInt) does. */
+function u64Number(b: Uint8Array, at: number): number {
+  const hi = ((b[at] << 24) | (b[at + 1] << 16) | (b[at + 2] << 8) | b[at + 3]) >>> 0
+  const lo = ((b[at + 4] << 24) | (b[at + 5] << 16) | (b[at + 6] << 8) | b[at + 7]) >>> 0
+  return hi * 4294967296 + lo
+}
+
+const MASK32 = 0xffffffffn
+const CENTER_N = BigInt(CENTER_F)
+/** An axis value as three 32-bit limbs, low first (85 bits: the top limb holds 21). */
+function axisLimbs(m: number, into: Uint32Array, at: number): void {
+  const a = BigInt(Math.round(m * G_PER_M)) + CENTER_N
+  into[at] = Number(a & MASK32)
+  into[at + 1] = Number((a >> 32n) & MASK32)
+  into[at + 2] = Number(a >> 64n)
+}
+
+const limbs = new Uint32Array(9)
+const seedIn = new Uint8Array(LANDFALL_DOMAIN.length + 32)
+seedIn.set(LANDFALL_DOMAIN, 0)
+
+/**
+ * landfallCoordApprox for a block hash given as its 32 display-order bytes,
+ * written big-endian as 32 bytes into `out` at `at`: byte for byte what
+ * bigToBytes32(landfallCoordApprox(hex)) gives, without the hex round trip or
+ * the bit-by-bit BigInt interleave (xyzToCoord), which was the largest part of
+ * verifying a header file (about 40% of it). The header worker's path.
+ */
+export function landfallCoordApproxInto(hash: Uint8Array, out: Uint8Array, at: number): void {
+  seedIn.set(hash.subarray(0, 32), LANDFALL_DOMAIN.length)
+  const seed = sha256(seedIn)
+  const u1 = u64Number(seed, 0) / 2 ** 64
+  const u2 = u64Number(seed, 16) / 2 ** 64
+  const lon = (2 * u1 - 1) * Math.PI
+  const z = 2 * u2 - 1
+  const rxy = Math.sqrt(1 - z * z)
+  const dx = rxy * Math.cos(lon)
+  const dy = rxy * Math.sin(lon)
+  const dz = z
+  const r = 1 / Math.sqrt((dx * dx + dy * dy) / (A_F * A_F) + (dz * dz) / (B_F * B_F))
+  // As landfallXyzApprox: x from dx, y from dz, z from dy.
+  axisLimbs(r * dx, limbs, 0)
+  axisLimbs(r * dz, limbs, 3)
+  axisLimbs(r * dy, limbs, 6)
+  out.fill(0, at, at + 32)
+  // xyzToCoord: bit 0 the plane (dataspace, 0); axis bit i at 1 + 3i (z), 2 + 3i (y), 3 + 3i (x).
+  for (let i = 0; i < AXIS_BITS; i++) {
+    const limb = i >>> 5
+    const shift = i & 31
+    const zb = (limbs[6 + limb] >>> shift) & 1
+    const yb = (limbs[3 + limb] >>> shift) & 1
+    const xb = (limbs[limb] >>> shift) & 1
+    const k = 1 + 3 * i
+    if (zb) out[at + 31 - (k >>> 3)] |= 1 << (k & 7)
+    if (yb) out[at + 31 - ((k + 1) >>> 3)] |= 1 << ((k + 1) & 7)
+    if (xb) out[at + 31 - ((k + 2) >>> 3)] |= 1 << ((k + 2) & 7)
+  }
+}
+
 /** Float64 inverse for labels: dataspace axis values to WGS84 lat/lon/alt (meters). */
 export function axesToLatLon(x: bigint, y: bigint, z: bigint): { lat: number; lon: number; altM: number } {
   return csMetresToLatLon({

@@ -8,10 +8,13 @@
  * each verified blob back as flat columns with transferred buffers, so the
  * handoff is a pointer move rather than a million-object structured clone.
  *
- * Raw blob bytes are kept in the Cache API keyed by URL: a reload skips the
- * network entirely but still re-verifies, which is cheap here and means the
- * cache is never trusted, only reused. Every browser-only API is feature
- * checked so importing this module under node (tests, SSR tooling) is safe.
+ * Raw blob bytes are kept in the Cache API keyed by URL while the page has no
+ * stored snapshot of the built index (lib/hyperspace/lineStore.ts): a reload then
+ * skips the network but still re-verifies, which is cheap here and means the
+ * cache is never trusted, only reused. Once a snapshot was adopted the cache is
+ * only read (`cache: 'read'`), and on a preview host not touched (`'off'`). Every browser-only
+ * API is feature checked so importing this module under node (tests, SSR
+ * tooling) is safe.
  */
 
 import { sha256Hex } from 'cyberspace-core'
@@ -25,6 +28,7 @@ import {
 } from '../lib/hyperspace/headers'
 import { shouldSkipBlob, type HeadersManifest } from '../lib/hyperspace/headerSync'
 import { fetchBytes, type DownloadLimits } from '../lib/hyperspace/download'
+import { HEADERS_CACHE_NAME } from '../lib/hyperspace/lineStore'
 
 export interface HeadersRequest {
   type: 'sync'
@@ -38,7 +42,19 @@ export interface HeadersRequest {
    * hashes into none.
    */
   skip?: Array<[number, number]>
+  /**
+   * What to do with the Cache API (lib/hyperspace/lineStore.ts: one copy, or
+   * none). Absent means 'use'.
+   */
+  cache?: HeaderCacheUse
 }
+
+/**
+ * 'use': look there first and keep each download (no snapshot stored yet).
+ * 'read': look there, keep nothing (a snapshot holds the line; the page drops
+ * the cache after this sync). 'off': neither (a preview host).
+ */
+export type HeaderCacheUse = 'use' | 'read' | 'off'
 
 export type HeadersResponse =
   | { type: 'progress'; startHeight: number; verified: number; count: number }
@@ -47,7 +63,7 @@ export type HeadersResponse =
   | { type: 'blob-failed'; startHeight: number; count: number; reason: string }
   | { type: 'done' }
 
-const CACHE_NAME = 'onosendai:headers-v1'
+const CACHE_NAME = HEADERS_CACHE_NAME
 
 /** Throttle progress posts; per-record reporting would flood the channel. */
 const PROGRESS_INTERVAL_MS = 120
@@ -86,8 +102,10 @@ async function openCache(): Promise<Cache | null> {
  * network. Throws with a human reason; the caller turns that into a
  * blob-failed message.
  */
-async function loadBlobBytes(url: string, expectedSha256: string): Promise<Uint8Array> {
-  const cache = await openCache()
+async function loadBlobBytes(url: string, expectedSha256: string, use: HeaderCacheUse): Promise<Uint8Array> {
+  // 'read' must not make the store again once it is gone: has() before open().
+  const kept = use === 'use' || (use === 'read' && typeof caches !== 'undefined' && await caches.has(CACHE_NAME).catch(() => false))
+  const cache = kept ? await openCache() : null
   if (cache) {
     try {
       const hit = await cache.match(url)
@@ -106,12 +124,30 @@ async function loadBlobBytes(url: string, expectedSha256: string): Promise<Uint8
   if ((await digestHex(bytes)) !== expectedSha256) {
     throw new Error('blob bytes do not match the manifest sha256')
   }
-  if (cache) {
+  if (cache && use === 'use') {
     try {
       await cache.put(url, new Response(bytes))
     } catch { /* cache write is best effort */ }
   }
   return bytes
+}
+
+/**
+ * Downloads in flight at once: the blob being verified's and the next one's.
+ * Verifying a blob takes about half as long as downloading it on a phone, and
+ * the two used to take turns, so the link sat idle for every verify (about a
+ * third of a first visit's header phase). Two, not more: each transfer's
+ * deadline is sized for a slow link carrying it alone (BLOB_LIMITS).
+ */
+export const BLOB_LOOKAHEAD = 2
+
+/** Whether a blob will be downloaded: not skipped, and its checkpoint is there and agrees with the embedded one. */
+function wanted(blob: HeadersManifest['blobs'][number], skip: Array<[number, number]>, manifestCp: Map<number, string>, embedded: Map<number, string>): boolean {
+  if (shouldSkipBlob(blob, skip)) return false
+  const finalHeight = blob.startHeight + blob.count - 1
+  const cp = manifestCp.get(finalHeight)
+  const pinned = embedded.get(finalHeight)
+  return cp !== undefined && (pinned === undefined || pinned === cp)
 }
 
 function post(msg: HeadersResponse, transfer?: Transferable[]): void {
@@ -120,13 +156,40 @@ function post(msg: HeadersResponse, transfer?: Transferable[]): void {
 }
 
 self.onmessage = async (event: MessageEvent<HeadersRequest>) => {
-  const { manifest, manifestUrl, skip = [] } = event.data
+  const { manifest, manifestUrl, skip = [], cache = 'use' } = event.data
   const embedded = new Map(EMBEDDED_CHECKPOINTS.map((c) => [c.height, c.blockHash]))
   const manifestCp = new Map(manifest.checkpoints.map((c) => [c.height, c.blockHash]))
 
   // Chain state carried blob to blob; null after a discarded blob, until the
   // next one can be re-seeded from a checkpoint.
   let state: ChainState | null = genesisState()
+
+  // Bytes by blob ordinal, fetched up to BLOB_LOOKAHEAD ahead of the verify.
+  // Verification still walks the blobs in order; only the waiting overlaps.
+  const urlOf = (blob: HeadersManifest['blobs'][number]): string => new URL(blob.file, manifestUrl).toString()
+  const queue = manifest.blobs.filter((b) => wanted(b, skip, manifestCp, embedded))
+  const loads = new Map<number, Promise<Uint8Array>>()
+  let next = 0
+  // `limit` counts the downloads waited on here: all of them before one is
+  // taken, the rest once it is (so the taken one plus these stay at the lookahead).
+  const topUp = (limit: number): void => {
+    while (next < queue.length && loads.size < limit) {
+      const blob = queue[next++]
+      const load = loadBlobBytes(urlOf(blob), blob.sha256, cache)
+      load.catch(() => { /* reported when its blob's turn comes */ })
+      loads.set(blob.ordinal, load)
+    }
+  }
+  const bytesOf = (blob: HeadersManifest['blobs'][number]): Promise<Uint8Array> => {
+    // A blob discarded before its bytes were asked for (no linkage seed) gives up its place.
+    for (const ordinal of loads.keys()) if (ordinal < blob.ordinal) loads.delete(ordinal)
+    topUp(BLOB_LOOKAHEAD)
+    const load = loads.get(blob.ordinal) ?? loadBlobBytes(urlOf(blob), blob.sha256, cache)
+    loads.delete(blob.ordinal)
+    // The next download is under way while this one is awaited and verified.
+    topUp(BLOB_LOOKAHEAD - 1)
+    return load
+  }
 
   for (const blob of manifest.blobs) {
     const fail = (reason: string): void => {
@@ -168,7 +231,7 @@ self.onmessage = async (event: MessageEvent<HeadersRequest>) => {
 
     let bytes: Uint8Array
     try {
-      bytes = await loadBlobBytes(new URL(blob.file, manifestUrl).toString(), blob.sha256)
+      bytes = await bytesOf(blob)
     } catch (err) {
       fail(err instanceof Error ? err.message : String(err))
       continue

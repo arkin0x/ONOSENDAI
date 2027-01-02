@@ -7,15 +7,16 @@
  * at a time (bloomBudget SLICE_STEPS), and geometry goes back as transferred
  * buffers. A blob's bytes come from the same Cache API entry the header sync
  * fills (headers.worker.ts), checked against the manifest's sha256, else
- * from the network.
+ * from the network. Read, never written: that cache is only kept until the
+ * stop index's snapshot holds the line (lib/hyperspace/lineStore.ts), and the
+ * header times a seed needs are kept by seedsDb.
  */
 
 import { GrowCache, handleBlobTimes, handleGrow, type SeedsRequest } from '../lib/seeds/growJob'
 import { fetchBytes } from '../lib/hyperspace/download'
+import { HEADERS_CACHE_NAME } from '../lib/hyperspace/lineStore'
 
 const cache = new GrowCache()
-/** The header sync's cache (headers.worker.ts CACHE_NAME). */
-const HEADERS_CACHE = 'onosendai:headers-v1'
 
 async function digestHex(bytes: Uint8Array): Promise<string> {
   const digest = await crypto.subtle.digest('SHA-256', bytes as BufferSource)
@@ -23,7 +24,9 @@ async function digestHex(bytes: Uint8Array): Promise<string> {
 }
 
 async function loadBlob(url: string, sha256: string): Promise<Uint8Array> {
-  const store = typeof caches === 'undefined' ? null : await caches.open(HEADERS_CACHE).catch(() => null)
+  // has() first: open() would make the store again once the header sync has dropped it.
+  const kept = typeof caches === 'undefined' ? false : await caches.has(HEADERS_CACHE_NAME).catch(() => false)
+  const store = kept ? await caches.open(HEADERS_CACHE_NAME).catch(() => null) : null
   if (store) {
     const hit = await store.match(url).catch(() => undefined)
     if (hit) {
@@ -33,7 +36,6 @@ async function loadBlob(url: string, sha256: string): Promise<Uint8Array> {
   }
   const bytes = await fetchBytes(url, { deadlineMs: 5 * 60_000, stallMs: 30_000 })
   if ((await digestHex(bytes)) !== sha256) throw new Error('blob bytes do not match the manifest sha256')
-  if (store) await store.put(url, new Response(bytes)).catch(() => undefined)
   return bytes
 }
 

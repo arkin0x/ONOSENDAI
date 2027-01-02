@@ -20,7 +20,7 @@
 import { shipDrive } from '../lib/ships/drive'
 import type { V3 } from '../lib/gravityWell/wellField'
 import { renderDirection, type ViewAxes } from '../lib/space'
-import { wellHold, wellView } from './wellHold'
+import { wellField, wellHold, wellView, wellWalker } from './wellHold'
 
 /** Whether a ground vehicle's seat is held by the wells now: its up is the well's, not the walk's six-way down. */
 export function groundOnWell(): boolean {
@@ -30,6 +30,14 @@ export function groundOnWell(): boolean {
 /** A ground vehicle's up on a well, cyberspace axes, a unit vector (live: read it, never keep or write it); null off every well. */
 export function groundWellUp(): Readonly<V3> | null {
   return groundOnWell() ? wellView.up : null
+}
+
+/**
+ * The radius of the core a ground vehicle stands on, gibsons: how tight its full turn goes there
+ * (lib/ships/ground/ride.ts wellSteerRate). 0 off every well and in the air over one: the flat turn.
+ */
+export function groundWellRadius(): number {
+  return groundOnWell() && wellWalker.onCore && wellWalker.grounded ? wellField.coreRadius(wellWalker.core) : 0
 }
 
 const CS_AXES = ['x', 'y', 'z'] as const

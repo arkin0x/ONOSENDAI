@@ -13,6 +13,12 @@
  *          round: third person (3p) and the saddle (1p) at each
  *   strip  from the top over the side at 32 g/s, a picture every 250 ms of game time (3p, eight), and one sheet of them
  *   turn   D held at 32 g/s on the well: the path must curve off the great circle it was on (logged, checked)
+ *   stages the ride at each throttle stage (1 to 4: 32 to 128 g/s), 2 s each, its numbers read every 50 ms of game time
+ *          with the drawing skipped (the frame loop, the rig and the bike's pose still run): the walker on the surface
+ *          within 0.05 and its up within 1 degree of the normal, checked, one picture at the end
+ *   pole   full lock at 128 g/s (POLE_STAGE) on the well (CORES=8 for Well 8): D held on a desktop, the throttle's side
+ *          push all the way (as the thumb gives it) on a phone; eight pictures POLE_MS (20) apart as it goes over the
+ *          pole of the great circle it rode (logged, checked: past 80 degrees off it), and one sheet
  *   shard  a round shard 20 across under you, ridden off its top round onto its side and under (3p)
  *   track  THE GAUNTLET's corkscrew, halfway round it (?track=1&course=gauntlet), 3p and 1p
  * Every frame the walk's numbers are logged: the point over the core's surface (walkH), its up against the surface's
@@ -188,7 +194,7 @@ async function setWell(page, cores = Number(process.env.CORES ?? 32)) {
 const throttle = (page, step) => page.evaluate(async (step) => { (await import('/src/store/useShip.ts')).setThrottle(step) }, step)
 
 for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name === process.env.SHOT_SCREEN)) {
-  if (SCENES.includes('well') || SCENES.includes('strip') || SCENES.includes('turn')) {
+  if (SCENES.includes('well') || SCENES.includes('strip') || SCENES.includes('turn') || SCENES.includes('pole') || SCENES.includes('stages')) {
     const { ctx, page, name } = await open(screen, '?ship=1')
     await setWell(page)
     await page.waitForTimeout(5000)
@@ -213,7 +219,7 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name ==
       }
       await throttle(page, 0)
       await page.clock.runFor(2500)
-      sheets.push({ label: `${TAG}strip-${name}`, files, seen, wide: screen.viewport.width > screen.viewport.height })
+      sheets.push({ label: `${TAG}strip-${name}`, files, seen, wide: screen.viewport.width > screen.viewport.height, captions: seen.map((s, i) => `${i * every} ms, ${s.lat ?? '?'} deg round, ${s.speed} g/s`) })
       await page.clock.resume()
     }
     if (SCENES.includes('well')) {
@@ -238,6 +244,64 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name ==
         await page.clock.runFor(2500)
         await page.clock.resume()
       }
+    }
+    if (SCENES.includes('stages')) {
+      await page.clock.pauseAt((await now(page)) + 500)
+      await page.evaluate(() => { const g = window.__gl; window.__draw = g.render.bind(g); g.render = () => {} })
+      for (const stage of [1, 2, 3, 4]) {
+        await throttle(page, stage)
+        let h = 0, u = 0, drawn = 0, n = 0, speed = 0
+        for (let t = 0; t < 2000; t += 50) {
+          await page.clock.runFor(50)
+          const s = await sample(page)
+          if (!s.onCore) continue
+          n++; speed = s.speed
+          h = Math.max(h, Math.abs(s.walkH)); u = Math.max(u, s.walkUpOff); drawn = Math.max(drawn, s.drawnUpOff ?? 0)
+        }
+        console.log(`[${name}] stage ${stage}: ${speed} g/s, ${n} samples on the core, most off the surface ${h.toFixed(3)}, up off ${u.toFixed(1)} deg, drawn up off ${drawn.toFixed(1)} deg`)
+        check(name, `stage ${stage}: on the surface, square to it`, n > 30 && h < 0.05 && u < 1 && drawn < 1, `${h.toFixed(3)} / ${u.toFixed(1)} / ${drawn.toFixed(1)}`)
+      }
+      await page.evaluate(() => { window.__gl.render = window.__draw })
+      await shot(page, name, 'stages-128')
+      await throttle(page, 0)
+      await page.clock.runFor(2500)
+      await page.clock.resume()
+    }
+    if (SCENES.includes('pole')) {
+      // Full lock at speed: over the pole of the great circle it rode (coordinator for the owner, 2027-01-01, option A).
+      const stage = Number(process.env.POLE_STAGE ?? 4), every = Number(process.env.POLE_MS ?? 20)
+      const touch = screen.hasTouch
+      await page.clock.pauseAt((await now(page)) + 500)
+      await throttle(page, stage)
+      await page.clock.runFor(4000)
+      const a = (await sample(page)).n
+      await page.clock.runFor(17)
+      const b = (await sample(page)).n
+      const plane = [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
+      const pl = Math.hypot(...plane)
+      const offOf = (s) => Math.asin(Math.min(1, Math.abs(plane[0] * s.n[0] + plane[1] * s.n[1] + plane[2] * s.n[2]) / pl)) * 180 / Math.PI
+      const lock = (x) => page.evaluate(async (x) => { (await import('/src/store/useShip.ts')).pushSide(x) }, x)
+      if (touch) await lock(1); else await page.keyboard.down('KeyD')
+      const files = [], seen = [], caps = []
+      let most = 0
+      for (let k = 0; k < 8; k++) {
+        await page.clock.runFor(every)
+        const s = await sample(page)
+        const off = offOf(s)
+        most = Math.max(most, off)
+        seen.push(s)
+        caps.push(`${(k + 1) * every} ms of full lock, ${off.toFixed(0)} deg off its circle, ${s.speed} g/s`)
+        console.log(`[${name}] pole ${(k + 1) * every} ms off the great circle ${off.toFixed(1)} deg ${JSON.stringify(s)}`)
+        files.push(await shot(page, name, `pole-${String(k).padStart(2, '0')}`))
+      }
+      // On round the rest of the circle, for the log: past 80 degrees off the one it rode.
+      for (let t = 0; t < 600; t += 20) { await page.clock.runFor(20); most = Math.max(most, offOf(await sample(page))) }
+      if (touch) await lock(0); else await page.keyboard.up('KeyD')
+      await throttle(page, 0)
+      check(name, 'full lock at speed goes over the pole of the circle it rode', most > 80, `${most.toFixed(1)} deg`)
+      sheets.push({ label: `${TAG}pole-${name}`, files, seen, wide: screen.viewport.width > screen.viewport.height, captions: caps })
+      await page.clock.runFor(2500)
+      await page.clock.resume()
     }
     if (SCENES.includes('turn')) {
       // A held turn (D) on the well: the path must curve off the great circle it was on (the racers' probe, 2027-01-01).
@@ -327,10 +391,10 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name ==
 }
 // Each strip on one sheet, five across, each picture labelled with its time and numbers.
 const sheetCtx = await browser.newContext({ viewport: { width: 1500, height: 400 } })
-for (const { label, files, seen, wide } of sheets) {
+for (const { label, files, seen, wide, captions } of sheets) {
   const p = await sheetCtx.newPage()
   const { readFileSync } = await import('node:fs')
-  const cells = files.map((f, i) => `<figure><img src="data:image/png;base64,${readFileSync(f).toString('base64')}"><figcaption>${i * 250} ms, ${seen[i].lat ?? '?'} deg round, ${seen[i].speed} g/s</figcaption></figure>`).join('')
+  const cells = files.map((f, i) => `<figure><img src="data:image/png;base64,${readFileSync(f).toString('base64')}"><figcaption>${captions?.[i] ?? `${i * 250} ms, ${seen[i].lat ?? '?'} deg round, ${seen[i].speed} g/s`}</figcaption></figure>`).join('')
   await p.setContent(`<html><body style="margin:0;background:#000;color:#fff;font:14px monospace"><div style="display:grid;grid-template-columns:repeat(4,1fr);gap:4px">${cells}</div><style>img{width:100%;display:block}figure{margin:0}figcaption{padding:2px 4px}</style></body></html>`)
   await p.setViewportSize({ width: wide ? 1500 : 1100, height: 400 })
   await p.screenshot({ path: `${OUT}/${label}-sheet.png`, fullPage: true })

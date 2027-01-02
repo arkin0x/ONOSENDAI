@@ -72,8 +72,11 @@ export function placeLap(w0: number, h0: number, vw: number, vh: number, clear: 
   // Else as high as it finds room, a little smaller before it goes lower.
   for (let y = top; y + h0 * 0.64 < vh; y += 6) {
     for (const scale of [1, 0.9, 0.8, 0.72, 0.64]) {
-      const w = w0 * scale, h = h0 * scale, t = { left: mid(y, w, h, GAP), top: y }
-      if (y + h < vh && free({ l: t.left, t: t.top, r: t.left + w, b: t.top + h }, GAP)) return { ...t, scale }
+      const w = w0 * scale, h = h0 * scale
+      // The screen's middle first, else the middle of the gap it stands in.
+      for (const left of [(vw - w) / 2, mid(y, w, h, GAP)]) {
+        if (y + h < vh && free({ l: left, t: y, r: left + w, b: y + h }, GAP)) return { left, top: y, scale }
+      }
     }
   }
   return { left: (vw - w0) / 2, top, scale: 1 }

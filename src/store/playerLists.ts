@@ -12,6 +12,7 @@
  * | `ns` | how far you have read NOTIFICATIONS | store/useNotifications.ts | the later (soft) |
  * | `rs` | respawns, each device's own count | store/useCyberspace.ts | each device's the higher; shown added up |
  * | `ht` | blocks taken before the Hammer falls out | lib/hammer/hammerRules.ts | the higher |
+ * | `lu` | LOCK UPRIGHT: when last turned on (`on`) and last turned off (`off`) | store/lockUpright.ts | each the later (soft); the later of the two is how it stands |
  *
  * A LIST THAT HAS NO TIMES of its own (a starred place renamed, a target taken off) gets them from a ledger per list
  * and identity on this device (store/listLedger.ts): when each entry was last changed, and when it was taken off. A
@@ -34,6 +35,7 @@ import { adoptNotificationsSeen, notificationsSeen } from './useNotifications'
 import { TARGETS_LEDGER, adoptTargets, loadRespawns, setRespawns, targetsKept, useCyberspace } from './useCyberspace'
 import { STARRED_LIST, showPlaces, starredList, useStarred } from './useStarred'
 import { useTutorial } from './useTutorial'
+import { adoptLockUpright, lockUprightFor } from './lockUpright'
 
 /** One part of the record: its sections' rules, what the stores hold, and the relay's copy handed back. */
 export interface PlayerPart {
@@ -196,7 +198,7 @@ const othersKey = (me: string): string => `onosendai:respawns-others:${me}`
 const othersOf = (me: string): number => { try { return Math.max(0, Number(localStorage.getItem(othersKey(me))) || 0) } catch { return 0 } }
 
 export const restPart: PlayerPart = {
-  rules: { gf: firstRule, tu: endedRule, nc: firstRule, ns: lastSoft, rs: countRule, ht: lastRule },
+  rules: { gf: firstRule, tu: endedRule, nc: firstRule, ns: lastSoft, rs: countRule, ht: lastRule, lu: lastSoft },
   local: (me, into) => {
     if (!me) return
     const games = notedGames(me)
@@ -214,6 +216,8 @@ export const restPart: PlayerPart = {
     if (own > 0) into.rs = { [deviceId()]: own }
     const takes = Number(kvGet(takesKey(me))) || 0
     if (takes > 0) into.ht = { n: takes }
+    const lock = lockUprightFor(me)
+    if (lock.on !== undefined || lock.off !== undefined) into.lu = { ...lock }
   },
   adopt: (me, remote) => {
     if (!me) return
@@ -246,6 +250,7 @@ export const restPart: PlayerPart = {
     }
     const takes = (remote.ht as Record<string, number> | undefined)?.n
     if (takes && takes > (Number(kvGet(takesKey(me))) || 0)) { try { kvSet(takesKey(me), String(takes)) } catch { /* full */ } }
+    if (remote.lu) adoptLockUpright(me, remote.lu)
   },
 }
 

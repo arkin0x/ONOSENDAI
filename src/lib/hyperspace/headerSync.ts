@@ -16,7 +16,7 @@
 
 import type { BlobColumns } from './headers'
 import { fetchBytes, type DownloadLimits } from './download'
-import type { HeadersRequest, HeadersResponse } from '../../workers/headers.worker'
+import type { HeaderCacheUse, HeadersRequest, HeadersResponse } from '../../workers/headers.worker'
 
 // raw.githubusercontent, not a release asset: release downloads send no
 // access-control-allow-origin header and are unfetchable from a browser,
@@ -197,6 +197,8 @@ export function runHeaderSync(
   handlers: HeaderSyncHandlers,
   /** Heights already held: blobs touching these are not verified again. */
   skip: Array<[number, number]> = [],
+  /** What the worker does with the Cache API (headers.worker.ts HeadersRequest cache). */
+  cache: HeaderCacheUse = 'use',
 ): Promise<HeaderSyncResult> {
   return new Promise((resolve) => {
     const worker = new Worker(new URL('../../workers/headers.worker.ts', import.meta.url), {
@@ -231,7 +233,7 @@ export function runHeaderSync(
       console.warn('[hyperspace] headers worker failed:', event.message)
       finish()
     }
-    const request: HeadersRequest = { type: 'sync', manifest, manifestUrl: url, skip }
+    const request: HeadersRequest = { type: 'sync', manifest, manifestUrl: url, skip, cache }
     worker.postMessage(request)
   })
 }

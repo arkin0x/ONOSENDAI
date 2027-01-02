@@ -19,11 +19,17 @@
  * the row replay then only covers what arrived after the snapshot. A height the relay has no anchor for still counts as covered;
  * without that, a single genuinely missing block would be re-queried on every
  * load forever. Blob-verified heights are deliberately NOT persisted in
- * 'covered': the Cache API holds the raw blobs and re-verification is cheap,
- * and if the manifest ever vanishes those heights must become the relay's
- * job again. Rows the blobs supersede are pruned from IndexedDB after sync
- * (and subtracted from 'covered') so the stops store holds relay-sourced
- * heights only.
+ * 'covered': the snapshot holds them (or, until one is stored, the Cache API's
+ * raw blobs, which re-verify cheaply), and if the manifest ever vanishes those
+ * heights must become the relay's job again.
+ *
+ * One big copy, not two (lineStore.ts): the raw blobs are cached only while no
+ * snapshot is stored, and dropped once one is written and read back, or
+ * adopted. On a preview host neither is kept; the line lives in memory.
+ *
+ * Rows the blobs supersede are pruned from IndexedDB after sync (and
+ * subtracted from 'covered') so the stops store holds relay-sourced heights
+ * only.
  *
  * The stop index is a module-level mutable singleton, the cameraPose
  * convention: bulk data React must never re-render on. Components watch
@@ -54,7 +60,7 @@ import {
   serializeIndexSliced,
   type StopIndex,
 } from './compactIndex'
-import { fetchManifest, runHeaderSync } from './headerSync'
+import { fetchManifest, runHeaderSync, type HeadersManifest } from './headerSync'
 import {
   deleteRange,
   getMeta,
@@ -65,7 +71,8 @@ import {
   STOPS_STORE,
 } from './idb'
 import { bootSnapshotDue, copySliced, getSnapshot, putSnapshot, tailSnapshotDue } from './snapshotStore'
-import { errorLine } from './snapshotRecord'
+import { deleteSnapshotRecord, errorLine, verifySnapshotRecord } from './snapshotRecord'
+import { dropHeaderCache, lineInMemory } from './lineStore'
 
 // ---------------------------------------------------------------------------
 // Pure helpers (exported for tests)
@@ -309,8 +316,27 @@ let blobCovered: Array<[number, number]> = []
 /** What the adopted snapshot holds; its rows are in the index, not in IDB. */
 let snapshotCovered: Array<[number, number]> = []
 
-/** How the last boot's header phase went, for the HUD and for tests. */
-export const syncStats = { blobsVerified: 0, blobsSkipped: 0, skippedHeights: 0, cacheCovered: [] as Array<[number, number]> }
+/**
+ * How the last boot's header phase went, for the HUD and for tests. The last
+ * four say which copy of the line this page keeps (lineStore): `headerCacheDropped`
+ * when the raw blob cache was let go because a snapshot holds the line.
+ */
+export const syncStats = {
+  blobsVerified: 0,
+  blobsSkipped: 0,
+  skippedHeights: 0,
+  cacheCovered: [] as Array<[number, number]>,
+  inMemory: false,
+  snapshotAdopted: false,
+  snapshotVerified: false,
+  headerCacheDropped: false,
+}
+
+/** Let the raw blobs go: the snapshot holds every height they would give. */
+async function releaseHeaderCache(): Promise<void> {
+  await dropHeaderCache()
+  syncStats.headerCacheDropped = true
+}
 /** Rows delivered by verified blobs, for the source label. */
 let blobRows = 0
 /** Index size and wall clock at the last snapshot write (or adoption), the
@@ -320,6 +346,10 @@ let snapshotAt = 0
 /** Writes failed in a row (snapshotStore tailSnapshotDue). */
 let snapshotFailures = 0
 let snapshotWriting = false
+/** A preview host: no snapshot and no raw blob cache, the line in memory (lineStore). */
+let inMemory = false
+/** Whether this boot adopted a stored snapshot: then the raw blobs are read if kept, never cached again, and dropped after the header phase. */
+let snapshotAdopted = false
 let knownTip: number | null = null
 let metaChain: Promise<void> = Promise.resolve()
 let currentStatus: 'loading-cache' | 'syncing' | 'ready' | 'error' = 'loading-cache'
@@ -328,10 +358,10 @@ let bumpTimer: ReturnType<typeof setTimeout> | null = null
 
 const delay = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms))
 
-/** Idle-time scheduling where the platform offers it, macrotask elsewhere. */
-function later(fn: () => void): void {
-  if (typeof requestIdleCallback === 'function') requestIdleCallback(() => fn(), { timeout: 200 })
-  else setTimeout(fn, 0)
+/** Idle-time scheduling where the platform offers it (with its deadline), macrotask elsewhere. */
+function later(fn: (idle?: IdleDeadline) => void): void {
+  if (typeof requestIdleCallback === 'function') requestIdleCallback((idle) => fn(idle), { timeout: 200 })
+  else setTimeout(() => fn(), 0)
 }
 
 function setStatus(cb: SyncCallbacks, status: typeof currentStatus, error?: string): void {
@@ -362,6 +392,32 @@ function scheduleBump(cb: SyncCallbacks): void {
 // ---------------------------------------------------------------------------
 
 let mergePumping = false
+/**
+ * Set while READY waits on nothing but the merge (whenMerged, urgent). Then the
+ * slices follow one another as tasks, not idle callbacks: a phone that is never
+ * idle while it draws gave the pump one 12 ms slice per 200 ms idle timeout, and
+ * the last merge before READY took about 15 s. Frames still come between slices.
+ */
+let mergeUrgent = false
+/** Each scheduled slice's ticket: only the newest runs, so a slice moved up to a task is not run again by its idle callback. */
+let sliceTicket = 0
+/** The slice waiting for idle time, if one is. */
+let idleSlice: ((idle?: IdleDeadline) => void) | null = null
+/** The next slice: as a task while urgent, else when the browser is idle. */
+function nextSlice(run: (idle?: IdleDeadline) => void): void {
+  const ticket = ++sliceTicket
+  const once = (idle?: IdleDeadline): void => {
+    if (ticket !== sliceTicket) return
+    idleSlice = null
+    run(idle)
+  }
+  if (mergeUrgent) {
+    void yieldTask('merge').then(() => once())
+  } else {
+    idleSlice = run
+    later(once)
+  }
+}
 let mergeWaiters: Array<() => void> = []
 
 /** Fold pending rows into the sorted view in idle-time slices. Reentrant:
@@ -370,10 +426,17 @@ function pumpMerge(cb: SyncCallbacks): void {
   if (mergePumping) return
   if (!hasPending(anchorIndex)) return
   mergePumping = true
-  const run = (): void => {
-    const done = mergeStep(anchorIndex, MERGE_SLICE_MS)
+  const run = (idle?: IdleDeadline): void => {
+    let done = mergeStep(anchorIndex, MERGE_SLICE_MS)
+    // Go on while the browser says it is idle: one slice per callback left a
+    // phone whose frames are slow merging a 12 ms slice per frame, and the
+    // last merge before READY took seconds. Never past the idle deadline, so a
+    // frame is not delayed; a callback the timeout forced does one slice only.
+    while (!done && idle && !idle.didTimeout && idle.timeRemaining() > 4) {
+      done = mergeStep(anchorIndex, Math.min(MERGE_SLICE_MS, idle.timeRemaining() - 2))
+    }
     if (!done) {
-      later(run)
+      nextSlice(run)
       return
     }
     mergePumping = false
@@ -382,12 +445,20 @@ function pumpMerge(cb: SyncCallbacks): void {
     mergeWaiters = []
     for (const w of waiters) w()
   }
-  later(run)
+  nextSlice(run)
 }
 
-/** Resolves once nothing is pending and no merge is in flight. */
-function whenMerged(): Promise<void> {
+/**
+ * Resolves once nothing is pending and no merge is in flight. `urgent` (the
+ * READY gate) runs the rest of the merge as tasks until then (mergeUrgent).
+ */
+function whenMerged(urgent = false): Promise<void> {
   if (!mergePumping && !hasPending(anchorIndex)) return Promise.resolve()
+  if (urgent) {
+    mergeUrgent = true
+    // A slice waiting for idle time could wait for its timeout: it goes now, as a task.
+    if (idleSlice) nextSlice(idleSlice)
+  }
   return new Promise((resolve) => mergeWaiters.push(resolve))
 }
 
@@ -457,7 +528,7 @@ function validSnapshotMeta(v: unknown): v is { snapshot: unknown; coveredAtSnaps
  * quiescent tail) there is at most a sliver pending.
  */
 async function persistSnapshot(): Promise<void> {
-  if (!db || snapshotWriting) return
+  if (!db || snapshotWriting || inMemory) return
   const database = db
   snapshotWriting = true
   try {
@@ -469,13 +540,21 @@ async function persistSnapshot(): Promise<void> {
     const snapshot = await serializeIndexSliced(anchorIndex, copySliced)
     if (snapshot) {
       // Read now: the buffers leave with the worker.
-      const count = snapshot.count
+      const expect = { version: snapshot.version, count: snapshot.count, maxHeight: snapshot.maxHeight }
       // Timed even if it fails: the tail asks again by this clock, and a write
       // that cannot land must not copy the whole index at every new block.
       snapshotAt = Date.now()
       await putSnapshot(database, { snapshot, coveredAtSnapshot })
-      snapshotSize = count
+      snapshotSize = expect.count
       snapshotFailures = 0
+      // Only a snapshot read back lets the raw blobs go: until then they are
+      // what the next boot rebuilds from without the network.
+      if (await verifySnapshotRecord(database, expect)) {
+        syncStats.snapshotVerified = true
+        await releaseHeaderCache()
+      } else {
+        console.warn('[hyperspace] the stored stop index did not read back; keeping the header files')
+      }
     }
   } catch (e) {
     // Best effort, not silent: this catch hid the record outgrowing a put.
@@ -510,18 +589,32 @@ async function loadCache(cb: SyncCallbacks): Promise<void> {
   // to the plain replay unchanged; so does any invalid or missing snapshot.
   let coveredAtSnapshot: Array<[number, number]> = []
   let adopted = 0
-  try {
-    const snapMeta = await getSnapshot(db)
-    if (validSnapshotMeta(snapMeta) && adoptSnapshot(anchorIndex, snapMeta.snapshot)) {
-      adopted = anchorIndex.size - before
-      coveredAtSnapshot = snapMeta.coveredAtSnapshot
-      snapshotCovered = coveredAtSnapshot
-      snapshotSize = anchorIndex.size
-      snapshotAt = Date.now()
-      cb.onLoaded(anchorIndex.size)
-      scheduleBump(cb)
-    }
-  } catch { /* snapshot read is best effort; the row replay below covers it */ }
+  if (inMemory) {
+    // A preview keeps no big copy, and lets go of any an earlier build left.
+    await deleteSnapshotRecord(db).catch(() => { /* best effort */ })
+    await dropHeaderCache()
+  } else {
+    try {
+      const snapMeta = await getSnapshot(db)
+      if (validSnapshotMeta(snapMeta) && adoptSnapshot(anchorIndex, snapMeta.snapshot)) {
+        adopted = anchorIndex.size - before
+        coveredAtSnapshot = snapMeta.coveredAtSnapshot
+        snapshotCovered = coveredAtSnapshot
+        snapshotSize = anchorIndex.size
+        snapshotAt = Date.now()
+        snapshotAdopted = true
+        syncStats.snapshotAdopted = true
+        cb.onLoaded(anchorIndex.size)
+        scheduleBump(cb)
+      } else if (snapMeta !== undefined && before === 0) {
+        // A snapshot this boot refused (corrupt, or an older shape) is only
+        // weight and a wasted read at every boot: the line rebuilds from the
+        // header files, and the next write stores a good one.
+        console.warn('[hyperspace] the stored stop index was unusable; rebuilding it')
+        await deleteSnapshotRecord(db).catch(() => { /* the next write replaces it */ })
+      }
+    } catch { /* snapshot read is best effort; the row replay below covers it */ }
+  }
   // Only replay heights neither the snapshot nor the blobs delivered. With
   // neither this is one unbounded stretch, i.e. exactly the old full replay.
   for (const [start, end] of replayStretches(coveredAtSnapshot, blobCovered)) {
@@ -606,8 +699,11 @@ async function processBatch(heights: number[], cb: SyncCallbacks): Promise<void>
   persistCovered()
 }
 
-async function syncMissing(tip: number, cb: SyncCallbacks): Promise<void> {
-  const batches = batchesOf(missingRanges(effectiveCovered(), tip), BATCH_SIZE)
+async function syncMissing(tip: number, cb: SyncCallbacks, assumed: Array<[number, number]> = []): Promise<void> {
+  let done = effectiveCovered()
+  // Heights another source is about to give (the header blobs, while they download).
+  for (const range of assumed) done = mergeCovered(done, range)
+  const batches = batchesOf(missingRanges(done, tip), BATCH_SIZE)
   let next = 0
   const worker = async (): Promise<void> => {
     while (next < batches.length) {
@@ -619,6 +715,31 @@ async function syncMissing(tip: number, cb: SyncCallbacks): Promise<void> {
   }
   await Promise.all(Array.from({ length: CONCURRENCY }, () => worker()))
 }
+
+/**
+ * The relay backfill of the heights no header blob will give (the line past
+ * the manifest, about 33,000 blocks today), run beside the header phase rather
+ * than after it: on a first visit the two took turns, about 75 s of downloads
+ * and then about 60 s of relay reads. Every blob range counts as coming, so
+ * nothing here asks for a height a blob gives; a blob that then fails is the
+ * main loop's, as before. Never throws: whatever this misses, that loop asks for.
+ */
+async function relayBesideBlobs(manifest: HeadersManifest, cb: SyncCallbacks): Promise<void> {
+  try {
+    const relayTip = await discoverTip()
+    if (relayTip === null) return
+    if (knownTip === null || relayTip > knownTip) {
+      knownTip = relayTip
+      cb.onTip(relayTip)
+      persistTip(relayTip)
+    }
+    const blobs = manifest.blobs.map((b): [number, number] => [b.startHeight, b.startHeight + b.count - 1])
+    await syncMissing(knownTip, cb, blobs)
+  } catch { /* the main loop covers it */ }
+}
+
+/** Seconds since `t0`, one decimal, for the ready line. */
+const since = (t0: number): string => ((performance.now() - t0) / 1000).toFixed(1)
 
 /** Hold a subscription so new blocks land as the publisher anchors them. */
 function startTail(cb: SyncCallbacks): void {
@@ -654,8 +775,8 @@ function startTail(cb: SyncCallbacks): void {
 
 /**
  * After a successful blob sync the IndexedDB rows inside blob ranges are
- * redundant weight (the Cache API already holds those heights in 48 bytes a
- * block); drop them and shrink 'covered' to match, so the stops store holds
+ * redundant weight (the blobs give those heights at every boot the snapshot
+ * does not cover); drop them and shrink 'covered' to match, so the stops store holds
  * relay-sourced heights only. Idempotent, best effort, after ready.
  */
 async function pruneBlobCovered(): Promise<void> {
@@ -688,6 +809,8 @@ export async function runAnchorSync(cb: SyncCallbacks): Promise<void> {
   running = true
 
   setStatus(cb, 'loading-cache')
+  inMemory = lineInMemory()
+  syncStats.inMemory = inMemory
   try {
     db = await openDb()
   } catch {
@@ -722,13 +845,18 @@ export async function runAnchorSync(cb: SyncCallbacks): Promise<void> {
 
   // Header-blob phase. fetchManifest never throws; null means the relay owns
   // everything this session.
+  const bootAt = performance.now()
   const mf = await fetchManifest()
+  const manifestS = since(bootAt)
+  let relayBeside: Promise<void> = Promise.resolve()
+  let headersS = '-'
   if (mf) {
     cb.onSource('blobs')
     setStatus(cb, 'syncing')
     knownTip = Math.max(mf.manifest.generatedAtHeight, knownTip ?? 0)
     cb.onTip(knownTip)
     persistTip(knownTip)
+    relayBeside = relayBesideBlobs(mf.manifest, cb)
     const result = await runHeaderSync(mf.manifest, mf.url, {
       onProgress: (_startHeight, verified) => cb.onLoaded(anchorIndex.size + verified),
       onColumns: (cols) => {
@@ -745,7 +873,7 @@ export async function runAnchorSync(cb: SyncCallbacks): Promise<void> {
         // Progress counted the discarded blob's verified rows; none of them landed.
         cb.onLoaded(anchorIndex.size)
       },
-    }, syncStats.cacheCovered)
+    }, syncStats.cacheCovered, inMemory ? 'off' : snapshotAdopted ? 'read' : 'use')
     blobCovered = result.covered
     syncStats.blobsSkipped = result.skipped
     syncStats.skippedHeights = result.skippedHeights
@@ -756,9 +884,18 @@ export async function runAnchorSync(cb: SyncCallbacks): Promise<void> {
       console.info(`[hyperspace] header phase: ${result.skipped} blobs (${result.skippedHeights} heights) already in the cache, ${result.covered.length} verified`)
     }
     announceSource(cb)
+    headersS = since(bootAt)
   } else {
     cb.onSource('relay')
   }
+  // Its heights are in `covered` once it ends: the loop below then asks only
+  // for what is left (a failed blob's range, blocks found since).
+  await relayBeside
+  const relayBesideS = since(bootAt)
+  // The adopted snapshot holds the line, so raw blobs kept beside it (every
+  // player from before one copy) are a second copy. Dropped only now, so a blob
+  // the snapshot did not reach was read from them rather than downloaded again.
+  if (snapshotAdopted) void releaseHeaderCache()
 
   for (;;) {
     try {
@@ -777,12 +914,16 @@ export async function runAnchorSync(cb: SyncCallbacks): Promise<void> {
       persistTip(tip)
       setStatus(cb, 'syncing')
       await syncMissing(tip, cb)
+      const relayS = since(bootAt)
       // Do not declare ready with rows still outside the sorted view; the
       // panel's nearest-stop answers should be over the full line.
       pumpMerge(cb)
-      await whenMerged()
+      await whenMerged(true)
+      mergeUrgent = false
       setStatus(cb, 'ready')
       cb.onIndexChanged()
+      // Where a boot's time went, from the manifest request (seconds since).
+      console.info(`[hyperspace] ready at ${since(bootAt)} s: manifest ${manifestS}, headers ${headersS}, relay beside ${relayBesideS}, relay ${relayS}, merged ${since(bootAt)}`)
       break
     } catch (e) {
       setStatus(cb, 'error', e instanceof Error ? e.message : String(e))

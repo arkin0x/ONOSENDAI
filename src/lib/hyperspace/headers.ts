@@ -20,7 +20,7 @@
 
 import { sha256 } from 'cyberspace-core'
 import { bytesToHex, hexToBytes } from '../events'
-import { landfallCoordApprox } from './landfall'
+import { landfallCoordApproxInto } from './landfall'
 
 export const HEADER_RECORD_SIZE = 48
 /** Full wire header: version, prev_hash, merkle_root, time, bits, nonce. */
@@ -314,8 +314,7 @@ export function verifyAndDerive(
       // Landfall: float64 approximation only; the exact decimal path is
       // derived lazily on the main thread when a verifier-visible value is
       // needed (stopCoordExact), never here.
-      const approx = landfallCoordApprox(bytesToHex(displayHash))
-      coords.set(bigToBytes32(approx), col)
+      landfallCoordApproxInto(displayHash, coords, col)
     }
     shiftRight1Into(coords, col, keys, col)
 

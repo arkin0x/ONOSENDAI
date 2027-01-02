@@ -57,7 +57,8 @@ import { resetWalkClock } from '../../lib/stallDt'
 import { canonicalQuaternion, renderDirection, type Position, type ViewAxes } from '../../lib/space'
 import { walkKeyDown, walkKeyUp, walkKeysReleased } from '../../hooks/useKeyboard'
 import { emptyInventory, withShip } from '../../lib/terrain/terrainDb'
-import { UNDERTOW } from '../../lib/ships/shipDef'
+import { HORNET, UNDERTOW, type ShipKind } from '../../lib/ships/shipDef'
+import { trackHold } from '../../lib/track/hold'
 import { shipFlight } from '../../lib/ships/flight'
 import { enterShip, exitShip, tickShip, useShip } from '../useShip'
 import { hoverKeys } from '../../lib/ships/undertow/hover'
@@ -130,10 +131,10 @@ function face(deg: number): void {
 }
 
 /** A well of `cores` whose core's top is one gibson under the start; GRAVITY on, stood on it, then the Hornet. */
-async function onWell(cores: number): Promise<Position> {
+async function onWell(cores: number, kind: ShipKind = UNDERTOW): Promise<Position> {
   const mid: Position = { x: start.x, y: start.y - BigInt(coreRadiusOf(cores) + 1), z: start.z }
   expect(sameRoom(mid, start)).toBe(true)
-  const inv = withShip({ ...emptyInventory(), counts: { 5: 4 }, hotbar: [0, 5, 0, 0, 0, 0, 0, 0, 0] }, UNDERTOW, 'granted')
+  const inv = withShip({ ...emptyInventory(), counts: { 5: 4 }, hotbar: [0, 5, 0, 0, 0, 0, 0, 0, 0] }, kind, 'granted')
   useTerrain.setState({ active: true, sheet: false, inventory: { ...inv, slot: 0 } })
   useShards.setState({ worldItems: () => [] })
   wellField.set([{ key: 'w', at: mid, plane: useCyberspace.getState().plane as 0 | 1, cores, strength: 1 }], clock, true)
@@ -145,8 +146,8 @@ async function onWell(cores: number): Promise<Position> {
   for (let n = 0; n < 60; n++) { frame(16); await land() }
   expect(wellHold.active).toBe(true)
   expect(wellWalker.onCore).toBe(true)
-  expect(enterShip(UNDERTOW)).toBe(true)
-  ignite(UNDERTOW.ignition, performance.now() - 10_000)
+  expect(enterShip(kind)).toBe(true)
+  ignite(kind.ignition, performance.now() - 10_000)
   return mid
 }
 
@@ -191,6 +192,8 @@ beforeEach(async () => {
 
 afterEach(() => {
   hoverKeys.up = false
+  trackHold.on = false
+  trackHold.jump = false
   resetWalkClock()
   walkKeysReleased()
   exitShip()
@@ -285,4 +288,39 @@ describe('steering on a well', () => {
     expect(worstH).toBeLessThan(0.02)
     expect(worstUp).toBeLessThan(0.5)
   }, 60_000)
+})
+
+describe('JUMP on a course with a well reaching it', () => {
+  // Owner, 2027-01-02: "A wild well approached the track I was on with the Hornet; I could no longer jump." While the
+  // wells hold the walker the walk never falls, so the course's ride (scene/trackRide.ts) never saw a jump: the press is
+  // kept for the course (lib/track/hold.ts jump), and the wells' own jump and double jump are left alone.
+  it('the Cyber Hornet on a course: JUMP is the course\'s, the wells\' jump untouched', async () => {
+    await onWell(32, HORNET)
+    for (let n = 0; n < 30; n++) { frame(16); await land() }
+    expect(wellHold.active).toBe(true)
+    trackHold.on = true
+    const v0 = dot(wellWalker.v, wellWalker.up)
+    walkKeyDown(key('Space'))
+    frame(16)
+    walkKeyUp('Space', false)
+    expect(trackHold.jump, 'kept for the course').toBe(true)
+    expect(Math.abs(dot(wellWalker.v, wellWalker.up) - v0), 'the walker not leapt off the core by the wells').toBeLessThan(1)
+    // A second press in the air is the course's too, never the wells' double jump.
+    trackHold.jump = false
+    walkKeyDown(key('Space'))
+    frame(16)
+    walkKeyUp('Space', false)
+    expect(trackHold.jump).toBe(true)
+    expect(Math.abs(dot(wellWalker.v, wellWalker.up) - v0)).toBeLessThan(1)
+  }, 30_000)
+
+  it('off a course, JUMP on the core is the wells\' own, as before', async () => {
+    await onWell(32, HORNET)
+    for (let n = 0; n < 30; n++) { frame(16); await land() }
+    walkKeyDown(key('Space'))
+    frame(16)
+    walkKeyUp('Space', false)
+    expect(trackHold.jump).toBe(false)
+    expect(dot(wellWalker.v, wellWalker.up), 'leapt along the normal').toBeGreaterThan(1)
+  }, 30_000)
 })

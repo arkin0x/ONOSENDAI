@@ -202,6 +202,7 @@ function startRide(o: Over): void {
   track.riding = true
   trackHold.on = true
   trackHold.speed = r.v
+  trackHold.jump = false
   cam.fresh = true
 }
 
@@ -213,6 +214,7 @@ function endRide(): void {
   airCarrier.on = false
   trackHold.on = false
   trackHold.speed = 0
+  trackHold.jump = false
   dropLap(track.laps)
   hoverReset()
   lastLine.piece = -1
@@ -290,8 +292,11 @@ function stepRide(dt: number): void {
   const open = walkInputOpen()
   const speed = track.rider.v
   // JUMP is the walk's own: the walker, held where it sat, leaps in place, and the bike leaps off the course.
-  // Only a jump (the walk's fall that began rising): a walker that merely fell is never taken for JUMP.
-  const jumped = walkFall.active && !fellBefore && !!fallState()?.rose
+  // Only a jump (the walk's fall that began rising): a walker that merely fell is never taken for JUMP. With gravity
+  // wells holding the walker there is no fall: JUMP's press is kept for the course (lib/track/hold.ts jump).
+  const wellJump = trackHold.jump
+  trackHold.jump = false
+  const jumped = wellJump || (walkFall.active && !fellBefore && !!fallState()?.rose)
   fellBefore = walkFall.active
   const roadBefore = track.rider.mode === 'road'
   // A hovercraft (UNDERTOW, lib/ships/undertow/hover.ts): its airbrakes and the path lagging the nose; the full brake.

@@ -189,6 +189,7 @@ import { countingLanes, laneRecord } from '../lib/walkLaneStats'
 import { walkNow } from '../lib/stallDt'
 import { RAMP_MS } from '../lib/gravityWell/wellField'
 import { wellHold } from './wellHold'
+import { trackHold } from '../lib/track/hold'
 import { ANCHOR_EVERY_MS, anchorPath, noteAnchorMiss, splitStep, type Clear } from '../lib/walkAnchor'
 import { shipDrive } from '../lib/ships/drive'
 
@@ -610,8 +611,9 @@ export const useWalk = create<WalkState>((set, get) => ({
     // A press waiting for walls on their way (waitedForWalls) goes first; a
     // held key's repeats meanwhile are not stacked behind it.
     if (againWhenBuilt) return
-    // Held by gravity wells (store/wellHold.ts): Up is their jump, Down nothing, and the level walk is fluid WALK's.
-    if (wellHold.active && get().gravity) { if (name === 'up') wellHold.jump?.(); return }
+    // Held by gravity wells (store/wellHold.ts): Up is their jump, Down nothing, and the level walk is fluid WALK's. On a
+    // course, Up is the course's jump (lib/track/hold.ts jump), the wells' pull acting on as ever.
+    if (wellHold.active && get().gravity) { if (name === 'up') { if (trackHold.on) trackHold.jump = true; else wellHold.jump?.() } return }
     const axes = cs.screenAxes ?? cs.axes()
     // Space and C, R and F go along the view's up (lib/walkKeys.ts).
     const dir = name === 'up' || name === 'down' ? verticalAlong(name, view, axes, down) : moveDirection(axes, name)

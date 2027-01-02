@@ -6907,6 +6907,70 @@ input.dcard__typed { box-sizing: content-box; height: 1em; background: rgba(6, 1
  * letter on the compass now). */
 .recentre--high { top: 12px; right: var(--compass-right); }
 .recentre:active { --fill: var(--hudplate-press); }
+/* RIGHT SHIP (hud/RightShipButton.tsx; owner, 2026-12-31): one small row under the compass, its right edge on the
+ * compass's ("too large ... icon left of the text, all inline"): the ship's wheel, the words and, with a mouse, its key
+ * (CTRL), on RECENTER's plate (they never meet: RECENTER is VIEW's, RIGHT SHIP a ship's). There the whole flight and
+ * faded in only while the ship is tipped off upright, so nothing moves as it comes and goes. */
+.rightship {
+  position: fixed;
+  top: var(--viewmenu-top);
+  right: var(--compass-right);
+  z-index: 10;
+  box-sizing: border-box;
+  height: 26px;
+  border: 0;
+  border-radius: 0;
+  display: inline-flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+  padding: 0 9px 0 8px;
+  margin: 0;
+  font: inherit;
+  font-family: var(--mono);
+  font-size: 9px;
+  line-height: 1;
+  letter-spacing: 0.1em;
+  white-space: nowrap;
+  color: #fff;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.9);
+  --chamfer: var(--hudplate-chamfer);
+  --border-c: var(--hudplate-line);
+  --fill: var(--hudplate-fill);
+  background: var(--fill);
+  backdrop-filter: blur(6px);
+  cursor: pointer;
+  touch-action: none;
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition: opacity 220ms ease, visibility 0s linear 220ms, var(--compass-ease);
+}
+.rightship.is-on {
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+  transition: opacity 220ms ease, visibility 0s, var(--compass-ease);
+}
+.rightship__icon { flex: none; display: block; filter: drop-shadow(0 1px 1px rgba(0, 0, 0, 0.9)); }
+/* LOCK UPRIGHT in RIGHT SHIP's slot (owner, 2027-01-01): both words in one cell, the one not shown kept for its width,
+ * so the button never changes size; locked, the line, the icon and the words go gold (the saved chunk's gold). */
+.rightship__words { display: grid; }
+/* A little bigger and in the middle by its ink (owner, 2027-01-01: "the text should be centered vertically, maybe a
+ * little bit bigger"): 9px as the chips at the top left, and each word and the key trimmed to their capitals
+ * (text-box), as RECENTER's are, so the row centres what the eye sees. */
+.rightship__word { display: block; grid-area: 1 / 1; padding-left: 0.1em; text-align: left; text-box: trim-both cap alphabetic; }
+.rightship__word.is-spare { visibility: hidden; }
+.rightship.is-locked { --border-c: #ffcf4a; color: #ffcf4a; }
+.rightship.is-locked .rightship__key { color: #ffcf4a; border-color: rgba(255, 207, 74, 0.45); background: rgba(255, 207, 74, 0.08); }
+.rightship__key { display: none; font-size: 8px; line-height: 1; padding: 2px 3px; color: #fff; opacity: 0.75; text-box: trim-both cap alphabetic; }
+@media (hover: hover) and (pointer: fine) { .rightship__key { display: block; } }
+.rightship:active { --fill: var(--hudplate-press); }
+.rightship:focus-visible { outline: none; --border-w: 2px; --border-c: #fff; }
 .recentre:focus-visible { outline: none; --border-w: 2px; --border-c: #fff; }
 .planechip--0 { --plane-c: var(--accent, #00e5ff); --plane-rgb: 0, 229, 255; }
 .planechip--1 { --plane-c: #c07dff; --plane-rgb: 192, 125, 255; }
@@ -6952,6 +7016,7 @@ input.dcard__typed { box-sizing: content-box; height: 1em; background: rgba(6, 1
 .viewmenu,
 .instruments .hudpanel { transition: var(--compass-ease); }
 .recentre,
+.rightship,
 .viewmenu { --viewmenu-top: calc(12px + var(--compass-size) + 6px); }
 .instruments .hudpanel { --compass-reserve: calc(var(--compass-right) + var(--compass-size) + 8px); }
 /* A panel is new as it opens: it starts at the full compass's reserve, so it widens as the compass eases small. */
@@ -12727,6 +12792,9 @@ a.feed__act { text-decoration: none; }
 .audio-compose .ui-field { margin: 4px 0 2px; }
 .audio-compose__file { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; }
 .lootd__item--chest { align-items: flex-start; }
+/* A Region Marker standing in the bag: read only, its tier where an item's buttons stand, the row as tall as theirs. */
+.lootd__item--placed { min-height: 38px; }
+.lootd__tier { flex: 0 0 auto; color: #fff; border-color: rgba(255, 255, 255, 0.35); }
 /* The composers: a row of controls, the contents list, and the size meter. */
 .compose__row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .compose__row .avatars__input { flex: 1 1 auto; min-width: 0; }
@@ -13946,7 +14014,7 @@ a.feed__act { text-decoration: none; }
 :root[style*="--demo-coach-c"] .viewmenu { top: calc(var(--viewmenu-top) + 8px + var(--demo-coach-c)); }
 /* RECENTER moves down with the compass, 6px under it as ever (hud/RecentreButton.tsx), at every size; in the corner
    itself while the compass is away. */
-:root[style*="--demo-coach-c"] .recentre { top: calc(var(--viewmenu-top) + 8px + var(--demo-coach-c)); }
+:root[style*="--demo-coach-c"] :is(.recentre, .rightship) { top: calc(var(--viewmenu-top) + 8px + var(--demo-coach-c)); }
 :root[style*="--demo-coach-c"] .recentre--high { top: calc(20px + var(--demo-coach-c)); }
 .demo {
   position: fixed;
@@ -15402,6 +15470,7 @@ li.sfold__none { display: block; padding: 10px 4px; font-size: 11px; color: var(
 .compassdock,
 .viewmenu,
 .recentre,
+.rightship,
 .touchhint,
 .spectate {
   translate: calc(-1 * var(--hud-shift-r)) 0;
@@ -17109,7 +17178,7 @@ body:has(.terrainview.is-bag) :is(.terrain-crosshair, .terrain-crosshair-ring) {
 .chiptabs__count { font-variant-numeric: tabular-nums; color: rgba(255, 255, 255, 0.6); }
 .chiptabs__tab.is-on .chiptabs__count { color: inherit; }
 /* BLUEPRINTS' seven tabs (hud/blueprint/BlueprintsModal.tsx; owner, 2026-12-23, and VEHICLES 2026-12-29): two rows at
-   every size, TOOLS VEHICLES MATERIALS SHARDS over OBTAINED MY DESIGNS BUILT (seven in one row no longer fit the card on
+   every size, TOOLS VEHICLES MATERIALS SHARDS over ALL MY DESIGNS BUILT (seven in one row no longer fit the card on
    a desktop), each row filling the card's width with tabs of one width, none narrower than its words; never a sideways
    scroll. The break between the rows is the strip's own ::after, ordered between them. */
 .bp-lists__tab { gap: 4px; padding: 0 2px; letter-spacing: 0; }
@@ -17118,8 +17187,17 @@ body:has(.terrainview.is-bag) :is(.terrain-crosshair, .terrain-crosshair-ring) {
 .bp-lists > .bp-lists__tab { flex: 1 1 0; min-width: max-content; }
 .bp-lists > .bp-lists__tab:nth-child(n + 5) { order: 2; }
 .bagpick > .bp-lists__tab { flex: none; padding: 0 8px; }
+/* Each tab's icon (2027-01-01) sits left of its words; on a phone it, its gap and the gap between tabs shrink so four
+   buttons with two-digit counts still fit a row at 360px (bagLayout2Browser's blueprints-two-digits), and
+   under 360px wide, where four tabs' words alone fill a row, the words stand alone. */
+@media (max-width: 419.98px) {
+  .bp-lists { column-gap: 2px; }
+  .bp-lists__tab { gap: 2px; padding: 0 1px; }
+  .bp-lists__tab > svg { width: 9px; height: 9px; }
+}
 @media (max-width: 359.98px) {
   .bp-lists__tab { padding: 0 1px; font-size: 10px; letter-spacing: 0; }
+  .bp-lists__tab > svg { display: none; }
 }
 /* FEED (hud/StashModals.tsx BagFeed, the Shard Feed's body): the feed's own list is what scrolls, filling the room under
    the bar (its observer reads more as its end comes near), its REFRESH and EXPLAIN under it. */
@@ -18747,6 +18825,89 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
   .bp-ex__as { gap: 6px; padding: 8px 8px 0; }
   .bp-ex__asbtn { padding: 6px 8px; font-size: 9.5px; letter-spacing: 0.05em; }
 }
+/* A blueprint with several sizes (the Region Marker's seven; hud/blueprint/SizeRail.tsx): a row of them over the sheet,
+   smallest first, each its prize's own picture, name and what its build takes, in chamfered tiles; the chosen one lit
+   white, the public sizes in the approved amber. Always there, off the sheet, so it never scrolls away and switching
+   moves nothing. [ and ] printed beside the heading where a keyboard is the way in.
+   The tiles keep their full 80px on every screen (owner, 2027-01-01: "the fix is that you can scroll the tabs, not
+   making them always fit on screen"): where seven do not fit, the row scrolls sideways, a fade and a chevron over the
+   edge that has more past it. */
+.bp-ex__sizes { flex: none; container: bp-sizes / inline-size; padding: 10px 12px 0 14px; }
+.bp-ex__sizesin { display: flex; align-items: center; gap: 14px; }
+.bp-ex__sizeshead { flex: none; width: 112px; display: flex; flex-direction: column; gap: 8px; font-family: var(--mono); font-size: 10px; line-height: 1.4; letter-spacing: 0.14em; color: var(--bp-cyan); }
+.bp-ex__keys { display: inline-flex; gap: 4px; }
+.bp-ex__keys kbd { font-size: 10px; padding: 1px 6px; color: #fff; }
+.bp-ex__sizerail { position: relative; flex: 1 1 auto; min-width: 0; }
+.bp-ex__sizerow {
+  position: relative;
+  display: grid; grid-auto-flow: column; grid-auto-columns: 80px; gap: 8px; justify-content: start;
+  overflow-x: auto; overflow-y: hidden; overscroll-behavior-x: contain; touch-action: pan-x;
+  scrollbar-width: none;
+}
+.bp-ex__sizerow::-webkit-scrollbar { display: none; }
+.bp-ex__size {
+  position: relative;
+  display: flex; flex-direction: column; align-items: center; justify-content: flex-end; gap: 1px;
+  height: 80px; min-width: 0; padding: 4px 2px 6px; overflow: hidden;
+  --chamfer: 10px; --border-c: rgba(127, 240, 255, 0.32); --fill: rgba(2, 10, 24, 0.62);
+  border: 0; color: #fff; font: inherit; text-shadow: 0 1px 2px rgba(0, 0, 0, 0.8); cursor: pointer;
+  touch-action: pan-x; -webkit-tap-highlight-color: transparent;
+  transition: --border-c 0.15s, --fill 0.15s;
+}
+.bp-ex__sizeart { width: 44px; height: 44px; flex: none; margin-bottom: 2px; object-fit: contain; filter: drop-shadow(0 0 3px rgba(0, 0, 0, 0.7)); }
+.bp-ex__sizename { font-family: var(--mono); font-size: 9.5px; font-weight: 700; letter-spacing: 0.1em; line-height: 1.15; white-space: nowrap; }
+.bp-ex__sizesub { font-family: var(--mono); font-size: 8px; letter-spacing: 0.06em; line-height: 1.15; color: var(--bp-dim); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.bp-ex__size:hover, .bp-ex__size:focus-visible { --border-c: rgba(127, 240, 255, 0.75); }
+.bp-ex__size:focus-visible { outline: none; }
+.bp-ex__size.is-on { --border-c: #fff; --border-w: 1.5px; --fill: rgba(14, 58, 104, 0.82); }
+.bp-ex__size.is-on .bp-ex__sizesub { color: #fff; }
+.bp-ex__size.is-public .bp-ex__sizename { color: #ffc56b; }
+.bp-ex__size.is-public.is-on { --border-c: #ffb547; --fill: rgba(64, 44, 12, 0.78); }
+/* Over an edge with tiles past it: the sheet's own dark fading in, and a chevron that moves the row on. */
+.bp-ex__sizemore {
+  position: absolute; top: 0; bottom: 0; z-index: 1; width: 40px;
+  display: flex; align-items: center; padding: 0; border: 0; color: #fff; cursor: pointer;
+  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.9)); -webkit-tap-highlight-color: transparent;
+}
+.bp-ex__sizemore--left { left: 0; justify-content: flex-start; background: linear-gradient(90deg, rgba(5, 12, 24, 0.97) 35%, rgba(5, 12, 24, 0)); }
+.bp-ex__sizemore--right { right: 0; justify-content: flex-end; background: linear-gradient(270deg, rgba(5, 12, 24, 0.97) 35%, rgba(5, 12, 24, 0)); }
+/* Too narrow for the heading beside the row: the heading over it, the keys at its end. */
+@container bp-sizes (max-width: 640px) {
+  .bp-ex__sizesin { flex-direction: column; align-items: stretch; gap: 6px; }
+  .bp-ex__sizeshead { width: auto; flex-direction: row; justify-content: space-between; align-items: center; font-size: 9.5px; }
+}
+/* A phone held upright: the row nearly edge to edge. */
+@media (max-width: 520px) {
+  .bp-ex__sizes { padding: 8px 6px 0; }
+}
+/* A phone on its side: the heading short, beside the row. */
+@media (max-height: 520px) and (min-width: 521px) {
+  .bp-ex__sizes { padding-top: 6px; }
+  .bp-ex__sizeshead { flex-direction: row; align-items: center; width: auto; gap: 8px; }
+}
+/* A drawing in the room the biggest size's takes, standing on its floor and centred. */
+.bp-ex__keep { flex: none; display: flex; align-items: flex-end; justify-content: center; }
+/* A layer only a bigger size has: its room kept, nothing drawn. */
+.bp-ex__slice--spare { visibility: hidden; }
+.bp-ex__spacer { display: block; flex: none; }
+/* After the title's panel, as wide, what the size chosen yields and how it looks placed: every size's words in one cell,
+   the others hidden, so each box is as tall as its longest. */
+.bp-ex__panel--size { width: min(340px, calc(100vw - 56px)); }
+.bp-ex__sizebox { align-self: stretch; display: grid; border: 1px solid rgba(234, 246, 255, 0.5); background: rgba(2, 10, 24, 0.32); }
+.bp-ex__sizebox > * { grid-area: 1 / 1; min-width: 0; display: flex; flex-direction: column; }
+.bp-ex__sizebox > .is-off { visibility: hidden; }
+.bp-ex__sizebox.is-public { border-color: rgba(255, 197, 107, 0.7); }
+.bp-ex__sizebox.is-public .bp-ex__bh b { color: #ffc56b; }
+.bp-ex__kept { display: inline-flex; align-items: center; gap: 5px; font-weight: 700 !important; letter-spacing: 0.14em; }
+.bp-ex__ytitle { font-family: var(--mono); font-weight: 700; font-size: 15px; letter-spacing: 0.06em; text-transform: uppercase; padding: 9px 10px 2px; color: #fff; overflow-wrap: anywhere; }
+.bp-ex__ylist { margin: 0; padding: 6px 10px 10px; display: grid; gap: 7px; }
+.bp-ex__ylist div { display: grid; grid-template-columns: 74px 1fr; gap: 8px; align-items: baseline; }
+.bp-ex__ylist dt { font-family: var(--mono); font-size: 9.5px; letter-spacing: 0.08em; color: var(--bp-cyan); }
+.bp-ex__ylist dd { margin: 0; font-size: 12.5px; line-height: 1.4; color: #fff; overflow-wrap: anywhere; }
+.bp-ex__desk { display: inline-flex; align-items: center; gap: 5px; margin-left: 8px; padding: 1px 6px; font-family: var(--mono); font-size: 9.5px; font-weight: 700; letter-spacing: 0.12em; color: #05070d; background: #ffb547; text-shadow: none; vertical-align: 1px; white-space: nowrap; }
+.bp-ex__placed { display: flex; align-items: flex-start; gap: 12px; padding: 10px 10px 4px; }
+.bp-ex__placed p { margin: 0; font-size: 12.5px; line-height: 1.45; color: #fff; overflow-wrap: anywhere; }
+.bp-ex__stands { padding: 4px 10px 10px; font-family: var(--mono); font-size: 10px; letter-spacing: 0.04em; color: var(--bp-cyan); }
 /* The narrowest phones: the list's tiles are 64px there, and a ten-letter name broke before its last letter. */
 @media (max-width: 340px) {
   .bp-ex__panel--title .bp-ex__pname { font-size: 10px; }
@@ -21817,6 +21978,11 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 @keyframes pullmark-would { 0%, 100% { opacity: 0.45; } 50% { opacity: 0.8; } }
 @media (prefers-reduced-motion: reduce) { .pullmark.is-would { opacity: 0.8; } }
 .statchip--aurora { position: relative; }
+/* Docked in a parking orbit (AuroraChip.tsx; owner, 2026-12-31): in the triangle's own place and size, lucide's orbit in
+   the HUD's cyan, breathing slowly (its opacity alone, so the browser never paints it again). */
+.orbitmark { color: var(--accent); filter: drop-shadow(0 0 5px rgba(0, 229, 255, 0.85)); animation: orbitmark 3.2s ease-in-out infinite; }
+@keyframes orbitmark { 0%, 100% { opacity: 0.5; } 50% { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .orbitmark { animation: none; } }
 /* The chip grows to hold it (owner, 2026-12-27: "sized appropriately"), after the marks and the count: the row's last
    chip, so nothing else moves. Whether the chip fits the row is measured with its room in (statchip-wrap--measure), so
    it never leaves the row as a well starts to pull. */
@@ -25180,6 +25346,170 @@ body:has(.terrainview.is-behind) :is(.terrain-held, .terrain-compiler, .terrain-
 /* The Hammer's slot, whichever slot it is in: a worn yellow line, its head drawn in it as the Compiler's is. */
 .terrain-slot--hammer { --terrain-line: rgba(226, 186, 64, 0.7); color: #e8c25a; }
 .terrain-slot--hammer.is-on { --terrain-line: #e8c25a; }
+
+/* ---------- The Region Marker (hud/MarkerChip.tsx; DECK-0010 §8.19, owner 2026-12-28) ----------
+ * Its own line above the status row, drawn only while a name (or a proof) shows, so the row keeps its place at the top otherwise.
+ * The chip: the status row's plate and height, a Signpost and the name in the HUD's capitals, cut with "..." when long;
+ * one glow as you cross into a named room. The sheet opens under it as the Aurora's list does. */
+.markerline {
+  position: relative;
+  display: flex;
+  align-items: flex-start;
+  min-height: var(--row-h);
+  pointer-events: none;
+  max-width: calc(100vw - var(--instruments-x) - var(--compass-reserve) - var(--hud-shift-l, 0px) - var(--hud-shift-r, 0px));
+}
+.statchip--marker {
+  gap: 7px;
+  max-width: 100%;
+  padding: 0 12px 0 10px;
+  font-size: 10px;
+  letter-spacing: 0.16em;
+}
+.statchip--marker svg { color: #fff; flex: none; filter: drop-shadow(0 0 2px rgba(220, 236, 255, 0.6)); }
+.statchip__marker { overflow: hidden; text-overflow: clip; min-width: 0; }
+.statchip--marker.is-crossed { animation: marker-crossed 2.4s ease-out 1; }
+@keyframes marker-crossed {
+  0% { --border-c: rgba(255, 255, 255, 0.95); filter: drop-shadow(0 0 8px rgba(220, 236, 255, 0.85)); }
+  100% { --border-c: var(--hudplate-line); filter: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .statchip--marker.is-crossed { animation: none; --border-c: rgba(255, 255, 255, 0.9); }
+}
+/* Every tier (hud/MarkerChip.tsx): the stack mark, a public tier's amber, the proof's progress, the address. */
+.statchip__stack { opacity: 0.75; }
+.statchip--marker.is-public svg { color: #ffc56b; filter: drop-shadow(0 0 2px rgba(255, 181, 71, 0.55)); }
+.statchip--proving { position: relative; overflow: hidden; }
+.statchip--proving svg { color: #ffc56b; }
+.statchip__pct { flex: none; font-variant-numeric: tabular-nums; color: #ffc56b; }
+.statchip__bar { position: absolute; left: 10px; right: 10px; bottom: 3px; height: 2px; background: rgba(255, 255, 255, 0.12); }
+.statchip__bar > span { display: block; height: 100%; background: #ffb547; transition: width 0.25s linear; }
+.markersheet__proof { display: flex; flex-direction: column; gap: 6px; padding: 4px 12px 10px; }
+.markersheet__prooftop { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 26px; }
+.markersheet__proofname { font-size: 10px; letter-spacing: 0.16em; color: #ffc56b; white-space: nowrap; overflow: hidden; }
+.markersheet__proofbar { display: block; height: 3px; background: rgba(255, 255, 255, 0.12); }
+.markersheet__proofbar > span { display: block; height: 100%; background: #ffb547; transition: width 0.25s linear; }
+.markersheet__proofwords { font-size: 11px; color: #fff; }
+.markersheet__unsent { display: flex; align-items: flex-start; gap: 7px; margin: 0; padding: 0 12px 10px; font-size: 11px; line-height: 1.4; color: #fff; }
+.markersheet__unsent svg { flex: none; margin-top: 1px; color: #ffc56b; }
+.markeraddress { list-style: none; margin: 0; padding: 0 8px 8px; display: flex; flex-direction: column; gap: 2px; }
+.markeraddress__row {
+  display: grid; grid-template-columns: 64px minmax(0, 1fr) auto; align-items: center; gap: 8px; width: 100%;
+  min-height: 28px; padding: 0 6px; background: none; border: 0; border-left: 2px solid transparent; color: #fff;
+  font: inherit; font-size: 10px; letter-spacing: 0.14em; text-align: left; cursor: pointer;
+}
+.markeraddress__row.is-on { border-left-color: rgba(220, 236, 255, 0.85); background: rgba(220, 236, 255, 0.06); }
+.markeraddress__row.is-public.is-on { border-left-color: #ffb547; }
+.markeraddress__tier { color: var(--dim); font-size: 8.5px; letter-spacing: 0.18em; }
+.markeraddress__row.is-public .markeraddress__tier { color: #ffc56b; }
+.markeraddress__title { overflow: hidden; white-space: nowrap; }
+.markeraddress__more { color: var(--dim); font-variant-numeric: tabular-nums; }
+.markersheet { --auroralist-max: 320px; width: min(320px, calc(100vw - var(--instruments-x) - var(--compass-reserve) - var(--hud-shift-l, 0px) - var(--hud-shift-r, 0px))); }
+.markersheet__head { display: flex; flex-direction: column; gap: 8px; padding: 6px 12px 10px; }
+.markersheet__title {
+  margin: 0;
+  font-family: var(--mono);
+  font-size: 17px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  line-height: 1.25;
+  color: #fff;
+  overflow-wrap: anywhere;
+  text-shadow: 0 0 8px rgba(220, 236, 255, 0.35);
+}
+.markersheet__desc {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--fg);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.markersheet__by { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.markersheet__name { font-size: 11px; color: #fff; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.markersheet__dates { display: flex; flex-wrap: wrap; gap: 4px 16px; margin: 0; font-size: 10px; }
+.markersheet__dates > div { display: flex; gap: 6px; }
+.markersheet__dates dt { color: var(--dim); letter-spacing: 0.14em; text-transform: uppercase; }
+.markersheet__dates dd { margin: 0; color: #fff; font-variant-numeric: tabular-nums; }
+.markersheet__acts { display: flex; gap: 6px; padding: 0 12px 10px; }
+.markersheet__acts .auroralist__choice { flex: 1 1 0; justify-content: center; }
+.markerlist { border-top: 1px solid rgba(255, 255, 255, 0.1); padding: 0 12px; }
+.markerlist__name { display: flex; flex-direction: column; gap: 2px; }
+.markerlist__title { font-size: 10.5px; letter-spacing: 0.12em; color: #fff; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.markerlist__by { font-size: 10px; color: var(--dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.markerlist__row.is-off .markerlist__title { color: var(--dim); }
+/* The fields, in the sheet and on the placing card. */
+.markerform { display: flex; flex-direction: column; gap: 8px; padding: 4px 12px 12px; }
+.markerplace .markerform { padding: 0; }
+.markerform__field { display: grid; grid-template-columns: 1fr auto; gap: 4px; align-items: baseline; }
+.markerform__label { font-size: 9.5px; letter-spacing: 0.14em; color: var(--dim); }
+.markerform__count { font-size: 9.5px; color: var(--dim); font-variant-numeric: tabular-nums; }
+.markerform__title, .markerform__desc {
+  grid-column: 1 / -1;
+  box-sizing: border-box;
+  width: 100%;
+  border: 0;
+  outline: none;
+  --chamfer: 6px; --border-c: var(--hudplate-line); --fill: rgba(4, 10, 16, 0.72);
+  color: #fff;
+  font-family: var(--mono);
+  font-size: 13px;
+  padding: 8px 10px;
+  pointer-events: auto;
+}
+.markerform__title { height: 36px; letter-spacing: 0.06em; }
+.markerform__desc { resize: none; line-height: 1.4; min-height: 64px; }
+.markerform__title:focus, .markerform__desc:focus { --border-c: var(--accent, #00e5ff); }
+.markerform__title[aria-invalid='true'], .markerform__desc[aria-invalid='true'] { --border-c: rgba(255, 181, 71, 0.8); }
+.markerform__go {
+  height: 34px;
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  --chamfer: 8px; --border-c: var(--ok); --fill: var(--ok);
+  border: 0; color: #05070d; font: inherit; font-size: 11px; font-weight: 800; letter-spacing: 0.14em; cursor: pointer;
+  pointer-events: auto;
+}
+.markerform__go:disabled { --border-c: rgba(82, 227, 159, 0.4); --fill: rgba(82, 227, 159, 0.16); color: rgba(200, 245, 255, 0.5); cursor: default; }
+.markerform__wait { font-variant-numeric: tabular-nums; }
+.markerform__refusal { font-size: 10.5px; color: #ffb547; }
+.markerplace { width: min(360px, calc(100vw - 24px)); }
+/* The sizes on the placing card (hud/MarkerTierPicker.tsx): seven equal cells, each its marker's picture, its name and its
+   side; the chosen one outlined white, a locked one dimmed with a lock; the public sizes (Lattice and up) in the
+   approved sheet's amber. The facts under the row are always two lines tall, so nothing moves as sizes are tried. */
+.markertiers { display: flex; flex-direction: column; gap: 6px; }
+.markertiers__row { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 3px; }
+.markertier {
+  position: relative;
+  display: flex; flex-direction: column; align-items: center; justify-content: flex-end; gap: 1px;
+  height: 62px; min-width: 0; padding: 3px 0 4px;
+  --chamfer: 6px; --border-c: var(--hudplate-line); --fill: rgba(4, 10, 16, 0.72);
+  border: 0; color: #fff; font: inherit; cursor: pointer; pointer-events: auto;
+}
+.markertier__art { width: 30px; height: 30px; object-fit: contain; flex: none; margin-bottom: 1px; filter: drop-shadow(0 0 2px rgba(0, 0, 0, 0.6)); }
+.markertier__name { font-size: 7.5px; font-weight: 700; letter-spacing: 0.08em; line-height: 1.1; max-width: 100%; overflow: hidden; text-overflow: clip; white-space: nowrap; }
+.markertier__side { font-size: 7.5px; letter-spacing: 0.02em; color: var(--dim); line-height: 1.1; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.markertier__lock { position: absolute; top: 4px; right: 4px; color: rgba(255, 255, 255, 0.75); }
+.markertier.is-on { --border-c: rgba(255, 255, 255, 0.95); --fill: rgba(20, 34, 46, 0.86); }
+.markertier.is-on .markertier__side { color: #fff; }
+.markertier.is-public .markertier__name { color: #ffc56b; }
+.markertier.is-public.is-on { --border-c: #ffb547; }
+.markertier.is-locked .markertier__art { opacity: 0.38; filter: grayscale(0.6) drop-shadow(0 0 2px rgba(0, 0, 0, 0.6)); }
+.markertier.is-locked .markertier__name, .markertier.is-locked .markertier__side { opacity: 0.55; }
+.markertiers__facts { display: flex; flex-direction: column; gap: 2px; min-height: 42px; font-size: 9.5px; letter-spacing: 0.1em; }
+.markertiers__line { color: #fff; }
+/* Who reads the name: one line always, so no size moves the card (public amber with a globe, sealed as the facts). */
+.markertiers__reach { display: inline-flex; align-items: center; gap: 5px; color: var(--fg); min-height: 12px; white-space: nowrap; }
+.markertiers__reach svg { flex: none; }
+.markertiers__facts.is-public .markertiers__reach { color: #ffc56b; }
+.markertiers__note { display: inline-flex; align-items: center; gap: 5px; color: var(--fg); min-height: 12px; }
+.markertiers__note svg { flex: none; }
+.markertiers__facts.is-public .markertiers__note { color: #ffc56b; }
+.markertiers__note.is-locked { color: var(--dim); }
+@media (max-width: 380px) { .markertier__name { font-size: 6.5px; letter-spacing: 0.04em; } .markertier__art { width: 26px; height: 26px; } }
+/* A phone held upright: the card is taller than the well's, so it stands over JUMP and DOWN (which are drawn over
+   TERRAIN), 8px clear of their top, never under them. */
+@media (max-width: 899px) and (min-height: 521px) {
+  .app:has(.terrainview .terraindock--touch) .markerplace { bottom: calc(var(--walkside-bottom) + var(--walkside-lift) + var(--air-raise, 0px) + var(--walkside-h) + 8px); }
+}
 
 /* A ship's own display on the screen from the seat (terrain/ShipScreenHud.tsx): over the scene, under the controls, never touched. */
 .ship-screen-hud { position: fixed; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 1; }

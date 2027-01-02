@@ -26,6 +26,9 @@
  * (TerrainView.tsx terrainWheel); the wheel's hint sits under it, never in
  * the number's cell, where a mouse read as a zero (review of #949), so the
  * distance is always in sight while it matters.
+ *
+ * With a Well in hand it does not show (coordinator for the owner, 2026-12-31: one placement per item): a Well places
+ * one gravity well where the cross aims (lib/gravityWell/wellItem.ts), never a count of blocks. Its slot stays.
  */
 
 import { EyeOff, Minus, Mouse, Plus } from 'lucide-react'
@@ -33,13 +36,16 @@ import { useAirPlace } from '../store/useAirPlace'
 import { airPlacing, toggleAirPlacing, useAirPlacing } from '../store/airSwitch'
 import { AIR_MAX, AIR_MIN } from '../lib/terrain/airPlace'
 import { noCallout } from '../hooks/useRepeatable'
+import { useTerrain } from '../store/useTerrain'
+import { isWellItem, wellItemsOpen } from '../lib/gravityWell/wellItem'
 
 export function AirStepper({ resting = false }: { resting?: boolean } = {}): JSX.Element {
   const ghost = useAirPlace((s) => s.ghost)
   const distance = useAirPlace((s) => s.distance)
   const on = useAirPlacing()
-  // At rest mid-ride (hud/RideDock.tsx): shown as it stood, every part of it off.
-  const shown = resting || ghost !== 'off'
+  const wellInHand = useTerrain((s) => isWellItem(s.inventory.hotbar[s.inventory.slot]) && wellItemsOpen())
+  // At rest mid-ride (hud/RideDock.tsx): shown as it stood, every part of it off. Never with a Well in hand.
+  const shown = !wellInHand && (resting || ghost !== 'off')
   const live = shown && on && !resting
   // A press on the stepper is the stepper's alone: nothing under it (the scene, the pad) hears it.
   const press = (act: () => void) => (e: React.PointerEvent<HTMLButtonElement>): void => {

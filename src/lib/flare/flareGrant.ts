@@ -14,6 +14,7 @@
 import { previewHost } from '../blueprint/devGrant'
 import { KINDS } from '../terrain/blocks'
 import { isWellCore } from '../gravityWell/wellCore'
+import { isWellItem } from '../gravityWell/wellItem'
 
 const KEY = 'onosendai:flare-grant'
 
@@ -31,7 +32,7 @@ function read(): ReadonlySet<number> {
 export function grantAsked(value: string | null): number[] | null {
   if (value === null) return null
   if (value === '0') return []
-  if (value === 'all') return KINDS.map((k) => k.id).filter((b) => !isWellCore(b))
+  if (value === 'all') return KINDS.map((k) => k.id).filter((b) => !isWellCore(b) && !isWellItem(b))
   const ids = value.split(',').map((s) => Number(s.trim())).filter((b) => Number.isInteger(b) && b >= 1 && b <= 254)
   return ids.length ? ids : null
 }

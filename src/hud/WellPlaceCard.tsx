@@ -1,12 +1,12 @@
 /**
- * WellPlaceCard.tsx - placing a gravity well (DECK-0010 §8.12.3; the owner's rulings of 2026-12-16). Nothing opens it
- * now: PLACE with Singularity cores in hand sets a core down as a block (owner, 2026-12-30), and a new well waits for
- * its own blueprint. Opened (store/useGravityWells.ts beginWellPlacing), it aims at a cell near you and stands over the
- * hotbar, as a deploy card does. Two choices and PLACE:
+ * WellPlaceCard.tsx - placing a gravity well (DECK-0010 §8.12.3; the owner's rulings of 2026-12-16). PLACE with a Well
+ * in hand opens it (lib/gravityWell/wellItem.ts; store/useGravityWells.ts beginWellPlacing): it aims at a cell near you
+ * and stands over the hotbar, as a deploy card does. PLACE with Singularity cores in hand sets a core down as a block
+ * (owner, 2026-12-30). Two rows and PLACE:
  *
  * | Row | Choices |
  * |---|---|
- * | CORES | the steps your held cores reach (1, 2, 4, 8, 16, 32), the largest lit first: the well takes that many, the rest stay held |
+ * | CORES | from a Well, its own size alone, lit (the Well is taken); else the steps your held cores reach (1, 2, 4, 8, 16, 32), the largest lit first, the rest kept |
  * | STRENGTH | 1X first, then 0.5X and 2X |
  *
  * The well's ghost stands at the aimed cell while the card is open (scene/GravityWells.tsx). The shared close mark
@@ -33,8 +33,10 @@ export function WellPlaceCard(): JSX.Element | null {
   const placing = useGravityWells((s) => s.placing)
   // A preview's test cores alone while you hold any (lib/terrain/terrainDb.ts wellCoresOf): a test well never takes yours.
   const held = useTerrain((s) => wellCoresOf(s.inventory))
-  const steps = stepsWithin(held)
-  const most = pool(held)?.cores ?? 0
+  // From a Well in hand: its own size, nothing kept.
+  const item = placing?.item
+  const steps = item !== undefined ? [item] : stepsWithin(held)
+  const most = item ?? pool(held)?.cores ?? 0
   const [cores, setCores] = useState(most)
   const [strength, setStrength] = useState<Strength>('1')
   const [refusal, setRefusal] = useState<string | null>(null)
@@ -45,7 +47,7 @@ export function WellPlaceCard(): JSX.Element | null {
     setCores(most)
     setStrength('1')
     setRefusal(null)
-  }, [open, placing?.at.x, placing?.at.y, placing?.at.z])
+  }, [open, placing?.at.x, placing?.at.y, placing?.at.z, item])
   useEffect(() => { wellPlaceChoice.cores = cores; wellPlaceChoice.strength = strength }, [cores, strength])
   // On screen: the touch pad steps aside for it (App.tsx), and only while it is drawn.
   useEffect(() => {
@@ -58,7 +60,7 @@ export function WellPlaceCard(): JSX.Element | null {
   useFreshPress('.wellplace', open)
   if (!placing) return null
   const chosen = steps.includes(cores) ? cores : most
-  const kept = held - chosen
+  const kept = item !== undefined ? 0 : held - chosen
   const place = (): void => {
     const why = placeWell(chosen, strength, headNow())
     if (why) setRefusal(why)

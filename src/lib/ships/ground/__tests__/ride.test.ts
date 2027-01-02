@@ -31,6 +31,15 @@ describe('ACCEL', () => {
     expect(s.asked).toBe(128)
   })
 
+  it('frames of no time first (boarding, the cockpit built, the page stalled) leave it where it was, and it climbs from the first frame that has time', () => {
+    const s = freshAccel()
+    for (let i = 0; i < 30; i++) expect(accelFrame(s, true, 0, 0, 0, STEPS, RIDE)).toBeNull()
+    expect(s.asked).toBe(0)
+    for (const dt of [NaN, -0.5, Infinity]) accelFrame(s, true, dt, 0, 0, STEPS, RIDE)
+    expect(s.asked).toBe(0)
+    expect(hold(s, 500, 0)).toBeGreaterThan(4)
+  })
+
   it('from a standstill to the top in about three seconds', () => {
     const s = freshAccel()
     let t = 0

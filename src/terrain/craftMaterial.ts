@@ -18,7 +18,7 @@
  * (ships/skiff/sound.ts: a phone's chip once made black squares of the ship).
  */
 
-import { AddEquation, BufferAttribute, BufferGeometry, CustomBlending, DoubleSide, InterleavedBuffer, InterleavedBufferAttribute, Matrix3, Matrix4, Mesh, NoBlending, OneFactor, OneMinusSrcAlphaFactor, ShaderMaterial, SrcAlphaFactor, Vector4, ZeroFactor, type CubeTexture, type IUniform, type Object3D, type Quaternion } from 'three'
+import { AddEquation, BufferAttribute, BufferGeometry, CustomBlending, DoubleSide, FrontSide, InterleavedBuffer, InterleavedBufferAttribute, Matrix3, Matrix4, Mesh, NoBlending, OneFactor, OneMinusSrcAlphaFactor, ShaderMaterial, SrcAlphaFactor, Vector4, ZeroFactor, type CubeTexture, type IUniform, type Object3D, type Quaternion } from 'three'
 import { STENCIL_MARK } from '../scene/shardFaces'
 import { BRIGHT_MAX, LIGHT_SIDE } from '../lib/terrain/light'
 import { HELD_SIDE } from '../lib/terrain/heldLight'
@@ -144,7 +144,14 @@ vec3 env(vec3 d, float r) {
 vec3 seen(vec3 d) { return vec3(d.xy, -d.z); }
 #else
 uniform mat3 uTurn;
+#ifdef DROP
+// A drop turns about its up axis as it floats (dropVertex): its own frame turned by its spin, then the field's.
+flat varying float vSpin;
+varying vec3 vDropLight;
+vec3 seen(vec3 d) { float c = cos(vSpin), s = sin(vSpin); return dirOf(uTurn * vec3(c * d.x + s * d.z, d.y, -s * d.x + c * d.z)); }
+#else
 vec3 seen(vec3 d) { return dirOf(uTurn * d); }
+#endif
 #endif
 #ifdef FIELD
 void cutaway() {
@@ -344,6 +351,9 @@ void main() {
   col = mix(col, bg, fog);
   alpha *= glow * (1.0 - fog);
 #endif
+#ifdef DROP
+  col *= vDropLight;
+#endif
 #ifdef DIRECT
   col = pow(clamp(col * 2.6 + 0.012, 1e-5, 1.0), vec3(1.0 / 2.2));
   alpha = 1.0;
@@ -398,7 +408,13 @@ vec3 lattice(vec3 d, float soft) {
 }
 void cube() {
   vec3 cell = floor(vC.rgb * 255.0 + 0.5) - 16.0;
-  vec3 P = clamp(vLocal - (cell + vec3(0.5, CUBE_H, 0.5)), vec3(-CUBE_H), vec3(CUBE_H));
+  // Blocks look (forms.ts glassCube): a face that meets a block (a bit each, +x -x +y -y +z -z) runs out to the cell's own
+  // face; the bit above them says the block has no cut corner.
+  float jm = floor(clamp(vF.z, 0.0, 1.0) * 255.0 + 0.5);
+  vec3 jp = vec3(mod(jm, 2.0), mod(floor(jm / 4.0), 2.0), mod(floor(jm / 16.0), 2.0)), jn = vec3(mod(floor(jm / 2.0), 2.0), mod(floor(jm / 8.0), 2.0), mod(floor(jm / 32.0), 2.0));
+  float hasCut = 1.0 - mod(floor(jm / 64.0), 2.0);
+  vec3 bhi = mix(vec3(CUBE_H), vec3(0.5, 1.0 - CUBE_H, 0.5), jp), blo = mix(vec3(-CUBE_H), vec3(-0.5, -CUBE_H, -0.5), jn);
+  vec3 P = clamp(vLocal - (cell + vec3(0.5, CUBE_H, 0.5)), blo, bhi);
   vec3 d = dirOf(vP), n = dirOf(vN);
   // Front faces alone: the far ones are worked out, not drawn.
   if (dot(n, d) > 0.0) discard;
@@ -413,15 +429,16 @@ void cube() {
   vec3 di = refract(d, n, 1.0 / 1.47);
   if (dot(di, di) < 0.5) di = d;
   vec3 sd = vec3(di.x < 0.0 ? -1.0 : 1.0, di.y < 0.0 ? -1.0 : 1.0, di.z < 0.0 ? -1.0 : 1.0);
-  vec3 tb = max(vec3(CUBE_H) - sd * P, 0.0) / max(abs(di), 1e-5);
+  vec3 tb = max(mix(-blo, bhi, step(0.0, sd)) - sd * P, 0.0) / max(abs(di), 1e-5);
   float t = tb.x; vec3 ne = vec3(sd.x, 0.0, 0.0); float idx = sd.x < 0.0 ? 1.0 : 0.0;
   if (tb.y < t) { t = tb.y; ne = vec3(0.0, sd.y, 0.0); idx = sd.y < 0.0 ? 3.0 : 2.0; }
   if (tb.z < t) { t = tb.z; ne = vec3(0.0, 0.0, sd.z); idx = sd.z < 0.0 ? 5.0 : 4.0; }
   // A face that stands on rock is open: seen straight through.
-  float through = mod(floor(vC.a * 255.0 / exp2(idx) + 0.001), 2.0), cutOut = 0.0;
-  vec4 cut = vec4(0.57735, 0.57735, 0.57735, ${((CUBE_SIDE * 1.5 - CUBE_CUT) / Math.sqrt(3)).toFixed(5)});
+  // A face that meets a block is seen straight through too: what is behind it is that block's own.
+  float through = max(mod(floor(vC.a * 255.0 / exp2(idx) + 0.001), 2.0), mod(floor(jm / exp2(idx) + 0.001), 2.0)), cutOut = 0.0;
+  vec4 cut = vec4(0.57735, 0.57735, 0.57735, (bhi.x + bhi.y + bhi.z - ${CUBE_CUT.toFixed(4)}) * 0.57735);
   float dc = dot(cut.xyz, di);
-  if (dc > 1e-4) { float tc = (cut.w - dot(cut.xyz, P)) / dc; if (tc < t) { t = max(tc, 0.0); ne = cut.xyz; through = 0.0; cutOut = 1.0; } }
+  if (dc > 1e-4 && hasCut > 0.5) { float tc = (cut.w - dot(cut.xyz, P)) / dc; if (tc < t) { t = max(tc, 0.0); ne = cut.xyz; through = 0.0; cutOut = 1.0; } }
   t = clamp(t, 0.0, 2.0);
   // Leaving too flat, the face is a perfect mirror from inside; otherwise a weak one.
   float ce = clamp(dot(di, ne), 0.0, 1.0);
@@ -439,6 +456,9 @@ void cube() {
   col = clamp(col, 0.0, 64.0) / a;
 #ifdef FIELD
   col = mix(col * lit(n), bg, fogAt());
+#endif
+#ifdef DROP
+  col *= vDropLight;
 #endif
 #ifdef DIRECT
   col = pow(clamp(col * 2.6 + 0.012, 1e-5, 1.0), vec3(1.0 / 2.2));
@@ -504,6 +524,9 @@ void main() {
 #ifdef FIELD
   col = mix(col, bg, fogAt());
 #endif
+#ifdef DROP
+  col *= vDropLight;
+#endif
 #ifdef DIRECT
   col = pow(clamp(col * 2.6 + 0.012, 1e-5, 1.0), vec3(1.0 / 2.2));
 #endif
@@ -560,12 +583,17 @@ export interface CraftOptions {
   direct?: boolean
 }
 
-function pair(uniforms: Record<string, IUniform>, defines: Record<string, string>, edgeHash: string, blend: { ghost?: boolean; direct?: boolean }): CraftPair {
+/**
+ * `front`: the solid pieces' front faces only. Every facet of the field's pieces faces out of its piece (craft/kit.ts
+ * Kit.face), so their backs are never seen and cost nothing; glass, the placing ghost and the TV's cutaway (which opens a
+ * piece up) still draw both.
+ */
+function pair(uniforms: Record<string, IUniform>, defines: Record<string, string>, edgeHash: string, blend: { ghost?: boolean; direct?: boolean; front?: boolean }): CraftPair {
   const base = { vertexShader: vertex(edgeHash), uniforms, defines, side: DoubleSide }
   const over = { transparent: true, blending: CustomBlending, blendEquation: AddEquation, blendSrc: SrcAlphaFactor, blendDst: OneMinusSrcAlphaFactor }
   // Blended over what is behind; the bloom's tag is left as it was, as the rock's see-through pass does.
   const kept = { blendSrcAlpha: blend.direct ? OneFactor : ZeroFactor, blendDstAlpha: blend.direct ? OneMinusSrcAlphaFactor : OneFactor }
-  const solid = new ShaderMaterial({ ...base, fragmentShader: METAL, ...(blend.ghost ? { ...over, ...kept } : { blending: NoBlending }) })
+  const solid = new ShaderMaterial({ ...base, ...(blend.front && !blend.ghost ? { side: FrontSide } : {}), fragmentShader: METAL, ...(blend.ghost ? { ...over, ...kept } : { blending: NoBlending }) })
   if (!blend.ghost && !blend.direct) Object.assign(solid, STENCIL_MARK)
   const glass = new ShaderMaterial({ ...base, defines: { ...defines, GLASSY: '' }, fragmentShader: GLASS, ...over, ...kept, depthWrite: false })
   return { solid, glass }
@@ -602,13 +630,81 @@ export function craftMaterials(o: CraftOptions = {}): LooseCraft {
 }
 
 /**
+ * A crafted material's drop (owner, 2027-01-01: "the block that pops out is the small version of the material block
+ * model"): the piece it places, in its own metal, glass and glow as the field draws it, made small and moved as every
+ * drop is (`motion`: scene/quarryDrops.ts DROP_MOTION, its turning, bob, fade and flight, from each instance). Its frame
+ * is the piece's own turned by its spin, so the mirror's sky stays level; the light of its cell dims it as it dims the
+ * tiled drops. The Darkglass cube's dusk on the rock is not drawn: a drop floats over nothing of its own.
+ */
+const dropVertex = (motion: string): string => /* glsl */ `
+${motion}
+attribute vec4 aCol; attribute vec4 aFx; attribute vec2 aUv;
+attribute vec4 aL1; attribute vec4 aC1; attribute vec4 aL2; attribute vec4 aC2;
+varying vec3 vP; varying vec3 vLocal; varying vec2 vU; varying vec3 vL1; varying vec3 vL2;
+flat varying vec3 vN; flat varying vec4 vC; flat varying vec3 vF; flat varying vec4 vC1; flat varying vec4 vC2;
+flat varying float vSpin; varying vec3 vDropLight;
+void main() {
+  float gz = floor(aFx.y / 8.0);
+  DropPose d = dropPose();
+#ifdef GLASSY
+  if (aFx.y - 8.0 * gz > 5.5) d.level = 0.0;
+#endif
+  if (d.level <= 0.0) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
+  // The piece's cell about its middle, one cell a side, turned and made small.
+  vec4 w = vec4(d.mid + dropTurn(position - 0.5, d.spin) * d.size, 1.0);
+  vec4 wp = modelMatrix * w;
+  vec4 mv = viewMatrix * wp;
+  // The eye in the piece's own frame: from the field's, back by the drop's spin and size.
+  vec3 eye = (inverse(modelViewMatrix) * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
+  vec3 rel = dropTurn(eye - d.mid, -d.spin) / max(d.size, 1e-4) + 0.5;
+  vP = position - rel;
+  vLocal = position; vU = aUv; vN = normal;
+  vC = aCol;
+  vF = vec3(aFx.x / ${EMIT_SCALE.toFixed(1)}, aFx.y - 8.0 * gz, aFx.z / 255.0);
+  vL1 = aL1.xyz * ${LAMP_REACH.toFixed(1)}; vL2 = aL2.xyz * ${LAMP_REACH.toFixed(1)};
+  vC1 = vec4(aC1.rgb / 255.0, aC1.a / ${LAMP_SCALE.toFixed(1)}); vC2 = vec4(aC2.rgb / 255.0, aC2.a / ${LAMP_SCALE.toFixed(1)});
+  vSpin = d.spin;
+  vDropLight = dropLight(wp, mv, dropTurn(normal, d.spin));
+  gl_Position = projectionMatrix * mv;
+}
+`
+
+export interface DropCraft extends CraftPair {
+  /** Which way the world lies from the drops' field (their mesh), so every mirror shows the world's sky; call it before each draw. */
+  turnTo: (mesh: Object3D) => void
+  dispose: () => void
+}
+
+/**
+ * The materials for crafted drops, one pair for every kind: `uniforms` are the drops' own (their time, body, lamp and
+ * ship's glow, shared with the tiled kinds), `motion` their motion's GLSL. In the field's look, as the placed pieces are.
+ */
+export function dropCraft(uniforms: Record<string, IUniform>, motion: string): DropCraft {
+  takeSky()
+  const uTurn = { value: new Matrix3() }
+  const all = { ...lookUniforms(FIELD_LOOK), ...uniforms, uTurn }
+  const vertexShader = dropVertex(motion)
+  // Front faces only: every facet of a piece faces out (craft/kit.ts Kit.face). Opaque and tagged for the bloom as the placed metal is.
+  const solid = new ShaderMaterial({ vertexShader, fragmentShader: METAL, uniforms: all, defines: { DROP: '' }, side: FrontSide, blending: NoBlending })
+  const glass = new ShaderMaterial({
+    vertexShader, fragmentShader: GLASS, uniforms: all, defines: { DROP: '', GLASSY: '' }, side: DoubleSide, depthWrite: false,
+    transparent: true, blending: CustomBlending, blendEquation: AddEquation, blendSrc: SrcAlphaFactor, blendDst: OneMinusSrcAlphaFactor, blendSrcAlpha: ZeroFactor, blendDstAlpha: OneFactor,
+  })
+  const turnTo = (mesh: Object3D): void => {
+    uTurn.value.setFromMatrix4(mesh.matrixWorld)
+    solid.uniformsNeedUpdate = glass.uniformsNeedUpdate = true
+  }
+  return { solid, glass, turnTo, dispose: () => { solid.dispose(); glass.dispose() } }
+}
+
+/**
  * The field's craft materials, sharing the rock's uniforms (terrainMaterial.ts): made with the first crafted chunk, so
  * a world with none compiles and bakes nothing.
  */
 export function fieldCraft(shared: Record<string, IUniform>, edgeHash: string, cutaway: boolean): { forChunk: (own: Record<string, IUniform>) => CraftPair; dispose: () => void } {
   takeSky()
   const look = lookUniforms(FIELD_LOOK)
-  const first = pair({ ...shared, ...look }, { FIELD: '', ...(cutaway ? { TV_CUTAWAY: '' } : {}) }, edgeHash, {})
+  const first = pair({ ...shared, ...look }, { FIELD: '', ...(cutaway ? { TV_CUTAWAY: '' } : {}) }, edgeHash, { front: !cutaway })
   return {
     // A clone shares the program; its uniforms are put back to the shared ones.
     forChunk: (own) => {

@@ -30,11 +30,11 @@ import type { BlueprintCard, ToyRow } from '../lib/blueprint/blueprintDb'
 import { PRIZE_VIEWS_SHOWN, type PrizeReveal, type RecordView } from '../lib/blueprint/format'
 import ammoCanIcon from '../assets/ammo-can.png'
 import { AMMO_CAN_CARD_ID } from '../lib/ships/ammoCan'
-import { AURORA_CARD_ID, BATTERY_CARD_ID, COMPILER_CARD_ID, MISSILE_CARD_ID, POD_CARD_ID, QUARRY_CARD_ID, QUARRY_PLUS_CARD_ID, SALVAGE_CARD_IDS, VOIDSIREN_CARD_ID, isGameCard } from '../lib/blueprint/gameCard'
+import { AURORA_CARD_ID, MARKER_CARD_ID, BATTERY_CARD_ID, COMPILER_CARD_ID, MISSILE_CARD_ID, POD_CARD_ID, QUARRY_CARD_ID, QUARRY_PLUS_CARD_ID, SALVAGE_CARD_IDS, VOIDSIREN_CARD_ID, isGameCard } from '../lib/blueprint/gameCard'
 import { materialByCard } from '../lib/materials/materialRecipes'
 import { shipByCard } from '../lib/ships/shipDef'
 import { SALVAGE_TIERS } from '../lib/salvage/salvage'
-import { AURORA_ID, COMPILER_ID, POD_ID, QUARRY_ID, QUARRY_PLUS_ID } from '../lib/terrain/terrainDb'
+import { AURORA_ID, MARKER_ID, COMPILER_ID, POD_ID, QUARRY_ID, QUARRY_PLUS_ID } from '../lib/terrain/terrainDb'
 import { VOIDSIREN_ID } from '../lib/voidsiren/item'
 import type { HeldEntry } from '../lib/terrain/hotbarSlots'
 import { useWorkshop } from '../store/useWorkshop'
@@ -46,7 +46,7 @@ import { fitStyle, readsInSlot, useSlotFit } from './slotFit'
 
 /** What stands in a prize's slot: a hotbar entry, something held, a shard waiting to be taken, the maker's own picture of it (`outline`: its silhouette alone), the game's picture of what has no slot of its own, or not known. */
 export type PrizeFace =
-  | { kind: 'entry'; id: number }
+  | { kind: 'entry'; id: number; /** A Region Marker of this size, whatever the hotbar holds (its blueprint's sizes). */ tier?: number }
   | { kind: 'held'; e: HeldEntry }
   | { kind: 'shard'; shard: ShardModel }
   | { kind: 'picture'; src: string; outline: boolean }
@@ -72,7 +72,7 @@ function SlotArt({ children, of }: { children: ReactNode; of: unknown }): JSX.El
 
 function Face({ face }: { face: PrizeFace }): JSX.Element {
   const inv = useTerrain((s) => s.inventory)
-  if (face.kind === 'entry') return <ItemFace id={face.id} inv={inv} />
+  if (face.kind === 'entry') return <ItemFace id={face.id} inv={inv} markerTier={face.tier} />
   if (face.kind === 'held') return <HeldFace e={face.e} />
   if (face.kind === 'shard') return <SlotArt of={face.shard}><ShardThumb shard={face.shard} size={SLOT_ART_PX} className="terrain-slot__thumb" /></SlotArt>
   if (face.kind === 'unknown') return <Unknown />
@@ -100,6 +100,7 @@ function gameEntry(id: string | undefined): number | null {
   if (id === QUARRY_PLUS_CARD_ID) return QUARRY_PLUS_ID
   if (id === POD_CARD_ID) return POD_ID
   if (id === AURORA_CARD_ID) return AURORA_ID
+  if (id === MARKER_CARD_ID) return MARKER_ID
   if (id === VOIDSIREN_CARD_ID) return VOIDSIREN_ID
   return materialByCard(id)?.id ?? shipByCard(id)?.itemId ?? null
 }

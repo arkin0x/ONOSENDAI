@@ -28,6 +28,7 @@ import { HOP_HOLD_MS, HOP_REFUSAL_WORDS, useHopHold } from '../store/hopHold'
 import { useFingerInput } from '../hooks/useFingerInput'
 import { MAIN_VIEW_MODES, useEffectiveModes } from '../store/modeOrder'
 import type { Plane } from 'cyberspace-core'
+import { useProviderMark } from './useProviderMark'
 
 /** Gibsons in plain words: 1 234 567, or a power of two past a billion. */
 export function distanceWords(g: bigint): string {
@@ -66,6 +67,7 @@ export function HopHoldPanel(): JSX.Element | null {
   const sidestepCeil = useCalibration((s) => s.sidestepHeight)
   const cantorMsByHeight = useCalibration((s) => s.cantorMsByHeight)
   const provider = useCyberspace((s) => s.cloud.provider)
+  const mark = useProviderMark()
   const ceiling = Math.min(MAX_COMPUTE_HEIGHT, hopCeil)
 
   const facts = useMemo(() => {
@@ -106,10 +108,10 @@ export function HopHoldPanel(): JSX.Element | null {
     <div className={`hophold hudplate chamfered${paid ? ' hophold--paid' : ''}${done ? ' is-done' : ''}`} role="status" aria-live="polite">
       <p className="hophold__title">
         {paid
-          ? <img className="hophold__mark" src={provider?.logo ?? '/hosaka-mark.png'} alt="" width={308} height={334} decoding="async" />
+          ? <img className="hophold__mark" src={mark.src} alt="" width={308} height={334} decoding="async" />
           : <Crosshair size={14} strokeWidth={2.25} aria-hidden />}
         {/* A paid bar never shows done: the HOSAKA card takes its place at once (store/hopHold.ts fillHopHold). */}
-        {done ? 'HOP COMMITTED' : paid ? 'HOP HERE WITH HOSAKA' : 'HOP HERE'}
+        {done ? 'HOP COMMITTED' : paid ? `HOP HERE WITH ${mark.name.toUpperCase()}` : 'HOP HERE'}
         {/* Into the other plane, free or paid, held and done alike: on the title's own row, right, so nothing moves. */}
         {crossing && <span className="hophold__into">{`INTO ${plane === 0 ? 'DATASPACE' : 'IDEASPACE'}`}</span>}
       </p>
@@ -124,7 +126,7 @@ export function HopHoldPanel(): JSX.Element | null {
         <span key={startedAt} className="hophold__fill" style={{ animationDuration: `${HOP_HOLD_MS}ms` }} />
       </div>
       <p className="hophold__line">
-        {done ? 'PROVING' : paid ? <><CloudUpload size={12} strokeWidth={2.25} aria-hidden />A FULL BAR OPENS HOSAKA · NOTHING IS PAID YET</> : 'LET GO TO CANCEL'}
+        {done ? 'PROVING' : paid ? <><CloudUpload size={12} strokeWidth={2.25} aria-hidden />{`A FULL BAR OPENS ${mark.name.toUpperCase()} · NOTHING IS PAID YET`}</> : 'LET GO TO CANCEL'}
       </p>
       {/* XOR BITS while held: the XOR of your avatar and the cursor per axis; its highest set bit is the wall, h. */}
       <div className="hophold__xor" aria-label="XOR bits">

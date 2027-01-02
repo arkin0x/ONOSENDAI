@@ -9,7 +9,9 @@
  * own scan has already opened, or one of your own, lists its items with a
  * VIEW button that flies the scene to each. A key found has TAKE, which
  * puts it in your ITEMS (ItemRows KeyLine); a chest found says what opens it and, when you hold that, opens here with
- * its contents beneath and TAKE on each (ItemRows, Keys and Chests B1 §3.2).
+ * its contents beneath and TAKE on each (ItemRows, Keys and Chests B1 §3.2). A Region Marker standing in the bag is
+ * listed after the items, read only: its name and its tier (Grid). It is never taken, and its own chip in the room
+ * is where it is edited, picked up or muted (MarkerChip).
  */
 
 import { fetchRef } from '../lib/parts'
@@ -21,7 +23,9 @@ import { useProfile } from '../hooks/useProfile'
 import type { ShardModel } from 'sno-core/shards'
 import { useWorkshop } from '../store/useWorkshop'
 import { hiddenLabel, messagePreview, type ChestItem, type HiddenType, type KeyItem } from '../lib/hidden'
-import { ItemFace } from './ItemIcon'
+import { ItemFace, ItemIcon } from './ItemIcon'
+import { placedIn } from './DiscoveredPanel'
+import { markerTierName } from '../lib/marker/markerEntry'
 import { ShardThumb } from './ShardThumb'
 import { placeOf, type HeldPlace } from '../lib/inventory'
 import { formatBytes, hintBoxLabel, hintSearchExponent, regionLabel, type LootItem } from '../lib/loot'
@@ -185,7 +189,9 @@ export function LootDetail(): JSX.Element | null {
   // A thing that came out of a chest open in this bag is listed under that
   // chest, with its TAKE, and not again on its own (review of #519).
   const opened = listedOnce(openedItems(item, discovered, mine, muted, me), (o) => o.eventId, chestOpen)
-  const where = wherePlanes(opened)
+  // What stands placed in the bag (a Region Marker): listed, read only, after its items. `reading` keeps it current.
+  const placed = reading ? placedIn(item, muted, me) : []
+  const where = wherePlanes([...opened, ...placed])
   const close = (): void => useLootView.getState().select(null)
 
   const view = (o: OpenedItem): void => {
@@ -217,8 +223,8 @@ export function LootDetail(): JSX.Element | null {
               still HIDDEN, whichever list it was opened from (arkinox,
               2026-10-10: a bag from HIDDEN BAGS said DISCOVERED). */}
           <span className="secret__badge">◈ {reading !== undefined || opened.length > 0 ? 'DISCOVERED BAG' : 'HIDDEN BAG'}</span>
-          {opened.length > 0 && <span className="tag tag--live">{yours ? 'YOURS' : 'FOUND'}</span>}
-          {yours && opened.length === 0 && <span className="secret__mine">YOURS</span>}
+          {opened.length + placed.length > 0 && <span className="tag tag--live">{yours ? 'YOURS' : 'FOUND'}</span>}
+          {yours && opened.length + placed.length === 0 && <span className="secret__mine">YOURS</span>}
           <ModalClose onClose={close} />
         </div>
 
@@ -262,7 +268,7 @@ export function LootDetail(): JSX.Element | null {
           <span className="shards__compose-note" role="status">{reading.auroras === 1 ? 'An Aurora, seen in this room\'s sky.' : `${reading.auroras} Auroras, seen in this room's sky.`}</span>
         ) : null}
 
-        {opened.length > 0 ? (
+        {opened.length + placed.length > 0 ? (
           <ul className="lootd__items">
             {opened.map((o) => (
               <li key={o.eventId} className={`lootd__item ${o.type === 'chest' ? 'lootd__item--chest' : ''}`}>
@@ -284,6 +290,14 @@ export function LootDetail(): JSX.Element | null {
                     </>
                   )}
                 </span>
+              </li>
+            ))}
+            {placed.map((p) => (
+              <li key={p.id} className="lootd__item lootd__item--placed">
+                <span className={`secret__badge secret__badge--${p.kind}`}><ItemIcon type={p.kind} size={12} /></span>
+                <span className="lootd__item-label" title={p.title}>{p.title}</span>
+                {where.mixed && <span className={`plane plane--${p.plane} viewat__plane`} title={p.plane === 0 ? 'In dataspace' : 'In ideaspace'}>{p.plane === 0 ? 'D' : 'I'}</span>}
+                <span className="tag lootd__tier" title={`A Region Marker naming this ${markerTierName(p.tier)} (height ${p.tier})`}>{markerTierName(p.tier).toUpperCase()}</span>
               </li>
             ))}
           </ul>

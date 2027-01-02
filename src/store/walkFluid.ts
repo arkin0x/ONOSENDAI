@@ -35,7 +35,7 @@ import { walkEyeLead, walkFacing, walkFall, walkFallUp, walkGlide, walkFrac, wal
 import { WORLD_DOWN, heightOf, raised, sameDir, upOf } from '../lib/walkDown'
 import { useCyberspace } from './useCyberspace'
 import { fluidCross, fallState, setWalkerMoving, clearOver, standsAlong, useWalk, walkDown, walkPressed, wellsLetGo, wellsTakeHold } from './useWalk'
-import { NOW, UP_TAU_S, W_OUT, easeUp, vec3 } from '../lib/gravityWell/wellField'
+import { NOW, UP_TAU_S, W_OUT, easeUp, vec3, type V3 } from '../lib/gravityWell/wellField'
 import { UP_HOLD } from '../lib/gravityWell/wellRules'
 import { GRIP_STATIC, wellDoubleJump, wellJump, wellScratch, wellStandOn, wellStep, wishAcross, type WellStepEnv, type WishInput } from '../lib/gravityWell/wellWalk'
 import { wellField, wellHold, wellView, wellWalker } from './wellHold'
@@ -53,8 +53,11 @@ import { STEP_DOWN_MAX, STEP_UP_MAX, standing, stepUpMax, walkStep } from './wal
 import { walkerBody } from './walkBody'
 import { DOUBLE_JUMP_SPEED, JUMP_SPEED, WALK_GRAVITY } from './walkGravity'
 import { groundFacing, shipDrive } from '../lib/ships/drive'
+import { shipAtt, shipAttBegin, shipAttEnd, shipAttFollow, shipAttStep } from './shipAttitude'
+import { rightShipFrame, shipAttParked } from './rightShip'
 import { trackHold } from '../lib/track/hold'
 import { shipWellsAfter, shipWellsBefore, shipWellsDone, shipWellsFrame, shipWellsOff, shipWellsPush, shipWellsWall } from './shipWells'
+import { orbitEasesPull, orbitFrame, orbitOff, orbitSubstep } from './shipOrbit'
 import { rollOver } from '../lib/materials/mossCorner'
 import { mossUnderfoot } from '../lib/materials/mossSteps'
 import { WILD_GAP_MS } from '../lib/gravityWell/wellField'
@@ -303,6 +306,7 @@ export function tickFluid(now: number = walkNow()): boolean {
     wellHold.stand = null
     // Seated: what a well lent is let go too, never kept for when the walk is fluid again (store/shipWells.ts).
     shipWellsOff()
+    orbitOff()
     noPull()
     wellHome(walkDown(), dt)
     decay(dt)
@@ -310,6 +314,16 @@ export function tickFluid(now: number = walkNow()): boolean {
     return false
   }
   const length = stepFor(cs.scaleExp)
+  // A ship that flies is one whole attitude (store/shipAttitude.ts): taken up as soon as there is a facing to start
+  // from, and the walk's facing is always its nose and right.
+  if (shipDrive.seated && !shipDrive.ground) {
+    // LOCK UPRIGHT parks it (store/rightShip.ts shipAttParked): the walk's upright look flies the ship, and unlocked
+    // again the attitude is taken up from that look as it is.
+    if (shipAtt.on) shipAttFollow(upOf(walkDown()))
+    else if (walkFacing.valid && !shipAttParked()) shipAttBegin(walkFacing.forward, walkFacing.right, upOf(walkDown()))
+  } else if (shipAtt.on) shipAttEnd(upOf(walkDown()))
+  shipAttStep(dt)
+  rightShipFrame(upOf(walkDown()))
   const gravity = useWalk.getState().gravity
   const g: AxisDirection = gravity ? walkDown() : WORLD_DOWN
   const falling = fallState() !== null
@@ -358,8 +372,16 @@ export function tickFluid(now: number = walkNow()): boolean {
   const wish = wishNow(now, gravity, g)
   fluidWish.x = wish.x; fluidWish.y = wish.y; fluidWish.z = wish.z
   const level = gravity ? LEVEL[g.axis] : AXES
+  // A parking orbit round a gravity well (store/shipOrbit.ts, on unless orbitSwitch.ts says off): held, the orbit flies the ship, no other well
+  // pulls it and it burns no fuel (ruling 4). Switched off, or with no tube, nothing here changes.
+  orbiting = shipDrive.seated && !gravity && orbitFrame(st.anchor, st.frac, st.v, Number(length), cs.plane, dt)
+  orbitPlane = cs.plane
+  if (orbiting) { shipDrive.asking = 0; shipWellsOff() }
+  // The tube showing (not yet held): no well pulls the ship, so its line can be followed straight in.
+  const eased = !orbiting && orbitEasesPull()
+  if (eased) shipWellsOff()
   // Gravity wells on a ship (store/shipWells.ts): switched off, or with none near and nothing lent, nothing here changes.
-  shipPull = shipDrive.seated && !shipDrive.ground && !gravity && shipWellsFrame(st.anchor, st.frac, Number(length), cs.plane, shipAsk.speed)
+  shipPull = !orbiting && !eased && shipDrive.seated && !shipDrive.ground && !gravity && shipWellsFrame(st.anchor, st.frac, Number(length), cs.plane, shipAsk.speed)
   // A crossing that pauses fluid (FLUID_PAUSE_AT) ends the frame's walking there: the next frame glides onto the anchor.
   // Over a Mossweave edge (rolledOver) down has turned: the rest of the frame's walking was asked of the old down, and is left.
   // Shorter substeps while a ground vehicle goes past what one checks safely (fluidSubDt): never through a thin surface.
@@ -367,6 +389,7 @@ export function tickFluid(now: number = walkNow()): boolean {
   for (let left = dt; left > 1e-9 && fluidOn() && !(gravity && !sameDir(walkDown(), g)); left -= sub) substep(Math.min(sub, left), now, wish, gravity, g, level, length)
   if (dt === 0) substep(0, now, wish, gravity, g, level, length)
   if (shipPull) { shipWellsDone(dt); shipPull = false }
+  orbiting = false
   decay(dt)
   st.wasFalling = fallState() !== null
   writeEye(true)
@@ -1022,7 +1045,9 @@ function substep(dt: number, now: number, wish: Vec, gravity: boolean, g: AxisDi
   // Gravity wells on the ship (store/shipWells.ts): the push aims for the throttle's way and speed plus what the wells
   // lend, and may pick up as fast as they lend it; then the ship is kept off their cores.
   const pulled = shipPull && dt > 0 && st.anchor !== null
-  if (pulled) {
+  // Held in an orbit (store/shipOrbit.ts): the speed is the circle's, set here; let go (a wall, the thrusters), the ship flies on as ever.
+  if (orbiting && dt > 0 && st.anchor !== null && !orbitSubstep(st.anchor, st.frac, st.v, Number(length), orbitPlane, shipAsk.side, shipAsk.lift, dt)) orbiting = false
+  if (orbiting) { /* the orbit set the speed */ } else if (pulled) {
     const most = shipWellsBefore(st.anchor!, st.frac, st.v, wish, shipAsk.speed, shipAsk.raw, Number(length), dt, shipAim)
     accelerate(st.v, shipAim, most, shipWellsPush.accel, shipWellsPush.decel, dt)
   } else if (ship) accelerate(st.v, wish, max, shipDrive.accel / Number(length), shipDrive.decel / Number(length), dt)
@@ -1130,9 +1155,9 @@ function whole(res: { from: Position; to: Position }, a: AxisName, length: bigin
 
 /** What is held now (or a tap's nudge), as the way to go. */
 function wishNow(now: number, gravity: boolean, g: AxisDirection): Vec {
-  if (!walkInputOpen()) { shipAsk.speed = 0; shipDrive.asking = 0; return zero() }
+  if (!walkInputOpen()) { shipAsk.speed = 0; shipAsk.side = 0; shipAsk.lift = 0; shipDrive.asking = 0; return zero() }
   // A ship whose WORK PAD is set down (store/workPadStore.ts): it asks for nothing until the pad is stowed.
-  if (shipDrive.seated && shipDrive.frozen) { shipAsk.speed = 0; shipDrive.asking = 0; return zero() }
+  if (shipDrive.seated && shipDrive.frozen) { shipAsk.speed = 0; shipAsk.side = 0; shipAsk.lift = 0; shipDrive.asking = 0; return zero() }
   if (shipDrive.seated) return shipWish(gravity, g)
   // The level push is analog (walkHold heldLevel): the keys as -1, 0 or 1, the phone's stick as far as it is pushed.
   const level = heldLevel()
@@ -1158,10 +1183,13 @@ function wishNow(now: number, gravity: boolean, g: AxisDirection): Vec {
 const sgn = (n: number): -1 | 0 | 1 => (n > 0 ? 1 : n < 0 ? -1 : 0)
 
 /** What a ship asks of this frame (shipWish): how fast, gibsons a second, along the way wishNow returned. */
-const shipAsk = { speed: 0, raw: 0 }
+const shipAsk = { speed: 0, raw: 0, side: 0, lift: 0 }
 
 /** Whether gravity wells act on the ship this frame (store/shipWells.ts), and where its push aims under them. */
 let shipPull = false
+/** Whether an orbit holds the ship this frame (store/shipOrbit.ts), and in which plane. */
+let orbiting = false
+let orbitPlane = 0
 const shipAim: Vec = zero()
 
 /**
@@ -1195,11 +1223,17 @@ function shipWish(gravity = false, g: AxisDirection | null = null): Vec {
   const forward: Vec = walkFacing.valid ? walkFacing.forward : axisVec(moveDirection(axes, 'away'))
   const right: Vec = walkFacing.valid ? walkFacing.right : axisVec(moveDirection(axes, 'right'))
   const f = unitOf(forward)
-  const r = unitOf({ ...right, [up.axis]: 0 })
+  // Flying as one attitude (store/shipAttitude.ts): the side thrusters push along the ship's own right and the vertical
+  // ones along its own up, upside down or not; else level across the screen's up, as ever.
+  const att = shipAtt.on
+  const r = att ? { x: shipAtt.right[0], y: shipAtt.right[1], z: shipAtt.right[2] } : unitOf({ ...right, [up.axis]: 0 })
   const side = shipDrive.analogSide !== null ? Math.max(-1, Math.min(1, shipDrive.analogSide)) * shipDrive.sideTop : Math.max(-1, Math.min(1, level.strafe + shipDrive.side)) * shipDrive.thrust
   const lift = held.vert * shipDrive.thrust
+  // The side and vertical thrusters as asked, for an orbit's push across its tube (store/shipOrbit.ts).
+  shipAsk.side = side
+  shipAsk.lift = lift
   const t: Vec = { x: f.x * shipDrive.cruise + r.x * side, y: f.y * shipDrive.cruise + r.y * side, z: f.z * shipDrive.cruise + r.z * side }
-  t[up.axis] += up.dir * lift
+  if (att) { t.x += shipAtt.up[0] * lift; t.y += shipAtt.up[1] * lift; t.z += shipAtt.up[2] * lift } else t[up.axis] += up.dir * lift
   const n = len(t)
   shipAsk.speed = Math.min(n, shipDrive.cap)
   // Before the cap: a sling under way holds the throttle's speed through a tank that runs dry (store/shipWells.ts).
@@ -1613,6 +1647,23 @@ function wellHome(g: AxisDirection, dt: number): void {
   wellView.up.set(up)
 }
 
+/**
+ * A ground vehicle's turn on a well's core (store/groundWell.ts): its speed `v` turned by `a` radians about the up `n`,
+ * positive to the right (right = forward x up), as the heading turns by it (lib/walkLook.ts walkSteerBy). On a flat
+ * floor the speed follows the heading through the grip; on a small core at speed the grip could follow no turn
+ * tighter than a few degrees of tilt of the circle ridden (lib/ships/ground/ride.ts wellSteerRate), so there it turns
+ * with it. Rodrigues, in place.
+ */
+function carveOnCore(v: V3, n: Readonly<V3>, a: number): void {
+  const c = Math.cos(a), s = Math.sin(a)
+  // v x n is the right of the way v goes.
+  const rx = v[1] * n[2] - v[2] * n[1], ry = v[2] * n[0] - v[0] * n[2], rz = v[0] * n[1] - v[1] * n[0]
+  const d = (v[0] * n[0] + v[1] * n[1] + v[2] * n[2]) * (1 - c)
+  v[0] = v[0] * c + rx * s + n[0] * d
+  v[1] = v[1] * c + ry * s + n[1] * d
+  v[2] = v[2] * c + rz * s + n[2] * d
+}
+
 /** The frame held by the wells: the wish, the steps, the up. */
 function wellWalk(dt: number, now: number, length: bigint, plane: number): void {
   const k = Number(length)
@@ -1627,11 +1678,13 @@ function wellWalk(dt: number, now: number, length: bigint, plane: number): void 
   env.decel = ride ? shipDrive.decel : FLUID_DECEL * k
   env.airAccel = FLUID_AIR_ACCEL * k
   env.airDecel = FLUID_AIR_DECEL * k
+  env.carry = ride
   wellWishNow(now, ride ? Math.min(Math.max(0, shipDrive.cruise), shipDrive.cap, shipDrive.ahead) : capFor(st.run) * factor * k)
   // The substep's numbers go in subIo, not as arguments: a double handed to a call is a number boxed on the heap.
   subIo[SUB_NOW] = now
   subIo[SUB_K] = k
   bodyFromWalk(k)
+  if (ride && b.onCore && b.grounded && shipDrive.turn !== 0) carveOnCore(b.v, b.up, shipDrive.turn * dt)
   // Its speed down along its up coming in: whether coming to stand on a core is a landing, and how hard (store/wellSounds.ts).
   const down = -(b.v[0] * b.up[0] + b.v[1] * b.up[1] + b.v[2] * b.up[2])
   carryOn(dt)
@@ -1640,13 +1693,22 @@ function wellWalk(dt: number, now: number, length: bigint, plane: number): void 
     wellSubstep(length, plane)
   }
   walkFromBody(k)
+  // The field's centres from the gibson the walker ends the frame in, as its point is: a crossing in the last substep
+  // moved the point into the next gibson while the centres stayed measured from the one that substep began in, so
+  // anything reading both between frames (a probe, the compass: scene/compassGravity.ts) saw the walker up to a gibson
+  // in or out of the surface and its up tipped by as much (the UNDERTOW builder's browser probe, 2027-01-01: 0.9 in to
+  // 1.1 out, up 7 degrees off, where the ride itself held the surface to a hair). The next substep anchors here anyway.
+  if (st.anchor) wellField.setAnchor(st.anchor)
   carryNext()
   // Standing again: the double jump is back.
   if (b.grounded) wellAir.spent = false
-  // The up, once a frame, toward -G (§8.12.7).
+  // The up, once a frame, toward -G (§8.12.7). A ground vehicle standing on a core takes the core's own normal where it
+  // stands, at once (store/groundWell.ts): eased, it lagged the surface turning under it at speed (22 degrees at 128 on
+  // a 32-core well), and the bike was drawn and driven nose down into the core. Everywhere else, eased as ever.
   wellEase.dt = dt
   wellEase.tau = UP_TAU_S
-  easeUp(b.up, wellScratch.G, wellEase)
+  if (ride && b.onCore && b.grounded) { const n = wellScratch.n; b.up[0] = n[0]; b.up[1] = n[1]; b.up[2] = n[2] }
+  else easeUp(b.up, wellScratch.G, wellEase)
   wellView.up.set(b.up)
   wellView.turned = true
   tellPull(dt)

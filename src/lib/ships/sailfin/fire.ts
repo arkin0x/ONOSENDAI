@@ -8,7 +8,7 @@
  * Every colour leaves through sound() (skiff/sound.ts): no bare power, normalize or division.
  */
 
-import { AddEquation, CustomBlending, DoubleSide, Mesh, OneFactor, ShaderMaterial, type IUniform } from 'three'
+import { AddEquation, CustomBlending, DoubleSide, Mesh, OneFactor, ShaderMaterial, type BufferGeometry, type IUniform } from 'three'
 import { Kit, sweep, type V3 } from '../skiff/kit'
 import { fireLength, type FireState } from '../skiff/fire'
 import { SOUND, probeDefines, type SoundProbe } from '../skiff/sound'
@@ -82,8 +82,11 @@ export interface SailfinFire {
   dispose(): void
 }
 
-/** The fire for one Sailfin, in the ship's own axes. */
-export function buildSailfinFire(lite = false, probe?: SoundProbe): SailfinFire {
+/** The light fire's shape, made once for every ship that burns it. */
+let liteShape: { geometry: BufferGeometry; triangles: number } | null = null
+
+function fireShape(lite: boolean): { geometry: BufferGeometry; triangles: number } {
+  if (lite && liteShape) return liteShape
   const k = new Kit()
   const L = SAILFIN_FIRE_LENGTH, R = SAILFIN_ENGINE_R
   const cone = (len: number, r: number, c: V3, seed: number, n: number, seg: number): void => {
@@ -94,17 +97,24 @@ export function buildSailfinFire(lite = false, probe?: SoundProbe): SailfinFire 
   cone(L * 1.3, R * 0.5, [0.45, 0.7, 1.0], 2, 10, 8)
   // The throat's own glow: a disc of light deep in each bell, which is what you see of the fire from straight behind.
   k.add(sweep([[EX, EY, EZ - 0.27], [EX, EY, EZ - 0.262]], R * 1.3, R * 1.3, 2, 1, 8), { c: SAILFIN_GLOW, rough: 1, seed: 3 }, { mirror: true })
+  const made = { geometry: k.geometry(), triangles: k.triangles }
+  if (lite) liteShape = made
+  return made
+}
+
+/** The fire for one Sailfin, in the ship's own axes. */
+export function buildSailfinFire(lite = false, probe?: SoundProbe): SailfinFire {
+  const { geometry, triangles } = fireShape(lite)
   const uniforms: Record<string, IUniform> = { uLen: { value: 0 }, uPower: { value: 0 }, uBurn: { value: 0 }, uTime: { value: 0 }, uFlash: { value: 0 }, uOn: { value: 0 } }
   const material = new ShaderMaterial({
     vertexShader: VERT, fragmentShader: FRAG, uniforms, defines: probeDefines(probe, {}), side: DoubleSide, forceSinglePass: true, transparent: true, depthWrite: false,
     blending: CustomBlending, blendEquation: AddEquation, blendSrc: OneFactor, blendDst: OneFactor, blendSrcAlpha: OneFactor, blendDstAlpha: OneFactor,
   })
-  const geometry = k.geometry()
   const mesh = new Mesh(geometry, material)
   mesh.frustumCulled = false
   let power = 0, burn = 0, on = 0, flash = 0, clock = 0, lastBurn = 0
   return {
-    mesh, uniforms, triangles: k.triangles,
+    mesh, uniforms, triangles,
     update(state, dt, still) {
       const step = Math.min(0.1, Math.max(0, dt))
       const ease = (now: number, to: number, rate: number): number => now + (to - now) * (1 - Math.exp(-step * rate))
@@ -122,6 +132,6 @@ export function buildSailfinFire(lite = false, probe?: SoundProbe): SailfinFire 
       uniforms.uTime.value = still ? 0 : clock
       uniforms.uFlash.value = flash * flash
     },
-    dispose() { geometry.dispose(); material.dispose() },
+    dispose() { if (!lite) geometry.dispose(); material.dispose() },
   }
 }

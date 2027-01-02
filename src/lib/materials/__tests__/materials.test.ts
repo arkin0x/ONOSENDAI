@@ -54,6 +54,8 @@ describe('the kinds', () => {
       [64, 'Hullplate'], [65, 'Chromeblade'], [66, 'Darkglass'], [67, 'Strut'], [68, 'Coil'], [69, 'Thruster'], [70, 'Lens'], [71, 'Mossweave'],
       // And the Well Cores (lib/gravityWell/wellCore.ts), made of Singularity cores.
       [72, 'Well Core 1'], [73, 'Well Core 2'], [74, 'Well Core 4'], [75, 'Well Core 8'], [76, 'Well Core 16'], [77, 'Well Core 32'],
+      // And the Wells (lib/gravityWell/wellItem.ts), each a Well Core in its shell.
+      [78, 'Well 1'], [79, 'Well 2'], [80, 'Well 4'], [81, 'Well 8'], [82, 'Well 16'], [83, 'Well 32'],
     ])
     KINDS.forEach((k, i) => expect(k.index).toBe(i))
     for (const { id } of KINDS.filter((k) => isMade(k.id))) {
@@ -149,7 +151,7 @@ describe('the prize', () => {
     expect(gamePrizeName('game:hullplate-bulk')).toBe('40 Hullplate')
     expect(gamePrizeName('game:thruster')).toBe('Thruster')
     expect(gamePrizeName('game:lens')).toBe('3 Lenses')
-    expect(gameNoDeploy({ record: { id: 'game:lens' } })).toMatch(/^Everyone gets this one\. A lamp that casts/)
+    expect(gameNoDeploy({ record: { id: 'game:lens' } })).toMatch(/^A lamp that casts/)
   })
 
   it('is a made block only, and never honoured from someone\'s record', async () => {

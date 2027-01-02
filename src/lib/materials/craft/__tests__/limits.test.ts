@@ -4,6 +4,10 @@
  */
 
 import '../../../../test/materialsOn'
+import { CONNECT } from '../cells'
+
+// The shapes that change with the arrangement, kept behind the switch (cells.ts CONNECT; the app draws blocks: blocks.test.ts).
+CONNECT.on = true
 import { describe, expect, it, vi } from 'vitest'
 
 vi.hoisted(() => {

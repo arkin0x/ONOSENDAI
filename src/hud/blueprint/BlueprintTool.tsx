@@ -2,7 +2,7 @@
  * BlueprintTool.tsx - the BLUEPRINT tool in BUILD (design page 4.8): four
  * steps on one sheet, in the workshop's style (store/useBlueprintTool.ts).
  *
- * 1. ARRANGEMENT: CAPTURE FROM TERRAIN (aim at a build that stands alone,
+ * 1. ARRANGEMENT: CAPTURE FROM THE WORLD (aim at a build that stands alone,
  *    RECORD; the blocks stay where they are) or COMPOSE in a 16 by 16 by 16
  *    cage, a layer at a time, placing kinds without spending them. The cage
  *    is drawn from above as the game's top-down view shows it: +X to the
@@ -29,6 +29,7 @@ import { useToast, BRIEF_TOAST_MS } from '../../store/useToast'
 import { enterTerrainMode } from '../../store/padMode'
 import { KINDS, blockKind, blockName, isMade, type BlockKind } from '../../lib/terrain/blocks'
 import { isWellCore, wellCoresOpen } from '../../lib/gravityWell/wellCore'
+import { isWellItem, wellItemsOpen } from '../../lib/gravityWell/wellItem'
 import { MATERIALS_RELEASED } from '../../lib/materials/released'
 import { tileUrl } from '../../lib/terrain/tiles'
 import { materialTint } from '../../lib/materials/materialTints'
@@ -216,8 +217,9 @@ function PaletteKind({ id, name }: { id: number; name: string }): JSX.Element {
 /**
  * The materials, where there are any on this page (lib/materials/released.ts): KINDS has them only then. The Well Cores
  * only where they are open (lib/gravityWell/wellCore.ts wellCoresOpen): their kinds are always known, their names not.
+ * The Wells likewise (lib/gravityWell/wellItem.ts wellItemsOpen).
  */
-const madeHere = (): BlockKind[] => KINDS.filter((k) => isMade(k.id) && (!isWellCore(k.id) || wellCoresOpen()))
+const madeHere = (): BlockKind[] => KINDS.filter((k) => isMade(k.id) && (!isWellCore(k.id) || wellCoresOpen()) && (!isWellItem(k.id) || wellItemsOpen()))
 
 /** The blocks to compose with: ERASE and the blocks the ground gives, then the materials apart from them (owner, 2026-12-25), each kind in one group. */
 export function BlockPicker(): JSX.Element {
@@ -312,9 +314,9 @@ function ArrangementStep(): JSX.Element {
           <span>{blockCount(st.arrangement)} blocks, a box {st.arrangement.size[0]} by {st.arrangement.size[1]} by {st.arrangement.size[2]}</span>
         </div>
       )}
-      <button className="bpt-choice" onClick={() => { st.set({ capturing: true, open: false }); if (!enterTerrainMode()) st.set({ capturing: false, open: true, error: 'TERRAIN cannot open here right now.' }) }}>
+      <button className="bpt-choice" onClick={() => { st.set({ capturing: true, open: false }); if (!enterTerrainMode()) st.set({ capturing: false, open: true, error: 'Capture cannot start here right now.' }) }}>
         <Radar size={22} strokeWidth={1.75} aria-hidden />
-        <span><b>CAPTURE FROM TERRAIN</b><small>Aim at an air gapped build and press RECORD.</small></span>
+        <span><b>CAPTURE FROM THE WORLD</b><small>Aim at an air gapped build and press RECORD.</small></span>
       </button>
       <button className="bpt-choice" onClick={() => st.set({ composing: true })}>
         <Boxes size={22} strokeWidth={1.75} aria-hidden />

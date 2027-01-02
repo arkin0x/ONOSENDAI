@@ -15,6 +15,8 @@
  *    any block is unknown, how many are known with a bar, how many are
  *    unknown and how many any incorrect block burns on compile (all of
  *    them); KNOWN MATERIALS, the blocks shown by kind; and the maker's note;
+ *    a blueprint with several sizes (the Region Marker's seven) has a row of them over the sheet, and after this panel
+ *    one more: what the size chosen yields and how it looks placed; the rest of the sheet is that size's;
  * 2. isometric: seen from the (+X, +Y, -Z) corner, behind and to the right
  *    of a player facing the sun: +X runs down to the right, +Z up to the
  *    right, the black sun beyond the build. The build opens as an exploded
@@ -55,6 +57,7 @@ import { ChevronRight, DraftingCompass, Eye, PencilRuler, RotateCcw, Undo2 } fro
 import { useReducedMotion } from '../../hooks/useReducedMotion'
 import {
   CYCLING_TILES,
+  WELL_CORE_TILES,
   TILE_IMAGES,
   blockCount,
   drawAxisView,
@@ -81,9 +84,11 @@ import { GAME_CONSTRUCTION, GAME_CONSTRUCTION_SHEET } from '../../lib/blueprint/
 import { tileUrl } from '../../lib/terrain/tiles'
 import { materialTint } from '../../lib/materials/materialTints'
 import { isFlareGuideView } from '../../lib/flare/flareRecipe'
+import { isWellGuideView } from '../../lib/gravityWell/wellItem'
 import { Chamfer } from '../ui/Chamfer'
 import { GameMark } from './GameMark'
 import { ModalClose } from '../ui/ModalClose'
+import { SizeRail } from './SizeRail'
 import { Stacked, useModalStack } from '../modalStack'
 
 /** What the sheet draws. */
@@ -117,6 +122,39 @@ export interface ExamineBlueprint {
   what?: string
   /** The game's own: what its prize needs to work, a REQUIRES row (gameRequires: the missile's, the Swarm Pod). */
   requires?: string
+  /** One blueprint with several sizes, each its own build (the Region Marker's seven): a size row over the sheet that switches all of it. */
+  sizes?: SheetSizes
+}
+
+/** One size of a blueprint that has several: its build, its prize, and what it yields in words. */
+export interface SheetSize {
+  key: number
+  /** On its button: "STRATA". */
+  name: string
+  /** Under its name: "4 VOIDPEARL". */
+  sub: string
+  /** Its picture on the button. */
+  icon: string
+  /** Its button and words in the public amber (the Region Marker's Lattice and up). */
+  public?: boolean
+  /** Its build, every block shown. */
+  view: FinderView
+  /** PRIZE's value for this size. */
+  gamePrize: string
+  /** The prize of this size. A picture still being drawn is '' (its frame is kept, empty). */
+  prize: ExamineBlueprint['prize']
+  /** What this size yields, in a panel of its own after the title's. */
+  yields: ReactNode
+  /** The placed prize of this size, under what it yields. */
+  placed: ReactNode
+}
+
+/** The sizes of a blueprint, smallest first, and the one shown first. */
+export interface SheetSizes {
+  list: readonly SheetSize[]
+  start: number
+  /** The row's heading: "7 SIZES · ONE BLUEPRINT". */
+  label: string
 }
 
 /** For a maker examining their own blueprint: the whole arrangement and the prize's real name, if it has one to give. */
@@ -314,7 +352,7 @@ export type SheetView = 'finder' | 'maker'
  * A sheet whose place is kept by its holder (the pinned blueprint, store/pinnedBlueprint.ts): where it opens, scrolled
  * and in which view, and told of every scroll and every switch from then on.
  */
-export interface KeptScroll { at: StripScroll | null; save: (at: StripScroll) => void; view?: SheetView; saveView?: (view: SheetView) => void; /** When its layers began to settle, kept so they settle once. */ clock?: { current: number | null }; /** Which of its tiles it was left by, for the focus on the way back; -1 for none. */ tile?: { current: number } }
+export interface KeptScroll { at: StripScroll | null; save: (at: StripScroll) => void; view?: SheetView; saveView?: (view: SheetView) => void; /** When its layers began to settle, kept so they settle once. */ clock?: { current: number | null }; /** Which of its tiles it was left by, for the focus on the way back; -1 for none. */ tile?: { current: number }; /** Which size it shows, of a blueprint with several. */ size?: { current: number | null } }
 
 /** The way from sheet to sheet (ExamineSteps.tsx). */
 export interface SheetSteps {
@@ -326,20 +364,40 @@ export interface SheetSteps {
   taken: boolean
 }
 
-export function ExamineSheet({ bp, maker, onClose, keep, steps }: { bp: ExamineBlueprint; maker?: ExamineMaker; onClose: () => void; keep?: KeptScroll; steps?: SheetSteps }): JSX.Element {
+export function ExamineSheet({ bp: given, maker, onClose, keep, steps }: { bp: ExamineBlueprint; maker?: ExamineMaker; onClose: () => void; keep?: KeptScroll; steps?: SheetSteps }): JSX.Element {
   // Stepped between, it is one window for them all (ExamineSteps.tsx).
   useModalStack(!steps, onClose)
   const reduced = useReducedMotion()
+  // A blueprint with several sizes (the Region Marker's seven, smallest first): the one chosen is the whole sheet, its
+  // build, its materials, every view, layer and cutaway, and its prize. Every drawing keeps the room of the biggest
+  // size, so switching moves nothing.
+  const sizes = given.sizes && given.sizes.list.length > 1 ? given.sizes : null
+  const [sizeAt, setSizeHere] = useState(() => {
+    const kept = keep?.size?.current
+    return sizes ? Math.min(sizes.list.length - 1, Math.max(0, kept ?? sizes.start)) : 0
+  })
+  const size = sizes ? sizes.list[sizeAt] : null
+  const bp: ExamineBlueprint = size ? { ...given, view: size.view, prize: size.prize, gamePrize: size.gamePrize } : given
+  const pickSize = useCallback((i: number): void => {
+    if (!sizes) return
+    const at = Math.min(sizes.list.length - 1, Math.max(0, i))
+    setSizeHere(at)
+    if (keep?.size) keep.size.current = at
+  }, [sizes, keep])
   const [as, setAsHere] = useState<SheetView>(() => keep?.view ?? 'finder')
   const setAs = (v: SheetView): void => { setAsHere(v); keep?.saveView?.(v) }
   const asMaker = !!maker && as === 'maker'
   // What a finder gets, whichever view is drawn: the settings and the meter always speak of it.
   const finder = bp.view
   const view = maker && asMaker ? maker.view : finder
-  // The beacon flare's guide: its centre reads "Any block" and cycles through the blocks (lib/blueprint/draw.ts CYCLING_TILES).
-  const guide = useMemo(() => isFlareGuideView(view), [view])
-  const tiles = useMemo(() => (guide ? { tiles: CYCLING_TILES } : {}), [guide])
+  // The beacon flare's guide: its centre reads "Any block" and cycles through the blocks (lib/blueprint/draw.ts
+  // CYCLING_TILES). The Gravity Well's: its middle reads "Any Well Core" and cycles through the six (WELL_CORE_TILES).
+  const guide = useMemo((): 'flare' | 'well' | null => (isFlareGuideView(view) ? 'flare' : isWellGuideView(view) ? 'well' : null), [view])
+  const tiles = useMemo(() => (guide === 'flare' ? { tiles: CYCLING_TILES } : guide === 'well' ? { tiles: WELL_CORE_TILES } : {}), [guide])
   const [sx, sy, sz] = view.size
+  // The room every drawing keeps: the biggest size's box, or this build's own.
+  const sizeViews = useMemo(() => (sizes ? sizes.list.map((x) => x.view) : []), [sizes])
+  const [rx, ry, rz] = useMemo(() => sizeViews.reduce<[number, number, number]>((m, v) => [Math.max(m[0], v.size[0]), Math.max(m[1], v.size[1]), Math.max(m[2], v.size[2])], [sx, sy, sz]), [sizeViews, sx, sy, sz])
   const total = useMemo(() => blockCount(view), [view])
   const hidden = useMemo(() => hiddenCount(view), [view])
   const shown = total - hidden
@@ -347,21 +405,38 @@ export function ExamineSheet({ bp, maker, onClose, keep, steps }: { bp: ExamineB
   const finderShown = total - finderHidden
   // The inside is the shape's, the same in both views.
   const hollow = useMemo(() => enclosedEmpty(view), [view])
-  const parts = useMemo(() => partsOf(view), [view])
+  // Of a blueprint with several sizes, the blocks keep the first size's order in every size, so no tile trades places.
+  const kinds = useMemo(() => (sizes ? partsOf(sizes.list[sizes.start]?.view ?? view).map(([id]) => id) : null), [sizes]) // eslint-disable-line react-hooks/exhaustive-deps
+  const ordered = useCallback((v: FinderView): Array<[number, number]> => {
+    const p = partsOf(v)
+    if (!kinds) return p
+    const at = (id: number): number => { const i = kinds.indexOf(id); return i < 0 ? kinds.length : i }
+    return p.sort((a, b) => at(a[0]) - at(b[0]))
+  }, [kinds])
+  const parts = useMemo(() => ordered(view), [view, ordered])
   // As many part slots as the longer list of the two views, so switching never moves the sheet.
   const slots = useMemo(() => {
     const f = partsOf(finder).length + (finderHidden > 0 ? 1 : 0)
-    return maker ? Math.max(f, partsOf(maker.view).length + (hiddenCount(maker.view) > 0 ? 1 : 0)) : f
-  }, [finder, finderHidden, maker])
+    const most = Math.max(f, ...sizeViews.map((v) => partsOf(v).length + (hiddenCount(v) > 0 ? 1 : 0)))
+    return maker ? Math.max(most, partsOf(maker.view).length + (hiddenCount(maker.view) > 0 ? 1 : 0)) : most
+  }, [finder, finderHidden, maker, sizeViews])
   // Each layer's own list, with slots kept for the longer of the two views the same way.
-  const layers = useMemo(() => {
-    const read = (v: FinderView) => { const order = partsOf(v); return Array.from({ length: v.size[1] }, (_, y) => layerParts(v, y, order)) }
+  // Of a blueprint with several sizes, every size's too, and the layers a smaller size lacks are kept as empty room
+  // (`spare`), so the panels after them never move.
+  const { layers, spare } = useMemo(() => {
+    const read = (v: FinderView) => { const order = ordered(v); return Array.from({ length: v.size[1] }, (_, y) => layerParts(v, y, order)) }
     const length = (l: { parts: unknown[]; hidden: number }): number => l.parts.length + (l.hidden > 0 ? 1 : 0)
-    const both = maker ? [read(finder), read(maker.view)] : [read(finder)]
-    return read(view).map((l, y) => ({ ...l, pad: Math.max(...both.map((b) => length(b[y]))) - length(l) }))
-  }, [view, finder, maker])
+    const all = [finder, ...(maker ? [maker.view] : []), ...sizeViews].map(read)
+    const most = (y: number): number => Math.max(0, ...all.map((b) => (b[y] ? length(b[y]) : 0)))
+    const here = read(view)
+    return {
+      layers: here.map((l, y) => ({ ...l, pad: most(y) - length(l) })),
+      spare: Array.from({ length: Math.max(0, ry - here.length) }, (_, k) => ({ y: here.length + k, pad: most(here.length + k) })),
+    }
+  }, [view, finder, maker, sizeViews, ry, ordered])
   const pad = Math.max(0, slots - parts.length - (hidden > 0 ? 1 : 0))
-  const prizeViews = PRIZE_VIEWS_SHOWN.filter((v) => bp.prize.views[v])
+  // A size's picture still being drawn is '': its frame is kept, empty.
+  const prizeViews = PRIZE_VIEWS_SHOWN.filter((v) => bp.prize.views[v] !== undefined && (bp.prize.views[v] !== '' || !!sizes))
   const pictures = bp.prize.reveal === 'silhouette' || bp.prize.reveal === 'render'
   const prizeName = bp.prize.name?.trim() || null
 
@@ -478,6 +553,32 @@ export function ExamineSheet({ bp, maker, onClose, keep, steps }: { bp: ExamineB
     if (reducedRef.current) paintAll(start.current, false)
     else runRef.current()
   }
+  // Another size: its layers come together again, as REPLAY does.
+  const chooseSize = (i: number): void => {
+    if (!sizes || i === sizeAt || i < 0 || i >= sizes.list.length) return
+    pickSize(i)
+    start.current = performance.now()
+  }
+  const chooseRef = useRef(chooseSize)
+  chooseRef.current = chooseSize
+  const sizeAtRef = useRef(sizeAt)
+  sizeAtRef.current = sizeAt
+  // [ and ] step down and up through the sizes, wherever the focus is but a field.
+  useEffect(() => {
+    if (!sizes) return
+    const onKey = (e: KeyboardEvent): void => {
+      if (e.code !== 'BracketLeft' && e.code !== 'BracketRight') return
+      if (e.ctrlKey || e.metaKey || e.altKey) return
+      const t = e.target as HTMLElement | null
+      if (t?.closest?.('input, textarea, select, [contenteditable="true"]')) return
+      e.preventDefault()
+      e.stopPropagation()
+      chooseRef.current(sizeAtRef.current + (e.code === 'BracketLeft' ? -1 : 1))
+    }
+    if (typeof window === 'undefined' || typeof window.addEventListener !== 'function') return
+    window.addEventListener('keydown', onKey, true)
+    return () => window.removeEventListener('keydown', onKey, true)
+  }, [sizes])
 
   /* ---------- the › on touch screens: a button that moves the strip on, shown while there is more to the right ---------- */
   const [coarse, setCoarse] = useState(() => coarseNow())
@@ -584,6 +685,11 @@ export function ExamineSheet({ bp, maker, onClose, keep, steps }: { bp: ExamineB
     const at = isoPad(isoBack.w, isoBack.h) + ISO_COMPASS_R
     drawCompass(ctx, at, at, ISO_COMPASS_R, '-iso')
   }, [back, tiles, isoBack])
+  // The room the drawings of a blueprint with several sizes keep: the largest of each over every size.
+  const most = (list: ReadonlyArray<{ w: number; h: number }>, own: { w: number; h: number }): { w: number; h: number } => list.reduce((m, c) => ({ w: Math.max(m.w, c.w), h: Math.max(m.h, c.h) }), own)
+  const isoRoom = useMemo(() => most(sizeViews.map((v) => isoCanvas(v.size, room, isoOpts)), iso), [sizeViews, room, isoOpts, iso])
+  const isoBackRoom = useMemo(() => most(sizeViews.map((v) => isoCanvas(v.size, room, { floor: true, compass: ISO_COMPASS_R, turned: true })), isoBack), [sizeViews, room, isoBack])
+  const cutRoom = useMemo(() => most(sizeViews.map((v) => isoCanvas(v.size, phone ? CUT_ROOM.phone : CUT_ROOM.wide, { floor: true })), cut), [sizeViews, phone, cut])
   const uprights = useMemo(() => {
     const { lengthwise, crosswise } = middleCuts([sx, sy, sz])
     return [{ name: 'CUT LENGTHWISE', cut: lengthwise }, { name: 'CUT CROSSWISE', cut: crosswise }]
@@ -592,6 +698,8 @@ export function ExamineSheet({ bp, maker, onClose, keep, steps }: { bp: ExamineB
   const cell = phone ? BLOCK_PX.phone : BLOCK_PX.wide
   // Every drawing's size comes from the shape alone, the same in FINDER and MAKER, so switching moves nothing.
   const side = { X: sx, Y: sy, Z: sz }
+  // And the room each keeps, the biggest size's (the build's own for a blueprint of one size).
+  const roomSide = { X: rx, Y: ry, Z: rz }
 
   const construction = constructionWords(bp.lock, bp.height, bp.game)
   const rev = revisionMark(bp.revision)
@@ -602,14 +710,15 @@ export function ExamineSheet({ bp, maker, onClose, keep, steps }: { bp: ExamineB
   // 2026-12-23): each only where there is one, never an empty box. A prize not
   // known has the slot's question mark alone, with no word; one with no slot of its own is shown in the world alone, or by
   // its picture where there is no such view. The other views follow, small.
-  const look = bp.prize.reveal === 'render' ? bp.prize.views.iso : undefined
+  // '' is a size's picture still being drawn: its frame is kept, empty.
+  const look = bp.prize.reveal === 'render' && (bp.prize.views.iso || (sizes && bp.prize.views.iso === '')) ? bp.prize.views.iso : undefined
   const looksWith = (face: PrizeFace | null | undefined): ReactNode => {
-    const slot = look && face?.kind === 'slotless' ? null : face
-    return (look || slot) && (
+    const slot = look !== undefined && face?.kind === 'slotless' ? null : face
+    return (look !== undefined || slot) && (
       <div className="bp-ex__looks">
-        {look && (
+        {look !== undefined && (
           <figure className="bp-ex__look">
-            <Chamfer decorative={false}><img className="bp-ex__pic" src={look} alt="The prize in the world" /></Chamfer>
+            <Chamfer decorative={false}>{look ? <img className="bp-ex__pic" src={look} alt="The prize in the world" /> : <span className="bp-ex__pic" />}</Chamfer>
             <figcaption>{IN_THE_WORLD}</figcaption>
           </figure>
         )}
@@ -622,12 +731,12 @@ export function ExamineSheet({ bp, maker, onClose, keep, steps }: { bp: ExamineB
       </div>
     )
   }
-  const small = look ? prizeViews.filter((v) => v !== 'iso') : prizeViews
+  const small = look !== undefined ? prizeViews.filter((v) => v !== 'iso') : prizeViews
   const frames = small.length > 0 && (
     <div className="bp-ex__frames">
       {small.map((v) => (
         <figure className="bp-ex__frame" key={v}>
-          <Chamfer decorative={false}><img className="bp-ex__pic" src={bp.prize.views[v]} alt={`The prize ${VIEW_LABEL[v]}`} /></Chamfer>
+          <Chamfer decorative={false}>{bp.prize.views[v] ? <img className="bp-ex__pic" src={bp.prize.views[v]} alt={`The prize ${VIEW_LABEL[v]}`} /> : <span className="bp-ex__pic" />}</Chamfer>
           <figcaption>{VIEW_LABEL[v]}</figcaption>
         </figure>
       ))}
@@ -678,8 +787,8 @@ export function ExamineSheet({ bp, maker, onClose, keep, steps }: { bp: ExamineB
           return (
             <Part className={`bp-ex__part${go ? ' bp-ex__part--go' : ''}`} key={id} {...(go ? { type: 'button', onClick: leave(go), title: `${kind.name}'s blueprint` } : {})}>
               <Chamfer><img className={`bp-ex__tile${tint ? ' bp-ex__tile--piece' : ''}`} style={tint ? { background: tint.face, borderColor: tint.edge } : undefined} src={tileUrl(kind, 1)} alt="" /></Chamfer>
-              {/* On the beacon flare's guide the unknown block is the cell that takes any block (lib/flare/flareRecipe.ts). */}
-              <span className="bp-ex__pname">{kind.id === 255 && guide ? 'Any block' : kind.name}</span>
+              {/* On the beacon flare's guide the unknown block is the cell that takes any block (lib/flare/flareRecipe.ts); on the Gravity Well's, any Well Core (lib/gravityWell/wellItem.ts). */}
+              <span className="bp-ex__pname">{kind.id === 255 && guide ? (guide === 'well' ? 'Any Well Core' : 'Any block') : kind.name}</span>
               <span className="bp-ex__pcount">× {n}</span>
               {go && <span className="bp-ex__go" aria-hidden><DraftingCompass size={11} strokeWidth={2.5} /></span>}
             </Part>
@@ -723,6 +832,7 @@ export function ExamineSheet({ bp, maker, onClose, keep, steps }: { bp: ExamineB
             {coarse && <span className="bp-ex__next">{hint && <button type="button" className={`bp-ex__hint${still ? ' is-still' : ''}`} onClick={onNext} onAnimationIteration={() => { if (moved) setStill(true) }} aria-label="Move the sheet on to the right"><ChevronRight size={18} strokeWidth={2.25} aria-hidden /></button>}</span>}
             <ModalClose onClose={onClose} />
           </div>
+          {sizes && <SizeRail label={sizes.label} list={sizes.list} at={sizeAt} keys={!coarse} onChoose={chooseSize} />}
           {maker && (
             <div className="bp-ex__as" role="radiogroup" aria-label="Whose view the sheet shows">
               <button type="button" role="radio" aria-checked={!asMaker} className={`bp-ex__asbtn${asMaker ? '' : ' is-on'}`} onClick={() => setAs('finder')} title="The sheet exactly as a finder gets it"><Eye size={13} strokeWidth={2.25} aria-hidden /><b>FINDER:</b> what others see</button>
@@ -769,6 +879,14 @@ export function ExamineSheet({ bp, maker, onClose, keep, steps }: { bp: ExamineB
                 <div className="bp-ex__stamps"><div className="bp-ex__stamp"><b>REV {rev}</b><span>{bp.drawnAt ? `DRAWN ${date}` : 'DRAFT'}</span></div></div>
               </section>
 
+              {/* 1b. Of a blueprint with several sizes: what the size chosen yields, and how it looks placed, beside the title. */}
+              {sizes && (
+                <section className="bp-ex__panel bp-ex__panel--size">
+                  <SizeBoxes list={sizes.list} at={sizeAt} part="yields" />
+                  <SizeBoxes list={sizes.list} at={sizeAt} part="placed" />
+                </section>
+              )}
+
               {/* 2. Isometric, and from the opposite corner */}
               <section className="bp-ex__panel bp-ex__panel--iso">
                 <div className="bp-ex__isocol">
@@ -776,12 +894,16 @@ export function ExamineSheet({ bp, maker, onClose, keep, steps }: { bp: ExamineB
                     <span>ISOMETRIC VIEW</span>
                     <button type="button" className="bp-ex__replay" onClick={replay} title="Watch the layers come together again"><RotateCcw size={12} strokeWidth={2.25} aria-hidden />REPLAY</button>
                   </div>
-                  <SheetCanvas w={iso.w} h={iso.h} paint={paintIso} reg={reg} explodes label={`${asMaker ? `Isometric model: all ${total} blocks, as you made it` : `Isometric model: ${shown} of ${total} blocks shown, the rest as smoke`}. Seen from behind and to the right of a player facing the sun: +X runs down to the right, +Z up to the right, the black sun beyond the build`} />
+                  <Keep on={!!sizes} box={isoRoom}>
+                    <SheetCanvas w={iso.w} h={iso.h} paint={paintIso} reg={reg} explodes label={`${asMaker ? `Isometric model: all ${total} blocks, as you made it` : `Isometric model: ${shown} of ${total} blocks shown, the rest as smoke`}. Seen from behind and to the right of a player facing the sun: +X runs down to the right, +Z up to the right, the black sun beyond the build`} />
+                  </Keep>
                   <div className="bp-ex__foot">1 block = 1 gibson · volume {sx} × {sy} × {sz}</div>
                 </div>
                 <div className="bp-ex__isocol">
                   <div className="bp-ex__ph"><span>ISOMETRIC VIEW · FROM THE OPPOSITE CORNER</span></div>
-                  <SheetCanvas w={isoBack.w} h={isoBack.h} paint={paintBack} reg={reg} label="Isometric model from the opposite corner: +X runs up to the left, +Z down to the left, the black sun before the build" />
+                  <Keep on={!!sizes} box={isoBackRoom}>
+                    <SheetCanvas w={isoBack.w} h={isoBack.h} paint={paintBack} reg={reg} label="Isometric model from the opposite corner: +X runs up to the left, +Z down to the left, the black sun before the build" />
+                  </Keep>
                 </div>
               </section>
 
@@ -792,7 +914,9 @@ export function ExamineSheet({ bp, maker, onClose, keep, steps }: { bp: ExamineB
                   {AXIS_ROWS.map((r) => (
                     <div className="bp-ex__vrow" key={r.axis}>
                       <ViewLabel reg={reg} orientation={r.axis} name={r.name} dims={`${side[r.across]} ${r.across} × ${side[r.up]} ${r.up}`} caption={r.caption} />
-                      <AxisCanvas view={view} axis={r.axis} words={`${r.name.toLowerCase()}, ${r.caption}`} w={side[r.across] * cell} h={side[r.up] * cell} reg={reg} />
+                      <Keep on={!!sizes} box={{ w: roomSide[r.across] * cell, h: roomSide[r.up] * cell }}>
+                        <AxisCanvas view={view} axis={r.axis} words={`${r.name.toLowerCase()}, ${r.caption}`} w={side[r.across] * cell} h={side[r.up] * cell} reg={reg} />
+                      </Keep>
                     </div>
                   ))}
                 </div>
@@ -810,8 +934,20 @@ export function ExamineSheet({ bp, maker, onClose, keep, steps }: { bp: ExamineB
                         <Compass reg={reg} orientation="y" px={VIEW_COMPASS_PX} />
                       </div>
                       <div className="bp-ex__sbody">
-                        <SliceCanvas view={view} layer={y} w={sx * cell} h={sz * cell} hollow={hollow} reg={reg} />
+                        <Keep on={!!sizes} box={{ w: rx * cell, h: rz * cell }}>
+                          <SliceCanvas view={view} layer={y} w={sx * cell} h={sz * cell} hollow={hollow} reg={reg} />
+                        </Keep>
                         {partsGrid(l.parts, l.hidden, l.pad)}
+                      </div>
+                    </div>
+                  ))}
+                  {/* The layers a bigger size has and this one has not: their room kept, empty, so nothing after them moves. */}
+                  {spare.map(({ y, pad }) => (
+                    <div className="bp-ex__slice bp-ex__slice--spare" key={`spare-${y}`} aria-hidden>
+                      <div className="bp-ex__slabel"><span>LAYER Y{y}</span><span className="bp-ex__spacer" style={{ width: VIEW_COMPASS_PX, height: VIEW_COMPASS_PX }} /></div>
+                      <div className="bp-ex__sbody">
+                        <span className="bp-ex__spacer" style={{ width: rx * cell, height: rz * cell }} />
+                        {partsGrid([], 0, pad)}
                       </div>
                     </div>
                   ))}
@@ -824,14 +960,18 @@ export function ExamineSheet({ bp, maker, onClose, keep, steps }: { bp: ExamineB
                 <div className="bp-ex__vrows">
                   <div className="bp-ex__cutiso">
                     <span>FRONT QUARTER CUT AWAY</span>
-                    <SheetCanvas w={cut.w} h={cut.h} paint={paintCut} reg={reg} label="The model with its front quarter cut away" />
+                    <Keep on={!!sizes} box={cutRoom}>
+                      <SheetCanvas w={cut.w} h={cut.h} paint={paintCut} reg={reg} label="The model with its front quarter cut away" />
+                    </Keep>
                   </div>
                   {uprights.map(({ name, cut: c }) => {
                     const across = c.seen === 'x' ? 'Z' : 'X'
                     return (
                       <div className="bp-ex__vrow" key={name}>
                         <ViewLabel reg={reg} orientation={c.seen} name={name} dims={`${side[across]} ${across} × ${sy} Y`} caption={`at ${c.seen.toUpperCase()}${c.at} · ${c.seen === 'x' ? '+Z on the right' : 'X right'} · Y up`} />
-                        <CutCanvas view={view} cut={c} name={name} w={side[across] * cell} h={sy * cell} hollow={hollow} reg={reg} />
+                        <Keep on={!!sizes} box={{ w: roomSide[across] * cell, h: ry * cell }}>
+                          <CutCanvas view={view} cut={c} name={name} w={side[across] * cell} h={sy * cell} hollow={hollow} reg={reg} />
+                        </Keep>
                       </div>
                     )
                   })}
@@ -1034,4 +1174,24 @@ function CutCanvas({ view, cut, name, w, h, hollow, reg }: { view: FinderView; c
 function SliceCanvas({ view, layer, w, h, hollow, reg }: { view: FinderView; layer: number; w: number; h: number; hollow: ReadonlySet<number>; reg: Register }): JSX.Element {
   const paint = useCallback<Paint>((ctx, f) => drawSection(ctx, view, layer, { x: 0, y: 0, size: w, height: h, smokePhase: f.phase, hollow }), [view, layer, w, h, hollow])
   return <SheetCanvas w={w} h={h} paint={paint} reg={reg} label={`Layer ${layer}, seen from above`} />
+}
+
+/**
+ * A drawing of a blueprint with several sizes, in the room the biggest size's takes (`box`), standing on its floor
+ * and centred: switching sizes moves nothing round it. Of a blueprint of one size, the drawing alone.
+ */
+function Keep({ on, box, children }: { on: boolean; box: { w: number; h: number }; children: ReactNode }): JSX.Element {
+  if (!on) return <>{children}</>
+  return <div className="bp-ex__keep" style={{ width: box.w, height: box.h }}>{children}</div>
+}
+
+/** Every size's words in one cell, only the chosen one shown: the box is as tall as the longest, so nothing moves. */
+function SizeBoxes({ list, at, part }: { list: readonly SheetSize[]; at: number; part: 'yields' | 'placed' }): JSX.Element {
+  return (
+    <div className={`bp-ex__sizebox bp-ex__sizebox--${part}${list[at]?.public ? ' is-public' : ''}`}>
+      {list.map((x, i) => (
+        <div key={x.key} className={i === at ? undefined : 'is-off'} aria-hidden={i === at ? undefined : true}>{x[part]}</div>
+      ))}
+    </div>
+  )
 }

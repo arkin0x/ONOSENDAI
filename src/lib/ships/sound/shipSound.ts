@@ -32,8 +32,8 @@ import { buildShipVoice, type ShipVoice, type ShipVoiceDef, type VoiceInput } fr
 export interface ShipSound {
   /** Someone gets in. Call from the tap that seats them, so the browser lets the sound out. */
   enter(state?: ShipFlightState): void
-  /** Every frame while seated. */
-  update(state: ShipFlightState): void
+  /** Every frame while seated, `dt` seconds since the last (a voice that eases anything over time needs them). */
+  update(state: ShipFlightState, dt?: number): void
   /** They get out: the ship winds down and then nothing is left running. */
   exit(): void
   /** Stop at once and let go of everything (the page is going, or the ship is). */
@@ -72,7 +72,7 @@ export function voiceInputOf(s: ShipFlightState): VoiceInput {
   return { speed, asked: askedShare(s), burn: clampTo(s.burn, 0, 1), turn: yaw, strain, strafe, lift, starve: s.fuelEmpty ? 1 : s.fuelLow ? 0.5 : 0 }
 }
 
-interface Live { ac: AudioContext; voice: ShipVoice; gate: GainNode; open: boolean; hushed: boolean; meter: AnalyserNode | null; onState: () => void; onVisible: () => void; timer: ReturnType<typeof setTimeout> | null }
+interface Live { ac: AudioContext; voice: ShipVoice; gate: GainNode; open: boolean; hushed: boolean; docked: boolean; meter: AnalyserNode | null; onState: () => void; onVisible: () => void; timer: ReturnType<typeof setTimeout> | null }
 
 /** A ship's sound. `def` is what makes it that ship's. */
 export function makeShipSound(def: ShipVoiceDef = FIRST_SHIP_VOICE): ShipSound {
@@ -81,16 +81,20 @@ export function makeShipSound(def: ShipVoiceDef = FIRST_SHIP_VOICE): ShipSound {
   let sentAt = -1, gatedAt = -1, triedAt = -Infinity
   /** Parked: the voice idles quietly. */
   let hushed = false
+  /** Held in a parking orbit: the engine falls silent while the orbit carries the ship (owner, 2026-12-31). */
+  let docked = false
 
   const now = (): number => (typeof performance !== 'undefined' ? performance.now() : Date.now())
 
   const gate = (l: Live, force = false): void => {
     const open = shipSoundAllowed()
-    if (open === l.open && hushed === l.hushed && !force) return
-    l.open = open; l.hushed = hushed
+    if (open === l.open && hushed === l.hushed && docked === l.docked && !force) return
+    const easeDock = docked !== l.docked
+    l.open = open; l.hushed = hushed; l.docked = docked
     const t = l.ac.currentTime
     l.gate.gain.cancelScheduledValues(t)
-    l.gate.gain.setTargetAtTime(open ? (hushed ? PARKED_LEVEL : 1) : 0, t, hushed ? 0.25 : 0.04)
+    // Docked: down to silence over about a second and a half, and back as slowly when it leaves.
+    l.gate.gain.setTargetAtTime(open && !docked ? (hushed ? PARKED_LEVEL : 1) : 0, t, easeDock ? 0.5 : hushed ? 0.25 : 0.04)
   }
 
   /** A Glowcore going in. Never on a clock standing still, where it would wait and sound later, nor on the way out. */
@@ -133,7 +137,7 @@ export function makeShipSound(def: ShipVoiceDef = FIRST_SHIP_VOICE): ShipSound {
       g.connect(ac.destination)
       const voice = buildShipVoice(ac, def, g)
       const l: Live = {
-        ac, voice, gate: g, open: false, hushed: false, meter: null, timer: null,
+        ac, voice, gate: g, open: false, hushed: false, docked: false, meter: null, timer: null,
         // Running again after the browser held it back: the gate and the flight are sent again, on the new clock.
         onState: () => { if (live === l && ac.state === 'running') { gate(l, true); if (last) voice.input(last) } },
         onVisible: () => { if (live !== l) return; gate(l); if (document.visibilityState === 'visible') wakeAudio(ac) },
@@ -152,6 +156,7 @@ export function makeShipSound(def: ShipVoiceDef = FIRST_SHIP_VOICE): ShipSound {
       // seated has a voice: with none (let go by something else, or a first enter that failed),
       // or one on a context that is closed or no longer the app's, it comes up again. Asked at most once a second.
       hushed = state.parked === true
+      docked = state.docked === true
       const ac = live ? audioContext() : null
       if (state.seated && (!live || (!live.timer && (live.ac.state === 'closed' || (ac !== null && ac !== live.ac))))) {
         const t = now()

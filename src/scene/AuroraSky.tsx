@@ -7,8 +7,9 @@
  * toward +Y in cyberspace, falling off to 1/16 of it at the horizon and below. Capped so its brightest, shimmer
  * included, is at most 0.10 luminance (lib/aurora/auroraSky.ts cappedZenith). The shimmer is a slow breath of at most
  * 8%, its quickest part 13 s; under reduced motion it holds still. A change fades over 60 s in OKLab from the colour
- * drawn at that moment; entering or leaving a room, and placing yours or picking it up, fades over 5 s. Out of the room (a VIEW, spectating someone, the
- * first-arrival tutorial) the sky goes back to the client's own black.
+ * drawn at that moment; entering or leaving a room, and placing yours or picking it up, fades over 5 s. Out of the room (a VIEW, the
+ * first-arrival tutorial) the sky goes back to the client's own black. Spectating, the room read is the one the person you
+ * watch stands in, and the sky is theirs as they see it (owner, 2027-01-01: a spectator far away saw no Aurora over him).
  *
  * It writes alpha 0, the tag the shard faces carry (scene/worldBloom.tsx): the bloom reads it as dark, so a sky never
  * blooms, and the last pass shows it opaque. Its numbers are kept out of the scene's stamp (`userData.ambient`), so a
@@ -77,7 +78,8 @@ export function AuroraSky({ axes }: { axes: ViewAxes }): JSX.Element {
   const entered = useAuroras((s) => s.entered)
   const room = useAuroras((s) => s.room?.lookupId ?? null)
   const acted = useAuroras((s) => s.acted)
-  const viewing = useCyberspace((s) => s.focus?.view === true || s.spectate !== null)
+  // Out of the room: a VIEW of your own. Spectating, the room is theirs (store/useAuroras.ts roomFocus), and so is the sky.
+  const viewing = useCyberspace((s) => s.focus?.view === true && s.spectate === null)
   const tutorial = useTutorial((s) => s.active)
   const up = useMemo(() => new Vector3(...renderDirection(axes, 'y')), [axes])
   const made = useMemo(() => {

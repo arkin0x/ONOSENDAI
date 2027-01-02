@@ -51,7 +51,7 @@
  * | gravity off over nothing (the walk's failsafe: store/useWalk.ts gravityOffOverVoid) | out of the seat, gravity off |
  */
 
-import { keySteerOut, keySteerStep, type KeySteerState } from '../lib/ships/ground/keySteer'
+import { keySteerOut, keySteerStep, wellKeySteer, type KeySteerState } from '../lib/ships/ground/keySteer'
 import { create } from 'zustand'
 import { pullOut } from './wellPull'
 import { forgetCore } from './wellSounds'
@@ -64,13 +64,15 @@ import { askedSpeed, bandEase, bandLocks, springEase, axisFrame, newAxis } from 
 import { hover, hoverKeys } from '../lib/ships/undertow/hover'
 import { hoverDrive, padAsk, padDrives } from '../lib/ships/undertow/pad'
 import { undertowLive } from '../lib/ships/undertow/state'
-import { accelFrame, chaseStep, fanOpen, fansStep, freshAccel, freshChase, leanStep, leanTarget, ridePitch, steerRate, tanHalfFor } from '../lib/ships/ground/ride'
+import { accelFrame, chaseStep, fanOpen, fansStep, freshAccel, freshChase, leanStep, leanTarget, ridePitch, steerRate, tanHalfFor, wellSteerRate } from '../lib/ships/ground/ride'
 import { faceWalkToward, walkSteerBy } from '../lib/walkLook'
 import { FOV } from '../scene/camera'
 import type { ShipKind } from '../lib/ships/shipDef'
 import type { Position } from '../lib/space'
 import { walkFacing } from '../lib/walkEye'
 import { upOf } from '../lib/walkDown'
+import { shipAtt, shipAttBegin, shipAttEnd } from './shipAttitude'
+import { lockUprightOn } from './lockUpright'
 import { useCyberspace } from './useCyberspace'
 import { rideUnderWay } from './rideRun'
 import { fallState, shipGravityHold, useWalk, walkDown } from './useWalk'
@@ -84,6 +86,8 @@ import { fuelEnter, fuelExit, fuelFrame, fuelNews, fuelStop, shipFuel } from './
 import { BRIEF_TOAST_MS, useToast } from './useToast'
 import { endShipWells, shipForgotten, shipTouched, shipWellsSeat, slingAsked } from './shipWells'
 import { wellHold } from './wellHold'
+import { groundWellRadius, groundWellUp } from './groundWell'
+import { orbitHeld, orbitTube } from './shipOrbit'
 import { useFluidWalk } from './fluidSwitch'
 import { saveGravity } from './walkGravity'
 import { groundAheadFrame } from './groundAhead'
@@ -119,7 +123,7 @@ let steer = 0
 const STEER_TAU_S = 0.03
 /** The turn the steering asks now, radians a second, positive to the right: what a ground vehicle leans by. */
 let steerYaw = 0
-const clearGround = (): void => { accel.asked = null; accel.heldS = null; steer = 0; steerYaw = 0; if (useShipAccel.getState().on) useShipAccel.setState({ on: false }) }
+const clearGround = (): void => { accel.asked = null; accel.heldS = null; steer = 0; steerYaw = 0; shipDrive.turn = 0; if (useShipAccel.getState().on) useShipAccel.setState({ on: false }) }
 
 /** W held up the band (its press time, ms), and the lever let go (when, and from where), for an analog band. */
 const band = { heldAt: null as number | null, springAt: null as number | null, springFrom: 0, letAt: null as number | null, letHeldAt: null as number | null }
@@ -187,6 +191,7 @@ function apply(): void {
   const k = s.seated
   if (!k) return
   shipDrive.cruise = k.analog ? analogCruise() : s.reverse ? -k.thrust : s.burn ? k.burn : askedSpeed(k.steps, s.step, s.ease, false)
+  shipDrive.gear = s.burn || s.reverse ? -1 : s.step
   shipDrive.thrust = k.thrust
   // The sides of a kind with an analog band: on the band's curve, to the band's top (bandFrame).
   shipDrive.analogSide = k.analog ? sides.value : null
@@ -276,6 +281,10 @@ export function enterShip(kind: ShipKind): boolean {
   last.valid = false
   writeFlight(0)
   if (kind.ground?.view) tipLook(kind.ground.view)
+  // A ship that flies turns as one whole attitude from here, starting as you looked (store/shipAttitude.ts); a ground
+  // vehicle keeps the walk's own frame.
+  // LOCK UPRIGHT on (store/lockUpright.ts): the walk's upright look flies it instead.
+  if (!kind.ground && walkFacing.valid && !lockUprightOn()) shipAttBegin(walkFacing.forward, walkFacing.right, upOf(walkDown()))
   try { shipLook(kind.id).sound?.enter() } catch { /* a sound that fails never keeps you out */ }
   startFrames()
   seatHooks.boarded?.(kind)
@@ -324,6 +333,8 @@ export function exitShip(): void {
   ignite(undefined)
   // Asked before the drive is reset: seated, the walk is fluid whatever your switch says (store/fluidSwitch.ts fluidOn).
   const fluid = useFluidWalk.getState()
+  // Upright again on the walk's own up, facing the nose laid flat (store/shipAttitude.ts).
+  shipAttEnd(upOf(walkDown()))
   const forWell = !gravityWas && !gravitySwitched && !shipGravityHolds.held?.() && fluid.on && !!wellHold.reachesHere?.()
   fuelExit()
   shipWellsSeat(null)
@@ -564,12 +575,19 @@ function groundFrame(dt: number): void {
   // the stick and the thumb are analog already.
   const all = open ? heldLevel(stickShipShare).strafe : 0, keys = open ? heldLevel(() => 0).strafe : 0
   let fromKeys = keys
-  if (g.steer.keys) { keySteerStep(keyWind, keys, dt, g.steer.keys); fromKeys = keySteerOut(keyWind, g.steer.keys) }
+  // On a well's core the turn goes as tight as the core (lib/ships/ground/ride.ts wellSteerRate), the keys wound up as
+  // fast as the lap asks (lib/ships/ground/keySteer.ts wellKeySteer); everywhere else flat.
+  const R = groundWellRadius()
+  if (g.steer.keys) {
+    const ks = R > 0 ? wellKeySteer(g.steer.keys, speed, R) : g.steer.keys
+    keySteerStep(keyWind, keys, dt, ks); fromKeys = keySteerOut(keyWind, ks)
+  }
   const input = open ? Math.max(-1, Math.min(1, all - keys + fromKeys + push)) : 0
   const k2 = dt > 0 ? 1 - Math.exp(-dt / STEER_TAU_S) : 0
   steer += (input - steer) * k2
   if (Math.abs(steer) < 1e-4 && input === 0) steer = 0
-  steerYaw = steerRate(steer, speed, g)
+  steerYaw = R > 0 ? wellSteerRate(steer, speed, g, R) : steerRate(steer, speed, g)
+  shipDrive.turn = steerYaw
   const turn = steerYaw * dt
   if (turn !== 0) walkSteerBy(turn)
 }
@@ -695,7 +713,7 @@ shipDrive.onGravity = (on) => {
 // ---------------------------------------------------------------------------
 // The flight as LOOK reads it (lib/ships/flight.ts), written every frame while seated.
 
-const last = { at: null as number | null, valid: false, pitch: 0, fx: 0, fy: 0, fz: 0, rx: 0, ry: 0, rz: 0 }
+const last = { at: null as number | null, valid: false, pitch: 0, fx: 0, fy: 0, fz: 0, rx: 0, ry: 0, rz: 0, ux: 0, uy: 1, uz: 0, att: false }
 let frame: number | null = null
 
 /** One frame: the flight state, the sound, and the throttle let go when WALK's input closes. */
@@ -710,7 +728,8 @@ export function tickShip(now: number = performance.now()): void {
   if (!walkInputOpen()) allStop()
   // A finger resting on the afterburner or back thrust sends nothing, and is still somebody (store/shipWells.ts).
   if (s.burn || s.reverse) shipTouched(now)
-  else if ((s.step !== 0 || s.ease !== 0) && shipForgotten(now)) allStop()
+  // Parked in an orbit (store/shipOrbit.ts) it is meant to be left alone: the untouched stop leaves it be.
+  else if ((s.step !== 0 || s.ease !== 0) && shipForgotten(now) && !orbitHeld()) allStop()
   bandFrame(now)
   groundFrame(dt)
   groundAheadFrame(now)
@@ -729,7 +748,7 @@ function writeFlight(dt: number): void {
   const k = s.seated
   const f = shipFlight
   if (!k) {
-    f.seated = false; f.parked = false; f.kind = ''; f.step = 0; f.speed = 0; f.forward = 0; f.asked = 0; f.ease = 0; f.top = 0; f.burn = 0; f.yawRate = 0; f.pitchRate = 0; f.strafe = 0; f.lift = 0; f.reverse = false
+    f.seated = false; f.parked = false; f.docked = false; f.kind = ''; f.step = 0; f.speed = 0; f.forward = 0; f.asked = 0; f.ease = 0; f.top = 0; f.burn = 0; f.yawRate = 0; f.pitchRate = 0; f.strafe = 0; f.lift = 0; f.reverse = false
     f.fuel = 1; f.fuelLow = false; f.fuelEmpty = false; f.thrustShare = 1
     fansRate = 0
     chase = freshChase()
@@ -740,6 +759,7 @@ function writeFlight(dt: number): void {
   const m = fluidMotion()
   f.seated = true
   f.parked = parked
+  f.docked = orbitHeld()
   f.kind = k.id
   f.step = s.step
   // On the test course (lib/track/hold.ts, ?track=1) the course's speed: the walk under you holds still.
@@ -747,6 +767,8 @@ function writeFlight(dt: number): void {
   // What a gravity well lends counts as asked for (none, or switched off: as it is): falling past one and easing back
   // must not look or sound like braking (store/shipWells.ts slingAsked).
   f.asked = slingAsked(Math.min(shipDrive.cap, k.ground && accel.asked !== null ? accel.asked : s.reverse ? 0 : s.burn ? k.burn : askedSpeed(k.steps, s.step, s.ease, !!k.analog)))
+  // Held in a parking orbit (store/shipOrbit.ts) the engine settles to a low idle: it asks only for the calm pace.
+  if (orbitHeld()) f.asked = Math.min(f.asked, orbitTube.speed)
   f.ease = k.analog && s.step === 0 ? s.ease : 0
   f.top = k.burn
   const toward = s.burn ? 1 : 0
@@ -770,8 +792,24 @@ function writeFlight(dt: number): void {
   // share of the turn about up that is not a spin about the nose: all of it level, none looking straight down or up.
   const up = upOf(walkDown())
   const fw = walkFacing.forward, rt = walkFacing.right
-  const pitch = walkFacing.valid ? Math.asin(Math.max(-1, Math.min(1, fw[up.axis] * up.dir))) : 0
-  if (dt > 0 && walkFacing.valid && last.valid) {
+  // A ground vehicle on a gravity well (store/groundWell.ts): against the well's up where it rides, never the world's.
+  // Read against the world's, off the well's top the surface's own curve was read as the look's pitch, and the bike
+  // drawn from the saddle was swung up into the eye, as up a course's loop before (owner, 2027-01-01).
+  const onWell = k.ground ? groundWellUp() : null
+  const upDot = (v: { x: number; y: number; z: number }): number => (onWell ? v.x * onWell[0] + v.y * onWell[1] + v.z * onWell[2] : v[up.axis] * up.dir)
+  const pitch = walkFacing.valid ? Math.asin(Math.max(-1, Math.min(1, upDot(fw)))) : 0
+  // A ship that flies as one attitude (store/shipAttitude.ts): its turn rates are about its OWN axes, the yaw about its
+  // up and the pitch about its right, whichever way up it is. Read against the world's up, a loop or an orbit round a
+  // well read as wild yaws as the nose passed straight up, and the ship leaned hard over on its own (owner, 2026-12-31:
+  // "when the ship is in the orbit, it's angled at a weird angle").
+  const own = shipAtt.on
+  if (own && dt > 0 && walkFacing.valid && last.valid && last.att) {
+    const sin = -(rt.x * last.fx + rt.y * last.fy + rt.z * last.fz)
+    const cos = rt.x * last.rx + rt.y * last.ry + rt.z * last.rz
+    f.yawRate = Math.atan2(sin, cos) / dt
+    f.pitchRate = Math.asin(Math.max(-1, Math.min(1, fw.x * last.ux + fw.y * last.uy + fw.z * last.uz))) / dt
+  } else if (own) { f.yawRate = 0; f.pitchRate = 0 }
+  else if (dt > 0 && walkFacing.valid && last.valid) {
     // Right swings toward the old back when turning right: the old forward's share of the new right, negated.
     const sin = -(rt.x * last.fx + rt.y * last.fy + rt.z * last.fz)
     const cos = rt.x * last.rx + rt.y * last.ry + rt.z * last.rz
@@ -783,11 +821,14 @@ function writeFlight(dt: number): void {
   f.forward = trackHold.on ? trackHold.speed : walkFacing.valid ? (m.velocity.x * fw.x + m.velocity.y * fw.y + m.velocity.z * fw.z) * m.stepGibsons : 0
   // The level forward (the nose's pitch taken out), so a pitch alone reads as no yaw.
   const lv = { x: fw.x, y: fw.y, z: fw.z }
-  lv[up.axis] = 0
+  if (onWell) { const d = upDot(fw); lv.x -= d * onWell[0]; lv.y -= d * onWell[1]; lv.z -= d * onWell[2] } else lv[up.axis] = 0
   const ln = Math.hypot(lv.x, lv.y, lv.z) || 1
   last.fx = lv.x / ln; last.fy = lv.y / ln; last.fz = lv.z / ln
   last.rx = rt.x; last.ry = rt.y; last.rz = rt.z
   last.pitch = pitch
+  // Flying as one attitude, the old forward unlevelled and the old up are what the next frame's turn is read against.
+  last.att = own
+  if (own) { last.fx = fw.x; last.fy = fw.y; last.fz = fw.z; last.ux = shipAtt.up[0]; last.uy = shipAtt.up[1]; last.uz = shipAtt.up[2] }
   f.pitch = pitch
   // A ground vehicle: ACCEL, the lean into the turn, its fans and the chase camera's roll (lib/ships/ground/ride.ts).
   const g = k.ground

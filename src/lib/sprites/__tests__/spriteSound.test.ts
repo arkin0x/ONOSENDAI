@@ -1,8 +1,9 @@
 /**
- * spriteSound.test.ts - every sprite kind's own soft sound, heard only near it (owner, 2026-12-25;
- * lib/sprites/spriteSound.ts, spriteLoops.ts, spriteSoundBank.ts). Silent from HEAR_GIBSONS out and rising toward
- * you; a moving one heard LEAD_S before it reaches you; every kind its own recorded loop, fetched the first time it
- * comes near and looped at its loop points; the nearest MAX_VOICES only, the rest stopped; one gone trails off;
+ * spriteSound.test.ts - every sprite kind's own sound, heard coming (owner, 2026-12-25 and 2027-01-01;
+ * lib/sprites/spriteSound.ts, spriteLoops.ts, spriteSoundBank.ts). Silent from HEAR_GIBSONS out, clearly heard through
+ * most of its radius and rising toward you; a moving one heard LEAD_S before it reaches you; every kind its own
+ * recorded loop, fetched the first time it comes near and looped at its loop points; the loudest MAX_VOICES only, the
+ * rest stopped; one gone trails off;
  * MUTE ALL, the Sound effects switch and a hidden page keep it quiet. The audio context is a recording fake; nothing
  * plays and nothing is fetched.
  */
@@ -14,7 +15,7 @@ const audio = vi.hoisted(() => ({ ctx: null as unknown }))
 vi.mock('../../audioContext', () => ({ audioContext: () => audio.ctx, wantSound: () => undefined }))
 vi.mock('../../audioWake', () => ({ wakeAudio: () => undefined, whenRunning: () => true, SFX_LATE_MS: 400 }))
 
-import { HEAR_GIBSONS, HEAR_MAX, KEEP_MARGIN, KIND_IDS, LEAD_S, MAX_VOICES, SIZE_SHARE, SOUND_OF, hearGain, hearRadius, pickVoices, type HeardSprite } from '../spriteSound'
+import { CLEAR_SHARE, FALL_DB, HEAR_GIBSONS, HEAR_MAX, KEEP_SHARE, KIND_IDS, LEAD_S, MAX_VOICES, SIZE_SHARE, SOUND_OF, hearGain, hearRadius, pickVoices, type HeardSprite } from '../spriteSound'
 import { GYRE_PAN_HZ, LOOP_GAIN, MASTER_PEAK, RATE_SPREAD, RETRY_MAX_MS, RETRY_MS, SPRITE_LOOPS, SPRITE_PEAK, SpriteLoopFiles, spriteLoopUrl, startShareOf, varyOf } from '../spriteLoops'
 import { FADE_S, installSpriteSoundGates, PAN_SHARE, SpriteSoundBank, STALE_MS, TAIL_S, TOGETHER_MOST, WAKE_MS, WATCH_MS } from '../spriteSoundBank'
 import { useSoundMutes } from '../../../store/useSoundMutes'
@@ -115,6 +116,14 @@ const bank = (): SpriteSoundBank => new SpriteSoundBank({ allowed: () => allowed
 /** A bank on the real gates with the files all here. */
 const gated = (): SpriteSoundBank => new SpriteSoundBank({ later: () => undefined, files: ready })
 const near = (id: string, kindId: string, d: number, pan = 0): HeardSprite => ({ id, kindId, d, pan })
+/** Just out of a small, slow sprite's range. */
+const OUT = HEAR_GIBSONS + 4
+/** Kinds for a crowd: none of the Gyre (its circling adds a gain and a source), Seraph, Knot, Fold or Lattice the tests single out. */
+const CROWD_KINDS = ['wire-jelly', 'glyph-moth', 'shard-school', 'eel-of-light', 'branch', 'lights', 'lamp-grid', 'dart', 'ray', 'paper-crane', 'corona', 'tessel']
+/** `n` sprites of the crowd's kinds, ids c0, c1, ..., at `from` gibsons and each `step` further. */
+const crowd = (n: number, from = 1, step = 0.1): HeardSprite[] => Array.from({ length: n }, (_, i) => near(`c${i}`, CROWD_KINDS[i], from + step * i))
+/** Clearly heard: at least this share of its level touching it (9 dB under; at LOOP_GAIN about -42 LUFS, over what touching one was before 2027-01-01). */
+const AUDIBLE = 0.35
 
 beforeEach(() => {
   fake = fakeContext()
@@ -135,28 +144,61 @@ afterEach(() => {
 })
 
 describe('how loud, by how near', () => {
-  it('silent at HEAR_GIBSONS (5) and beyond', () => {
-    expect(HEAR_GIBSONS).toBe(5)
-    for (const d of [5, 5.0001, 6, 50, Infinity, NaN]) expect(hearGain(d)).toBe(0)
+  it('silent at HEAR_GIBSONS (48) and beyond', () => {
+    expect(HEAR_GIBSONS).toBe(48)
+    for (const d of [48, 48.0001, 50, 500, Infinity, NaN]) expect(hearGain(d)).toBe(0)
   })
 
-  it('rises smoothly toward you, to all of it touching', () => {
-    let last = 0
-    for (let d = 4.9; d >= 0; d -= 0.1) {
-      const g = hearGain(d)
-      expect(g).toBeGreaterThan(last)
-      last = g
+  it('rises smoothly toward you, to all of it touching: always rising, never a step', () => {
+    for (const r of [HEAR_GIBSONS, 64, 100, HEAR_MAX]) {
+      let last = 0
+      for (let d = r - 0.05; d >= 0; d -= 0.05) {
+        const g = hearGain(d, r)
+        expect(g, `${r}: ${d.toFixed(2)}`).toBeGreaterThan(last)
+        // No step: over a twentieth of a gibson it moves by under half a percent of its level touching.
+        expect(g - last, `${r}: ${d.toFixed(2)}`).toBeLessThan(0.005)
+        last = g
+      }
     }
     expect(hearGain(0)).toBe(1)
     expect(hearGain(-1)).toBe(1)
-    // Quiet at the edge: only a little just inside the range, and never more than touching it.
-    expect(hearGain(4.9)).toBeLessThan(0.05)
-    for (let d = 0; d < 5; d += 0.05) expect(hearGain(d)).toBeLessThanOrEqual(1)
+    // No pop at the edge: just inside it, next to nothing; never more than touching.
+    expect(hearGain(HEAR_GIBSONS - 0.1)).toBeLessThan(0.001)
+    for (let d = 0; d < HEAR_GIBSONS; d += 0.05) expect(hearGain(d)).toBeLessThanOrEqual(1)
   })
 
-  it('never loud: next to it, every loop peaks at SPRITE_PEAK at most, under the message chime, at one level for all', () => {
-    expect(LOOP_GAIN).toBe(0.075)
-    expect(SPRITE_PEAK).toBeLessThan(0.08)
+  it('clearly heard through most of its radius: at least half its level to CLEAR_SHARE of it, a gentle FALL_DB slope', () => {
+    expect(CLEAR_SHARE).toBe(0.75)
+    expect(FALL_DB).toBe(8)
+    for (const r of [HEAR_GIBSONS, 64, 100, HEAR_MAX]) {
+      for (let s = 0; s <= CLEAR_SHARE; s += 0.01) expect(hearGain(s * r, r)).toBeGreaterThanOrEqual(0.5 - 1e-9)
+      // Half way out, 4 dB down; then the fade.
+      expect(20 * Math.log10(hearGain(r / 2, r))).toBeCloseTo(-FALL_DB / 2, 6)
+      expect(hearGain(0.9 * r, r)).toBeLessThan(0.2)
+    }
+  })
+
+  it('a slow sprite is clearly heard at 32 gibsons, a fast one at 64, and neither past its edge', () => {
+    // A resident drifting (body 0.5, 1 gibson a second).
+    const slow = hearRadius(0.5, 1)
+    expect(slow).toBeCloseTo(48.25, 9)
+    expect(hearGain(32, slow)).toBeGreaterThan(AUDIBLE)
+    expect(hearGain(36, slow)).toBeGreaterThan(0.5 - 1e-3)
+    expect(hearGain(slow, slow)).toBe(0)
+    expect(hearGain(slow + 0.01, slow)).toBe(0)
+    // A class 15 traveller in an ordinary glide (27 gibsons a second), and one just fast enough (21.5).
+    for (const speed of [21.5, 27]) {
+      const fast = hearRadius(0.5, speed)
+      expect(hearGain(64, fast), `${speed} g/s`).toBeGreaterThan(AUDIBLE)
+      expect(hearGain(fast, fast)).toBe(0)
+      expect(hearGain(fast + 0.01, fast)).toBe(0)
+    }
+  })
+
+  it('plainly heard beside it, never loud: every loop peaks at SPRITE_PEAK at most, about the hammer\'s clang, at one level for all', () => {
+    expect(LOOP_GAIN).toBe(0.35)
+    // The hammer's clang peaks at about 0.216 (0.3 of files near -3 dBFS, lib/sfxFiles.ts).
+    expect(SPRITE_PEAK).toBeLessThanOrEqual(0.22)
     // MASTER_PEAK is the true loudest instant of any file (measured on the decoded files; there is no MP3 decoder in
     // the test, so the measured peaks are in SPRITE_LOOPS): the Seraph's fire.
     const peaks = Object.values(SPRITE_LOOPS).map((l) => l.peak)
@@ -174,29 +216,29 @@ describe('a bigger or faster sprite is heard from further', () => {
     expect(hearRadius(0, 0)).toBe(HEAR_GIBSONS)
     expect(hearRadius(-3, -2)).toBe(HEAR_GIBSONS)
     expect(hearRadius(NaN, 0)).toBe(HEAR_GIBSONS)
-    // A resident (body 0.3 to 1.5 gibsons, all but still): barely past 5.
-    expect(hearRadius(1, 0.01)).toBeLessThan(6)
+    // A resident (body 0.3 to 1.5 gibsons, all but still): barely past 48.
+    expect(hearRadius(1, 0.01)).toBeLessThan(49)
   })
 
   it('grows with its size, and with its speed: the further of the two', () => {
     expect(hearRadius(10, 0)).toBeCloseTo(HEAR_GIBSONS + SIZE_SHARE * 10, 9)
-    expect(hearRadius(0, 4)).toBeCloseTo(LEAD_S * 4, 9)
+    expect(hearRadius(0, 16)).toBeCloseTo(LEAD_S * 16, 9)
     // Slow and big: the size rule. Fast and small: the speed's.
     expect(hearRadius(20, 2)).toBeCloseTo(HEAR_GIBSONS + SIZE_SHARE * 20, 9)
-    expect(hearRadius(2, 10)).toBeCloseTo(LEAD_S * 10, 9)
-    expect(hearRadius(4, 3)).toBeGreaterThanOrEqual(hearRadius(4, 1))
+    expect(hearRadius(2, 20)).toBeCloseTo(LEAD_S * 20, 9)
+    expect(hearRadius(4, 30)).toBeGreaterThanOrEqual(hearRadius(4, 1))
     expect(hearRadius(8, 1)).toBeGreaterThan(hearRadius(2, 1))
-    // Slower than HEAR_GIBSONS / LEAD_S: no further than a still one.
-    expect(hearRadius(0, 2)).toBe(HEAR_GIBSONS)
+    // Slower than HEAR_GIBSONS / LEAD_S (12 gibsons a second): no further than a still one.
+    expect(hearRadius(0, 12)).toBe(HEAR_GIBSONS)
   })
 
-  it('a moving one is heard LEAD_S (2 s) before it reaches you, up to HEAR_MAX (160) gibsons', () => {
-    expect(LEAD_S).toBe(2)
-    expect(HEAR_MAX).toBe(160)
-    for (const speed of [3, 8, 16, 31.9]) expect(hearRadius(0, speed) / speed).toBeCloseTo(LEAD_S, 9)
+  it('a moving one is heard LEAD_S (4 s) before it reaches you, up to HEAR_MAX (192) gibsons', () => {
+    expect(LEAD_S).toBe(4)
+    expect(HEAR_MAX).toBe(192)
+    for (const speed of [13, 16, 27, 47.9]) expect(hearRadius(0, speed) / speed).toBeCloseTo(LEAD_S, 9)
   })
 
-  it('at each kind\'s top speed it is audible for the whole of the last 2 s, quiet at the edge, within the cap', () => {
+  it('at each kind\'s top speed it is heard for the whole of the last LEAD_S, clearly for the last 3 s, within the cap', () => {
     // Each kind's top drawn speed, gibsons a second (lib/sprites: the herd's HERD_SPEED 6 for residents and the wall's,
     // a Stirring's 0.35 a tick, the visitors' and the Dart's glides, the Ray's and the Seraph's fast glides held to
     // the Ray's and the Seraph's fastest glides, one in a hundred).
@@ -208,17 +250,22 @@ describe('a bigger or faster sprite is heard from further', () => {
     for (const [kind, speed] of Object.entries(top)) {
       const r = hearRadius(0.5, speed)
       expect(r, kind).toBeLessThanOrEqual(HEAR_MAX)
-      // Coming straight at you: where it is each tenth of a second, the last 2 s.
-      for (let left = LEAD_S - 0.01; left > 0; left -= 0.1) expect(hearGain(speed * left, r), `${kind} at ${speed} g/s, ${left.toFixed(2)} s out`).toBeGreaterThan(0)
-      if (speed * LEAD_S >= HEAR_GIBSONS + 0.25) {
-        expect(hearGain(speed * LEAD_S + 0.01, r), kind).toBe(0)
-        // Heard from the start of the warning: a quarter second in, already a fifth of its level beside you, and
-        // quiet at the edge (a twentieth of a second in, under a twentieth).
-        expect(hearGain(speed * (LEAD_S - 0.25), r), kind).toBeGreaterThan(0.18)
-        expect(hearGain(speed * (LEAD_S - 0.05), r), kind).toBeLessThan(0.05)
+      if (speed <= 0) continue
+      // How long before it reaches you it is heard at all, and clearly.
+      const heard = r / speed, clear = (CLEAR_SHARE * r) / speed
+      expect(heard, kind).toBeGreaterThanOrEqual(Math.min(LEAD_S, HEAR_MAX / speed) - 1e-9)
+      expect(clear, kind).toBeGreaterThanOrEqual(Math.min(CLEAR_SHARE * LEAD_S, (CLEAR_SHARE * HEAR_MAX) / speed) - 1e-9)
+      // Coming straight at you: where it is each tenth of a second.
+      for (let left = heard - 0.01; left > 0; left -= 0.1) {
+        const g = hearGain(speed * left, r)
+        expect(g, `${kind} at ${speed} g/s, ${left.toFixed(2)} s out`).toBeGreaterThan(0)
+        if (left <= clear) expect(g, `${kind} at ${speed} g/s, ${left.toFixed(2)} s out`).toBeGreaterThanOrEqual(0.5 - 1e-9)
       }
+      expect(hearGain(r + 0.01, r), kind).toBe(0)
     }
-    // The fastest the cap gives its full 2 s: HEAR_MAX / LEAD_S, 80 gibsons a second, past the Seraph's 74.
+    // The Seraph's fastest glides, past the cap: still clearly heard about 2 s out.
+    expect((CLEAR_SHARE * hearRadius(0.5, 74)) / 74).toBeGreaterThan(1.9)
+    // The fastest the cap gives its full LEAD_S: HEAR_MAX / LEAD_S, 48 gibsons a second, one glide in ten of a Seraph.
     expect(hearRadius(0, HEAR_MAX / LEAD_S)).toBe(HEAR_MAX)
   })
 
@@ -226,9 +273,7 @@ describe('a bigger or faster sprite is heard from further', () => {
     expect(hearRadius(1000, 0)).toBe(HEAR_MAX)
     expect(hearRadius(0, 400)).toBe(HEAR_MAX)
     expect(hearRadius(4, HEAR_MAX / LEAD_S + 0.5)).toBe(HEAR_MAX)
-    // The fastest kind, the Seraph in its fastest glides (74 gibsons a second): within the cap, its full 2 s.
-    expect(hearRadius(1, 74)).toBeCloseTo(148, 9)
-    expect(hearRadius(1, 74)).toBeLessThanOrEqual(HEAR_MAX)
+    expect(hearRadius(1, 74)).toBe(HEAR_MAX)
     expect(hearRadius(Infinity, 0)).toBe(HEAR_GIBSONS)
   })
 
@@ -240,21 +285,21 @@ describe('a bigger or faster sprite is heard from further', () => {
     for (let d = r - 0.1; d >= 0; d -= 0.1) { const g = hearGain(d, r); expect(g).toBeGreaterThan(last); last = g }
     expect(hearGain(0, r)).toBe(1)
     // Heard where a small one would not be.
-    expect(hearGain(7, r)).toBeGreaterThan(0)
-    expect(hearGain(7)).toBe(0)
+    expect(hearGain(49, r)).toBeGreaterThan(0)
+    expect(hearGain(49)).toBe(0)
     // A radius past HEAR_MAX is held to it, and one under HEAR_GIBSONS raised to it.
     expect(hearGain(HEAR_MAX + 1, 500)).toBe(0)
-    expect(hearGain(4.5, 1)).toBeGreaterThan(0)
+    expect(hearGain(47, 1)).toBeGreaterThan(0)
   })
 
   it('the loudest sound, not the nearest: a far fast one heard over a near small one at its edge', () => {
-    const picked = pickVoices([near('small', 'lattice', 4.8), { ...near('fast', 'ray', 6), r: 20 }], 1)
+    const picked = pickVoices([near('small', 'lattice', 46), { ...near('fast', 'ray', 60), r: 160 }], 1)
     expect(picked.map((p) => p.id)).toEqual(['fast'])
   })
 
   it('the cap on voices holds with large radii', () => {
     const b = bank()
-    b.update(KIND_IDS.slice(0, 8).map((k, i) => ({ ...near(`s${i}`, k, 10 + i), r: HEAR_MAX })))
+    b.update(KIND_IDS.slice(0, MAX_VOICES + 4).map((k, i) => ({ ...near(`s${i}`, k, 10 + i), r: HEAR_MAX })))
     expect(b.voices).toBe(MAX_VOICES)
   })
 })
@@ -355,73 +400,83 @@ describe('every kind its own sound', () => {
   })
 })
 
-describe('the nearest few only', () => {
-  it('pickVoices: in range only, the nearest first, at most MAX_VOICES', () => {
-    expect(MAX_VOICES).toBe(3)
-    const heard = [near('far', 'gyre', 6), near('c', 'fold', 3), near('a', 'lattice', 0.5), near('d', 'knot', 4), near('b', 'lights', 1), near('e', 'dart', 4.5)]
-    expect(pickVoices(heard).map((v) => v.id)).toEqual(['a', 'b', 'c'])
+describe('the loudest few only', () => {
+  it('pickVoices: in range only, the nearest first, at most MAX_VOICES (8)', () => {
+    expect(MAX_VOICES).toBe(8)
+    const heard = [near('far', 'gyre', OUT), near('c', 'fold', 3), near('a', 'lattice', 0.5), near('d', 'knot', 4), near('b', 'lights', 1), near('e', 'dart', 4.5)]
+    expect(pickVoices(heard).map((v) => v.id)).toEqual(['a', 'b', 'c', 'd', 'e'])
+    expect(pickVoices(heard, 3).map((v) => v.id)).toEqual(['a', 'b', 'c'])
   })
 
   it('the bank never sounds more than MAX_VOICES, and stops a sprite that leaves range', () => {
     const b = bank()
-    const kinds = KIND_IDS.slice(0, 10)
+    const kinds = KIND_IDS.slice(0, MAX_VOICES + 2)
+    const ids = (from: number, n = MAX_VOICES) => Array.from({ length: n }, (_, i) => `s${from + i}`)
     b.update(kinds.map((k, i) => near(`s${i}`, k, 0.3 * i)))
     expect(b.voices).toBe(MAX_VOICES)
-    expect(b.sounding().map((s) => s.id)).toEqual(['s0', 's1', 's2'])
-    // s0 walks away: it trails off, holding its place, then s3 takes it.
-    b.update(kinds.map((k, i) => near(`s${i}`, k, i === 0 ? 9 : 0.3 * i)))
+    expect(b.sounding().map((s) => s.id)).toEqual(ids(0))
+    // s0 walks away: it trails off, holding its place, then s(MAX_VOICES) takes it.
+    b.update(kinds.map((k, i) => near(`s${i}`, k, i === 0 ? OUT : 0.3 * i)))
     expect(b.voices).toBe(MAX_VOICES)
-    expect(b.sounding().map((s) => s.id).sort()).toEqual(['s0', 's1', 's2'])
+    expect(b.sounding().map((s) => s.id).sort()).toEqual(ids(0).sort())
     fake.ctx.currentTime += TAIL_S
-    b.update(kinds.map((k, i) => near(`s${i}`, k, i === 0 ? 9 : 0.3 * i)))
+    b.update(kinds.map((k, i) => near(`s${i}`, k, i === 0 ? OUT : 0.3 * i)))
     expect(b.voices).toBe(MAX_VOICES)
-    expect(b.sounding().map((s) => s.id).sort()).toEqual(['s1', 's2', 's3'])
+    expect(b.sounding().map((s) => s.id).sort()).toEqual(ids(1).sort())
     // All gone out of range: each trails off, then every voice stops, and its nodes are let go.
-    b.update(kinds.map((k, i) => near(`s${i}`, k, 9 + i)))
+    b.update(kinds.map((k, i) => near(`s${i}`, k, OUT + i)))
     expect(b.voices).toBe(MAX_VOICES)
     fake.ctx.currentTime += TAIL_S
-    b.update(kinds.map((k, i) => near(`s${i}`, k, 9 + i)))
+    b.update(kinds.map((k, i) => near(`s${i}`, k, OUT + i)))
     expect(b.voices).toBe(0)
     expect(fake.sounding(fake.ctx.currentTime + 1)).toBe(0)
     for (const f of later) f()
-    expect(fake.gains.filter((g) => g.disconnected).length).toBeGreaterThanOrEqual(4)
+    expect(fake.gains.filter((g) => g.disconnected).length).toBeGreaterThanOrEqual(MAX_VOICES + 1)
   })
 
   it('a sounding sprite keeps its place unless a newcomer is clearly nearer', () => {
     const b = bank()
-    b.update([near('a', 'lattice', 1), near('b', 'gyre', 1.2), near('c', 'fold', 1.4), near('d', 'knot', 2)])
-    expect(b.sounding().map((s) => s.id)).toEqual(['a', 'b', 'c'])
-    // d edges a little nearer than c: c keeps its place.
-    b.update([near('a', 'lattice', 1), near('b', 'gyre', 1.2), near('c', 'fold', 1.4), near('d', 'knot', 1.3)])
-    expect(b.sounding().map((s) => s.id).sort()).toEqual(['a', 'b', 'c'])
-    // d comes clearly nearer: it takes c's place.
-    b.update([near('a', 'lattice', 1), near('b', 'gyre', 1.2), near('c', 'fold', 1.4), near('d', 'knot', 1.4 - KEEP_MARGIN - 0.1)])
-    expect(b.sounding().map((s) => s.id).sort()).toEqual(['a', 'b', 'd'])
+    // The crowd fills every place, the last at 17 gibsons.
+    const full = crowd(MAX_VOICES, 10, 1)
+    const last = full[MAX_VOICES - 1]
+    b.update([...full, near('d', 'knot', 20)])
+    expect(b.sounding().map((s) => s.id)).toEqual(full.map((c) => c.id))
+    // d edges a little nearer than the last: the last keeps its place.
+    b.update([...full, near('d', 'knot', last.d - 1)])
+    expect(b.sounding().map((s) => s.id).sort()).toEqual(full.map((c) => c.id).sort())
+    // d comes clearly nearer (by KEEP_SHARE of the radius): it takes the last's place.
+    b.update([...full, near('d', 'knot', last.d - KEEP_SHARE * HEAR_GIBSONS - 0.5)])
+    expect(b.sounding().map((s) => s.id).sort()).toEqual([...full.slice(0, -1).map((c) => c.id), 'd'].sort())
   })
 
-  it('three together are turned down alike, never adding up past TOGETHER_MOST voices', () => {
+  it('several together are turned down alike, their power never past TOGETHER_MOST voices; a crowd of far ones is not', () => {
     const b = bank()
     b.update([near('a', 'lattice', 0), near('b', 'gyre', 0), near('c', 'fold', 0)])
-    const sum = b.sounding().reduce((t, s) => t + s.gain / LOOP_GAIN, 0)
-    expect(sum).toBeCloseTo(TOGETHER_MOST, 6)
+    const power = Math.sqrt(b.sounding().reduce((t, s) => t + (s.gain / LOOP_GAIN) ** 2, 0))
+    expect(power).toBeCloseTo(TOGETHER_MOST, 6)
     // One alone is at its full level.
     const one = bank()
     one.update([near('a', 'lattice', 0)])
     expect(one.sounding()[0].gain).toBeCloseTo(LOOP_GAIN, 6)
+    // Every place taken by far ones (about a fifth of their level each): each as loud as alone.
+    const far = bank()
+    far.update(crowd(MAX_VOICES, 42, 0))
+    for (const s of far.sounding()) expect(s.gain).toBeCloseTo(hearGain(42) * LOOP_GAIN, 6)
+    expect(hearGain(42)).toBeLessThan(0.25)
   })
 
   it('nothing is made with nothing in range', () => {
     const b = bank()
-    b.update([near('a', 'gyre', 5), near('b', 'fold', 30)])
+    b.update([near('a', 'gyre', HEAR_GIBSONS), near('b', 'fold', 300)])
     expect(fake.sources.length).toBe(0)
     expect(b.voices).toBe(0)
   })
 
   it('louder as you come nearer, and never past its level', () => {
     const b = bank()
-    b.update([near('a', 'lattice', 4)])
+    b.update([near('a', 'lattice', 40)])
     const far = b.sounding()[0].gain
-    b.update([near('a', 'lattice', 1)])
+    b.update([near('a', 'lattice', 10)])
     const close = b.sounding()[0].gain
     expect(close).toBeGreaterThan(far)
     b.update([near('a', 'lattice', 0)])
@@ -595,7 +650,7 @@ describe('the loops are fetched only when a kind comes near', () => {
     const f = files()
     const b = fileBank(f.loops)
     b.update([])
-    b.update([near('far', 'seraph', 30), near('far2', 'ray', 6)])
+    b.update([near('far', 'seraph', OUT + 10), near('far2', 'ray', OUT)])
     expect(f.asked).toEqual([])
     // A Seraph comes near: only its file is asked for, and it is silent until the file is decoded.
     b.update([near('s', 'seraph', 2)])
@@ -731,38 +786,42 @@ describe('one that is gone trails off', () => {
     const b = bank()
     at(10)
     b.update([near('a', 'knot', 1)])
-    b.update([near('a', 'knot', 7)])
+    b.update([near('a', 'knot', OUT)])
     expect(b.sounding()).toMatchObject([{ id: 'a', tail: true }])
   })
 
   it('a quick one passing keeps its place among the MAX_VOICES while it trails off, against anything quieter', () => {
     const b = bank()
     at(10)
-    b.update([near('a', 'lattice', 1), near('b', 'gyre', 1.2), near('fast', 'seraph', 1.4)])
-    expect(b.voices).toBe(3)
-    // The Seraph is gone; a Knot at the edge of its range comes in, quieter than the Seraph's tail.
-    const others = (k: number) => [near('a', 'lattice', 1), near('b', 'gyre', 1.2), near('k', 'knot', k)]
+    const rest = crowd(MAX_VOICES - 1)
+    b.update([...rest, near('fast', 'seraph', 1.4)])
+    expect(b.voices).toBe(MAX_VOICES)
+    // The Seraph is gone; a Knot near the edge of its range comes in, quieter than the Seraph's tail.
+    const others = [...rest, near('k', 'knot', 0.9 * HEAR_GIBSONS)]
+    const ids = (last: string) => [...rest.map((c) => c.id), last].sort()
     at(10.1)
-    b.update(others(4.5))
-    expect(b.sounding().map((s) => s.id).sort()).toEqual(['a', 'b', 'fast'])
+    b.update(others)
+    expect(b.sounding().map((s) => s.id).sort()).toEqual(ids('fast'))
     at(10.3)
-    b.update(others(4.5))
-    expect(b.sounding().map((s) => s.id).sort()).toEqual(['a', 'b', 'fast'])
+    b.update(others)
+    expect(b.sounding().map((s) => s.id).sort()).toEqual(ids('fast'))
     // The tail has fallen under the Knot: the Knot takes the place.
     at(10.8)
-    b.update(others(4.5))
-    expect(b.sounding().map((s) => s.id).sort()).toEqual(['a', 'b', 'k'])
+    b.update(others)
+    expect(b.sounding().map((s) => s.id).sort()).toEqual(ids('k'))
   })
 
   it('a louder newcomer takes a tail\'s place at once', () => {
     const b = bank()
     at(10)
-    b.update([near('a', 'lattice', 1), near('b', 'gyre', 1.2), near('fast', 'seraph', 1.4)])
+    // The Seraph the furthest of them, so each of the rest is louder than its tail.
+    const rest = crowd(MAX_VOICES - 1)
+    b.update([...rest, near('fast', 'seraph', 2)])
     at(10.1)
-    b.update([near('a', 'lattice', 1), near('b', 'gyre', 1.2), near('k', 'knot', 0.3)])
-    expect(b.sounding().map((s) => s.id).sort()).toEqual(['a', 'b', 'k'])
+    b.update([...rest, near('k', 'knot', 0.3)])
+    expect(b.sounding().map((s) => s.id).sort()).toEqual([...rest.map((c) => c.id), 'k'].sort())
     // The tail it took the place of goes out quickly.
-    const seraph = fake.sources.filter((x) => x.kind === 'buffer')[2]
+    const seraph = fake.sources.filter((x) => x.kind === 'buffer')[MAX_VOICES - 1]
     expect(seraph.stopAt).toBeCloseTo(10.1 + FADE_S + 0.1, 9)
   })
 
@@ -797,10 +856,12 @@ describe('one that is gone trails off', () => {
   it('one a nearer one takes the place of still goes out quickly, not with a tail', () => {
     const b = bank()
     at(10)
-    b.update([near('a', 'lattice', 1), near('b', 'ray', 1.2), near('c', 'fold', 4)])
-    b.update([near('a', 'lattice', 1), near('b', 'ray', 1.2), near('c', 'fold', 4), near('d', 'knot', 0.2)])
-    expect(b.sounding().map((s) => s.id).sort()).toEqual(['a', 'b', 'd'])
-    expect(fake.gains[2].constants[fake.gains[2].constants.length - 1]).toBeCloseTo(FADE_S / 6, 9)
+    const rest = crowd(MAX_VOICES - 1)
+    b.update([...rest, near('c', 'fold', 40)])
+    b.update([...rest, near('c', 'fold', 40), near('d', 'knot', 0.2)])
+    expect(b.sounding().map((s) => s.id).sort()).toEqual([...rest.map((x) => x.id), 'd'].sort())
+    const c = fake.gains[MAX_VOICES - 1]
+    expect(c.constants[c.constants.length - 1]).toBeCloseTo(FADE_S / 6, 9)
   })
 
   it('muting during a tail stops it at once', () => {

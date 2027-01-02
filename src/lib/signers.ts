@@ -23,6 +23,7 @@ import type { AbstractSimplePool, SubscribeManyParams } from 'nostr-tools/abstra
 import type { Filter } from 'nostr-tools/filter'
 import type { EventTemplate, NostrEvent } from './events'
 import { attributed } from './client'
+import { fastFinalize } from './fastVerify'
 import { guardRequestSize } from './signerRequestSize'
 import { trackActivity } from './signerActivity'
 import { DEFAULT_SIGNER_RELAY, normalizeSignerRelay, signerRelays, withoutRetiredSignerRelays } from './loginCredentials'
@@ -196,6 +197,23 @@ export function localSigner(secretKey: Uint8Array): Signer {
  */
 export function signThrowaway(template: EventTemplate, secretKey: Uint8Array): NostrEvent {
   return finalizeEvent(template, secretKey) as unknown as NostrEvent
+}
+
+/**
+ * A live movement message (lib/live/link.ts), signed by a session key: a throwaway key of this device's own, never the
+ * identity's. With the client tag, as every event this app publishes. Through the wasm once it is loaded: one is signed
+ * a second while you walk, which in pure JS is a dropped frame each time on a phone.
+ */
+export function signLive(template: EventTemplate, secretKey: Uint8Array): NostrEvent {
+  const t = attributed(template), fast = fastFinalize()
+  if (fast) {
+    try {
+      const e: NostrEvent = { kind: t.kind, created_at: t.created_at, tags: t.tags, content: t.content, id: '', pubkey: '', sig: '' }
+      fast(e, secretKey)
+      return e
+    } catch { /* noble signs it */ }
+  }
+  return finalizeEvent(t, secretKey) as unknown as NostrEvent
 }
 
 /** A fresh random local key: one this app generated (`minted`). */

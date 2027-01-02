@@ -77,18 +77,34 @@
  * cursor, as shards and other avatars do, and a tap passes through it then
  * (BuildOccluders; arkinox, 2026-11-09). Only while the Builder is on: an
  * avatar is otherwise never see-through (AvatarShape, DECK-0003 §3.3).
+ *
+ * The avatar you spectate stands as everybody else does (owner, 2027-01-01: a
+ * spectator far away saw him upright, his head in the Mossweave ceiling he
+ * stood on upside down, under no Aurora). While they are live and you watch
+ * their newest move, where and how they stand is live state's, drawn the one
+ * way OtherAvatar draws everybody live (live/livePlace.ts drawLive: their feet,
+ * their front and their up, a wall's, a ceiling's or a well's). Otherwise on
+ * the surface under them, or on the Mossweave wall or ceiling their chain
+ * position is against, feet on the face and turned to stand on it, as
+ * Cyberspace TV reads it (spectateSurface.ts, lib/facing.ts standingTurn,
+ * useRestDrop.ts AvatarRest).
  */
 
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useFrame } from '@react-three/fiber'
 import { avatarDrawn } from '../lib/avatarDrawn'
 import { Group, Material, Vector3, type Quaternion } from 'three'
-import { facingTurn, headingPair } from '../lib/facing'
-import { anchorCentre, GRID_RADIUS, placeCentre, renderDirection, type Position } from '../lib/space'
+import { facingTurn, headingPair, standingTurn } from '../lib/facing'
+import { anchorCentre, GRID_RADIUS, placeCentre, renderDirection, type AxisDirection, type Position } from '../lib/space'
 import { REST_FLOOR } from '../store/walkWalls'
 import { upOf } from '../lib/walkDown'
+import { groundWellUpRender } from '../store/groundWell'
 import { walkDown } from '../store/useWalk'
-import { easeRest, restShift, useRestDrop } from './useRestDrop'
+import { AvatarRest, easeRest, restShift, upOfAxis, useRestDrop } from './useRestDrop'
+import { useLiveOf } from '../store/liveState'
+import { LivePlace, drawLive } from './live/livePlace'
+import { fadeMaterial, useAvatarOccluder } from './BuildOccluders'
+import { spectatedUp } from './spectateSurface'
 import { nearGate } from '../lib/walkGate'
 import { committedAnchor } from '../lib/renderFrame'
 import { travelOffset } from '../lib/travel'
@@ -103,7 +119,6 @@ import { useLayers } from '../store/useLayers'
 import { useChainSettleShown } from '../store/chainSettleSwitch'
 import { AvatarShape } from './AvatarShape'
 import { useAvatarLift } from './avatarLift'
-import { useAvatarOccluder } from './BuildOccluders'
 import { TapTarget } from './TapTarget'
 import { useDrawReach } from './buildZoom'
 import { useFollowView } from '../store/followView'
@@ -147,6 +162,31 @@ function MirrorBody({ own, children }: { own: { readonly current: Group | null }
 
 /** Scratch for the lift's direction, so a frame allocates nothing. */
 const upVec = new Vector3()
+
+/** How often the surface the avatar you spectate stands on is read again off the blocks round it, ms. */
+const SURFACE_MS = 300
+
+/** The Mossweave wall or ceiling the avatar you spectate stands on (spectateSurface.ts), or null; read again now and then, as its blocks load. */
+function useSpectatedUp(on: boolean, placed: boolean, scrub: number | null): AxisDirection | null {
+  const [up, setUp] = useState<AxisDirection | null>(null)
+  useEffect(() => {
+    if (!on) { setUp(null); return }
+    const look = (): void => {
+      const s = useCyberspace.getState()
+      const chain = s.focusChain()
+      // The link on show: in VIEW or BUILD the aimed one or the head (avatarInBuild); else the explored one or the head.
+      const i = placed ? (scrub === null ? chain.length - 1 : Math.min(scrub, chain.length - 1)) : (s.exploreIndex ?? chain.length - 1)
+      const to = placed ? avatarInBuild(s, scrub) : s.focusStand(i)
+      const from = i > 0 ? s.focusStand(i - 1) : null
+      const next = to ? spectatedUp([from && from.plane === to.plane ? from.position : to.position, to.position], to.plane) : null
+      setUp((was) => (was?.axis === next?.axis && was?.dir === next?.dir ? was : next))
+    }
+    look()
+    const t = setInterval(look, SURFACE_MS)
+    return () => clearInterval(t)
+  }, [on, placed, scrub])
+  return up
+}
 
 /** How long you take to fade in on a WORK PAD just set down, ms. */
 const PAD_FADE_MS = 450
@@ -210,6 +250,12 @@ export function Avatar(): JSX.Element | null {
   const pubkey = useCyberspace((s) => s.focusPubkey())
   // PATH or UPRIGHT, from the shape it wears (DECK-0003 §1.18).
   const face = useAvatarFace(pubkey)
+  const exploreIndex = useCyberspace((s) => s.exploreIndex)
+  // The avatar you spectate, as they move now while they are live and you watch their newest move (store/liveState.ts).
+  const live = useLiveOf(spectating ? pubkey : '')
+  const liveNow = spectating && !walking && (placed ? scrub === null : exploreIndex === null) ? live : undefined
+  // Off live state, the Mossweave wall or ceiling they stand on, if any (spectateSurface.ts).
+  const surfaceUp = useSpectatedUp(spectating && !walking, placed, scrub)
   // The last move on the chain drawn, as a key so a re-render costs nothing
   // until the chain grows; the avatar turns to face the way it went.
   const view = useCyberspace((s) => s.view)
@@ -231,12 +277,14 @@ export function Avatar(): JSX.Element | null {
   // turn laid level about your view's up (render +Y), so it stands on its
   // feet on your screen however the compass has turned the world
   // (lib/facing.ts uprightTurn; arkinox, 2026-11-16).
+  // On a Mossweave wall or ceiling, the one you spectate stands on it, whatever it wears (as Cyberspace TV draws it).
   const facing = useMemo(() => {
     const s = useCyberspace.getState()
     const pair = moveKey ? headingPair(s.focusChain(), placed ? facingIndex : s.exploreIndex, face, s.axes()) : null
-    return facingTurn(s.axes(), pair ? [pair[0].position, pair[1].position] : null, face)
+    const move: [Position, Position] | null = pair ? [pair[0].position, pair[1].position] : null
+    return surfaceUp && spectating ? standingTurn(s.view, surfaceUp, move) : facingTurn(s.axes(), move, face)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [moveKey, view, face])
+  }, [moveKey, view, face, surfaceUp, spectating])
   // The view the group was last snapped to. A view turn snaps, as the rest of
   // the world does; only a new heading within one view eases in.
   const turnedFor = useRef<Quaternion | null>(null)
@@ -271,6 +319,11 @@ export function Avatar(): JSX.Element | null {
   const dropTo = useRestDrop(walking ? null : restAt, restPlane, scaleExp)
   const dropNow = useRef(REST_FLOOR)
   const wasWalking = useRef(false)
+  // The avatar you spectate: stood as everybody else is (AvatarRest), and placed by live state while it is live (drawLive).
+  const spectRest = useRef(new AvatarRest())
+  const livePlace = useRef<LivePlace | null>(null)
+  const wasLive = useRef(false)
+  const [liveFading, setLiveFading] = useState(false)
   const lift = useAvatarLift(pubkey)
   const worn = useAvatars((s) => s.shards[pubkey] ?? null)
   const seated = ship !== null && !spectating
@@ -296,9 +349,14 @@ export function Avatar(): JSX.Element | null {
     const up = renderDirection(useCyberspace.getState().axes(), 'y')
     if (walking) {
       // Where WALK stands you (store/walkFluid.ts groundFluid), the icosahedron lifted onto it along your gravity.
-      const wu = upOf(walkDown())
-      const r = renderDirection(useCyberspace.getState().axes(), wu.axis)
-      g.position.copy(walkEye).addScaledVector(upVec.set(r[0] * wu.dir, r[1] * wu.dir, r[2] * wu.dir), lift)
+      // A ground vehicle on a gravity well (store/groundWell.ts): along the well's up where it rides. Along the walk's
+      // six-way down it was the world's up there, and the bike sank into the core as it rode round to the underside.
+      if (groundWellUpRender(useCyberspace.getState().axes(), upVec)) g.position.copy(walkEye).addScaledVector(upVec, lift)
+      else {
+        const wu = upOf(walkDown())
+        const r = renderDirection(useCyberspace.getState().axes(), wu.axis)
+        g.position.copy(walkEye).addScaledVector(upVec.set(r[0] * wu.dir, r[1] * wu.dir, r[2] * wu.dir), lift)
+      }
       wasWalking.current = true
       const p = proven.current
       if (p) {
@@ -318,20 +376,49 @@ export function Avatar(): JSX.Element | null {
           })
         }
       }
+    } else if (liveNow) {
+      // The one you spectate, live: where live state has them, turned by their front and their up, as OtherAvatar draws
+      // everybody live; faded as it fades them.
+      ghost.current.reset()
+      wasWalking.current = false
+      wasLive.current = true
+      livePlace.current ??= new LivePlace()
+      drawLive(livePlace.current, g, d, liveNow, { center: at, position: shownPosition ?? anchor, scaleExp, axes: useCyberspace.getState().axes(), lift, drop: dropTo.current }, face)
+      if (liveNow.opacity < 1 !== liveFading) setLiveFading(liveNow.opacity < 1)
+      if (liveFading) d.traverse((o) => {
+        const m = (o as { material?: Material | Material[] }).material
+        if (m) for (const one of Array.isArray(m) ? m : [m]) fadeMaterial(one, liveNow.opacity)
+      })
     } else {
+      // Live state has handed them back to their chain: drawn whole, where the chain has them, turned as it turns them.
+      if (wasLive.current) {
+        wasLive.current = false
+        d.visible = true
+        d.scale.setScalar(1)
+        turnedFor.current = null
+        spectRest.current = new AvatarRest()
+        if (liveFading) setLiveFading(false)
+      }
       ghost.current.reset()
       g.position.set(at[0] + travelOffset.x, at[1] + travelOffset.y, at[2] + travelOffset.z)
       // Out of WALK, already standing where WALK stood you: no settle.
       if (wasWalking.current) { wasWalking.current = false; dropNow.current = dropTo.current }
       // A hop under way keeps the height it left with; it settles once it lands.
       const travelling = Math.abs(travelOffset.x) + Math.abs(travelOffset.y) + Math.abs(travelOffset.z) > 1e-3
-      if (!travelling) dropNow.current = easeRest(dropNow.current, dropTo.current, dt)
-      // Down cyberspace -Y onto the ground, in this view's render frame; the icosahedron lifted onto it. From 2^80 up,
-      // at its true point (restShift).
-      const k = restShift(lift, dropNow.current, scaleExp)
-      g.position.x += up[0] * k
-      g.position.y += up[1] * k
-      g.position.z += up[2] * k
+      if (spectating) {
+        // The one you spectate stands as everybody else does (OtherAvatar): on the surface under them, or with their
+        // feet on the Mossweave wall or ceiling they are against, lifted out from it.
+        const left = Math.hypot(travelOffset.x, travelOffset.y, travelOffset.z)
+        spectRest.current.shift(g.position, left, performance.now(), surfaceUp ? REST_FLOOR : dropTo.current, lift, scaleExp, upOfAxis(surfaceUp), useCyberspace.getState().axes())
+      } else {
+        if (!travelling) dropNow.current = easeRest(dropNow.current, dropTo.current, dt)
+        // Down cyberspace -Y onto the ground, in this view's render frame; the icosahedron lifted onto it. From 2^80 up,
+        // at its true point (restShift).
+        const k = restShift(lift, dropNow.current, scaleExp)
+        g.position.x += up[0] * k
+        g.position.y += up[1] * k
+        g.position.z += up[2] * k
+      }
     }
     // Where you are drawn, for what reacts to you (the sprites, lib/sprites/reactions.ts).
     g.getWorldPosition(avatarDrawn.at)
@@ -350,6 +437,8 @@ export function Avatar(): JSX.Element | null {
       turnedFor.current = view
       return
     }
+    // Live state turned them (drawLive); back on the chain they snap to its heading.
+    if (liveNow) { turnedFor.current = null; return }
     // The turn is on the drawn shape alone, so the tap target, which is
     // measured in world space and sized in its parent's, stays unturned.
     if (turnedFor.current !== view) {
@@ -381,9 +470,9 @@ export function Avatar(): JSX.Element | null {
           them, and a floor behind it painted over it. 9.5, under the cursor's
           ghost and the deploy box's walls at 10, so they lie over it on every
           frame rather than by distance (review of #494). */}
-      <group ref={drawn}>
+      <group ref={drawn} name="focus-avatar">
         <group ref={forEye}>
-          {!aboard && !(walking && hiddenInWalk && !outside) && <AvatarShape pubkey={pubkey} color="#ff2323" renderOrder={9.5} depthTest={false} firstPerson={walking && !outside} dim={dim} fade={padFade} />}
+          {!aboard && !(walking && hiddenInWalk && !outside) && <AvatarShape pubkey={pubkey} color="#ff2323" renderOrder={9.5} depthTest={false} firstPerson={walking && !outside} dim={dim} fade={padFade} fades={liveFading && spectating} />}
         </group>
         {/* Seen from behind in VIEW you are whole already, and a well shows that: no second body (store/followView.ts). */}
         {mirrored && !seated && <MirrorBody own={forEye}><AvatarShape pubkey={pubkey} color="#ff2323" /></MirrorBody>}

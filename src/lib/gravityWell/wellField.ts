@@ -230,6 +230,11 @@ export class WellField {
   /** Counted up each time the slots may have moved (set, clear): a lock on a slot older than this is found again by key. */
   gen = 0
 
+  /** Whether the well in slot `i` is on its way out (taken away, ramping down to nothing). */
+  going(i: number): boolean {
+    return i >= 0 && i < this.n && this.to[i] === 0
+  }
+
   /** The well key in slot `i` ('' for none). */
   keyOf(i: number): string {
     return i >= 0 && i < this.n ? this.keys[i] : ''
@@ -269,6 +274,11 @@ export class WellField {
   /** Whether slot `i` stands (is not ramping out): its core is solid and drawn. */
   standing(i: number): boolean {
     return this.to[i] === 1
+  }
+
+  /** Slot `i`'s core radius, gibsons: 0 when there is no such slot. For a ground vehicle's turn (store/groundWell.ts). */
+  coreRadius(i: number): number {
+    return i >= 0 && i < this.n ? this.rc[i] : 0
   }
 
   /**

@@ -10,8 +10,9 @@
  *   game's own are tools, vehicles and materials, every player's is a shard's (owner, 2026-12-23: "I want the new tabs
  *   to be thus: Tools, materials, shards, obtained, my designs (created), built"; 2026-12-29: "In blueprints, same
  *   order. Tools, vehicles, materials, shards"). VEHICLES has every ship's, the Skiff's found card among them.
- * - OBTAINED: all of them, the game's own and those you found, in the world, a chest or behind a door.
- * - MY DESIGNS: the blueprints you made. The picture shows the whole arrangement;
+ * - ALL (was OBTAINED): all of them, the game's own and those you found, in the world, a chest or behind a door; not your own designs, not the archived.
+ * - MY DESIGNS: the blueprints you made, on this device or another (any card signed by you: store/designsSync.ts
+ *   brings the ones made elsewhere, and their whole arrangement where that device has sent it). The picture shows the whole arrangement;
  *   EXAMINE opens on what a finder gets, with a switch to every block.
  *   (The ids stay 'held' and 'mine'.)
  * - BUILT: prizes from your smashes still waiting to be taken, each with
@@ -52,16 +53,17 @@
  */
 
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from 'react'
-import { Archive, ArchiveRestore, Hammer, PackageCheck, PackagePlus, Pin, PinOff, Rocket, DraftingCompass, ScanSearch, Sparkles, Trash2, Undo2 } from 'lucide-react'
+import { Archive, ArchiveRestore, Gem, Hammer, Layers, LayoutGrid, PackageCheck, PackagePlus, PencilRuler, Pin, PinOff, Rocket, DraftingCompass, ScanSearch, Sparkles, Trash2, Undo2, type LucideIcon } from 'lucide-react'
 import { isShipPrize } from '../../lib/ships/shipDef'
+import { isRetiredWellCard } from '../../lib/gravityWell/wellItem'
 import { fromPayload } from 'sno-core/shards'
 import { useProfile } from '../../hooks/useProfile'
 import { keepOwnTable } from '../../lib/carried'
 import { formatAgo, formatStamp } from '../../lib/time'
 import { blueprintSeenAs, isNewBlueprint } from '../../lib/itemsSeen'
-import type { BlueprintCard, ToyRow } from '../../lib/blueprint/blueprintDb'
+import { isOwnDesign, type BlueprintCard, type ToyRow } from '../../lib/blueprint/blueprintDb'
 import { takeToy } from '../../lib/blueprint/smashRun'
-import { GAME_MAKER, gameNoDeploy, gamePrizeName, gameRequires, isGameCard, makesOf, isAmmoCanPrize, isAuroraPrize, isBlockPrize, isFlarePrize, isMissilePrize, isPodPrize, isQuarryPlusPrize, isQuarryPrize, isSalvagePrize, isVoidsirenPrize, toolWhat, toolsFirst } from '../../lib/blueprint/gameCard'
+import { GAME_MAKER, gameNoDeploy, gamePrizeName, gameRequires, gameSizes, isGameCard, makesOf, isAmmoCanPrize, isAuroraPrize, isMarkerPrize, isBlockPrize, isFlarePrize, isMissilePrize, isPodPrize, isQuarryPlusPrize, isQuarryPrize, isSalvagePrize, isVoidsirenPrize, toolWhat, toolsFirst } from '../../lib/blueprint/gameCard'
 import { flareModel } from '../../lib/flare/flareModel'
 import { quarryModelNow, useQuarryModel } from '../../lib/blueprint/quarryModel'
 import { podModelNow, usePodModel } from '../../lib/blueprint/podModel'
@@ -69,6 +71,7 @@ import { usePrizeTurn } from '../../lib/blueprint/prizeTurn'
 import { salvageArt } from '../../terrain/salvageArt'
 import voidsirenIcon from '../../assets/voidsiren.png'
 import { auroraModelNow, useAuroraModel } from '../../lib/aurora/auroraModel'
+import { markerModelNow, markerModelTier, useMarkerModel } from '../../lib/marker/markerModel'
 import { BLUEPRINT_MARKS, blueprintMark, type BlueprintMark } from '../../lib/blueprint/itemMark'
 import type { HeldEntry } from '../../lib/terrain/hotbarSlots'
 import { useBagOpen, type BlueprintsList } from '../../terrain/bagOpen'
@@ -113,7 +116,7 @@ export type BlueprintsTab = BlueprintsList
  * A card's summary as a finder sees it, in the sheet's words and order:
  * MATERIALS, CONSTRUCTION, PRIZE.
  */
-export function settingsParts(v: Pick<CardViews, 'record' | 'finder'>, game = false, gamePrize?: string, requires?: string): Array<[string, string]> {
+export function settingsParts(v: Pick<CardViews, 'record' | 'finder'>, game = false, gamePrize?: string, requires?: string, sizes?: string): Array<[string, string]> {
   const total = v.finder.occupied.reduce((n, o) => n + (o ? 1 : 0), 0)
   const known = v.finder.revealed.size
   return [
@@ -122,6 +125,8 @@ export function settingsParts(v: Pick<CardViews, 'record' | 'finder'>, game = fa
     ['PRIZE', prizeShort(v.record.sheet.prize.reveal, !!v.record.prizeName, gamePrize)],
     // What the prize needs to work (the missile's: the Swarm Pod; gameCard.ts gameRequires).
     ...(requires ? [['REQUIRES', requires] as [string, string]] : []),
+    // The sizes its builds come in, one blueprint for them all (the Region Marker's seven; gameCard.ts gameSizes).
+    ...(sizes ? [['SIZES', sizes] as [string, string]] : []),
   ]
 }
 
@@ -130,21 +135,27 @@ export function settingsLine(v: Pick<CardViews, 'record' | 'finder'>, game = fal
   return settingsParts(v, game, gamePrize, requires).map(([k, w]) => `${k} ${w}`).join(' · ')
 }
 
-/** Which tab a card is looked for under: an obtained one by what it makes, or OBTAINED, which has them all, where that is not known. */
-export function tabOf(card: Pick<BlueprintCard, 'source' | 'archived' | 'rowKey' | 'record' | 'lookup'>): BlueprintsTab {
+/** Which tab a card is looked for under: an obtained one by what it makes, or ALL, which has them all, where that is not known. */
+export function tabOf(card: Pick<BlueprintCard, 'source' | 'archived' | 'rowKey' | 'record' | 'lookup' | 'owner'>): BlueprintsTab {
   if (card.archived) return 'archived'
-  return card.source === 'made' ? 'mine' : makesOf(card) ?? 'held'
+  // Yours wherever it was made: signed by you is MY DESIGNS, as its "by you" says (owner, 2027-01-01).
+  return isOwnDesign(card) ? 'mine' : makesOf(card) ?? 'held'
 }
 
-/** The tabs in their order (owner, 2026-12-23), and what each says when it is empty. BUILT has its own words. */
-const LISTS: ReadonlyArray<{ id: Exclude<BlueprintsTab, 'archived'>; label: string; none: string }> = [
-  { id: 'tools', label: 'TOOLS', none: NO_BLUEPRINTS },
-  { id: 'vehicles', label: 'VEHICLES', none: NO_BLUEPRINTS },
-  { id: 'materials', label: 'MATERIALS', none: NO_BLUEPRINTS },
-  { id: 'shards', label: 'SHARDS', none: NO_HELD },
-  { id: 'held', label: 'OBTAINED', none: NO_HELD },
-  { id: 'mine', label: 'MY DESIGNS', none: NO_MINE },
-  { id: 'built', label: 'BUILT', none: NO_BUILT },
+/**
+ * The tabs in their order (owner, 2026-12-23), what each says when it is empty, and its lucide icon before its words
+ * (owner, 2027-01-01: "give an appropriate Lucide icon to all the category buttons"): TOOLS and MATERIALS the marks
+ * their cards wear (lib/blueprint/itemMark.ts). BUILT has its own words. ALL was OBTAINED (owner, 2027-01-01): every
+ * blueprint you obtained, not your own designs and not the archived.
+ */
+const LISTS: ReadonlyArray<{ id: Exclude<BlueprintsTab, 'archived'>; label: string; none: string; icon: LucideIcon }> = [
+  { id: 'tools', label: 'TOOLS', none: NO_BLUEPRINTS, icon: Hammer },
+  { id: 'vehicles', label: 'VEHICLES', none: NO_BLUEPRINTS, icon: Rocket },
+  { id: 'materials', label: 'MATERIALS', none: NO_BLUEPRINTS, icon: Layers },
+  { id: 'shards', label: 'SHARDS', none: NO_HELD, icon: Gem },
+  { id: 'held', label: 'ALL', none: NO_HELD, icon: LayoutGrid },
+  { id: 'mine', label: 'MY DESIGNS', none: NO_MINE, icon: PencilRuler },
+  { id: 'built', label: 'BUILT', none: NO_BUILT, icon: PackageCheck },
 ]
 
 /** A person's name over a blueprint: ONOSENDAI for the game's own (no profile is looked up), "you", their display name, or a short npub. */
@@ -204,7 +215,11 @@ export function recordWhere(published: boolean | undefined): string {
  * copy; a found one can be found again. Nothing in the world moves and no
  * record is taken back.
  */
-export function blueprintDeleteWarning(card: Pick<BlueprintCard, 'source' | 'published'>): string {
+export function blueprintDeleteWarning(card: Pick<BlueprintCard, 'source' | 'published' | 'secret'>): string {
+  // Yours, made on another device, its arrangement not here (store/designsSync.ts): that device keeps it.
+  if (card.source === 'made' && !card.secret) {
+    return `It leaves your blueprints on this device. Its whole arrangement and its key stay on the device you made it on. ${recordWhere(card.published)}`
+  }
   if (card.source === 'made') {
     return `It leaves your blueprints on this device, with its whole arrangement and its key. Copies you placed in the world stay where they are, and everyone who took one keeps theirs. ${recordWhere(card.published)} You can only place it again if you find a copy of it in the world.`
   }
@@ -218,7 +233,7 @@ export function blueprintDeleteWarning(card: Pick<BlueprintCard, 'source' | 'pub
  * DELETE FOREVER; CANCEL, Escape, the ✕ or a tap outside keeps it.
  * `onDeleted` is told what went, so the list can offer UNDO.
  */
-export function BlueprintDelete({ card, name, onDeleted }: { card: Pick<BlueprintCard, 'rowKey' | 'source' | 'published'>; name: string; onDeleted?: (removed: Removed) => void }): JSX.Element {
+export function BlueprintDelete({ card, name, onDeleted }: { card: Pick<BlueprintCard, 'rowKey' | 'source' | 'published' | 'secret'>; name: string; onDeleted?: (removed: Removed) => void }): JSX.Element {
   const filedAway = (): boolean => !!useBlueprints.getState().cards.find((c) => c.rowKey === card.rowKey)?.archived
   const [confirming, setConfirming] = useState(false)
   const [refusal, setRefusal] = useState<string | null>(null)
@@ -323,7 +338,7 @@ export function BlueprintRow({ card, views, fresh = false, focused = false, onAr
         {/* On a line of its own, so neither name is cut to make room for the other. */}
         {card.leftBy && <span className="item__meta held__meta"><span className="held__src">left here by <Who pubkey={card.leftBy} /></span></span>}
         <span className="bp-items__settings">
-          {settingsParts(views, game, game ? gamePrizeName(card.record.id) : undefined, game ? gameRequires(card.record.id) : undefined).map(([k, w], i) => (
+          {settingsParts(views, game, game ? gamePrizeName(card.record.id) : undefined, game ? gameRequires(card.record.id) : undefined, game ? gameSizes(card.record.id) : undefined).map(([k, w], i) => (
             <span className="bp-items__set" key={k}>{i > 0 && ' · '}<b>{k}</b> {w}</span>
           ))}
         </span>
@@ -350,6 +365,7 @@ function prizeModel(toy: ToyRow): ReturnType<typeof fromPayload> | null {
   if (isQuarryPlusPrize(toy.prize)) return quarryModelNow('rest', 'plus')
   if (isPodPrize(toy.prize)) return podModelNow()
   if (isAuroraPrize(toy.prize)) return auroraModelNow()
+  if (isMarkerPrize(toy.prize)) return markerModelNow(markerModelTier((toy.prize as { tier?: number }).tier))
   if (isFlarePrize(toy.prize)) return flareModel(toy.prize.block)
   if (toy.prize.type !== 'sno') return null
   const s = fromPayload(toy.prize.payload, toy.rowKey)
@@ -365,7 +381,9 @@ export function PrizeRow({ toy }: { toy: ToyRow }): JSX.Element {
   const pod = usePodModel(isPodPrize(toy.prize))
   // And the Aurora's Sky Projector (lib/aurora/auroraModel.ts).
   const aurora = useAuroraModel(isAuroraPrize(toy.prize))
-  const own = useMemo(() => prizeModel(toy), [toy, quarry, quarryPlus, pod, aurora])
+  // And the Region Marker's Tablet Disc (lib/marker/markerModel.ts).
+  const marker = useMarkerModel(isMarkerPrize(toy.prize), markerModelTier((toy.prize as { tier?: number }).tier))
+  const own = useMemo(() => prizeModel(toy), [toy, quarry, quarryPlus, pod, aurora, marker])
   // The prizes made in code, and the Missile Battery's and the Compiler's own models (lib/blueprint/prizeTurn.ts).
   const turned = usePrizeTurn(toy.prize)
   const shard = own ?? turned
@@ -427,6 +445,8 @@ export function useListedCards(order: 'tools' | 'newest' = 'tools'): Listed[] {
   return useMemo(() => {
     const out: Listed[] = []
     for (const card of [...cards].sort((a, b) => (order === 'tools' ? toolsFirst(a, b) : 0) || b.at - a.at)) {
+      // The six Well cards a preview gave before the Gravity Well was one blueprint (lib/gravityWell/wellItem.ts).
+      if (card.source === 'game' && isRetiredWellCard(card.record.id)) continue
       const views = cardViews(card)
       if (views) out.push({ card, views })
     }
@@ -450,7 +470,7 @@ export function BagBlueprints(): JSX.Element {
     for (const l of listed) {
       const tab = tabOf(l.card)
       t[tab].push(l)
-      // OBTAINED has every one obtained, whatever tab it stands in by what it makes.
+      // ALL has every one obtained, whatever tab it stands in by what it makes.
       if (tab !== 'held' && tab !== 'mine' && tab !== 'archived') t.held.push(l)
       if (!l.card.archived && l.card.built) t.built.push(l)
     }
@@ -543,9 +563,10 @@ export function BagBlueprints(): JSX.Element {
   }
   // Buttons acting as tabs, in SHARDS' MINE and FEED look, as ITEMS' rows are (hud/ui/ChipTabs.tsx; owner, 2026-12-10:
   // "convert CREATED, OBTAINED, BUILT tabs to buttons like on SHARDS' MINE and FEED buttons").
-  const lists: Array<ChipTab<BlueprintsTab>> = LISTS.map(({ id, label }) => ({ id, label, count: by[id].length + (id === 'built' ? toys.length : 0) }))
+  const lists: Array<ChipTab<BlueprintsTab>> = LISTS.map(({ id, label, icon }) => ({ id, label, icon, count: by[id].length + (id === 'built' ? toys.length : 0) }))
   const filed = by.archived.length > 0 || deleting ? (
     <button type="button" id="bp-lists-tab-archived" className={`bagshards__chip chiptabs__tab chamfered bp-lists__tab${showing === 'archived' ? ' is-on' : ''}`} aria-pressed={showing === 'archived'} onClick={() => setTab('archived')}>
+      <Archive size={12} strokeWidth={2.5} aria-hidden />
       <span className="chiptabs__word">ARCHIVED</span>{' '}<span className="chiptabs__count">{by.archived.length}</span>
     </button>
   ) : undefined

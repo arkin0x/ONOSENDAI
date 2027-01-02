@@ -150,6 +150,13 @@ export interface ShipKind {
    * "i think we should show the throttle UI on desktop regardless"): terrain/TerrainView.tsx DeskThrottle.
    */
   deskThrottle?: boolean
+  /**
+   * The racers' shared pads in its seat, on every device (hud/RacerPads.tsx; owner, 2027-01-01: "adopt the undertow
+   * steer/throttle controls for all racers and the Cyber Hornet"): STEER on the left, its own throttle lever on the
+   * right with LOOK inboard of it, both in its colors (padKeys), JUMP over LOOK, no ACCEL button, no key strip and
+   * no desk panel (the pads print their keys with a mouse).
+   */
+  racerPads?: boolean
 }
 
 /** A ship's key strip, where its kind names none. */
@@ -385,8 +392,9 @@ export const HORNET: ShipKind = {
     // Its way asked for 2.5 s ahead (320 gibsons at the top); held to stop 8 short of ground still coming.
     ahead: { seconds: 2.5, margin: 8 },
   },
-  // Its throttle panel with a mouse too (owner, 2026-12-30).
+  // Its throttle panel with a mouse too (owner, 2026-12-30), now the racers' pads on every device (owner, 2027-01-01).
   deskThrottle: true,
+  racerPads: true,
   // Its own controls: the throttle's up and down for speed and to brake, its sides to steer, ACCEL in DOWN's place, JUMP.
   keys: [
     { label: 'THROTTLE', keys: ['W', 'S'] },

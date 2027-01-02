@@ -25407,6 +25407,8 @@ body:has(.terrainview.is-behind) :is(.terrain-held, .terrain-compiler, .terrain-
 
 /* A ship's own display on the screen from the seat (terrain/ShipScreenHud.tsx): over the scene, under the controls, never touched. */
 .ship-screen-hud { position: fixed; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 1; }
+/* What the display draws, as a box the page can keep clear of (terrain/ShipScreenHud.tsx): nothing drawn, no touch. */
+.ship-screen-hud__box { position: fixed; pointer-events: none; visibility: visible; }
 
 /* A ground vehicle's seat: DOWN is ACCEL (hud/TouchControls.tsx walkPad), the same round button in the same place; lit in
    the bike's yellow while held. */
@@ -25430,3 +25432,224 @@ body:has(.terrainview.is-behind) :is(.terrain-held, .terrain-compiler, .terrain-
   color: var(--ship-key-label);
   box-shadow: 0 0 18px var(--ship-key-glow), inset 0 0 0 3px rgba(6, 14, 22, 0.3), inset 0 0 0 4px rgba(var(--ship-key-rgb), 0.7);
 }
+
+/* ===== The racers' shared pads (hud/RacerPads.tsx; owner, 2027-01-01: "adopt the undertow steer/throttle controls for
+   all racers and the Cyber Hornet") =====
+   STEER where the throttle lever stood; the craft's own speed control (the Cyber Hornet's lever) on the right at the walk
+   pad's foot; LOOK inboard of it, the two boxes touching and their feet on one line; JUMP over LOOK; a craft's own middle
+   control over LOOK where it has no JUMP. Chamfered plates in the craft's color (--racer-rgb, its padKeys accent; the
+   Hornet's yellow when none is given). On every device: with a mouse STEER, the lever, LOOK and JUMP stay, their keys
+   printed on them. */
+.app:has(.racerpad) { --racerlook-size: clamp(64px, calc(100vw - 305px), 104px); }
+.racerpad {
+  --racer-rgb: 255, 196, 0;
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  pointer-events: auto;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+/* The seat's color on LOOK and the lever (their slots carry it, hud/RacerPads.tsx racerTone): .racerpad's own yellow
+   would win (the fix hover-entrants made for its LOOK, 757bb0d42). */
+.racerlook-slot[style] .racerpad, .racer-speed[style] .ship-throttle { --racer-rgb: inherit; }
+.racerpad__face { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+.racerpad__plate { fill: rgba(6, 14, 22, 0.5); stroke: rgba(var(--racer-rgb), 0.7); stroke-width: 1.5; transition: fill 120ms linear; }
+.racerpad.is-held .racerpad__plate { fill: rgba(6, 14, 22, 0.62); stroke: rgb(var(--racer-rgb)); }
+.racerpad__track { stroke: rgba(var(--racer-rgb), 0.32); stroke-width: 2; }
+.racerpad__zero { stroke: rgba(255, 255, 255, 0.7); stroke-width: 2; stroke-linecap: square; }
+.racerpad__fill { stroke: rgb(var(--racer-rgb)); stroke-width: 4; stroke-linecap: square; filter: drop-shadow(0 0 4px rgba(var(--racer-rgb), 0.9)); }
+.racerpad__handle { filter: drop-shadow(0 0 6px rgba(var(--racer-rgb), 0.65)) drop-shadow(0 2px 4px rgba(0, 0, 0, 0.6)); }
+.racerpad__handle polygon { fill: rgba(var(--racer-rgb), 0.34); stroke: rgb(var(--racer-rgb)); stroke-width: 2; }
+.racerpad__word {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 8px;
+  text-align: center;
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.22em;
+  padding-left: 0.22em;
+  color: #fff;
+  text-shadow: 0 0 3px #000, 0 1px 3px #000;
+  pointer-events: none;
+}
+/* The craft's own lever in the cluster's right-hand slot, in the craft's color. */
+.racer-speed {
+  position: fixed;
+  right: var(--controls-right);
+  bottom: calc(var(--walkside-bottom) + var(--walkside-lift));
+  z-index: 103;
+  width: 122px;
+  height: 0;
+}
+.racer-speed .ship-throttle,
+.racer-speed .ship-throttle.is-analog { --stick-rgb: var(--racer-rgb, 255, 196, 0); left: 0; bottom: 0; cursor: grab; }
+/* LOOK: a square plate inboard of the lever, as wide as the room between STEER and the lever allows. */
+.racerlook-slot { display: contents; }
+.racerpad.racerlook {
+  position: fixed;
+  left: auto;
+  right: calc(var(--controls-right) + 122px);
+  bottom: calc(var(--walkside-bottom) + var(--walkside-lift));
+  z-index: 103;
+  width: var(--racerlook-size);
+  height: var(--racerlook-size);
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  cursor: grab;
+}
+.racerpad.racerlook:active { cursor: grabbing; }
+.racerlook__globe { fill: rgba(var(--racer-rgb), 0.16); stroke: none; }
+.racerlook__line { fill: none; stroke: rgba(var(--racer-rgb), 0.55); stroke-width: 1.25; }
+.racerlook__rim { fill: none; stroke: rgba(var(--racer-rgb), 0.85); stroke-width: 1.5; }
+.racerlook.is-held .racerlook__globe { fill: rgba(var(--racer-rgb), 0.3); }
+.racerlook.is-held .racerlook__rim { stroke: rgb(var(--racer-rgb)); filter: drop-shadow(0 0 4px rgba(var(--racer-rgb), 0.8)); }
+/* JUMP over LOOK, centered on it, 10px clear of its top; never dropped with a phone's seat (--seat-drop). */
+.walkside.walkside--racer {
+  right: calc(var(--controls-right) + 122px + (var(--racerlook-size) - var(--jump-size)) / 2);
+  bottom: calc(var(--walkside-bottom) + var(--walkside-lift) + var(--racerlook-size) + 10px);
+  width: var(--jump-size);
+  height: var(--jump-size);
+  transform: none !important;
+}
+.walkside.walkside--racer .touchpad__key--jump { left: 0; bottom: 0; }
+/* A craft's own middle control over LOOK, as wide (RACER_MIDDLE). */
+.racer-middle {
+  position: fixed;
+  right: calc(var(--controls-right) + 122px);
+  bottom: calc(var(--walkside-bottom) + var(--walkside-lift) + var(--racerlook-size, 104px) + 10px);
+  z-index: 103;
+  width: var(--racerlook-size, 104px);
+  pointer-events: auto;
+}
+/* The speed from behind at the hotbar's right end lifts the whole cluster together (terrain/ShipSpeed.tsx liftPad). */
+.app:has(.ship-speed--edge) :is(.racer-speed, .racerpad.racerlook, .racer-middle) { translate: 0 calc(-1 * var(--speed-lift, 0px)); }
+/* The keys printed on the pads with a mouse and keys: A and D at STEER's ends, W and S at the lever's top and foot. */
+.racerpad__caps { position: absolute; inset: 0; pointer-events: none; }
+.racerpad__cap { position: absolute; display: flex; gap: 3px; }
+.racerpad__cap .terrain-key { display: inline-block; min-width: 9px; padding: 0 3px; border: 1px solid rgba(255, 255, 255, 0.45); border-radius: 3px; background: rgba(0, 0, 0, 0.72); color: #fff; font: inherit; font-size: 8px; font-weight: 700; letter-spacing: 0.06em; line-height: 1.4; text-align: center; }
+.racerpad__caps--steer .racerpad__cap { top: 50%; translate: 0 -62%; }
+.racerpad__cap--l { left: 19px; }
+.racerpad__cap--r { right: 19px; }
+.racerpad__caps--speed .racerpad__cap { right: 18px; }
+.racerpad__cap--top { top: 8px; }
+.racerpad__caps--speed .racerpad__cap--top { flex-direction: column; align-items: flex-end; }
+.racerpad__caps--speed .racerpad__cap--bottom { bottom: 30px; }
+/* A desktop keeps a racer's pads (no thumb buttons otherwise): STEER's box and JUMP stay. */
+@media (hover: hover) and (pointer: fine) {
+  .app:has(.terraindock:not(.terraindock--touch)) .touchpad:has(.racersteer) { display: block; }
+  .app:has(.terraindock:not(.terraindock--touch)) .walkside.walkside--racer { display: block; }
+}
+
+/* ===== A vehicle's HUD (hud/VehicleHud.tsx; owner, 2027-01-02, after his phone test in every orientation) =====
+   While you ride a vehicle (the Cyber Hornet, a hovercraft racer; not a ship) the hotbar, MAIN's bottom row (menu, chat,
+   the star, the bag, GO) and the 3D compass are gone; their number keys still work with a keyboard. EXIT stands small at
+   the bottom's middle; LOOK in the compass's place at the top right; STEER at the bottom left; the lever on the right
+   with JUMP right under it, one column (owner: "jump goes below the throttle"). On a short screen on its side LOOK,
+   JUMP and the lever are smaller (owner: "you might have to scale down the LOOK sphere and maybe THROTTLE too"): the
+   lever only looks shorter, its thumb's travel a stage is the same (hud/ShipThrottle.tsx leverFit). What is placed by
+   measuring (the lap timer, the seat's speed, the target markers) keeps clear of all of it. */
+.app.app--vehicle {
+  --v-edge-l: max(12px, env(safe-area-inset-left, 0px));
+  --v-edge-r: max(12px, env(safe-area-inset-right, 0px));
+  --v-top: calc(env(safe-area-inset-top, 0px) + 12px);
+  --v-bottom: max(12px, env(safe-area-inset-bottom, 0px));
+  --v-look: 96px;
+  --v-jump: 60px;
+  --v-exit-h: 36px;
+  --v-gap: 8px;
+  /* The lever's box (hud/ShipThrottle.tsx W). */
+  --v-lever-w: 122px;
+}
+@media (max-height: 480px) {
+  .app.app--vehicle { --v-top: calc(env(safe-area-inset-top, 0px) + 8px); --v-bottom: max(8px, env(safe-area-inset-bottom, 0px)); --v-look: 64px; --v-jump: 50px; --v-exit-h: 32px; --v-gap: 6px; }
+}
+@media (min-width: 1101px) and (min-height: 700px) {
+  .app.app--vehicle { --v-look: 112px; --v-jump: 64px; }
+}
+/* Gone while you ride: kept on the page (their keys, and the rules that ask whether they are there), drawn nowhere. */
+.app.app--vehicle :is(.terrain-hotbar, .terraindock, .hamburger-menu, .chatdock, .chatdock__chip) { display: none !important; }
+/* STEER at the bottom left. */
+.app.app--vehicle .touchpad--mode-walk:has(.racersteer) { left: var(--v-edge-l); right: auto; bottom: var(--v-bottom); translate: none; transform: none; }
+/* The lever on the right, over JUMP. */
+.app.app--vehicle .racer-speed { right: var(--v-edge-r); bottom: calc(var(--v-bottom) + var(--v-jump) + var(--v-gap)); translate: none; }
+/* JUMP right under the lever, in the middle of its column. */
+.app.app--vehicle .walkside.walkside--racer {
+  right: calc(var(--v-edge-r) + (var(--v-lever-w) - var(--v-jump)) / 2);
+  bottom: var(--v-bottom);
+  width: var(--v-jump);
+  height: var(--v-jump);
+  translate: none;
+}
+.app.app--vehicle .walkside.walkside--racer .touchpad__key--jump { width: var(--v-jump); height: var(--v-jump); }
+/* LOOK where the compass stands. */
+.app.app--vehicle .racerpad.racerlook { top: var(--v-top); right: var(--v-edge-r); bottom: auto; width: var(--v-look); height: var(--v-look); translate: none; }
+/* A craft's own middle control (RACER_MIDDLE) under LOOK, as wide. */
+.app.app--vehicle .racer-middle { top: calc(var(--v-top) + var(--v-look) + var(--v-gap)); right: var(--v-edge-r); bottom: auto; width: var(--v-look); translate: none; }
+/* The speed from behind (terrain/ShipSpeed.tsx) at the bike's bottom left, EXIT in the middle and VIEW at its bottom
+   right (hud/vehicleLayout.ts writes their places). As narrow as its digits. */
+.app.app--vehicle .ship-speed.ship-speed--edge { right: auto; bottom: auto; translate: none; width: max-content; }
+/* Upright, the unit under the number, narrow enough to stand over STEER. */
+@media (orientation: portrait) { .app.app--vehicle .ship-speed.ship-speed--edge { width: 80px; } }
+/* On a phone on its side the stack's NEXT and arrow row steps right of the walking stick's ring; a vehicle has no ring
+   there (STEER stands low), so the row keeps the stack's line under EXIT and HYPERSPACE (owner: EXIT "top left with the
+   other chips"). */
+@media (max-height: 520px) {
+  .app.app--vehicle:has(.terrainview) .instruments > :is(.chipfold, .foldrow:has(> .chipfold)) { margin-left: 0; }
+}
+/* EXIT: a chip of the HUD chips' family (CHAIN, NEXT: .hudplate) in the top-left stack, in its RETURN-or-EXIT group
+   (App.tsx; owner: "I said to make exit a chip, top left with the other chips"), NEXT's height: lucide's log-out and the
+   word, its slot's key printed for a keyboard; a finger's 44 round it, as NEXT's. */
+.vehicle-exit {
+  --chamfer: 6px;
+  position: relative;
+  flex: none;
+  height: 26px;
+  margin: 0;
+  padding: 0 10px;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  background: var(--fill);
+  font-size: 9px;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  pointer-events: auto;
+  touch-action: manipulation;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
+}
+.vehicle-exit::after { content: ''; position: absolute; inset: -7px -2px -11px; }
+.vehicle-exit svg { flex: none; color: var(--accent, #00e5ff); }
+.vehicle-exit .terrain-key { margin: 0 0 0 2px; font-size: 8px; padding: 0 3px; }
+.vehicle-exit:active { --fill: var(--hudplate-press); }
+.vehicle-exit:focus-visible { --border-w: 2px; --border-c: #fff; }
+@media (hover: hover) { .vehicle-exit:hover { --border-c: var(--accent, #00e5ff); } }
+/* VIEW: GO's row's mode button as it is there (GO in the seat, VIEW lit from behind), its place written
+   (hud/vehicleLayout.ts); hidden until then, so it never flashes in the corner. */
+.vehicle-view {
+  position: fixed;
+  left: 0;
+  top: 0;
+  z-index: 103;
+  width: 96px;
+  height: 40px;
+  visibility: hidden;
+  pointer-events: none;
+}
+.vehicle-view.is-placed { visibility: visible; }
+.vehicle-view .terraindock__btn { width: 100%; height: 100%; pointer-events: auto; }
+.vehicle-view.is-finger .terrain-key { display: none; }
+@media (orientation: portrait) { .vehicle-view { width: 72px; } }
+@media (max-height: 480px) { .vehicle-view { height: 36px; } }

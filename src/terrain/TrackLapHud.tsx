@@ -5,13 +5,14 @@
  * times a second, never through React. Display only: it takes no touch.
  */
 
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { History, Timer, Trophy } from 'lucide-react'
 import { rideLook } from '../lib/ships/rideLook'
 import { lapText } from '../lib/track/lap'
 import { trackOn } from '../lib/track/switch'
 import { trackLapNow } from '../scene/trackRide'
 import { useShip } from '../store/useShip'
+import { useCover } from '../hooks/useCover'
 import './trackLapHud.css'
 
 /** How often it is written, ms. */
@@ -21,7 +22,8 @@ const NEW_MS = 2500
 
 /** What it must never sit over (owner, 2026-12-31: no overlaps): the chips, the map, the throttle, LOOK, the pad, the
  *  speed, the bar. */
-const KEEP_CLEAR = ['.instruments', '.hudplate', '.compassdock', '.ship-throttle', '.orbsquare.walklook', '.walkside', '.touchpad', '.ship-speed', '.terrain-hotbar', '.chatdock__chip', '.hamburger-menu']
+// A vehicle's too (hud/VehicleHud.tsx): LOOK at the top right, STEER, EXIT, and the seat's speed drawn on the screen.
+const KEEP_CLEAR = ['.instruments', '.hudplate', '.compassdock', '.ship-throttle', '.orbsquare.walklook', '.walkside', '.touchpad', '.ship-speed', '.terrain-hotbar', '.chatdock__chip', '.hamburger-menu', '.racerpad', '.vehicle-exit', '.vehicle-view', '.ship-screen-hud__box']
 const GAP = 8
 
 type Box = { l: number; t: number; r: number; b: number }
@@ -63,7 +65,11 @@ export function placeLap(w0: number, h0: number, vw: number, vh: number, clear: 
 export function TrackLapHud(): JSX.Element | null {
   const seated = useShip((s) => !!s.seated?.ground)
   const [riding, setRiding] = useState(false)
-  const now = useRef<HTMLSpanElement>(null), last = useRef<HTMLSpanElement>(null), best = useRef<HTMLSpanElement>(null), box = useRef<HTMLDivElement>(null)
+  const now = useRef<HTMLSpanElement>(null), last = useRef<HTMLSpanElement>(null), best = useRef<HTMLSpanElement>(null), box = useRef<HTMLDivElement | null>(null)
+  // A target marker stops short of it and a scene label gives way to it, as to the pads (hooks/useCover.ts): the Earth's
+  // marker had stood under it (owner, 2027-01-02).
+  const cover = useCover('top', true, { guard: true })
+  const hold = useCallback((el: HTMLDivElement | null) => { box.current = el; cover(el) }, [cover])
   useEffect(() => {
     if (!trackOn() || !seated) { setRiding(false); return }
     let wasLast: number | null = null, litAt = 0, placedAt = 0
@@ -106,7 +112,7 @@ export function TrackLapHud(): JSX.Element | null {
   }, [seated])
   if (!trackOn() || !seated || !riding) return null
   return (
-    <div ref={box} className="track-lap chamfered is-idle" role="status" aria-label="Lap times" aria-live="off">
+    <div ref={hold} className="track-lap chamfered is-idle" role="status" aria-label="Lap times" aria-live="off">
       <div className="track-lap__now"><Timer size={13} strokeWidth={2.25} aria-label="This lap" /><span ref={now}>-:--.--</span></div>
       <div className="track-lap__row">
         <span className="track-lap__last"><History size={11} strokeWidth={2.25} aria-label="Last lap" /><span ref={last}>-:--.--</span></span>

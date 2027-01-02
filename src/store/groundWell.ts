@@ -47,13 +47,18 @@ export function groundWellUpRender(axes: ViewAxes, out: { x: number; y: number; 
   return true
 }
 
+/** A frame's move round a well's core that is still the walk's own, not a jump: L1, render cells (groundWellFollows). */
+export const WELL_FOLLOW_CELLS = 48
+
 /**
- * Whether the rig follows the walker's point exactly this frame although it moved 3 cells or more (scene/Scene.tsx, the
- * follow; L1 distances, render cells): `gap`, from the point followed to the walker's, and `moved`, how far the walker's
- * point moved since the last frame. Off a well: never (the follow eases a jump of 3 or more, as ever). On a well, in
- * the seat: when the gap is the walk's own move (no more than it, and a cell): at 128 g/s a frame's move is over 3
- * cells, and eased, the point followed cut across the core's curve every frame and sank toward its centre.
+ * Whether the rig follows the walker's point exactly this frame although it is `gap` (L1, render cells) from the point
+ * followed, 3 or more (scene/Scene.tsx, the follow, which eases a gap that big as a jump). On a well, in the seat: yes,
+ * up to WELL_FOLLOW_CELLS. The avatar is drawn at the point followed (lib/walkEye.ts walkEye): eased, a point lapping a
+ * small core fast is followed round a smaller circle, inside the core, and the further it lags the slower the ease, so
+ * it ran on down to the core's centre (owner, 2027-01-01: "above stage 1 throttle, the hornet starts going under the
+ * surface until it's in the center of the well spinning. Faster = closer to center"). At 64 g/s a frame at 30 frames a
+ * second is a move of over 3 cells. Off a well: never, as ever.
  */
-export function groundWellFollows(gap: number, moved: number): boolean {
-  return groundOnWell() && Number.isFinite(moved) && gap <= moved + 1
+export function groundWellFollows(gap: number): boolean {
+  return groundOnWell() && gap < WELL_FOLLOW_CELLS
 }

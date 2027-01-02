@@ -951,8 +951,6 @@ export function Rig(): JSX.Element {
   // you orbited and only turn to watch the cursor, which near Y- spun the
   // view half a turn (arkinox, 2026-12-03).
   const smooth = useRef(new Vector3())
-  /** The target as the last frame left it: how far the walk itself moved it this frame (groundWellFollows). */
-  const lastTarget = useRef(new Vector3(NaN, NaN, NaN))
   const prevOrigin = useRef<Position | null>(null)
   /** Where your gibson was drawn last frame, from prevOrigin: without the height of a jump or a fall, or what carries you. */
   const stood = useRef(new Vector3())
@@ -1625,17 +1623,13 @@ export function Rig(): JSX.Element {
     // is already smooth. A jump of the target it did not make (more than a
     // few cells in one frame) still eases.
     // Nor is the body in contact with a moving object (walkRide): it moves as smoothly as what carries it.
-    // A ground vehicle round a gravity well's core (store/groundWell.ts groundWellFollows): the walk's own move this
-    // frame, however far, is never a jump; eased, the point followed cut across the core and, lapping a small one fast,
-    // sank toward its centre (owner, 2027-01-01: "faster = closer to center").
+    // A ground vehicle round a gravity well's core follows exactly at any speed (store/groundWell.ts groundWellFollows).
     const gap = Math.abs(tx - smooth.current.x) + Math.abs(ty - smooth.current.y) + Math.abs(tz - smooth.current.z)
-    const moved = Math.abs(tx - lastTarget.current.x) + Math.abs(ty - lastTarget.current.y) + Math.abs(tz - lastTarget.current.z)
-    if (s.walking && (walkGlide.exact || walkRide.active) && (gap < 3 || groundWellFollows(gap, moved))) {
+    if (s.walking && (walkGlide.exact || walkRide.active) && (gap < 3 || groundWellFollows(gap))) {
       dx = tx - smooth.current.x
       dy = ty - smooth.current.y
       dz = tz - smooth.current.z
     }
-    lastTarget.current.set(tx, ty, tz)
 
     // The camera moves with what it is framing, by the same eased step, which
     // keeps the orbit's angle and distance exactly (lib/cameraFollow.ts): it

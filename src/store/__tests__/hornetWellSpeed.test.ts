@@ -8,8 +8,9 @@
  *   uneven run of frames: the point rides the core's surface within a hair, the speed is the stage's;
  * - a held turn at each stage turns the speed in the surface's own frame exactly as much as on a flat floor at that
  *   speed (the same steering, the same grip);
- * - the rig follows the walker's point exactly on a well however far a frame's move (groundWellFollows), and off a well
- *   only as ever.
+ * - the bike as drawn (at the rig's follow point) stays on the surface too: the follow, which eased a frame's move of 3
+ *   cells or more as a jump, follows a ground vehicle on a well exactly (groundWellFollows); eased, the drawn bike
+ *   lapping a small core fast was followed round a smaller circle inside it, down toward the centre.
  *
  * hornetWell.test.ts - the Cyber Hornet ridden round a gravity well's core with the real walk (owner, 2027-01-01:
  * "driving the hornet on a well kinda works but when you leave the y+ orientation, the bike starts to sink into the well
@@ -79,7 +80,8 @@ import { enterShip, exitShip, setThrottle, tickShip, useShip } from '../useShip'
 import { resetDownPresses } from '../downGravity'
 import { resetWellHold, wellField, wellHold, wellWalker } from '../wellHold'
 import { coreRadiusOf, sameRoom } from '../../lib/gravityWell/wellRules'
-import { groundOnWell, groundWellFollows, groundWellUp } from '../groundWell'
+import { groundOnWell, groundWellFollows, groundWellUp, WELL_FOLLOW_CELLS } from '../groundWell'
+import { followTau } from '../../lib/cameraFollow'
 import { newShard, type ShardModel } from 'sno-core/shards'
 import { withConstrain } from '../../lib/walkConstrain'
 import type { WorldItem } from '../useShards'
@@ -327,12 +329,47 @@ describe('a held turn at every stage', () => {
 })
 
 describe('the rig follows the ride round a well', () => {
-  it('on a well, a frame of the walk\'s own move however far; off it, never past 3 cells', async () => {
-    expect(groundWellFollows(3.7, 3.6)).toBe(false)
+  /**
+   * The rig's follow (scene/Scene.tsx) replayed on the walker's points, frame by frame, the avatar drawn at the point
+   * followed (lib/walkEye.ts walkEye): the least its distance from the core's centre over 6 s. `exactOnWell` false: the
+   * follow as it was before (a gap of 3 cells or more eased, as a jump).
+   */
+  async function drawnLow(cores: number, stage: number, dts: number[], exactOnWell: boolean): Promise<number> {
+    const mid = await onWell(cores)
+    setThrottle(stage)
+    let sm: V3 | null = null, low = Infinity, t = 0, k = 0
+    while (t < 6000) {
+      const dt = dts[k++ % dts.length]
+      frame(dt); t += dt
+      await land()
+      const p = from(mid)
+      if (!sm) sm = [...p] as V3
+      const gap = Math.abs(p[0] - sm[0]) + Math.abs(p[1] - sm[1]) + Math.abs(p[2] - sm[2])
+      if (gap < 3 || (exactOnWell && groundWellFollows(gap))) sm = [...p] as V3
+      else {
+        const e = 1 - Math.exp(-dt / 1000 / followTau(Math.hypot(p[0] - sm[0], p[1] - sm[1], p[2] - sm[2])))
+        sm = sm.map((x, i) => x + (p[i] - x) * e) as V3
+      }
+      if (t > 1000) low = Math.min(low, Math.hypot(...sm))
+    }
+    return low
+  }
+
+  it('before: eased, the bike drawn at 64 g/s and 30 frames a second sank into an 8-core well', async () => {
+    expect(await drawnLow(8, 2, [33.3], false)).toBeLessThan(coreRadiusOf(8) - 1)
+  }, 60_000)
+
+  for (const cores of [8, 32]) for (const stage of [1, 2, 3, 4]) for (const [label, dts] of Object.entries(DTS)) {
+    it(`${cores} cores, ${HORNET.steps[stage]} g/s, ${label}: the bike drawn on the surface all the way`, async () => {
+      expect(await drawnLow(cores, stage, dts, true)).toBeGreaterThan(coreRadiusOf(cores) - 0.02)
+    }, 60_000)
+  }
+
+  it('on a well up to WELL_FOLLOW_CELLS; off it, never past 3 cells', async () => {
+    expect(groundWellFollows(3.7)).toBe(false)
     await onWell(8)
     expect(groundOnWell()).toBe(true)
-    expect(groundWellFollows(3.7, 3.6)).toBe(true)
-    expect(groundWellFollows(6, 3)).toBe(false)
-    expect(groundWellFollows(3.7, NaN)).toBe(false)
+    expect(groundWellFollows(3.7)).toBe(true)
+    expect(groundWellFollows(WELL_FOLLOW_CELLS)).toBe(false)
   })
 })

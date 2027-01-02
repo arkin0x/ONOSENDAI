@@ -6,7 +6,7 @@
  * - SHARDS: MINE / FEED (terrain/BagShards.tsx);
  * - ITEMS: KEY ITEMS / OTHER LOOT, then KEY ITEMS' MINE / FEED / ARCHIVED, OTHER LOOT's kinds and its
  *   INVENTORY / ARCHIVED (hud/InventoryPanel.tsx);
- * - BLUEPRINTS: TOOLS / MATERIALS / SHARDS / OBTAINED / MY DESIGNS / BUILT (hud/blueprint/BlueprintsModal.tsx), on a phone
+ * - BLUEPRINTS: TOOLS / VEHICLES / MATERIALS / SHARDS / ALL / MY DESIGNS / BUILT (hud/blueprint/BlueprintsModal.tsx), on a phone
  *   in two rows of three (styles.css .bp-lists).
  * SHARDS' folder chips (hud/FolderChips.tsx) wear the same chip class, so they are the same size.
  *

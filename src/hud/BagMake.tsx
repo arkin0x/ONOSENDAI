@@ -247,7 +247,7 @@ useTerrain.subscribe((s, prev) => {
   })
 })
 
-// CAPTURE FROM TERRAIN in the blueprint tool opened from MAKE: the bag goes, so the build can be aimed at.
+// CAPTURE FROM THE WORLD in the blueprint tool opened from MAKE: the bag goes, so the build can be aimed at.
 useBlueprintTool.subscribe((s, prev) => {
   if (s.capturing && !prev.capturing && useTerrain.getState().sheet) useTerrain.getState().setSheet(false)
 })

@@ -464,12 +464,12 @@ describe('the floating drops are lit as the blocks round them, and smaller', () 
     const f = new DropField()
     f.update(field, drops, 1)
     for (const k of f.kinds.values()) {
-      expect(k.material.uniforms.shipGlowN).toBe(shipGlowUniforms.shipGlowN)
-      expect(k.material.uniforms.uLamp).toBe(f.lamp)
-      expect(k.material.vertexShader).toContain('if (shipGlowN > 0)')
+      expect(k.material!.uniforms.shipGlowN).toBe(shipGlowUniforms.shipGlowN)
+      expect(k.material!.uniforms.uLamp).toBe(f.lamp)
+      expect(k.material!.vertexShader).toContain('if (shipGlowN > 0)')
       // Together never past SHIP_GLOW_MOST of its colour, as on the blocks: no white wash in a tunnel.
-      expect(k.material.vertexShader).toContain(`${SHIP_GLOW_MOST.toFixed(3)} / max(`)
-      expect(k.material.fragmentShader).toContain('vLight')
+      expect(k.material!.vertexShader).toContain(`${SHIP_GLOW_MOST.toFixed(3)} / max(`)
+      expect(k.material!.fragmentShader).toContain('vLight')
     }
     f.dispose()
   })

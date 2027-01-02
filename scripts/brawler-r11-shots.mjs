@@ -274,7 +274,7 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || process.e
   })
   await ev(async () => { (await import('/src/terrain/bagOpen.ts')).useBagOpen.setState({ tab: 'blueprints', blueprintsList: 'vehicles' }) })
   await page.waitForTimeout(2000)
-  const tabs = await page.evaluate(() => [...document.querySelectorAll('button')].map((b) => b.textContent?.trim() ?? '').filter((t) => /^(TOOLS|VEHICLES|MATERIALS|SHARDS|OBTAINED|MY DESIGNS|BUILT) ?\d+$/.test(t)))
+  const tabs = await page.evaluate(() => [...document.querySelectorAll('button')].map((b) => b.textContent?.trim() ?? '').filter((t) => /^(TOOLS|VEHICLES|MATERIALS|SHARDS|ALL|MY DESIGNS|BUILT) ?\d+$/.test(t)))
   check(name, 'BLUEPRINTS: TOOLS, VEHICLES, MATERIALS, SHARDS first', /^TOOLS/.test(tabs[0] ?? '') && /^VEHICLES/.test(tabs[1] ?? '') && /^MATERIALS/.test(tabs[2] ?? '') && /^SHARDS/.test(tabs[3] ?? ''), JSON.stringify(tabs))
   await shot('bag-blueprints')
   }

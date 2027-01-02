@@ -98,6 +98,7 @@ import { facingTurn, headingPair, standingTurn } from '../lib/facing'
 import { anchorCentre, GRID_RADIUS, placeCentre, renderDirection, type AxisDirection, type Position } from '../lib/space'
 import { REST_FLOOR } from '../store/walkWalls'
 import { upOf } from '../lib/walkDown'
+import { groundWellUpRender } from '../store/groundWell'
 import { walkDown } from '../store/useWalk'
 import { AvatarRest, easeRest, restShift, upOfAxis, useRestDrop } from './useRestDrop'
 import { useLiveOf } from '../store/liveState'
@@ -348,9 +349,14 @@ export function Avatar(): JSX.Element | null {
     const up = renderDirection(useCyberspace.getState().axes(), 'y')
     if (walking) {
       // Where WALK stands you (store/walkFluid.ts groundFluid), the icosahedron lifted onto it along your gravity.
-      const wu = upOf(walkDown())
-      const r = renderDirection(useCyberspace.getState().axes(), wu.axis)
-      g.position.copy(walkEye).addScaledVector(upVec.set(r[0] * wu.dir, r[1] * wu.dir, r[2] * wu.dir), lift)
+      // A ground vehicle on a gravity well (store/groundWell.ts): along the well's up where it rides. Along the walk's
+      // six-way down it was the world's up there, and the bike sank into the core as it rode round to the underside.
+      if (groundWellUpRender(useCyberspace.getState().axes(), upVec)) g.position.copy(walkEye).addScaledVector(upVec, lift)
+      else {
+        const wu = upOf(walkDown())
+        const r = renderDirection(useCyberspace.getState().axes(), wu.axis)
+        g.position.copy(walkEye).addScaledVector(upVec.set(r[0] * wu.dir, r[1] * wu.dir, r[2] * wu.dir), lift)
+      }
       wasWalking.current = true
       const p = proven.current
       if (p) {

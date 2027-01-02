@@ -229,6 +229,9 @@ beforeAll(async () => {
   show('mining', { tab: 'resources' })
   show('blueprints', { tab: 'blueprints' })
   show('blueprints-held', { tab: 'blueprints', blueprintsList: 'held' })
+  // A player holding most of the game's blueprints counts in two digits on every button (the owner's bag, 2027-01-01:
+  // MATERIALS 15; TOOLS past 10): the rows must still hold, icons and all.
+  views['blueprints-two-digits'] = views.blueprints!.replace(/(class="chiptabs__count">)\d+</g, '$188<')
   show('shards', { tab: 'shards' })
   show('shards-feed', { tab: 'shards', source: 'feed' })
   show('items-keys', { tab: 'items' })

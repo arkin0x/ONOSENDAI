@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { coordToHex } from 'cyberspace-core'
-import { landfallCoord, landfallCoordApprox, coordToLatLon, gpsToDataspaceXyz } from '../landfall'
+import { landfallCoord, landfallCoordApprox, landfallCoordApproxInto, coordToLatLon, gpsToDataspaceXyz } from '../landfall'
+import { bigToBytes32 } from '../headers'
 
 // DECK-0001 v3 §1.2 golden vectors (mainnet block hashes).
 const VECTORS: Array<[number, string, string, number, number]> = [
@@ -64,5 +65,25 @@ describe('gpsToDataspaceXyz', () => {
     expect(gpsToDataspaceXyz(95, 0)).toEqual(gpsToDataspaceXyz(90, 0))
     expect(gpsToDataspaceXyz(0, 180)).toEqual(gpsToDataspaceXyz(0, -180))
     expect(gpsToDataspaceXyz(0, 540)).toEqual(gpsToDataspaceXyz(0, 180))
+  })
+})
+
+describe('landfallCoordApproxInto (the header worker path)', () => {
+  // What would go wrong without this: the faster path places a landfall star
+  // somewhere other than landfallCoordApprox does, and the line from the header
+  // files disagrees with the line from the relay and with every earlier build.
+  it('writes exactly the bytes of landfallCoordApprox for 20,000 block hashes and the extremes', () => {
+    let state = 0x9e3779b9
+    const next = (): number => { state ^= state << 13; state ^= state >>> 17; state ^= state << 5; return state >>> 0 }
+    const hashes: Uint8Array[] = [new Uint8Array(32), new Uint8Array(32).fill(0xff)]
+    for (let n = 0; n < 20_000; n++) hashes.push(Uint8Array.from({ length: 32 }, () => next() & 0xff))
+    const out = new Uint8Array(40).fill(0xaa)
+    for (const h of hashes) {
+      const hex = Array.from(h, (b) => b.toString(16).padStart(2, '0')).join('')
+      landfallCoordApproxInto(h, out, 4)
+      expect([...out.subarray(4, 36)]).toEqual([...bigToBytes32(landfallCoordApprox(hex))])
+    }
+    // Nothing outside its 32 bytes is touched.
+    expect([...out.subarray(0, 4), ...out.subarray(36)]).toEqual([0xaa, 0xaa, 0xaa, 0xaa, 0xaa, 0xaa, 0xaa, 0xaa])
   })
 })

@@ -3523,8 +3523,8 @@ export function chunkKeyHere(s: TerrainSession | null = terrainSession): string 
  */
 export function terrainRefusal(): string | null {
   const cs = useCyberspace.getState()
-  return cs.spectate !== null ? 'Stop watching first: TERRAIN builds near your own avatar.'
-    : cs.exploreIndex !== null ? 'Back to your live head first: TERRAIN builds near your own avatar.'
+  return cs.spectate !== null ? 'Stop watching first: GO starts at your own avatar.'
+    : cs.exploreIndex !== null ? 'Back to your live head first: GO starts at your own avatar.'
       : rideUnderWay(cs) ? 'Wait until the ride lands.'
         : useShards.getState().pending && !crossingIntoGo() ? 'Place or cancel what is lined up first.'
           : null
@@ -3532,7 +3532,7 @@ export function terrainRefusal(): string | null {
 
 /** Say why TERRAIN will not open, in a short toast. */
 export function refuseTerrain(why: string): void {
-  useToast.getState().show({ label: 'TERRAIN', meta: why, mark: 'build', ms: BRIEF_TOAST_MS })
+  useToast.getState().show({ label: 'GO', meta: why, mark: 'build', ms: BRIEF_TOAST_MS })
 }
 
 // The field follows you, in every mode: your place (the walk's gibson while walking), plane and identity.

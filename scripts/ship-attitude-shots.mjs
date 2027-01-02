@@ -18,7 +18,7 @@
  *   13-upside-down-after-left  half a loop again, then a drag left: to the ship's left, on screen too
  *   14-rightship-shown         RIGHT SHIP under the compass while tipped (clear of the compass and every chip)
  *   15-rightship-mid           pressed: part way round
- *   16-rightship-done          upright, the heading kept, the button faded
+ *   16-rightship-done          upright, the heading kept, the button LOCK UPRIGHT (unlocked)
  *
  * The page's clock is this script's. LOCAL only: a throwaway identity, every other host refused, every socket answered
  * here, nothing published. The well is this page's own, in no bag.
@@ -137,7 +137,7 @@ async function fly(size) {
     const dn = Math.hypot(...off) || 1
     // The ship's top against the way out from the core (1: belly to the core), and against the world's up.
     const belly = (at.up[0] * off[0] + at.up[1] * off[1] + at.up[2] * off[2]) / dn
-    return { att: at.on, up: [...at.up], nose: [...at.nose], belly, worldUp: at.up[1], eases: o.orbitEasesPull(), shows: document.querySelector('.rightship.is-on') !== null, held: o.orbitHeld(), fade: o.orbitTube.fade, edge: o.orbitTube.edge, R: o.orbitTube.R, d: Math.hypot(...off), speed: Math.hypot(w.velocity.x, w.velocity.y, w.velocity.z) * w.stepGibsons, chip, crab, mine: o.orbitTube.key === window.__wellKey, docked: o.useOrbitDocked.getState().docked }
+    return { att: at.on, up: [...at.up], nose: [...at.nose], belly, worldUp: at.up[1], eases: o.orbitEasesPull(), shows: document.querySelector('.rightship.is-on.is-right') !== null, held: o.orbitHeld(), fade: o.orbitTube.fade, edge: o.orbitTube.edge, R: o.orbitTube.R, d: Math.hypot(...off), speed: Math.hypot(w.velocity.x, w.velocity.y, w.velocity.z) * w.stepGibsons, chip, crab, mine: o.orbitTube.key === window.__wellKey, docked: o.useOrbitDocked.getState().docked }
   })
   const view = async (behind) => page.evaluate(async (behind) => {
     const fv = await import('/src/store/followView.ts'), vt = await import('/src/store/viewToggle.ts')
@@ -337,9 +337,9 @@ async function fly(size) {
   const mid = await shot('15-rightship-mid', 'RIGHT SHIP pressed: part way round')
   check(`${size}: part way round`, mid.worldUp > before.worldUp + 0.1 && mid.worldUp < 0.99, `${before.worldUp.toFixed(3)} -> ${mid.worldUp.toFixed(3)}`)
   await run(900)
-  const done = await shot('16-rightship-done', 'upright, the button gone')
+  const done = await shot('16-rightship-done', 'upright, the button LOCK UPRIGHT')
   const flat = (v) => { const n = Math.hypot(v[0], v[2]) || 1; return [v[0] / n, 0, v[2] / n] }
-  check(`${size}: upright, heading kept, button gone`, done.worldUp > 0.999 && !done.shows && dotv(flat(done.nose), flat(before.nose)) > 0.99, `top up ${done.worldUp.toFixed(4)}`)
+  check(`${size}: upright, heading kept, RIGHT SHIP gone`, done.worldUp > 0.999 && !done.shows && dotv(flat(done.nose), flat(before.nose)) > 0.99, `top up ${done.worldUp.toFixed(4)}`)
   writeFileSync(`${OUT}/${size}-attitude.json`, JSON.stringify({ loop, before, mid, done, boxes }, null, 1))
   await ctx.close()
 }

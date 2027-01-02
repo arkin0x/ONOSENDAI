@@ -14,6 +14,7 @@ import { blockName } from '../terrain/blocks'
 import { VOIDSIREN_NAME } from '../voidsiren/recipe'
 import { AMMO_CAN_CARD_ID, AMMO_CAN_NAME, AMMO_CAN_WHAT } from '../ships/ammoCan'
 import { markerItemName } from '../marker/markerRecipe'
+import { MARKER_TIERS, tierName } from '../marker/markerTiers'
 
 /** The game as a blueprint's maker: never a key, shown as ONOSENDAI. */
 export const GAME_MAKER = 'onosendai'
@@ -64,14 +65,19 @@ export const AURORA_CARD_ID = 'game:aurora'
 /** What its prize is called. */
 export const AURORA_NAME = 'The Aurora'
 /** What the Aurora's blueprint says where DEPLOY would be. */
-export const AURORA_NO_DEPLOY = 'Everyone gets this one. Place the Aurora and it colors the sky of the h12 region you are in.'
+export const AURORA_NO_DEPLOY = 'Place the Aurora and it colors the sky of the h12 region you are in.'
 /** The Region Marker's card id in BLUEPRINTS: one per identity (DECK-0010 §8.19). Its recipe, key and lookup: lib/marker/markerRecipe.ts. */
 export const MARKER_CARD_ID = 'game:region-marker'
 /** The Region Marker's name. */
 export const MARKER_PRIZE_NAME = 'The Region Marker'
 /** What the Region Marker's blueprint says where DEPLOY would be, and what it does where it waits (its designer's words, 2026-12-28). */
 export const MARKER_WHAT = 'Plant it and the region you are in takes the name you give it. Everyone who comes here sees that name on a chip and on the walls as they enter and leave. Pick it up whenever you like.'
-export const MARKER_NO_DEPLOY = `Everyone gets this one. ${MARKER_WHAT}`
+export const MARKER_NO_DEPLOY = MARKER_WHAT
+/**
+ * The sizes a game blueprint's builds come in, in its row's words, or undefined for one of one size: the Region
+ * Marker's seven share its blueprint (lib/marker/markerRecipe.ts MARKER_TIER_RECIPES), "7, Chunk to Sector".
+ */
+export const gameSizes = (cardId?: string): string | undefined => (cardId === MARKER_CARD_ID ? `${MARKER_TIERS.length}, ${tierName(MARKER_TIERS[0])} to ${tierName(MARKER_TIERS[MARKER_TIERS.length - 1])}` : undefined)
 /** The Voidsiren's card id in BLUEPRINTS: one per identity. Its recipe, key and lookup: lib/voidsiren/recipe.ts. */
 export const VOIDSIREN_CARD_ID = 'game:voidsiren'
 /** What the Voidsiren's blueprint says where DEPLOY would be. */
@@ -82,10 +88,10 @@ export const MISSILE_NAME = 'Missiles'
 /** What the Missile Battery's blueprint is called: its prize is missiles, 400 of them (gamePrizeName). */
 export const BATTERY_NAME = 'Missile Battery'
 /** What the pod's and the missile's blueprints say where DEPLOY would be. */
-export const POD_NO_DEPLOY = 'Everyone gets this one. The Swarm Pod fires missiles at whatever you aim at.'
-export const MISSILE_NO_DEPLOY = 'Everyone gets this one. Fifty missiles for the Swarm Pod.'
+export const POD_NO_DEPLOY = 'The Swarm Pod fires missiles at whatever you aim at.'
+export const MISSILE_NO_DEPLOY = 'Fifty missiles for the Swarm Pod.'
 /** What the Missile Battery's blueprint says there. */
-export const BATTERY_NO_DEPLOY = 'Everyone gets this one. Four hundred missiles for the Swarm Pod in one smash.'
+export const BATTERY_NO_DEPLOY = 'Four hundred missiles for the Swarm Pod in one smash.'
 /** The Salvages' card ids in BLUEPRINTS, by tier (lib/salvage/salvage.ts): each comes when its own condition is met (gameBlueprint.ts). */
 export const SALVAGE_CARD_IDS = { 1: 'game:salvage-1', 2: 'game:salvage-2', 3: 'game:salvage-3' } as const
 /** Their recipes' keys and lookups (drafted as DECK-0010 §8.15; checked by test against the real derivation). */
@@ -103,9 +109,9 @@ export const salvageOfCard = (cardId?: string): 0 | SalvageTier => SALVAGE_TIERS
 export const salvageWhat = (tier: SalvageTier): string =>
   `On the Compiler, ${SALVAGE_SHARES[tier] * 100}% of a smash comes back.${tier > BUILT_IN.pod ? ` On the Swarm Pod, ${SALVAGE_SHARES[tier] * 100}% of missiles bring back a block.` : ''}`
 /** What a game blueprint says where DEPLOY would be. */
-export const GAME_NO_DEPLOY = 'Everyone gets this one. The Compiler can smash a 16x16x16 blueprint build with speed and style.'
+export const GAME_NO_DEPLOY = 'The Compiler can smash a 16x16x16 blueprint build with speed and style.'
 /** What the Quarry Charge's blueprint says there. */
-export const QUARRY_NO_DEPLOY = 'Everyone gets this one. Quarry Charges loosen all blocks in a 7x7x7 area so you can easily collect them.'
+export const QUARRY_NO_DEPLOY = 'Quarry Charges loosen all blocks in a 7x7x7 area so you can easily collect them.'
 /** What the Quarry Charge+'s says there. */
 export const QUARRY_PLUS_NO_DEPLOY = 'Quarry Charge+ loosens all blocks in a 15x15x15 area so you can easily collect them.'
 /** CONSTRUCTION on a game blueprint's card row (owner's wording, 2026-11-28), in place of "May be built anywhere". */
@@ -132,12 +138,12 @@ const gunShipName = (): string | undefined => SHIP_KINDS.find((k) => k.weapon?.i
 /** Whether a card is the game's own (never placed, never put in a chest). */
 export const isGameCard = (card: { source?: string }): boolean => card.source === 'game'
 /** What a material's blueprint says there. */
-export const materialNoDeploy = (about: string): string => `Everyone gets this one. ${about}`
+export const materialNoDeploy = (about: string): string => about
 /** What a game card says where DEPLOY would be: its own line. */
 export const gameNoDeploy = (card: { record?: { id?: string } }): string => {
   const id = card.record?.id
   const ship = shipByCard(id)
-  if (ship) return ship.about ? `Everyone gets this one. ${ship.about}` : SHIP_NO_DEPLOY
+  if (ship) return ship.about ?? SHIP_NO_DEPLOY
   const salvage = salvageOfCard(id)
   if (salvage) return salvageWhat(salvage)
   // The Gravity Well's is taught, not everyone's (lib/gravityWell/wellItem.ts): what it does, alone.
@@ -147,9 +153,9 @@ export const gameNoDeploy = (card: { record?: { id?: string } }): string => {
   return id === QUARRY_CARD_ID ? QUARRY_NO_DEPLOY : id === QUARRY_PLUS_CARD_ID ? QUARRY_PLUS_NO_DEPLOY : id === FLARE_CARD_ID ? FLARE_NO_DEPLOY : id === POD_CARD_ID ? POD_NO_DEPLOY : id === MISSILE_CARD_ID ? MISSILE_NO_DEPLOY : id === BATTERY_CARD_ID ? BATTERY_NO_DEPLOY : id === AURORA_CARD_ID ? AURORA_NO_DEPLOY : id === MARKER_CARD_ID ? MARKER_NO_DEPLOY : id === VOIDSIREN_CARD_ID ? VOIDSIREN_NO_DEPLOY : id === AMMO_CAN_CARD_ID ? AMMO_CAN_WHAT : GAME_NO_DEPLOY
 }
 /** What a ship's blueprint says there. */
-export const SHIP_NO_DEPLOY = 'Everyone gets this one. Tap its slot to get in, and again to get out.'
+export const SHIP_NO_DEPLOY = 'Tap its slot to get in, and again to get out.'
 /** What the beacon flare's blueprint says there. */
-export const FLARE_NO_DEPLOY = 'Everyone gets this one. The block in the bottom center sets the color of the flare.'
+export const FLARE_NO_DEPLOY = 'Light a signal that everyone in cyberspace sees for 10 minutes. Customize the color with a rare block.'
 /** Whether a prize is a beacon flare. */
 export const isFlarePrize = (p: { type: string; tool?: string }): p is { type: 'tool'; tool: 'beacon-flare'; block: number } => p.type === 'tool' && p.tool === 'beacon-flare'
 

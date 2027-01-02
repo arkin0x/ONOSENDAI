@@ -58,3 +58,19 @@ export function runBoot(steps: BootSteps, repairCapMs = REPAIR_CAP_MS): Promise<
       try { steps.onFail?.(err) } catch { /* the page's word is a courtesy; the console has it */ }
     })
 }
+
+/**
+ * How long boot.tsx may still wait for the stores before it draws anyway,
+ * counted from the start of the page, not from when the app's code has loaded
+ * (arkinox, 2027-01-02: "the ONOSENDAI logo ... is so much longer than it
+ * used to be, like 20 seconds"). A database that does not answer first holds
+ * the kv step for its own wait (kvStore HYDRATE_WAIT_MS, 8 s), and the first
+ * draw used to wait its whole `waitMs` again after that, so the wordmark
+ * stayed up for both, about 20 s on a phone. Now the two share one deadline:
+ * whatever the page has already spent comes off the draw's wait, which never
+ * drops below `floorMs`, enough for a store that answers to be read first.
+ */
+export function firstDrawWait(sinceStartMs: number, waitMs: number, floorMs: number): number {
+  const left = waitMs - (Number.isFinite(sinceStartMs) ? Math.max(0, sinceStartMs) : 0)
+  return Math.max(floorMs, left)
+}

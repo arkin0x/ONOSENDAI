@@ -19,7 +19,7 @@
 
 import { useEffect, useMemo, useRef } from 'react'
 import { useFrame, useThree } from '@react-three/fiber'
-import { BoxGeometry, BufferAttribute, BufferGeometry, EdgesGeometry, type LineBasicMaterial, type LineSegments, type PerspectiveCamera, type Points } from 'three'
+import { BoxGeometry, BufferAttribute, BufferGeometry, EdgesGeometry, type LineBasicMaterial, type LineSegments, type Mesh, type PerspectiveCamera, type Points } from 'three'
 import { itemCentre, type Position, type ViewAxes } from '../lib/space'
 import { ACCENT, WARN } from '../lib/palette'
 import { alignedOrigin, useCyberspace } from '../store/useCyberspace'
@@ -28,6 +28,7 @@ import { SURVEY_TIERS, edgeLabel, publicTier } from '../lib/marker/surveyZoom'
 import { drawnRegion, type DrawnRegion } from './DeployRegionBox'
 import { WorldLabel } from './WorldLabel'
 import { surveyCam } from './surveyCamState'
+import { UNIT_BOX, WALL_RENDER_ORDER, gridMaterial, setGrid, tickWallClock } from './Rooms'
 
 /** The sealed class's color (the marker's HUD cyan) and the public class's (amber), as the tier sheet draws them. */
 export const SURVEY_SEALED = ACCENT
@@ -35,6 +36,12 @@ export const SURVEY_PUBLIC = WARN
 /** The chosen tier's lines, and a tier nested inside it. */
 const CHOSEN_OPACITY = 0.95
 const NESTED_OPACITY = 0.34
+/**
+ * The chosen tier's walls: WALK's grid (scene/Rooms.tsx) on the region itself, the very box its outline is drawn from,
+ * in its class's color. Rooms' own walls stand down while the survey is up: they follow the 2^x zoom, not the tier,
+ * and showed a box two or four times the region's size round it (owner, 2027-01-01).
+ */
+export const SURVEY_WALL = 0.14
 /** How fast a tier eases to what it should show, seconds. */
 const EASE_S = 0.22
 /** On screen smaller than this (CSS px across) a tier draws nothing; its label needs LABEL_PX. */
@@ -60,6 +67,10 @@ interface TierProps {
 /** One tier: its lines and its label, eased to `want`. */
 function SurveyTier({ height, box, want, fade }: TierProps): JSX.Element | null {
   const lines = useRef<LineSegments>(null)
+  const wall = useRef<Mesh>(null)
+  const wallMaterial = useMemo(() => gridMaterial(), [])
+  useEffect(() => () => wallMaterial.dispose(), [wallMaterial])
+  const walled = useRef(0)
   const shown = useRef(0)
   const labelFade = useRef(0)
   const camera = useThree((s) => s.camera) as PerspectiveCamera
@@ -93,13 +104,31 @@ function SurveyTier({ height, box, want, fade }: TierProps): JSX.Element | null 
     const m = l.material as LineBasicMaterial
     m.opacity = o
     l.visible = o > 0.01
+    // The walls on the chosen tier only, eased with it: the nested tiers stay lines.
+    const w = wall.current
+    if (w) {
+      walled.current += ((want >= CHOSEN_OPACITY ? 1 : 0) - walled.current) * k
+      const wo = walled.current * fade.current * seen
+      w.visible = wo > 0.01
+      if (w.visible) {
+        tickWallClock()
+        wallMaterial.uniforms.opacity.value = SURVEY_WALL * wo
+      }
+    }
     const lab = Math.min(1, Math.max(0, (px - LABEL_PX) / (LABEL_PX * 0.5)))
     labelFade.current = Math.min(1, shown.current / CHOSEN_OPACITY) * fade.current * lab * (want > 0 ? 1 : 0)
   })
 
+  // The wall's grid measured from the box's own low corner, as Rooms measures its walls.
+  useEffect(() => {
+    if (!box) return
+    setGrid(wallMaterial, color, SURVEY_WALL, height, [box.centre[0] - box.size[0] / 2, box.centre[1] - box.size[1] / 2, box.centre[2] - box.size[2] / 2])
+  }, [box, color, height, wallMaterial])
+
   if (!box) return null
   return (
     <group name={`marker-survey-h${height}`}>
+      <mesh ref={wall} name={`marker-survey-wall-h${height}`} geometry={UNIT_BOX} material={wallMaterial} position={box.centre} scale={box.size} frustumCulled={false} renderOrder={WALL_RENDER_ORDER} visible={false} />
       <lineSegments ref={lines} geometry={EDGES} position={box.centre} scale={box.size} frustumCulled={false} renderOrder={9} visible={false}>
         <lineBasicMaterial color={color} toneMapped={false} transparent opacity={0} depthTest={false} depthWrite={false} fog={false} />
       </lineSegments>

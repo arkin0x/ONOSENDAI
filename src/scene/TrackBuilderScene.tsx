@@ -7,7 +7,7 @@
 
 import { useEffect, useMemo, useRef } from 'react'
 import { useFrame, useThree } from '@react-three/fiber'
-import { Group, Mesh, type Matrix4 } from 'three'
+import { Group, Mesh, type Material, type Matrix4 } from 'three'
 import { layCourse, type CourseStep } from '../lib/track/course'
 import { stepCourseSteps, type BuildStep } from '../lib/track/builder/build'
 import { ghostGlassMaterial, ghostMaterial, trackUniforms } from '../lib/track/mesh'
@@ -72,7 +72,7 @@ export function TrackBuilderScene(): JSX.Element | null {
   return <primitive object={group} />
 }
 
-function add(group: Group, kit: Parameters<typeof stepCourseSteps>[0], list: readonly BuildStep[], at: Matrix4, mat: Mesh['material'], glassMat: Mesh['material']): void {
+function add(group: Group, kit: Parameters<typeof stepCourseSteps>[0], list: readonly BuildStep[], at: Matrix4, mat: Material, glassMat: Material): void {
   const c = layCourse({ id: 'ghost', name: 'ghost', startS: 0, steps: steps(kit, list) }, at)
   for (const pl of c.placed) ghostPiece(group, pl, mat, glassMat)
 }

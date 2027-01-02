@@ -570,6 +570,17 @@ export class WellField {
     return best
   }
 
+  /**
+   * Core `i`'s surface, where a walker stands on it, if it is a standing core on `plane` near the anchor: its centre from
+   * the anchor (gibsons) into `out[0..2]` and the surface's radius into `out[3]`. False, and `out` untouched, otherwise.
+   * For a ground vehicle's step round it (wellWalk.ts rideRound).
+   */
+  surfaceOf(i: number, plane: number, out: Float64Array | number[]): boolean {
+    if (i < 0 || i >= this.n || this.near[i] === 0 || this.plane[i] !== plane || this.to[i] !== 1) return false
+    out[0] = this.cx[i]; out[1] = this.cy[i]; out[2] = this.cz[i]; out[3] = this.rc[i] + STAND
+    return true
+  }
+
   /** Whether the point `p` stands on a core: within io[SKIN] of a standing core's held sphere. */
   onCore(p: V3, plane: number): boolean {
     const skin = this.io[SKIN]

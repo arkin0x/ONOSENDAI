@@ -46,3 +46,14 @@ export function groundWellUpRender(axes: ViewAxes, out: { x: number; y: number; 
   out.x = x; out.y = y; out.z = z
   return true
 }
+
+/**
+ * Whether the rig follows the walker's point exactly this frame although it moved 3 cells or more (scene/Scene.tsx, the
+ * follow; L1 distances, render cells): `gap`, from the point followed to the walker's, and `moved`, how far the walker's
+ * point moved since the last frame. Off a well: never (the follow eases a jump of 3 or more, as ever). On a well, in
+ * the seat: when the gap is the walk's own move (no more than it, and a cell): at 128 g/s a frame's move is over 3
+ * cells, and eased, the point followed cut across the core's curve every frame and sank toward its centre.
+ */
+export function groundWellFollows(gap: number, moved: number): boolean {
+  return groundOnWell() && Number.isFinite(moved) && gap <= moved + 1
+}

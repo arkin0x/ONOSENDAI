@@ -1,4 +1,16 @@
 /**
+ * hornetWellSpeed.test.ts - the Cyber Hornet round a gravity well's core at every throttle stage (owner, 2027-01-01, on
+ * the preview: "Once I get above stage 1 throttle, the hornet starts going under the surface until it's in the center
+ * of the well spinning. Faster = closer to center", and "no matter how much I turn left or right I am unable to leave
+ * that axis"). Built on hornetWell.test.ts:
+ *
+ * - 10 s at each stage (32, 64, 96, 128 g/s) on an 8-core and a 32-core well, at 60 and 30 frames a second and an
+ *   uneven run of frames: the point rides the core's surface within a hair, the speed is the stage's;
+ * - a held turn at each stage turns the speed in the surface's own frame exactly as much as on a flat floor at that
+ *   speed (the same steering, the same grip);
+ * - the rig follows the walker's point exactly on a well however far a frame's move (groundWellFollows), and off a well
+ *   only as ever.
+ *
  * hornetWell.test.ts - the Cyber Hornet ridden round a gravity well's core with the real walk (owner, 2027-01-01:
  * "driving the hornet on a well kinda works but when you leave the y+ orientation, the bike starts to sink into the well
  * because it doesn't really know how to orient itself on the surface"; store/groundWell.ts).
@@ -58,7 +70,7 @@ import { clearWalkLook, takeWalkLookRad } from '../../lib/walkLook'
 import { ignite } from '../../lib/ships/ignition'
 import { useCalibration } from '../../lib/calibration'
 import { resetWalkClock } from '../../lib/stallDt'
-import { canonicalQuaternion, renderDirection, type Position, type ViewAxes } from '../../lib/space'
+import { canonicalQuaternion, type Position, type ViewAxes } from '../../lib/space'
 import { walkKeyDown, walkKeyUp, walkKeysReleased } from '../../hooks/useKeyboard'
 import { emptyInventory, withShip } from '../../lib/terrain/terrainDb'
 import { HORNET } from '../../lib/ships/shipDef'
@@ -67,7 +79,10 @@ import { enterShip, exitShip, setThrottle, tickShip, useShip } from '../useShip'
 import { resetDownPresses } from '../downGravity'
 import { resetWellHold, wellField, wellHold, wellWalker } from '../wellHold'
 import { coreRadiusOf, sameRoom } from '../../lib/gravityWell/wellRules'
-import { groundWellUp, groundWellUpRender } from '../groundWell'
+import { groundOnWell, groundWellFollows, groundWellUp } from '../groundWell'
+import { newShard, type ShardModel } from 'sno-core/shards'
+import { withConstrain } from '../../lib/walkConstrain'
+import type { WorldItem } from '../useShards'
 
 /** The app's own view in these tests: render axes are cyberspace's. */
 const AXES: ViewAxes = { right: { axis: 'x', dir: 1 }, up: { axis: 'y', dir: 1 }, out: { axis: 'z', dir: 1 } }
@@ -204,24 +219,120 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
+const DTS: Record<string, number[]> = { '60 fps': [16.7], '30 fps': [33.3], uneven: [8, 41, 16, 63, 25, 12, 33] }
 
-const DTS: Record<string, number[]> = { '60 fps': [16.7], uneven: [8, 41, 16, 63, 25, 12, 33] }
-describe('repro: speed', () => {
-  for (const cores of [8, 32]) for (const stage of [2, 4]) for (const [label, dts] of Object.entries(DTS)) for (const lag of [0, 300]) {
-    it(`${cores} cores stage ${stage} ${label} proofs ${lag}`, async () => {
+describe('every stage, 10 s, three frame rates', () => {
+  for (const cores of [8, 32]) for (const stage of [1, 2, 3, 4]) for (const [label, dts] of Object.entries(DTS)) {
+    it(`${cores} cores, ${HORNET.steps[stage]} g/s, ${label}: on the surface all the way, at the stage's speed`, async () => {
       const mid = await onWell(cores)
       const rc = coreRadiusOf(cores)
       setThrottle(stage)
-      let t = 0, k = 0, lo = 0, hi = 0, off = 0
+      let t = 0, k = 0, worst = 0, worstUp = 0
       while (t < 10_000) {
         const dt = dts[k++ % dts.length]
         frame(dt); t += dt
-        if (lag === 0 || Math.floor(t / lag) !== Math.floor((t - dt) / lag)) await land()
-        const h = Math.hypot(...from(mid)) - rc
-        lo = Math.min(lo, h); hi = Math.max(hi, h)
-        if (!wellWalker.onCore) off++
+        await land()
+        expect(useShip.getState().seated).toBe(HORNET)
+        expect(wellWalker.onCore).toBe(true)
+        const p = from(mid)
+        worst = Math.max(worst, Math.abs(Math.hypot(...p) - rc))
+        worstUp = Math.max(worstUp, angle(wellWalker.up, unit(p)))
       }
-      ;(await import("node:fs")).appendFileSync("/tmp/hornet-well-vitest/repro.log", `REPRO ${cores} ${stage} ${label} lag ${lag}: speed ${shipFlight.speed?.toFixed(1)} h ${lo.toFixed(3)}..${hi.toFixed(3)} offCore ${off} seated ${useShip.getState().seated?.id}\n`)
+      expect(worst).toBeLessThan(0.02)
+      expect(worstUp).toBeLessThan(0.5)
+      expect(shipFlight.speed).toBeGreaterThan(HORNET.steps[stage] * 0.97)
     }, 120_000)
   }
+})
+
+function prism(poly: Array<[number, number]>, x0: number, x1: number, name = 'Prism'): ShardModel {
+  const vertices: ShardModel['vertices'] = []
+  const P: V3[] = []
+  for (const x of [x0, x1]) for (const [y, z] of poly) P.push([x, y, z])
+  for (const q of P) {
+    const t = q.map((v) => Math.round(v * 120))
+    const p = t.map((v) => Math.floor(v / 120)) as V3
+    const r = t.map((v, n) => v - p[n] * 120) as V3
+    vertices.push(r.some((v) => v !== 0) ? { p, t: r, c: [1, 1, 1] } : { p, c: [1, 1, 1] })
+  }
+  const n = poly.length
+  const c: V3 = [0, 1, 2].map((i) => P.reduce((s, q) => s + q[i], 0) / P.length) as V3
+  const faces: Array<[number, number, number]> = []
+  const add = (a: number, b: number, d: number): void => {
+    const u = [0, 1, 2].map((i) => P[b][i] - P[a][i]), v = [0, 1, 2].map((i) => P[d][i] - P[a][i])
+    const nrm = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]]
+    const out = [0, 1, 2].reduce((s, i) => s + nrm[i] * (P[a][i] - c[i]), 0)
+    faces.push(out >= 0 ? [a, b, d] : [a, d, b])
+  }
+  for (let i = 1; i < n - 1; i++) { add(0, i, i + 1); add(n, n + i, n + i + 1) }
+  for (let i = 0; i < n; i++) { const j = (i + 1) % n; add(i, j, n + j); add(i, n + j, n + i) }
+  return withConstrain({ ...newShard(name), mode: 'solid', vertices, faces }, 'all')
+}
+
+/** On a flat floor of one placed shard, one under the start, in the Hornet facing -Z. */
+async function onFloor(): Promise<void> {
+  const inv = withShip({ ...emptyInventory(), counts: { 5: 4 }, hotbar: [0, 5, 0, 0, 0, 0, 0, 0, 0] }, HORNET, 'granted')
+  useTerrain.setState({ active: true, sheet: false, inventory: { ...inv, slot: 0 } })
+  const plane = useCyberspace.getState().plane as WorldItem['plane']
+  const items: WorldItem[] = [{ key: 'f', type: 'shard', at: { x: start.x, y: start.y - 1n, z: start.z }, plane, height: 84, mine: false, shard: prism([[0, 400], [0, -6000], [-1, -6000], [-1, 400]], -3000, 3000, 'Floor') }]
+  useShards.setState({ worldItems: () => items })
+  useWalk.getState().setGravity(true)
+  useWalk.getState().enter()
+  useCyberspace.setState({ screenAxes: AXES })
+  frame(16)
+  await wallsBuilt()
+  expect(enterShip(HORNET)).toBe(true)
+  ignite(HORNET.ignition, performance.now() - 10_000)
+  face(0)
+}
+
+/**
+ * Up to the stage's speed, then D held 1 s: how far the speed's way fell behind the facing's, degrees, each laid on the
+ * surface where the bike is (the floor's, or the core's there). The facing turns at the steering's rate and the speed
+ * follows it at the ride's grip, so this is the grip's lag: the same wherever the ride is the same.
+ */
+async function lagAfterTurn(mid: Position | null, stage: number): Promise<number> {
+  setThrottle(stage)
+  for (let t = 0; t < 4000; t += 16.7) { frame(16.7); await land() }
+  walkKeyDown(key('KeyD'))
+  for (let n = 0; n < 60; n++) { frame(16.7); await land() }
+  walkKeyUp('KeyD', false)
+  const u: V3 = mid ? unit(from(mid)) : [0, 1, 0]
+  const v = fluidState().v, f = walkFacing.forward
+  const vv: V3 = [v.x, v.y, v.z], ff: V3 = [f.x, f.y, f.z]
+  const vt = unit(vv.map((x, i) => x - dot(vv, u) * u[i]) as V3), ft = unit(ff.map((x, i) => x - dot(ff, u) * u[i]) as V3)
+  return angle(vt, ft)
+}
+
+/** The flat floor's lag at each stage, measured once (the first test that asks). */
+const flatLag = new Map<number, number>()
+
+describe('a held turn at every stage', () => {
+  for (const stage of [1, 2, 3, 4]) {
+    it(`${HORNET.steps[stage]} g/s on a flat floor: the facing turns, the speed follows it`, async () => {
+      await onFloor()
+      const lag = await lagAfterTurn(null, stage)
+      expect(lag).toBeGreaterThan(5)
+      expect(lag).toBeLessThan(80)
+      flatLag.set(stage, lag)
+    }, 60_000)
+    for (const cores of [8, 32]) it(`${HORNET.steps[stage]} g/s on a ${cores}-core well: the speed turns exactly as on the flat floor`, async () => {
+      const flat = flatLag.get(stage)
+      expect(flat, 'the flat floor measured first').toBeDefined()
+      const mid = await onWell(cores)
+      expect(Math.abs((await lagAfterTurn(mid, stage)) - flat!)).toBeLessThan(1)
+      expect(wellWalker.onCore).toBe(true)
+    }, 60_000)
+  }
+})
+
+describe('the rig follows the ride round a well', () => {
+  it('on a well, a frame of the walk\'s own move however far; off it, never past 3 cells', async () => {
+    expect(groundWellFollows(3.7, 3.6)).toBe(false)
+    await onWell(8)
+    expect(groundOnWell()).toBe(true)
+    expect(groundWellFollows(3.7, 3.6)).toBe(true)
+    expect(groundWellFollows(6, 3)).toBe(false)
+    expect(groundWellFollows(3.7, NaN)).toBe(false)
+  })
 })

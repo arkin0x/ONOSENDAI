@@ -148,6 +148,8 @@ export function wellStep(b: WellBody, env: WellStepEnv): void {
     if (b.onCore) lockCore(b, env.field, -1)
     env.field.gravityAt(p, env.plane, env.down, G, env.field.pulls)
   }
+  // A ground vehicle standing on a core: round it exactly, as on the flat (rideRound).
+  if (env.carry && b.onCore && b.grounded && b.core >= 0 && rideRound(b, env)) return
   // Standing on a face: gripped (GRIP_STATIC) unless the pull along it is too strong. N is the part of G pressing the
   // walker into the faces it stands on, Gt the rest; a face G no longer presses it into does not count.
   const press = wellScratch.press
@@ -261,6 +263,77 @@ export function wellStep(b: WellBody, env: WellStepEnv): void {
   b.grounded = false
   b.onCore = false
   b.core = -1
+}
+
+const ride = { c: new Float64Array(4), n: vec3(), w: vec3() }
+
+/**
+ * A ground vehicle on a core (env.carry, standing on it): the step as on flat ground, in the plane the surface has where
+ * it stands, and the move along the surface itself (owner, 2027-01-01, on the preview: above the first stage the bike
+ * went down into the well, and at speed a held turn could not leave the circle it rode).
+ *
+ * | Part | Here | Before (the walker's step, still every walker's) |
+ * |---|---|---|
+ * | the speed | only along the surface, square to the normal where it stands | G added, then the part into the core taken out |
+ * | toward the wish | the wish laid on that plane at its own size, the speed moved toward it at the ride's rate (as lib/fluidWalk.ts accelerate on the flat) | split by G, the wish as laid at the frame's start |
+ * | the move | round the core's centre by the arc it covers, the speed turned with it, exactly (a great circle's step): the height kept to the hair, the speed's size kept, and its way turned as the surface turns under it and nothing else, as the look is (scene/wellRoll.ts, the shortest turn of the up) | a straight step, then snapped back to the surface |
+ *
+ * False, and nothing done, when this step is not one: the core not standing here, G not pressing it there, or the speed
+ * leaving the surface (a jump): then the walker's step.
+ */
+function rideRound(b: WellBody, env: WellStepEnv): boolean {
+  const c = ride.c
+  if (!env.field.surfaceOf(b.core, env.plane, c)) return false
+  const p = b.p, v = b.v, n = ride.n, G = wellScratch.G
+  const R = c[3]
+  let nx = p[0] - c[0], ny = p[1] - c[1], nz = p[2] - c[2]
+  const d = Math.sqrt(nx * nx + ny * ny + nz * nz)
+  if (d < 1e-9 || R < 1e-9) return false
+  nx /= d; ny /= d; nz /= d
+  // Leaving it (a jump), or no longer pressed there: the walker's step.
+  if (v[0] * nx + v[1] * ny + v[2] * nz >= LEAVE_SPEED || G[0] * nx + G[1] * ny + G[2] * nz >= 0) return false
+  n[0] = nx; n[1] = ny; n[2] = nz
+  const dt = env.dt
+  // The speed along the surface.
+  const vn = v[0] * nx + v[1] * ny + v[2] * nz
+  let tx = v[0] - vn * nx, ty = v[1] - vn * ny, tz = v[2] - vn * nz
+  // The wish laid on the surface here, at its own size.
+  const wv = env.wish, w = ride.w
+  const full = Math.sqrt(wv[0] * wv[0] + wv[1] * wv[1] + wv[2] * wv[2])
+  const pushing = full > 0
+  if (pushing) {
+    const wn = wv[0] * nx + wv[1] * ny + wv[2] * nz
+    w[0] = wv[0] - wn * nx; w[1] = wv[1] - wn * ny; w[2] = wv[2] - wn * nz
+    const flat = Math.sqrt(w[0] * w[0] + w[1] * w[1] + w[2] * w[2])
+    if (flat > 1e-9) { const kk = full / flat; w[0] *= kk; w[1] *= kk; w[2] *= kk } else { w[0] = 0; w[1] = 0; w[2] = 0 }
+  } else { w[0] = 0; w[1] = 0; w[2] = 0 }
+  const rate = pushing ? env.accel : env.decel
+  const dx = w[0] - tx, dy = w[1] - ty, dz = w[2] - tz
+  const dl = Math.sqrt(dx * dx + dy * dy + dz * dz)
+  const most = rate * dt
+  if (dl <= most) { tx = w[0]; ty = w[1]; tz = w[2] } else if (dl > 0) { const kk = most / dl; tx += dx * kk; ty += dy * kk; tz += dz * kk }
+  // Round the centre by the arc the speed covers: about n x t, by |t| dt / R; the speed turned the same.
+  const speed = Math.sqrt(tx * tx + ty * ty + tz * tz)
+  if (speed > 1e-9) {
+    const ux = tx / speed, uy = ty / speed, uz = tz / speed
+    const a = (speed * dt) / R
+    const ca = Math.cos(a), sa = Math.sin(a)
+    // In the plane of n and u: n' = n cos a + u sin a, u' = u cos a - n sin a.
+    const mx = nx * ca + ux * sa, my = ny * ca + uy * sa, mz = nz * ca + uz * sa
+    const vx = ux * ca - nx * sa, vy = uy * ca - ny * sa, vz = uz * ca - nz * sa
+    p[0] = c[0] + mx * R; p[1] = c[1] + my * R; p[2] = c[2] + mz * R
+    v[0] = vx * speed; v[1] = vy * speed; v[2] = vz * speed
+    n[0] = mx; n[1] = my; n[2] = mz
+  } else {
+    p[0] = c[0] + nx * R; p[1] = c[1] + ny * R; p[2] = c[2] + nz * R
+    v[0] = 0; v[1] = 0; v[2] = 0
+  }
+  // The normal where it stands now (the up the ride reads: store/walkFluid.ts), standing on the same core.
+  const out = wellScratch.n
+  out[0] = n[0]; out[1] = n[1]; out[2] = n[2]
+  b.grounded = true
+  b.onCore = true
+  return true
 }
 
 /** Leaving a core faster than this, gibsons a second, is leaving it (a jump): it is not drawn back to the surface. */

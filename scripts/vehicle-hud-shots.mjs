@@ -61,6 +61,12 @@ const PARTS = {
   // A racer's own HUD pieces where a branch has them (UNDERTOW's chevrons, APSIS's and NOCTURNE's).
   'racer hud': '.undertow-hud, .racer-hud, .apsis-hud, .nocturne-hud',
 }
+/** On foot, out of the vehicle: the chips at the top left and everything else the HUD draws there. */
+const FOOT_PARTS = {
+  chip: PARTS.chip, earth: PARTS.earth,
+  hotbar: '.terrain-hotbar', 'bottom row': '.terraindock', compass: '.compassdock .compass-3d', menu: '.hamburger-menu',
+  chat: '.chatdock__chip', stick: '.walkside', 'look pad': '.orbsquare.walklook', tools: '.terrain-tools',
+}
 /** What must be gone while riding. */
 const GONE = { hotbar: '.terrain-hotbar', 'bottom row': '.terraindock', menu: '.hamburger-menu', chat: '.chatdock, .chatdock__chip', compass: '.compassdock .compass-3d' }
 
@@ -185,7 +191,7 @@ for (const screen of SCREENS.filter((x) => !wanted.length || wanted.includes(x.n
   check(name, 'riding at speed with the lap timer running', st.riding && st.speed > 20 && st.lap !== null, JSON.stringify(st))
 
   /** Every part's boxes and the check: none crosses another, none leaves the screen, the gone parts gone. */
-  const overlapCheck = async (where) => {
+  const overlapCheck = async (where, foot = false) => {
     const measure = () => page.evaluate(([PARTS, GONE]) => {
       const seen = (e) => {
         const cs = getComputedStyle(e)
@@ -219,8 +225,12 @@ for (const screen of SCREENS.filter((x) => !wanted.length || wanted.includes(x.n
       }
       const gone = {}
       for (const [part, sel] of Object.entries(GONE)) gone[part] = [...document.querySelectorAll(sel)].some((e) => seen(e) && e.getBoundingClientRect().width > 0)
-      return { boxes, gone, vw: innerWidth, vh: innerHeight }
-    }, [PARTS, GONE])
+      // The chips of the top-left stack outside the status row (its own chips wrap beside the compass as ever), and where
+      // each row of them starts: the stack runs across, side by side.
+      const stackChips = [...document.querySelectorAll('.instruments .chamfered')].filter((e) => seen(e) && !e.parentElement?.closest('.instruments .chamfered') && !e.closest('.statusrow') && e.getBoundingClientRect().width > 0)
+        .map((e) => { const r = e.getBoundingClientRect(); return { chip: (e.textContent ?? '').trim().slice(0, 24) || e.className.toString().split(/\s+/)[0], x: Math.round(r.left), y: Math.round(r.top), r: Math.round(r.right) } })
+      return { boxes, gone, stackChips, vw: innerWidth, vh: innerHeight }
+    }, [foot ? FOOT_PARTS : PARTS, foot ? {} : GONE])
     const cross = (boxes) => {
       const hits = [], passing = []
       for (let i = 0; i < boxes.length; i++) for (let j = i + 1; j < boxes.length; j++) {
@@ -243,12 +253,19 @@ for (const screen of SCREENS.filter((x) => !wanted.length || wanted.includes(x.n
     if (passing.length) console.log(`[${name}]   ${where}: a marker on its place passes under: ${passing.join(', ')}`)
     const off = boxes.filter((b) => b.x < -0.5 || b.y < -0.5 || b.x + b.w > vw + 0.5 || b.y + b.h > vh + 0.5).map((b) => b.part)
     const shown = Object.entries(gone).filter(([, v]) => v).map(([k]) => k)
-    const need = ['steer', 'throttle', 'jump', 'look', 'exit', 'view', 'lap'].filter((p) => !boxes.some((b) => b.part === p))
+    const need = (foot ? [] : ['steer', 'throttle', 'jump', 'look', 'exit', 'view', 'lap']).filter((p) => !boxes.some((b) => b.part === p))
+    if (!foot && !got.stackChips.some((c) => /EXIT/.test(c.chip))) need.push('EXIT chip')
     check(name, `${where}: no HUD boxes cross (${boxes.length} boxes)`, hits.length === 0, hits.join(', '))
     check(name, `${where}: nothing off screen`, off.length === 0, off.join(', '))
-    check(name, `${where}: hotbar, bottom row, menu, chat and compass gone`, shown.length === 0, shown.join(', '))
-    check(name, `${where}: STEER, THROTTLE, JUMP, LOOK, EXIT, VIEW and the lap timer all shown`, need.length === 0, need.join(', '))
-    table.push({ size: name, view: where, boxes: boxes.length, crossings: hits, markerPassing: passing, offScreen: off, stillShown: shown, missing: need })
+    if (!foot) check(name, `${where}: hotbar, bottom row, menu, chat and compass gone`, shown.length === 0, shown.join(', '))
+    if (!foot) check(name, `${where}: STEER, THROTTLE, JUMP, LOOK, EXIT, VIEW and the lap timer all shown`, need.length === 0, need.join(', '))
+    // The stack across: its rows as drawn, and each chip clear of the middle of the screen.
+    const rows = [...new Set(got.stackChips.map((c) => c.y))].sort((a, b) => a - b).map((y) => got.stackChips.filter((c) => c.y === y).sort((a, b) => a.x - b.x).map((c) => c.chip).join(' | '))
+    console.log(`[${name}]   ${where}: top-left rows: ${rows.map((r, i) => `${i + 1}) ${r}`).join('  ')}`)
+    const middle = got.stackChips.filter((c) => c.r > vw / 2 + 0.5).map((c) => c.chip)
+    check(name, `${where}: the top-left chips clear of the middle of the screen`, middle.length === 0, middle.join(', '))
+    if (middle.length) need.push(...middle.map((c) => `${c} past the middle`))
+    table.push({ size: name, view: where, boxes: boxes.length, crossings: hits, markerPassing: passing, offScreen: off, stillShown: foot ? [] : shown, missing: need, rows })
     writeFileSync(`${OUT}/boxes-${where}-${name}.json`, JSON.stringify(got, null, 1))
   }
 
@@ -260,6 +277,20 @@ for (const screen of SCREENS.filter((x) => !wanted.length || wanted.includes(x.n
   await overlapCheck('behind')
   await shot('behind')
   await view(false)
+  // On foot: out by the EXIT chip, the stack and the HUD as a walker has them; then in again.
+  {
+    const ex = page.locator('.vehicle-exit').first()
+    if (touch) await ex.tap(); else await ex.click()
+    const out = await until((s) => s.seated === null, 5000)
+    await page.waitForTimeout(1500)
+    check(name, 'out by the EXIT chip, on foot', out.seated === null, JSON.stringify(out))
+    await overlapCheck('foot', true)
+    await shot('foot')
+    await pressHornet()
+    const back = await until((s) => s.seated === 'hornet', 6000)
+    check(name, 'in again for what follows', back.seated === 'hornet', JSON.stringify(back))
+    await page.waitForTimeout(1500)
+  }
 
   if (EXIT_AT.includes(name)) {
     const hotbarShown = () => page.evaluate(() => { const e = document.querySelector('.terrain-hotbar'); return !!e && getComputedStyle(e).display !== 'none' && e.getBoundingClientRect().width > 0 })

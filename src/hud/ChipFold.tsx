@@ -130,6 +130,28 @@ const NEXT = ':scope > .foldrow > .nextchip-wrap'
  * with none, the arrow alone in the corner. The same distances serve both
  * ways: leaving they are where the row still is, arriving where it is again.
  */
+/**
+ * Where `els` stand in `stack` with nothing else drawn (the chips folded): one after another from the corner, side by
+ * side, onto a new row where the next would pass the stack's room across (its max-width; styles.css .instruments), the
+ * stack's column gap between on a row and its row gap between rows. Offsets in the stack, as offsetLeft / offsetTop.
+ */
+export function foldedPlaces(els: readonly HTMLElement[], stack: HTMLElement): { left: number; top: number }[] {
+  const cs = typeof getComputedStyle === 'function' ? getComputedStyle(stack) : null
+  const across = cs ? parseFloat(cs.columnGap) || 0 : 0
+  const down = cs ? parseFloat(cs.rowGap) || 0 : 0
+  const room = (cs ? parseFloat(cs.maxWidth) : NaN) || stack.clientWidth || Infinity
+  const out: { left: number; top: number }[] = []
+  let x = 0, y = 0, line = 0
+  for (const el of els) {
+    const w = el.offsetWidth, h = el.offsetHeight
+    if (x > 0 && x + w > room) { y += line + down; x = 0; line = 0 }
+    out.push({ left: x, top: y })
+    x += w + across
+    line = Math.max(line, h)
+  }
+  return out
+}
+
 function prepareMove(arrow: HTMLElement): void {
   // The arrow stands in the fold row beside NEXT (App.tsx .foldrow; hud/NextChip.tsx), or alone in the stack.
   const parent = arrow.parentElement
@@ -146,19 +168,19 @@ function prepareMove(arrow: HTMLElement): void {
   // NEXT, left of the arrow on its row, slides away with the chips, the last of them.
   stack.querySelector<HTMLElement>(NEXT)?.style.setProperty('--chip-i', String(Math.min(chips.length, FOLD_STAGGER_MAX)))
   const kept = [...stack.querySelectorAll<HTMLElement>(KEPT)].filter((el) => el.offsetHeight > 0)
-  let target = 0
-  if (kept.length > 0) {
-    const first = kept[0]
-    const last = kept[kept.length - 1]
-    const shift = first.offsetTop
-    for (const el of kept) el.style.setProperty('--fold-dy', `${-shift}px`)
-    const gap = typeof getComputedStyle === 'function' ? parseFloat(getComputedStyle(stack).rowGap) || 0 : 0
-    target = last.offsetTop + last.offsetHeight - shift + gap
-  }
+  // Folded, the kept bars and then the arrow stand across from the stack's corner as the stack lays them (styles.css
+  // .instruments: side by side, a new row where the room runs out): each glides from where it is to that place.
+  const at = foldedPlaces([...kept, arrow], stack)
+  kept.forEach((el, i) => {
+    el.style.setProperty('--fold-dx', `${at[i].left - el.offsetLeft}px`)
+    el.style.setProperty('--fold-dy', `${at[i].top - el.offsetTop}px`)
+  })
+  const target = at[kept.length].top
   arrow.style.setProperty('--fold-dy', `${target - arrow.offsetTop}px`)
-  // And left by NEXT's room beside it: folded, NEXT is unmounted and the arrow is in the corner. Leaving it glides there
-  // as NEXT slides off; arriving it is held there while NEXT is laid out again on its left, then glides back.
-  arrow.style.setProperty('--fold-dx', `${-arrow.offsetLeft}px`)
+  // And left by what stands before it now (NEXT beside it, chips on its row): folded, NEXT is unmounted and the arrow is
+  // after the kept bars, or in the corner. Leaving it glides there as NEXT slides off; arriving it is held there while
+  // NEXT is laid out again on its left, then glides back.
+  arrow.style.setProperty('--fold-dx', `${at[kept.length].left - arrow.offsetLeft}px`)
   // The OPEN chip and a block's HYPERSPACE under the arrow (hud/ShardOfferChip.tsx, hud/LineScrubber.tsx) never fold
   // either: they glide with the arrow.
   stack.querySelectorAll?.<HTMLElement>(':scope > .shardoffer-line, :scope > .blockchip-line').forEach((el) => el.style.setProperty('--fold-dy', `${target - arrow.offsetTop}px`))

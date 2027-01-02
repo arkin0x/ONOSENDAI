@@ -14,7 +14,10 @@
  * | toast | a word about something that just happened, gone when tapped or timed out | job done, starred, WALK stopped, a /C/ link's block |
  *
  * Each group is `display: contents`, so the stack's own gap and alignment
- * apply across all of them as if they were one list. The arrow chip under
+ * apply across all of them as if they were one list. The list runs across
+ * (owner, 2027-01-02: "not every chip needs to be on its own row. they are
+ * supposed to stack across to save space"): chips side by side in this order,
+ * a new row only where the room across runs out (styles.css .instruments). The arrow chip under
  * them puts the row, the statuses and the toasts away and brings them back
  * (hud/ChipFold.tsx); the return group stays (owner, 2026-12-03: BUILD's
  * bar, and every mode's working bar, shows whether the chips are folded or
@@ -171,33 +174,53 @@ export function readFoldLift(stack: HTMLElement): { lift: number; foot: number |
 export function liftFoldArrow(stack: HTMLElement, glide = false): void {
   const { lift, foot, under } = readFoldLift(stack)
   // Something drawn under the row: the fluid pause's word lies over it, not under the held room (styles.css .fluidnote).
-  if (under) stack.dataset.rowUnder = '1'
-  else delete stack.dataset.rowUnder
+  // Each written only when it changes: this also runs with nothing changed, to keep the places below (useStatusRowHeight).
+  const prop = (name: string, value: string | null): void => {
+    if (value === null) { if (stack.style.getPropertyValue(name)) stack.style.removeProperty(name) }
+    else if (stack.style.getPropertyValue(name) !== value) stack.style.setProperty(name, value)
+  }
+  if (under) { if (stack.dataset.rowUnder !== '1') stack.dataset.rowUnder = '1' }
+  else if (stack.dataset.rowUnder !== undefined) delete stack.dataset.rowUnder
   const kept = stack.dataset.foldFoot
   const was = kept === undefined || kept === '' ? null : Number(kept)
-  if (lift > 0) stack.style.setProperty('--row-lift', `${lift}px`)
-  else stack.style.removeProperty('--row-lift')
-  if (foot === null) delete stack.dataset.foldFoot
-  else stack.dataset.foldFoot = String(foot)
+  prop('--row-lift', lift > 0 ? `${lift}px` : null)
+  if (foot === null) { if (kept !== undefined) delete stack.dataset.foldFoot }
+  else if (kept !== String(foot)) stack.dataset.foldFoot = String(foot)
+  // The fluid pause's word lies on the line under the row (styles.css .explorer > .fluidnote). The stack runs across
+  // (owner, 2027-01-02), so the fold arrow, with NEXT on its row, can stand at the start of that line: the word then
+  // starts after it, never over a control.
+  const fold = stack.querySelector<HTMLElement>(':scope > .foldrow, :scope > .chipfold')
+  const foldTop = fold && fold.offsetHeight > 0 && foot !== null ? topIn(fold, stack) : null
+  const gap = parseFloat(getComputedStyle(stack).rowGap) || 0
+  prop('--fluidnote-left', fold && foldTop !== null && foldTop >= foot! - 0.5 && foldTop <= foot! + gap + 0.5 ? `${fold.offsetLeft + fold.offsetWidth + 6}px` : null)
+  // Where each box after the row is laid out now, kept on it for the next time: the stack runs across (owner,
+  // 2027-01-02), so a row wrapping can move what follows it sideways as well as down, each by its own distance.
+  const drawn = boxesIn(stack)
+  const at = drawn.findIndex((b) => b.matches('.statusrow') || !!b.querySelector(':scope > .statusrow'))
+  const after = at < 0 ? [] : drawn.slice(at + 1)
+  const moved = after.map((el) => {
+    const x = el.offsetLeft, y = topIn(el, stack)
+    const kept = el.dataset.foldAt?.split(',').map(Number)
+    if (el.dataset.foldAt !== `${x},${y}`) el.dataset.foldAt = `${x},${y}`
+    return { el, dx: kept ? kept[0] - x : 0, dy: kept ? kept[1] - y : 0 }
+  })
   if (!glide || was === null || foot === null || Math.abs(foot - was) < 0.5) return
   if (!stack.classList.contains('instruments--shown') || typeof stack.animate !== 'function') return
   if (typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches) return
   const ease = getComputedStyle(stack).getPropertyValue('--fold-glide').trim() || 'cubic-bezier(0.65, 0, 0.35, 1)'
-  const down = foot > was
-  // Everything laid out after the row's box, in the stack's order.
-  const drawn = boxesIn(stack)
-  const at = drawn.findIndex((b) => b.matches('.statusrow') || !!b.querySelector(':scope > .statusrow'))
-  for (const el of drawn.slice(at + 1)) {
+  for (const { el, dx, dy } of moved) {
     // From where it is drawn now: a glide still under way carries on from its place.
-    let from = was - foot
+    let fromX = dx, fromY = dy
     const under = el.getAnimations().filter((a) => a.id === 'fold-follow')
     if (under.length > 0) {
       const t = getComputedStyle(el).transform
-      if (t && t !== 'none') from += new DOMMatrixReadOnly(t).m42
+      if (t && t !== 'none') { const m = new DOMMatrixReadOnly(t); fromX += m.m41; fromY += m.m42 }
       for (const a of under) a.cancel()
     }
-    el.style.zIndex = down ? '-1' : ''
-    const move = el.animate([{ transform: `translateY(${from}px)` }, { transform: 'translateY(0px)' }], { duration: 320, easing: ease, id: 'fold-follow' })
+    if (Math.abs(fromX) < 0.5 && Math.abs(fromY) < 0.5) continue
+    // Going down they slide under the chip that just wrapped, never over it.
+    el.style.zIndex = fromY < 0 ? '-1' : ''
+    const move = el.animate([{ transform: `translate(${fromX}px, ${fromY}px)` }, { transform: 'translate(0px, 0px)' }], { duration: 320, easing: ease, id: 'fold-follow' })
     move.onfinish = () => { el.style.zIndex = '' }
   }
 }
@@ -254,6 +277,9 @@ export function useStatusRowHeight(): (el: HTMLElement | null) => void {
       const changed = lift !== (parseFloat(el.style.getPropertyValue('--row-lift')) || 0) || String(foot ?? '') !== (kept ?? '')
         || under !== (el.dataset.rowUnder === '1')
       if (changed && !frame) frame = requestAnimationFrame(() => { frame = 0; liftFoldArrow(el, true) })
+      // Nothing of the row changed (a chip came or went beside it or under it): where each box after the row stands is
+      // kept now, so a later wrap glides each from there, and the fluid pause's word keeps clear of the arrow.
+      else if (!changed && !frame) liftFoldArrow(el)
       // A lower panel open while the stack changes (a chip came, the row wrapped) moves down: its cap follows it.
       remeasurePanels()
     }

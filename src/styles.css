@@ -984,11 +984,28 @@ body {
      instrument stack is what is being read, nothing may cover it. */
   z-index: 102;
   pointer-events: none;
+  /* Across, not one chip to a row (owner, 2027-01-02: "not every chip needs to be on its own row. they are supposed to
+     stack across to save space"): the chips stand side by side left to right in the groups' order and wrap onto a new
+     row only where the row runs out of room. The room: clear of the middle of the screen, of a lap timer centered at
+     the top (about 170px wide; on a narrow phone it moves under the compass, so the chips may come near the middle),
+     and of the compass's corner. */
   display: flex;
-  flex-direction: column;
+  flex-direction: row;
+  flex-wrap: wrap;
   align-items: flex-start;
-  gap: 8px;
+  align-content: flex-start;
+  gap: 8px 6px;
+  --instruments-across: max(calc(50vw - 92px - var(--instruments-x)), min(calc(50vw - 6px - var(--instruments-x)), 190px));
+  max-width: min(var(--instruments-across), calc(100vw - var(--instruments-x) - var(--compass-reserve) - var(--hud-shift-l, 0px) - var(--hud-shift-r, 0px)));
 }
+/* Every chip, card and toast keeps the size it had (a card's words on as few lines as before): none is squeezed to the
+   room across; one wider than that stands on a row of its own. Their own max-width, where they have one, still holds. */
+:where(.instruments__group, .instruments) > * { flex-shrink: 0; max-width: calc(100vw - var(--instruments-x)); }
+/* The lines under the arrow (the OPEN chip, a ride, a failure, a block's HYPERSPACE, a blueprint's unlock) glide with
+   the arrow as the chips fold (hud/ChipFold.tsx), and the Region Marker's name is its own line above the row
+   (hud/MarkerChip.tsx): each keeps a row of its own. */
+.instruments > :is(.shardoffer-line, .ridebar-line, .failureline, .blockchip-line, .bpunlock-line),
+.instruments__group--row > .markerline { flex-basis: 100%; }
 /* The stack's three groups (InstrumentStack.tsx) take no box of their own:
    the stack's gap and alignment run across them as one list. */
 .instruments__group { display: contents; }
@@ -1056,7 +1073,7 @@ body {
    gone above them they glide up to the top by --fold-dy (hud/ChipFold.tsx prepareMove), as the arrow glides, and back
    down when the row returns: at rest no translate, so they land with nothing moving. */
 .instruments--leaving .instruments__group--return > *,
-.instruments--arriving .instruments__group--return > * { translate: 0 var(--fold-dy, 0px); }
+.instruments--arriving .instruments__group--return > * { translate: var(--fold-dx, 0px) var(--fold-dy, 0px); }
 .instruments--leaving .instruments__group--return > * { transition: translate 300ms var(--fold-glide) 40ms; }
 .instruments--entering .instruments__group--return > * { transition: translate 320ms var(--fold-glide); }
 
@@ -22114,7 +22131,9 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 /* The fluid pause's word: laid over the space under the status row (wrapped or not: the row is the explorer's height), absolutely placed, no pointer, so its pauses and
    returns during WALK move nothing (it stood beside the chip, where NEARBY is now). */
 .explorer:has(> .fluidnote) { position: relative; }
-.explorer > .fluidnote { left: 0; top: calc(100% + 6px); transform: none; z-index: 4; max-width: calc(100vw - var(--instruments-x) - var(--compass-reserve)); }
+/* Where the fold arrow stands at the start of that line (the stack runs across), the word starts after it
+   (hud/InstrumentStack.tsx liftFoldArrow, --fluidnote-left). */
+.explorer > .fluidnote { left: var(--fluidnote-left, 0px); top: calc(100% + 6px); transform: none; z-index: 4; max-width: calc(100vw - var(--instruments-x) - var(--compass-reserve) - var(--fluidnote-left, 0px)); }
 /* Over whatever is drawn right under the row (a notice, a status, a toast: hud/InstrumentStack.tsx readFoldLift `under`,
    data-row-under on the stack), it lies where that is, as on v2: right under the row's lowest chip, the room the row
    holds for a second line given back as that has it (liftFoldArrow), so it never reaches down over the fold arrow, a

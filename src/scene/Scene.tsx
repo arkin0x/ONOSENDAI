@@ -150,7 +150,7 @@ import { WorldShards } from './WorldShards'
 import { TerrainLayer } from './TerrainLayer'
 import { ShipCockpitLayer } from './ShipCockpitLayer'
 import { shipThumb, useShip } from '../store/useShip'
-import { rearShare, shipReach, shipViewShare } from '../lib/ships/outside'
+import { rearShare, shipReach, shipTilt, shipViewShare } from '../lib/ships/outside'
 import { atFullReverse, rearMaySwing, rearSwing } from '../lib/ships/rearView'
 import { shipFlight } from '../lib/ships/flight'
 import { shipDrive } from '../lib/ships/drive'
@@ -1975,6 +1975,8 @@ export function Rig(): JSX.Element {
         roll: ship ? shipFlight.camRoll ?? 0 : 0,
         // A ground vehicle's chase camera stands higher, the road open over it (lib/ships/ground/ride.ts chase).
         rise: ship?.ground ? chaseRise(ship.ground, shipFlight.fans ?? 0) : undefined,
+        // A tall ship's own tilt (lib/ships/outside.ts shipTilt: TRIARCH is seen from over its top pod).
+        tilt: ship && !ship.ground ? shipTilt(ship.id) : undefined,
         nearest: ship?.ground?.chase?.nearest,
         level: ship?.ground?.chase?.level,
         glide: ship?.ground?.chase?.glide,

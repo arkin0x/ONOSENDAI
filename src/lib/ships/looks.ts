@@ -21,7 +21,7 @@
  */
 
 import { registerShipLook, shipFlight, type ShipFlight, type ShipLook } from './flight'
-import { BRAWLER, HORNET_KINDS, SAILFIN, SHIP_KINDS, SKIFF, type ShipKind } from './shipDef'
+import { BRAWLER, HORNET_KINDS, SAILFIN, SHIP_KINDS, SKIFF, TRIARCH, type ShipKind } from './shipDef'
 import { buildBrawlerCockpit } from './brawler/brawlerCockpit'
 import { brawlerData, loadBrawler } from './brawler/data'
 import { brawlerLaunch, brawlerSeat } from './brawler/launch'
@@ -41,6 +41,11 @@ import hornetIcon from './hornet/hornet.png'
 /** Each colorway's hotbar picture, taken in the ship bay (scripts/ship-icon.mjs, INTO=src/lib/ships/hornet/paint), by its kind's id. */
 const HORNET_PAINT_ICONS: Readonly<Record<string, string>> = Object.fromEntries(Object.entries(import.meta.glob<string>('./hornet/paint/*.png', { eager: true, import: 'default' })).map(([path, url]) => [path.replace(/^.*\/(\w+)\.png$/, '$1'), url]))
 import { hornetSound } from './hornet/hornetVoice'
+import { TRIARCH_ON } from './triarch/flag'
+import { buildTriarchCockpit } from './triarch/triarchCockpit'
+import { loadTriarch, triarchModule } from './triarch/data'
+import { triarchHud, triarchHudKey } from './triarch/hud'
+import { TRIARCH_VOICE } from './sound/triarchVoice'
 import { buildSailfinCockpit } from './sailfin/sailfinCockpit'
 import { sailfinToyGeometry } from './sailfin/sailfinItem'
 import sailfinIcon from './sailfin/sailfin.png'
@@ -70,7 +75,12 @@ export interface ShipParts {
   launchFrom?: ShipLook['launchFrom']
   /** A display drawn on the screen over the scene from the seat (flight.ts ShipLook screenHud). */
   screenHud?: ShipLook['screenHud']
+  screenHudKey?: ShipLook['screenHudKey']
+  screenHudWhole?: ShipLook['screenHudWhole']
 }
+
+/** TRIARCH's hotbar picture, taken in the ship bay (scripts/ship-icon.mjs triarch): found by path, so nothing names it where the ship is held back. */
+const TRIARCH_ICON: string = Object.values(import.meta.glob<string>('./triarch/triarch.png', { eager: true, import: 'default' }))[0] ?? ''
 
 /** Each kind's own parts, by its id (lib/ships/shipDef.ts). */
 export const SHIP_PARTS: Record<string, ShipParts> = {
@@ -97,6 +107,15 @@ export const SHIP_PARTS: Record<string, ShipParts> = {
   // the owner's pick of 2026-12-29, "Turbine"), and its display is the Chevron, on the screen (hornet/hud.ts).
   // Each colorway (shipDef.ts HORNET_KINDS) the same bike in its own color, its own picture from the bay (hornet/paint/).
   ...Object.fromEntries(HORNET_KINDS.map((k) => [k.id, hornetParts(k.paint)])),
+  // TRIARCH, only where its preview switch is on (triarch/flag.ts): its body in a chunk of its own (triarch/data.ts), its
+  // display on the screen in both views (triarch/hud.ts). Its engine is TEMPORARY (sound/triarchVoice.ts).
+  ...(TRIARCH_ON ? {
+    [TRIARCH.id]: {
+      voice: TRIARCH_VOICE, cockpit: buildTriarchCockpit, icon: TRIARCH_ICON, geometry: () => triarchModule()?.triarchToy() ?? { positions: new Float32Array(0), colors: new Float32Array(0), index: [] },
+      model: { load: loadTriarch, loaded: () => triarchModule() !== null },
+      screenHud: triarchHud, screenHudKey: triarchHudKey, screenHudWhole: true,
+    } satisfies ShipParts,
+  } : {}),
 }
 
 /** The Cyber Hornet's parts in the color of `paint` (none: the yellow one's, hornet/colour.ts hornetColourOf). */
@@ -155,6 +174,8 @@ function wire(kind: ShipKind, parts: ShipParts, sound: Voice): void {
     model: parts.model,
     launchFrom: parts.launchFrom,
     screenHud: parts.screenHud,
+    screenHudKey: parts.screenHudKey,
+    screenHudWhole: parts.screenHudWhole,
     sound: {
       enter: () => sound.enter(toLookState(state, shipFlight, kind.steps)),
       // The frame's seconds go on to the voice: the Hornet's eases ACCEL's spool and times its air by them (hornetVoice.ts).

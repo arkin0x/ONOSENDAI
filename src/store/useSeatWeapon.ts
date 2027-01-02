@@ -47,13 +47,18 @@ export function openWeaponMenu(): void { if (seatWeapon().length) openSplit(useW
  */
 export function foldWeaponOnTap(target: EventTarget | null): void {
   if (!useWeaponMenu.getState().open) return
-  if (tapFolds(target, seatGun.held || useSeatGun.getState().since !== null || launching())) closeWeaponMenu()
+  if (tapFolds(target, seatGun.held || useSeatGun.getState().since !== null || launching() || lasing())) closeWeaponMenu()
 }
 
 /** Whether a LAUNCH hold is under way (store/useSwarm.ts sets it; read late, as useSwarm imports this file). */
 let launching = (): boolean => false
 /** For store/useSwarm.ts: how to tell a LAUNCH hold is under way. */
 export function setLaunchingProbe(probe: () => boolean): void { launching = probe }
+
+/** Whether a LASER hold is under way (store/seatPrism.ts sets it; read late, as it imports this file). */
+let lasing = (): boolean => false
+/** For store/seatPrism.ts: how to tell a LASER hold is under way. */
+export function setLasingProbe(probe: () => boolean): void { lasing = probe }
 
 /** Close WEAPON: the one way it closes, whatever closes it (BACK, Esc, a tap elsewhere, its key let go), its holds folding back (splitMenu.ts foldSplit). */
 export const closeWeaponMenu = (): void => { foldSplit(useWeaponMenu) }

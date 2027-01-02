@@ -8,7 +8,7 @@
  */
 
 import { useCallback, useEffect, useRef, type CSSProperties } from 'react'
-import { shipFlight } from '../lib/ships/flight'
+import { shipFlight, shipLook } from '../lib/ships/flight'
 import { useFollowView } from '../store/followView'
 import { useShip } from '../store/useShip'
 import { speedDigits } from '../lib/ships/speedDigits'
@@ -68,7 +68,8 @@ function liftPad(box: HTMLDivElement): void {
 }
 
 export function ShipSpeed(): JSX.Element | null {
-  const shown = useShip((s) => s.seated !== null)
+  // A kind whose own display is the whole screen's, from behind too (lib/ships/flight.ts ShipLook screenHudWhole), shows its speed there.
+  const shown = useShip((s) => s.seated !== null && !shipLook(s.seated.id).screenHudWhole)
   const edge = useShip((s) => !!s.seated?.ground)
   const behind = useFollowView((s) => s.on && s.outside)
   const n = useRef<HTMLSpanElement>(null)

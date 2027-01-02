@@ -121,7 +121,18 @@ export interface ShipLook {
    * inside for a screen `w` by `h` CSS pixels at `speed` of `top` gibsons a second, kept above the bottom `clearBottom`
    * share where the controls are. Left out, none.
    */
-  screenHud?: (o: { w: number; h: number; speed: number; top: number; clearBottom?: number; keepAbove?: number }) => string
+  screenHud?: (o: { w: number; h: number; speed: number; top: number; clearBottom?: number; keepAbove?: number; outside?: boolean }) => string
+  /**
+   * What else that display shows, as a short text: it is drawn again when this changes, as when the speed does (TRIARCH's
+   * throttle step, its weapons and its laser's focus: triarch/hud.ts). Left out, only the speed and the screen redraw it.
+   */
+  screenHudKey?: () => string
+  /**
+   * That display is the whole screen's (TRIARCH's: gauges at the edges, a reticle in the middle): it is drawn from behind
+   * in VIEW as from the seat (`outside` true there), the plain speed plate is not, and it claims no box of the page
+   * (terrain/ShipScreenHud.tsx), so markers and labels are not pushed off the whole screen.
+   */
+  screenHudWhole?: boolean
   /**
    * Where a missile fired from the seat (its WEAPON's LAUNCH, store/useSwarm.ts) leaves from, in the world: from the eye
    * `eye` along the frame's F, its right R and up V; `side` 1 right, -1 left; `shot` the barrage's count. Written into

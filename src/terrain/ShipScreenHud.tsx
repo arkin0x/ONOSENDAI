@@ -44,14 +44,17 @@ export function ShipScreenHud(): JSX.Element | null {
   const kind = useShip((s) => s.seated?.id ?? null)
   const inside = useCyberspace((s) => s.walking && s.atHead())
   const outside = useFollowView((s) => s.outside)
-  const draw = kind ? shipLook(kind).screenHud : undefined
+  const look = kind ? shipLook(kind) : undefined
+  const draw = look?.screenHud
+  // A display that is the whole screen's (lib/ships/flight.ts ShipLook screenHudWhole): from behind too, with no box.
+  const whole = !!look?.screenHudWhole, more = look?.screenHudKey
   const svg = useRef<SVGSVGElement>(null)
   // What it draws, as a box on the page (hud/VehicleHud.tsx): the lap timer keeps clear of it, a target marker stops short
   // of it and a scene label gives way to it (hooks/useCover.ts), whichever craft's display it is.
   const drawn = useRef<HTMLDivElement | null>(null)
   const cover = useCover('bottom', true, { guard: true })
   const holdDrawn = useCallback((el: HTMLDivElement | null) => { drawn.current = el; cover(el) }, [cover])
-  const on = !!draw && inside && !outside
+  const on = !!draw && inside && (!outside || whole)
   useEffect(() => {
     if (!on || !draw) return
     let was = ''
@@ -61,11 +64,12 @@ export function ShipScreenHud(): JSX.Element | null {
       const w = window.innerWidth, h = window.innerHeight
       const speed = Math.round(Math.abs(shipFlight.speed) * 2) / 2
       const keepAbove = middleControlTop(w)
-      const key = `${w}x${h}:${speed}:${shipFlight.top}:${keepAbove ?? ''}`
+      const key = `${w}x${h}:${speed}:${shipFlight.top}:${keepAbove ?? ''}:${outside ? 1 : 0}:${more ? more() : ''}`
       if (key === was) return
       was = key
       el.setAttribute('viewBox', `0 0 ${w} ${h}`)
-      el.innerHTML = draw({ w, h, speed, top: shipFlight.top, clearBottom: bottomShare(), keepAbove })
+      el.innerHTML = draw({ w, h, speed, top: shipFlight.top, clearBottom: bottomShare(), keepAbove, outside })
+      if (whole) return
       // It turns about its own middle (what it draws), as if mounted there.
       try {
         const b = el.getBBox()
@@ -86,7 +90,7 @@ export function ShipScreenHud(): JSX.Element | null {
     }
     frame = requestAnimationFrame(lean)
     return () => { clearInterval(id); cancelAnimationFrame(frame) }
-  }, [on, draw])
+  }, [on, draw, whole, more, outside])
   if (!on) return null
   return <><svg ref={svg} className="ship-screen-hud" aria-hidden="true" /><div ref={holdDrawn} className="ship-screen-hud__box" aria-hidden="true" /></>
 }

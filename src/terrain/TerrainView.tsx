@@ -35,7 +35,7 @@ import { WellPlaceCard } from '../hud/WellPlaceCard'
 import { MarkerPlaceCard } from '../hud/MarkerChip'
 import { Fragment, useEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from 'react'
 import { HARDPOINT_MENU, UTILITY_MENU, seatButtonStyle, splitWay, type SeatButtonTheme, type SplitWay } from '../lib/ships/splitMenu'
-import { Asterisk, Award, Backpack, BookOpen, Box, Cloud, CloudOff, Crosshair, FileChartColumn, Grid3x3, Hammer, LandPlot, Magnet, Music, Rocket, Radar, RotateCcwSquare, SatelliteDish, ScrollText, SlidersHorizontal, Star, Users, Wrench } from 'lucide-react'
+import { Asterisk, Award, Backpack, BookOpen, Box, Cloud, CloudOff, Crosshair, FileChartColumn, Gem, Grid3x3, Hammer, LandPlot, Magnet, Music, Rocket, Radar, RotateCcwSquare, SatelliteDish, ScrollText, SlidersHorizontal, Star, Users, Wrench } from 'lucide-react'
 import { HeldCharge } from './HeldCharge'
 import { HeldLaunchPanel } from './HeldLaunchPanel'
 import { SwarmTuningPanel } from './SwarmTuningPanel'
@@ -48,6 +48,8 @@ import type { SeatHold, UtilityHold } from '../lib/ships/shipDef'
 import { keyLabel, pressSeatKey, seatHoldOfKey, releaseSeatKey, releaseSeatKeys, useSeatKeys } from '../store/seatKeys'
 import { UltraHud } from '../hud/UltraHud'
 import { GUN_SPINUP_MS, escapeSeatMenu, foldWeaponOnTap, holdFire, releaseFire, seatPodReady, toggleWeaponMenu, useSeatGun, useWeaponMenu } from '../store/useSeatWeapon'
+import { holdPrism, releasePrism, usePrism } from '../store/seatPrism'
+import { PRISM_FOCUS_S } from '../lib/ships/triarch/prism'
 import { useBlueprintsUnseen } from '../store/blueprintsUnseen'
 import { LAUNCH_SPINUP_MS } from '../lib/swarm/swarmRules'
 import { HeldFlare } from './HeldFlare'
@@ -1658,6 +1660,11 @@ export function SeatWeaponTools({ holds, utility = [], theme, keys = {} }: { hol
   const missilesLeft = useTerrain((s) => missilesHeld(s.inventory))
   const launchPhase = useSwarm((s) => s.phase)
   const firing = useSeatGun((s) => s.since !== null)
+  const lasing = usePrism((s) => s.since !== null)
+  // What a hold's button reads where the kind names it (lib/ships/shipDef.ts ShipKind holdLabels: TRIARCH's CHAIN GUN).
+  const labels = useShip((s) => s.seated?.holdLabels)
+  const deskKeys = useShip((s) => !!s.seated?.holdKeysDesktop)
+  const fireWord = labels?.fire ?? 'FIRE', fireName = labels?.fire ? `${labels.fire[0]}${labels.fire.slice(1).toLowerCase()}` : 'Fire'
   // Open, a tap anywhere but FIRE or LAUNCH folds them back (store/useSeatWeapon.ts foldWeaponOnTap): BACK too.
   useEffect(() => {
     if (!open || typeof window === 'undefined') return
@@ -1724,10 +1731,24 @@ export function SeatWeaponTools({ holds, utility = [], theme, keys = {} }: { hol
             style={{ ['--hold-ms' as string]: `${GUN_SPINUP_MS}ms` }}
             {...noCallout}
             {...held(holdFire, releaseFire)}
-            title={`Fire${hint('fire')}`}
-            aria-label={`Hold to fire${hint('fire')}`}
+            title={`${fireName}${hint('fire')}`}
+            aria-label={labels?.fire ? `Hold to fire the ${labels.fire.toLowerCase()}${hint('fire')}` : `Hold to fire${hint('fire')}`}
           >
-            <Crosshair size={15} strokeWidth={2.25} aria-hidden data-icon="fire" />FIRE{keys.fire && <Key>{k('fire')}</Key>}
+            <Crosshair size={15} strokeWidth={2.25} aria-hidden data-icon="fire" />{fireWord}{keys.fire && <Key desktop={deskKeys}>{k('fire')}</Key>}
+            <span className="terrain-act__bar" aria-hidden />
+          </button>
+    ) : h === 'laser' ? (
+      // TRIARCH's dual PRISM (store/seatPrism.ts): a tap, one pulse of the wide fan; held, it focuses over PRISM_FOCUS_S.
+      <button
+            key="laser"
+            className={`terrain-act terrain-act--split terrain-act--split-${way('laser')} terrain-act--laser${lasing ? ' is-holding' : ''}${keyed('laser')}${fold(folding)}`}
+            style={{ ['--hold-ms' as string]: `${PRISM_FOCUS_S * 1000}ms` }}
+            {...noCallout}
+            {...held(holdPrism, releasePrism)}
+            title={`Laser${hint('laser')}`}
+            aria-label={`Hold to focus the laser${hint('laser')}`}
+          >
+            <Gem size={15} strokeWidth={2.25} aria-hidden data-icon="laser" />{labels?.laser ?? 'LASER'}{keys.laser && <Key desktop={deskKeys}>{k('laser')}</Key>}
             <span className="terrain-act__bar" aria-hidden />
           </button>
     ) : (

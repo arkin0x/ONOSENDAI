@@ -70,6 +70,11 @@ export interface FollowFrame {
    * of the screen whatever the seat's look is pitched to (owner, 2026-12-30). Left out, VIEW's own.
    */
   level?: number
+  /**
+   * How far down the camera looks on top of where you look, degrees, in place of FOLLOW_TILT_DEG: a tall ship's
+   * (lib/ships/outside.ts ShipOutsideLook tilt: TRIARCH is seen from over its top engine pod). Left out, VIEW's own.
+   */
+  tilt?: number
   /** The nearest the camera may come, cells from your eye, in place of the body's reach plus FOLLOW_NEAREST: a ground vehicle's chase camera comes in closer (lib/ships/ground/ride.ts chase nearest). */
   nearest?: number
   /**
@@ -193,7 +198,7 @@ export class FollowCam {
     // so its tilt down never takes it past straight down.
     const swing = Math.PI * clamp(f.swing ?? 0, 0, 1)
     const seen = swing > 0 ? Math.asin(clamp(Math.sin(clamp(lookPitch, -Math.PI / 2, Math.PI / 2)) * Math.cos(swing), -1, 1)) : lookPitch
-    const tilt = f.level !== undefined && swing === 0 ? seen - f.level : Math.min(FOLLOW_TILT_DEG * RAD * (1 - duck) * Math.cos(clamp(seen, -Math.PI / 2, Math.PI / 2)), Math.max(0, seen + Math.PI / 2 - 0.05))
+    const tilt = f.level !== undefined && swing === 0 ? seen - f.level : Math.min((f.tilt ?? FOLLOW_TILT_DEG) * RAD * (1 - duck) * Math.cos(clamp(seen, -Math.PI / 2, Math.PI / 2)), Math.max(0, seen + Math.PI / 2 - 0.05))
     // The turn's lag about your own up (the look's), so it swings the camera out to the side at any pitch and never
     // rolls the picture about your nose; a drag looking round you turns it about up, as a free camera turns. The rear
     // view's turn comes after the lags, so they still lag behind the ship as it turns, and before the tilt, so the
@@ -214,7 +219,7 @@ export class FollowCam {
   /** A drag that waits for you to land turns the camera about you, up and down no further than straight; done, it swings back behind you. */
   private lookRound(f: FollowFrame, lookPitch: number): void {
     if (followLook.asked) {
-      const most = Math.PI / 2 - 0.05 - FOLLOW_TILT_DEG * RAD
+      const most = Math.PI / 2 - 0.05 - (f.tilt ?? FOLLOW_TILT_DEG) * RAD
       followLook.pitch = clamp(followLook.pitch, lookPitch - most, lookPitch + most)
       this.lookYaw = followLook.yaw
       this.lookPitch = followLook.pitch

@@ -90,3 +90,12 @@ export function gunFlash(now: number): number {
   const a = now - gunFx.aim.firedAt
   return Number.isFinite(a) && a >= 0 && a < 60 ? 1 - a / 60 : 0
 }
+
+/** How far ahead the aim is taken to fall with nothing under it, cells: where a whole-screen display's reticle stands. */
+export const SEAT_AIM_AHEAD = 38
+/**
+ * Where the seat's aim falls on the screen, CSS pixels (scene/SeatMarks.tsx writes it each frame for a kind whose own
+ * display draws the reticle: lib/ships/flight.ts ShipLook screenHudWhole), and when (performance.now, ms). From the
+ * seat it is the middle of the screen; from behind, where the ship's nose points.
+ */
+export const seatAimScreen = { on: false, x: 0, y: 0, at: -Infinity }

@@ -21,7 +21,8 @@ import { useShip } from '../store/useShip'
 import { PATH_FLOATS } from '../lib/swarm/swarmFlight'
 import { BURST_S, MARK_CORNERS, MARK_INK, MARK_SIDES, landingPoint, markPose, newMarkPose } from '../lib/ships/brawler/targetMarks'
 import { shipDrive } from '../lib/ships/drive'
-import { gunFx, seatGun } from '../lib/ships/seatWeapon'
+import { SEAT_AIM_AHEAD, gunFx, seatAimScreen, seatGun } from '../lib/ships/seatWeapon'
+import { shipLook } from '../lib/ships/flight'
 import { terrainCursor } from '../lib/terrain/terrainCursor'
 import { drawnScale, fieldMatrix } from './TerrainLayer'
 import type { ViewAxes } from '../lib/space'
@@ -133,6 +134,15 @@ export function SeatMarks({ axes }: { axes: ViewAxes }): null {
     if (aiming && eye && look) {
       const d = gunFx.aim.distance ?? AIM_AHEAD
       rxy = screen(eye[0] + 0.5 + look[0] * d, eye[1] + 0.5 + look[1] * d, eye[2] + 0.5 + look[2] * d)
+    }
+    // A kind whose own display is the whole screen's (lib/ships/flight.ts ShipLook screenHudWhole: TRIARCH) draws its own
+    // reticle there, in both views: told here where the aim falls on the screen, and this one is left out.
+    if (seated && shipLook(seated.id).screenHudWhole) {
+      const d = gunFx.aim.distance ?? SEAT_AIM_AHEAD
+      const axy = eye && look ? screen(eye[0] + 0.5 + look[0] * d, eye[1] + 0.5 + look[1] * d, eye[2] + 0.5 + look[2] * d) : null
+      seatAimScreen.on = !!axy
+      if (axy) { seatAimScreen.x = axy[0]; seatAimScreen.y = axy[1]; seatAimScreen.at = now }
+      rxy = null
     }
     kit.reticle.setAttribute('visibility', rxy ? 'visible' : 'hidden')
     if (rxy) {

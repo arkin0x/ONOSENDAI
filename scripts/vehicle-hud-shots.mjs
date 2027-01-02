@@ -260,44 +260,57 @@ for (const screen of SCREENS.filter((x) => !wanted.length || wanted.includes(x.n
     await view(false)
     await page.evaluate(async () => (await import('/src/store/useShip.ts')).allStop())
     const THREE = await page.evaluate(async () => !!(await import('/node_modules/.vite/deps/three.js').catch(() => null)))
-    let found = null
+    const spots = []
     if (THREE) {
       const n = await page.evaluate(async () => (await import('/src/scene/trackRide.ts')).track.course.placed.length)
       // Round the whole course in big steps first (every 7th piece, then the ones between), within SUN_S seconds.
       const order = []
       for (let k = 0; k < 7; k++) for (let i = k; i < n; i += 7) order.push(i)
       const until = Date.now() + SUN_S * 1000
+      let tried = 0, why = {}
       for (const i of order) {
-        if (found || Date.now() > until) break
-        for (const frac of [0.5]) {
-          await page.evaluate(async ([i, frac]) => {
-            const tr = await import('/src/scene/trackRide.ts'), f = await import('/src/lib/track/follow.ts')
-            const c = tr.track.course, r = tr.track.rider
-            f.placeRider(c, r, i, c.placed[i].L * frac); r.v = 0
-          }, [i, frac])
-          await frames(6)
-          const at = await page.evaluate(async () => {
-            const T = await import('/node_modules/.vite/deps/three.js')
-            const sc = window.__scene, cam = window.__camera
-            let ring = null
-            sc.traverse((o) => { if (!ring && o.isMesh && o.geometry?.type === 'RingGeometry' && o.material?.transparent && Math.abs(o.material.opacity - 0.9) < 1e-3) ring = o })
-            if (!ring) return null
-            const p = new T.Vector3().setFromMatrixPosition(ring.matrixWorld)
-            const dir = p.clone().sub(cam.position).normalize()
-            const ndc = p.clone().project(cam)
-            if (!(Math.abs(ndc.x) < 0.6 && ndc.y < 0.35 && ndc.y > -0.7 && ndc.z < 1)) return null
-            // Past the bike itself (the nearest few cells), the first solid thing of the world on the way to the sun.
-            const ray = new T.Raycaster(cam.position.clone(), dir, 3, 3000)
-            const hit = ray.intersectObjects(sc.children, true).find((h) => h.object.isMesh && h.object.visible && h.object.renderOrder < 1e7)
-            return hit ? { x: Math.round(ndc.x * 100) / 100, y: Math.round(ndc.y * 100) / 100, d: Math.round(hit.distance * 10) / 10, what: hit.object.name || hit.object.type } : null
-          })
-          if (at) { found = { piece: i, frac, ...at }; break }
-        }
+        if (spots.length >= 3 || Date.now() > until) break
+        await page.evaluate(async (i) => {
+          const tr = await import('/src/scene/trackRide.ts'), f = await import('/src/lib/track/follow.ts')
+          const c = tr.track.course, r = tr.track.rider
+          f.placeRider(c, r, i, c.placed[i].L * 0.5); r.v = 0
+        }, i)
+        await frames(12)
+        tried++
+        const at = await page.evaluate(async () => {
+          const T = await import('/node_modules/.vite/deps/three.js')
+          const sc = window.__scene, cam = window.__camera
+          let ring = null
+          sc.traverse((o) => { if (!ring && o.isMesh && o.geometry?.type === 'RingGeometry' && o.material?.transparent && Math.abs(o.material.opacity - 0.9) < 1e-3) ring = o })
+          if (!ring) return { no: 'no sun ring' }
+          const p = new T.Vector3().setFromMatrixPosition(ring.matrixWorld)
+          const dir = p.clone().sub(cam.position).normalize()
+          const fwd = new T.Vector3(); cam.getWorldDirection(fwd)
+          if (dir.dot(fwd) <= 0) return { no: 'behind the eye' }
+          // Projected through the view's turn and lens alone: the sun stands past the far plane, drawn at its bearing.
+          const ndc = cam.position.clone().add(dir.clone().multiplyScalar(10)).project(cam)
+          if (!(Math.abs(ndc.x) < 0.7 && Math.abs(ndc.y) < 0.75)) return { no: 'off the picture' }
+          // Past the bike itself (the nearest few cells), the first thing of the world on the way to the sun.
+          const ray = new T.Raycaster(cam.position.clone(), dir, 3, 3000)
+          const hit = ray.intersectObjects(sc.children, true).find((h) => h.object.visible && h.object.renderOrder < 1e7 && h.object !== ring)
+          return { x: Math.round(ndc.x * 100) / 100, y: Math.round(ndc.y * 100) / 100, d: hit ? Math.round(hit.distance * 10) / 10 : null, what: hit ? (hit.object.name || hit.object.type) : null }
+        })
+        if (at.no) { why[at.no] = (why[at.no] ?? 0) + 1; continue }
+        // A spot with something between the eye and the sun first; else one with the sun in the picture, to look at.
+        if (at.d !== null || spots.length === 0) spots.push({ piece: i, ...at })
+        if (at.d !== null) break
       }
+      console.log(`[${name}]   the sun looked for at ${tried} pieces; passed over: ${JSON.stringify(why)}`)
     }
-    console.log(`[${name}]   black sun behind the track: ${JSON.stringify(found)}`)
-    check(name, 'found a spot where the track stands between the seat and the black sun', !!found)
+    const found = spots.find((s) => s.d !== null) ?? spots[0] ?? null
+    console.log(`[${name}]   black sun spot: ${JSON.stringify(found)}`)
+    check(name, 'found a spot where the track stands between the seat and the black sun', !!found && found.d !== null, found ? '' : '(none with the sun in the picture)')
     if (found) {
+      await page.evaluate(async (i) => {
+        const tr = await import('/src/scene/trackRide.ts'), f = await import('/src/lib/track/follow.ts')
+        const c = tr.track.course, r = tr.track.rider
+        f.placeRider(c, r, i, c.placed[i].L * 0.5); r.v = 0
+      }, found.piece)
       await frames(30)
       await shot('sun-after')
       // The old order, for the same frame: the clear and the parts back in the solid list (as before look/seatDepth.ts).
@@ -313,6 +326,7 @@ for (const screen of SCREENS.filter((x) => !wanted.length || wanted.includes(x.n
       await shot('sun-before')
       console.log(`[${name}]   before: ${undone} seat materials put back in the solid list`)
       await view(true)
+      await frames(30)
       await shot('sun-behind')
     }
   }

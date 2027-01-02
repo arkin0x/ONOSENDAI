@@ -17,7 +17,7 @@
  * A shard that moves (`anim`) stops nothing here yet: motion pieces on wells come later (owner, 2027-01-01).
  */
 
-import { sweepHit, type WallMesh } from '../walkConstrain'
+import { enclosed, sweepHit, type WallMesh } from '../walkConstrain'
 import { BODY } from './collide'
 
 type V = Float64Array | number[]
@@ -187,9 +187,17 @@ function groundUnder(walls: readonly ShardWall[], p: V, reach: number, n?: V): n
  * face of `walls`, stepping up one edge no higher than `step` while `grounded`. True when it ends standing on a face
  * mostly along up; `n` is then its up there (out of the centre, as on a build's top).
  */
-export function sweepShardWalls(walls: readonly ShardWall[], p0: V, p: V, v: V, grounded: boolean, n: V, step: number): boolean {
+export function sweepShardWalls(walls: readonly ShardWall[], p0: V, p: V, v: V, grounded: boolean, n: V, step: number, floor = 0): boolean {
   if (walls.length === 0) return false
+  // Swept where the move ends up: the core holds the walker on its surface after this (lib/gravityWell/wellWalk.ts), so a
+  // move pressed down into the core is swept along the surface. Swept down there, the feet's ray passed under a base's
+  // lip (a flat base is a plane on the curve, over the ground at its edge) and the core then lifted the walker up inside
+  // the shard: walking into a shard for a second or so got you in (owner, 2027-01-02).
+  atLeast(p0, floor)
+  atLeast(p, floor)
   const a = [p0[0], p0[1], p0[2]]
+  // Already in a shard where it starts (one placed round you): let it walk out.
+  const startIn = insideShardWalls(walls, a)
   let standing = false
   let stepped = false
   let met = false
@@ -268,12 +276,69 @@ export function sweepShardWalls(walls: readonly ShardWall[], p0: V, p: V, v: V, 
       standing = true
     }
   }
+  // Never ending inside a shard: back where the move started, its speed across gone, as a block's cell holds it
+  // (lib/wellGrid/collide.ts). A move the slides could not finish cleanly is lost, never let through a face.
+  if (!startIn && insideShardWalls(walls, p)) {
+    p[0] = p0[0]; p[1] = p0[1]; p[2] = p0[2]
+    upAt(p)
+    const vr = v[0] * UP[0] + v[1] * UP[1] + v[2] * UP[2]
+    v[0] = vr * UP[0]; v[1] = vr * UP[1]; v[2] = vr * UP[2]
+    if (!grounded) standing = false
+  }
   if (standing) {
     upAt(p)
     const vr = v[0] * UP[0] + v[1] * UP[1] + v[2] * UP[2]
     if (vr < 0) { v[0] -= vr * UP[0]; v[1] -= vr * UP[1]; v[2] -= vr * UP[2] }
   }
   return standing
+}
+
+/** The point moved out from the centre to `r` when it is nearer than that. */
+function atLeast(p: V, r: number): void {
+  const rho = len3(p[0], p[1], p[2])
+  if (rho >= r || rho < 1e-9) return
+  p[0] *= r / rho; p[1] *= r / rho; p[2] *= r / rho
+}
+
+const IN = [0, 0, 0] as [number, number, number]
+/** Whether the point `q` (the well's frame) is inside one of the closed solids of `walls`. */
+export function inShardWalls(walls: readonly ShardWall[], q: ArrayLike<number>): boolean {
+  for (const w of walls) {
+    if (q[0] < w.min[0] - EPS || q[0] > w.max[0] + EPS || q[1] < w.min[1] - EPS || q[1] > w.max[1] + EPS || q[2] < w.min[2] - EPS || q[2] > w.max[2] + EPS) continue
+    const v = w.inv
+    for (let r = 0; r < 3; r++) IN[r] = v[r] * q[0] + v[4 + r] * q[1] + v[8 + r] * q[2] + v[12 + r]
+    if (enclosed(w.mesh, IN)) return true
+  }
+  return false
+}
+
+const BODY_AT = [0, 0, 0]
+/** Whether a body standing at `p` (its feet a hair over it, up to its head) is inside a shard of `walls`. */
+export function insideShardWalls(walls: readonly ShardWall[], p: V): boolean {
+  if (!upAt(p)) return false
+  for (const h of HEIGHTS) {
+    BODY_AT[0] = p[0] + UP[0] * h; BODY_AT[1] = p[1] + UP[1] * h; BODY_AT[2] = p[2] + UP[2] * h
+    if (inShardWalls(walls, BODY_AT)) return true
+  }
+  return false
+}
+
+/**
+ * Whether a walker standing at `p` could step onto the shard face it meets `t` gibsons along the level way `d` (a unit
+ * vector): its body raised by `step` and moved just past that face meets nothing on the way, nothing is over its head,
+ * and there is a top to stand on within the step (as sweepShardWalls steps up). Such a face is a stair's riser, not a wall.
+ */
+export function shardStepOnto(walls: readonly ShardWall[], p: V, d: ArrayLike<number>, t: number, step: number): boolean {
+  if (!upAt(p)) return false
+  const u = [UP[0], UP[1], UP[2]]
+  const head = [p[0] + u[0] * HEAD, p[1] + u[1] * HEAD, p[2] + u[2] * HEAD]
+  if (firstShardWall(walls, head, [u[0] * step, u[1] * step, u[2] * step])) return false
+  const a2 = [p[0] + u[0] * step, p[1] + u[1] * step, p[2] + u[2] * step]
+  const past = t + 0.1
+  const p2 = [a2[0] + d[0] * past, a2[1] + d[1] * past, a2[2] + d[2] * past]
+  if (bodyFirst(walls, a2, p2)) return false
+  const under = groundUnder(walls, p2, step)
+  return !Number.isNaN(under) && under >= -EPS
 }
 
 /**

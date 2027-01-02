@@ -14,7 +14,7 @@ import type { AxisDirection } from '../../lib/space'
 import { useCyberspace } from '../useCyberspace'
 import { useShards } from '../useShards'
 import { stepCursor, canStepCursor } from '../cursorStep'
-import { buildsOf, placedWell, resetWellBuildForTest, resetWellNudge, useWellBuilds, wellAim, wellCursor, wellLook, wellShardAim, type WellAim } from '../wellBuilds'
+import { buildsOf, cellKey, linedLowestSeat, placedWell, resetWellBuildForTest, resetWellNudge, shardSeatedAt, useWellBuilds, wellAim, wellCursor, wellLook, wellShardAim, type WellAim } from '../wellBuilds'
 import { deployOnWell, wellStepHook } from '../wellShardTurn'
 
 if (typeof localStorage === 'undefined') {
@@ -181,5 +181,65 @@ describe('in VIEW, the arrows move the shard’s cell on the well face, and the 
   it('the world’s steps go on as ever with nothing lined up', () => {
     look(PLACES[1][1])
     expect(wellStepHook(DIR.up, useCyberspace.getState().cursor)).toBe(false)
+  })
+})
+
+describe('a shard nudged down past the ground: its origin goes under the surface while it still reaches above it (owner, 2027-01-02)', () => {
+  // lineUp's shard reaches 2 gibsons over its origin at its base: on r 32 (layers 0.785 high) its origin may go down to
+  // layer -2 (the top 0.43 over the ground), never -3 (it would be under it).
+  const LOWEST = -2
+  const GROUND: Array<[string, Cell]> = PLACES.filter(([n]) => n === 'top' || n === 'side' || n === 'underside').map(([n, c]) => [n, { ...c, k: 0 }])
+  for (const [name, c] of GROUND) {
+    it(`${name}, over MAIN: five presses of down stop at layer ${LOWEST}, it is kept there, and after a reload it is still there and met at the ground cell`, () => {
+      lineUp(`deep-main-${name}`)
+      useCyberspace.setState({ placeAim: { ...AT } })
+      look(c)
+      crossOn(c)
+      expect(linedLowestSeat(g)).toBe(LOWEST)
+      for (let n = 0; n < 5; n++) { stepCursor('down'); crossOn(c) }
+      expect(wellShardAim()!.target).toEqual({ ...c, k: LOWEST })
+      // Up one comes back up a layer: the presses past the lowest were not banked.
+      stepCursor('up'); crossOn(c)
+      expect(wellShardAim()!.target).toEqual({ ...c, k: LOWEST + 1 })
+      stepCursor('down'); crossOn(c)
+      expect(deployOnWell()).toBe(true)
+      const W = useWellBuilds.getState().wells[0].id
+      const key = cellKey({ ...c, k: LOWEST })
+      expect([...buildsOf(W).shards.keys()]).toEqual([key])
+      // Met (aimed at, mined) at the ground cell it comes out of.
+      expect(shardSeatedAt(W, c)).toBe(key)
+      // Reloaded: read back from this device's storage, the same cell.
+      const well = useWellBuilds.getState().wells[0]
+      resetWellBuildForTest(); setWellBuildForTest(true)
+      useWellBuilds.setState({ wells: [well] })
+      expect([...buildsOf(W).shards.keys()]).toEqual([key])
+      expect(shardSeatedAt(W, c)).toBe(key)
+    })
+  }
+
+  it('in VIEW: down steps past the ground to the same lowest layer, the cursor staying on the ground cell over it', () => {
+    const c = GROUND[0][1]
+    lineUp('deep-view')
+    look(c)
+    const w = useWellBuilds.getState().wells[0]
+    const cursorOn = (cell: Cell): void => { wellCursor.now = { well: w, hit: { cell, prev: null, t: 0, normal: [0, 0, 0], through: 'start', core: false }, target: { ...cell }, air: true, look: [...wellLook.forward] as V } }
+    cursorOn(c)
+    for (let n = 0; n < 5; n++) {
+      const to = wellStepHook(DIR.down, useCyberspace.getState().cursor)
+      expect(typeof to).toBe('object')
+      useCyberspace.setState({ cursor: to as never })
+      cursorOn(c)
+      const mid = cellCentre(g, c)
+      const p = to as { x: bigint; y: bigint; z: bigint }
+      expect(Number(p.y - AT.y)).toBe(Math.floor(0.5 + mid[1]))
+    }
+    expect(wellShardAim()!.target).toEqual({ ...c, k: LOWEST })
+    expect(deployOnWell()).toBe(true)
+    expect([...buildsOf(w.id).shards.keys()]).toEqual([cellKey({ ...c, k: LOWEST })])
+  })
+
+  it('a block in hand never goes under the ground: the arrows stop at layer 0 with nothing lined up that reaches', () => {
+    expect(stepCell(g, { f: 2, i: 3, j: 3, k: 0 }, 'down', wellLook)).toEqual({ f: 2, i: 3, j: 3, k: 0 })
+    expect(offsetCell(g, { f: 2, i: 3, j: 3, k: 1 }, { away: 0, right: 0, up: -4 }, wellLook)).toEqual({ f: 2, i: 3, j: 3, k: 0 })
   })
 })

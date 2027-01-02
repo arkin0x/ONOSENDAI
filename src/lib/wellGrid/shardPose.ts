@@ -126,6 +126,25 @@ export function settleOrigin(g: WellGrid, seat: Cell, _spin: number, points: Rea
   return { f: seat.f, i: seat.i, j: seat.j, k }
 }
 
+/**
+ * The lowest seat a shard may be placed into in a column (owner, 2027-01-02: "I can't place a shard under the ground:
+ * it won't let me nudge its origin below the surface"): the placing arrows step its seat down past the ground, its origin
+ * with it (settleOrigin keeps the origin settleLayers over the seat), until one more step would put its origin below
+ * shell -1 or leave no point of it over the ground (§6 "must reach above the ground"). 0 for a shard that reaches no
+ * higher than that from the ground itself, or with no points.
+ */
+export function lowestSeat(g: WellGrid, points: ReadonlyArray<Vec3>): number {
+  if (points.length === 0) return 0
+  let high = -Infinity
+  for (const v of points) if (v[1] > high) high = v[1]
+  // The lowest origin with a point over the ground (the floor of layer 0): k h + high > 0.
+  const origin = Math.max(SHARD_LOWEST_K, Math.floor((1e-9 - high) / g.h) + 1)
+  return Math.min(0, origin - settleLayers(g, lowestOf(points)))
+}
+
+/** The cell a shard seated in `c` is met at, aimed at and mined from: `c` itself, or the ground cell over it for a seat under the ground. */
+export const seatCell = (c: Cell): Cell => (c.k < 0 ? { f: c.f, i: c.i, j: c.j, k: 0 } : c)
+
 /** A shard's model points (its own vertices, else its bounds' corners) in its model's axes, at `scale` gibsons a model unit. */
 export function modelPoints(vertices: ReadonlyArray<{ p: readonly number[]; t?: readonly number[] }>, scale: number, ticks: number, bounds?: { min: readonly number[]; max: readonly number[] } | null): Vec3[] {
   if (vertices.length) return vertices.map((v) => [(v.p[0] + (v.t?.[0] ?? 0) / ticks) * scale, (v.p[1] + (v.t?.[1] ?? 0) / ticks) * scale, (v.p[2] + (v.t?.[2] ?? 0) / ticks) * scale] as const)

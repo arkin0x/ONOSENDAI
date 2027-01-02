@@ -59,7 +59,7 @@ function atLeast(p: V, r: number): void {
 }
 
 /** Whether the cells over the cell (f, i, j, k) are open for a body standing on it. */
-function roomOver(g: WellGrid, solid: Solid, f: number, i: number, j: number, k: number): boolean {
+export function roomOver(g: WellGrid, solid: Solid, f: number, i: number, j: number, k: number): boolean {
   const over = Math.ceil(BODY / g.h)
   for (let q = 1; q <= over; q++) if (k + q < g.layers && solid(f, i, j, k + q)) return false
   return true
@@ -216,7 +216,7 @@ function inSolid(g: WellGrid, solid: Solid, x: number, y: number, z: number): bo
 }
 
 /** Whether a body standing at `p` (its feet a hair over it, its head under BODY) is in a built cell. */
-function bodyIn(g: WellGrid, solid: Solid, p: V): boolean {
+export function bodyIn(g: WellGrid, solid: Solid, p: V): boolean {
   const r = len3(p[0], p[1], p[2])
   if (r < 1e-9) return false
   const ux = p[0] / r, uy = p[1] / r, uz = p[2] / r

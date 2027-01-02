@@ -35,7 +35,7 @@ import { WellLook } from './GravityWells'
 import { WildLook } from './WildWells'
 import { ShardMesh } from './ShardMesh'
 import { heldShardBox } from '../terrain/HeldShard'
-import { wellShardMatrix } from '../lib/wellGrid/shardPose'
+import { wellShardMatrix, seatCell } from '../lib/wellGrid/shardPose'
 import { useShards } from '../store/useShards'
 import { wellQuarters } from '../store/wellShardTurn'
 import { NO_BLOOM_BLEND } from './shardFaces'
@@ -453,7 +453,8 @@ function WellFrame({ well, axes }: { well: SandboxWell; axes: ViewAxes }): JSX.E
         aim.outlineGeo.computeBoundingSphere()
       }
       if (target) {
-        const b = bentBox(well.grid, target, 0.002)
+        // A shard's seat nudged under the ground: the ground cell it comes out of (lib/wellGrid/shardPose.ts seatCell).
+        const b = bentBox(well.grid, seatCell(target), 0.002)
         aim.ghostGeo.setAttribute('position', new BufferAttribute(b.faces, 3))
         aim.ghostGeo.computeBoundingSphere()
         aim.ghostLineGeo.setAttribute('position', new BufferAttribute(b.edges, 3))

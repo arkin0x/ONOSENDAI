@@ -6,7 +6,7 @@
  *
  * | Arrow | Step |
  * |---|---|
- * | up, down | one layer out of the well, or in toward it (k + 1, k - 1), held inside the layers |
+ * | up, down | one layer out of the well, or in toward it (k + 1, k - 1), held inside the layers (a shard's down goes on under the ground to `lowest`: lib/wellGrid/shardPose.ts lowestSeat) |
  * | right, left | one cell along the face, the grid way nearest the camera's right as it lies on the face there |
  * | away, toward | one cell along the face, the grid way nearest the camera's forward as it lies on the face there (its up, looking straight down at the face) |
  *
@@ -68,11 +68,11 @@ function faceWay(g: WellGrid, c: Cell, move: 'left' | 'right' | 'away' | 'toward
   return [way[0] * s, way[1] * s, way[2] * s]
 }
 
-/** One arrow's step from cell `c` (see the table above), into `out`; a step past the layers stays where it is. */
-export function stepCell(g: WellGrid, c: Cell, move: MoveName, look: WellLook, out: Cell = { f: 0, i: 0, j: 0, k: 0 }): Cell {
+/** One arrow's step from cell `c` (see the table above), into `out`; a step past the layers, or down past `lowest`, stays where it is. */
+export function stepCell(g: WellGrid, c: Cell, move: MoveName, look: WellLook, out: Cell = { f: 0, i: 0, j: 0, k: 0 }, lowest = 0): Cell {
   out.f = c.f; out.i = c.i; out.j = c.j; out.k = c.k
   if (move === 'up') { out.k = Math.min(g.layers - 1, c.k + 1); return out }
-  if (move === 'down') { out.k = Math.max(0, c.k - 1); return out }
+  if (move === 'down') { out.k = Math.min(c.k, Math.max(Math.min(0, lowest), c.k - 1)); return out }
   const way = faceWay(g, c, move, look)
   if (!way) return out
   const { across, down } = cellAxes(g, c)
@@ -85,11 +85,11 @@ export function stepCell(g: WellGrid, c: Cell, move: MoveName, look: WellLook, o
 /** A placing offset held over MAIN's cross, in steps: away (+) or toward, right (+) or left, up (+) or down. */
 export interface WellOffset { away: number; right: number; up: number }
 
-/** The cell `off` steps from `base` (up first, then right, then away), each step taken at the cell it starts from. */
-export function offsetCell(g: WellGrid, base: Cell, off: WellOffset, look: WellLook): Cell {
-  let c: Cell = { ...base, k: Math.max(0, Math.min(g.layers - 1, base.k + off.up)) }
+/** The cell `off` steps from `base` (up first, then right, then away), each step taken at the cell it starts from; down no lower than `lowest`. */
+export function offsetCell(g: WellGrid, base: Cell, off: WellOffset, look: WellLook, lowest = 0): Cell {
+  let c: Cell = { ...base, k: Math.max(Math.min(0, lowest), Math.min(g.layers - 1, base.k + off.up)) }
   for (const [n, plus, minus] of [[off.right, 'right', 'left'], [off.away, 'away', 'toward']] as const) {
-    for (let s = 0; s < Math.abs(n); s++) c = stepCell(g, c, n > 0 ? plus : minus, look)
+    for (let s = 0; s < Math.abs(n); s++) c = stepCell(g, c, n > 0 ? plus : minus, look, undefined, lowest)
   }
   return c
 }

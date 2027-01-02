@@ -6,7 +6,7 @@
  * The walk is the real one (fluid WALK's frame, held by the sandbox well, its builds' sweep: store/wellBuilds.ts
  * wellBuildsHook, lib/wellGrid/shardWalls.ts), and the camera is placed as the rig places it (scene/walkEyeRig.ts).
  *
- * - walking into a tall shard: held short of its faces, never inside it, the camera never nearer than the near plane's room;
+ * - walking into a tall shard: held BODY_ROOM short of its faces, never inside it, the camera never nearer than the near plane's room;
  * - the same shard with its `constrain` OFF: walked through, as in the world;
  * - a low slab (half a gibson): stepped up onto, walked across and stepped off, as a block's step;
  * - a jump onto a shard 2 gibsons tall: stood on its top, and walked along it.
@@ -62,6 +62,7 @@ import { setWellBuildForTest } from '../../lib/wellGrid/switch'
 import { appliedOf, buildsOf, placedFor, placedWell, resetWellBuildForTest, shardWallsOf, useWellBuilds, wellBuildsHook, wellBuildsOpen, wellPending, type SandboxWell } from '../wellBuilds'
 import { wallMesh, withConstrain } from '../../lib/walkConstrain'
 import { poseShardWall } from '../../lib/wellGrid/shardWalls'
+import { BODY_ROOM } from '../../lib/wellGrid/bodyRoom'
 import { wellShardMatrix } from '../../lib/wellGrid/shardPose'
 import { EYE_ROOM, WalkEyeRig } from '../../scene/walkEyeRig'
 
@@ -252,8 +253,9 @@ describe('still shards on a well stop a walker (owner, 2027-01-01)', () => {
         lowestEye = Math.min(lowestEye, (c[0] - p[0]) * u[0] + (c[1] - p[1]) * u[1] + (c[2] - p[2]) * u[2])
       }
       walkKeyUp('KeyW')
-      // It walked right up to the face, and stopped there, on the core.
-      expect(nearest).toBeLessThan(0.15)
+      // It walked right up to the face, and stopped BODY_ROOM short of it (the walker's width, lib/wellGrid/bodyRoom.ts), on the core.
+      expect(nearest).toBeLessThan(BODY_ROOM + 0.02)
+      expect(nearest).toBeGreaterThan(BODY_ROOM - 0.02)
       expect(wellWalker.onCore).toBe(true)
       expect(over(well.grid)).toBeLessThan(1e-3)
       expect(worstRoom).toBeGreaterThan(ROOM_KEPT)
@@ -303,11 +305,11 @@ describe('still shards on a well stop a walker (owner, 2027-01-01)', () => {
     const well = shardWell(box('Dais', lo, hi))
     enterWalk()
     walkKeyDown(key('KeyW'))
-    for (let t = 0; t < 300; t++) { frame(16); if (outside(inModel(well, drawn()), lo, hi) < 0.15) break }
+    for (let t = 0; t < 300; t++) { frame(16); if (outside(inModel(well, drawn()), lo, hi) < BODY_ROOM + 0.05) break }
     for (let t = 0; t < 30; t++) frame(16)
     walkKeyUp('KeyW')
     for (let t = 0; t < 30; t++) frame(16)
-    expect(outside(inModel(well, drawn()), lo, hi)).toBeLessThan(0.2)
+    expect(outside(inModel(well, drawn()), lo, hi)).toBeLessThan(BODY_ROOM + 0.05)
     expect(wellWalker.grounded).toBe(true)
     walkKeyDown(key('Space')); frame(16); walkKeyUp('Space')
     let highest = 0, held = false

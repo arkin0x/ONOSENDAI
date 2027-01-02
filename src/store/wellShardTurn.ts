@@ -23,7 +23,7 @@ import { resolvePartsShared } from '../lib/parts'
 import { useTerrain, headNow } from './useTerrain'
 import { busy, startHeld } from './hotbarPlace'
 import { endMainPlacing, mainPlacing, placeMainAt } from './mainPlace'
-import { centreInField, placeShardOnWell, shardSeatedAt, wellAim, wellCursor, wellLook, wellNudge, wellPending, wellShardAim, type WellAim } from './wellBuilds'
+import { centreInField, linedLowestSeat, placeShardOnWell, shardSeatedAt, wellAim, wellCursor, wellLook, wellNudge, wellPending, wellShardAim, type WellAim } from './wellBuilds'
 import { wellNudgeHook } from './wellNudgeHook'
 import { moveNameOf, stepCell } from '../lib/wellGrid/wellStep'
 import { cellCentre } from '../lib/wellGrid/wellGrid'
@@ -42,6 +42,7 @@ export function pendingWellShard(): { id: string; model: ShardModel } | null {
 }
 
 wellPending.shard = () => pendingWellShard() !== null
+wellPending.lined = () => { const p = pendingWellShard(); return p ? { model: p.model, unit: useShards.getState().deployUnit } : null }
 // A workshop shard's own size, for one put on a well straight from the hand.
 wellPending.unitOf = (id) => useWorkshop.getState().shards.find((x) => x.id === id)?.unit ?? 0
 wellPending.modelOf = (id) => (useWorkshop.getState().shards.find((x) => x.id === id) as ShardModel | undefined) ?? null
@@ -146,18 +147,20 @@ export function wellStepHook(dir: AxisDirection, cursor: Position | null): Posit
     else o.away += name === 'away' ? 1 : -1
     // Held to what the layers allow from the cross's own cell, so a press past the top or the ground is not banked.
     const base = wellAim.now?.target ? wellAim.now : wellCursor.now
-    if (base?.target) o.up = Math.max(-base.target.k, Math.min(base.well.grid.layers - 1 - base.target.k, o.up))
+    // A shard's down goes on under the ground while it still reaches above it (owner, 2027-01-02; shardPose.ts lowestSeat).
+    if (base?.target) o.up = Math.max(Math.min(0, linedLowestSeat(base.well.grid)) - base.target.k, Math.min(base.well.grid.layers - 1 - base.target.k, o.up))
     wellNudge.mode = 'main'
     wellNudge.version++
     return true
   }
   const w = aim.well
-  const next = stepCell(w.grid, aim.target!, name, wellLook)
-  // VIEW's cursor to the middle of that cell (the gibson holding it), so the view follows the shard.
+  const next = stepCell(w.grid, aim.target!, name, wellLook, undefined, linedLowestSeat(w.grid))
+  // VIEW's cursor to the middle of that cell (the gibson holding it), so the view follows the shard; under the ground,
+  // the ground cell over it, where the shard comes out (the view never goes into the core).
   const origin = w.wild ? { x: w.wild.bx, y: w.wild.by, z: w.wild.bz } : w.at
   const c: [number, number, number] = [0, 0, 0]
   centreInField(w, origin, c)
-  const m = cellCentre(w.grid, next)
+  const m = cellCentre(w.grid, next.k < 0 ? { ...next, k: 0 } : next)
   const to: Position = { x: origin.x + BigInt(Math.floor(c[0] + m[0])), y: origin.y + BigInt(Math.floor(c[1] + m[1])), z: origin.z + BigInt(Math.floor(c[2] + m[2])) }
   wellNudge.held = { key: w.key, cell: next, cursor: to }
   wellNudge.mode = 'view'

@@ -18,6 +18,7 @@
  *
  *   node scripts/compass-chips-shots.mjs http://localhost:5300/ <out dir>
  *   SIZES=phone,side,desktop
+ *   SHIP=triarch   seat TRIARCH instead (a branch that has it: `?ship=1&triarch=1`)
  */
 import { chromium } from 'playwright'
 import { mkdirSync, writeFileSync } from 'node:fs'
@@ -26,6 +27,7 @@ import { generateSecretKey, getPublicKey, nip19 } from 'nostr-tools'
 const URL = (process.argv[2] ?? 'http://localhost:5300/').replace(/\/?$/, '/'), OUT = process.argv[3] ?? 'compass-chips-shots'
 const ALL = { phone: { w: 412, h: 915, touch: true }, side: { w: 915, h: 412, touch: true }, desktop: { w: 1440, h: 900, touch: false } }
 const SIZES = (process.env.SIZES ?? 'phone,side,desktop').split(',')
+const SHIP = process.env.SHIP ?? 'sailfin'
 mkdirSync(OUT, { recursive: true })
 let bad = 0
 const check = (what, ok, extra = '') => { if (!ok) bad++; console.log(`${ok ? 'ok  ' : 'FAIL'} ${what} ${extra}`) }
@@ -47,7 +49,7 @@ async function run(size) {
   page.on('pageerror', (e) => { bad++; console.log(`page error: ${e.message}`) })
   const sk = generateSecretKey(), pk = getPublicKey(sk), ns = nip19.nsecEncode(sk)
   await page.addInitScript(([pk, ns]) => { try { localStorage.setItem('onosendai:live', '0'); localStorage.setItem('onosendai:tutorial', 'off'); localStorage.setItem('onosendai:nsec', ns); localStorage.setItem('onosendai:signer', JSON.stringify({ kind: 'local', pubkey: pk, nsec: ns })) } catch {} }, [pk, ns])
-  await page.goto(`${URL}?ship=1`)
+  await page.goto(`${URL}?ship=1${SHIP === 'triarch' ? '&triarch=1' : ''}`)
   await page.waitForTimeout(12000)
   await page.keyboard.press('Escape')
   const go = () => page.evaluate(async () => {
@@ -132,13 +134,15 @@ async function run(size) {
   await page.evaluate(async () => { (await import('/src/hud/RecentreButton.tsx')).recentreView() })
   await go()
   await page.waitForTimeout(3000)
-  const seat = await page.evaluate(async () => {
-    const t = (await import('/src/store/useTerrain.ts')).useTerrain, { SAILFIN } = await import('/src/lib/ships/shipDef.ts')
-    ;(await import('/src/terrain/Hotbar.tsx')).pressSlot(t.getState().inventory.hotbar.indexOf(SAILFIN.itemId))
+  const seat = await page.evaluate(async (id) => {
+    const t = (await import('/src/store/useTerrain.ts')).useTerrain, { SHIP_KINDS } = await import('/src/lib/ships/shipDef.ts')
+    const kind = SHIP_KINDS.find((k) => k.id === id)
+    if (!kind) return `no kind ${id}`
+    ;(await import('/src/terrain/Hotbar.tsx')).pressSlot(t.getState().inventory.hotbar.indexOf(kind.itemId))
     await new Promise((r) => setTimeout(r, 2500))
     return (await import('/src/store/useShip.ts')).useShip.getState().seated?.id
-  })
-  check(`${size}: seated`, seat === 'sailfin', String(seat))
+  }, SHIP)
+  check(`${size}: seated in ${SHIP}`, seat === SHIP, String(seat))
   await page.evaluate(async () => (await import('/src/lib/walkLook.ts')).faceWalkToward({ x: 0, y: 0, z: 1 }))
   const a = await shot('03-ship-go', { rightship: true, recentre: false })
   await page.evaluate(async () => { const fv = await import('/src/store/followView.ts'), vt = await import('/src/store/viewToggle.ts'); if (!fv.following()) vt.pressView() })
@@ -148,7 +152,7 @@ async function run(size) {
   log(`${size}: free view: ${await freeView()}`)
   await page.waitForTimeout(2500)
   const seated = await page.evaluate(async () => (await import('/src/store/useShip.ts')).useShip.getState().seated?.id)
-  check(`${size}: still seated in the free view (parked)`, seated === 'sailfin', String(seated))
+  check(`${size}: still seated in the free view (parked)`, seated === SHIP, String(seated))
   await shot('05-ship-cursor', { rightship: false, recentre: false })
   await pan()
   await shot('06-ship-cursor-panned', { rightship: false, recentre: true })

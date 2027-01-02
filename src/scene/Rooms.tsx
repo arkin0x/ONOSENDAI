@@ -50,8 +50,8 @@
 import { useEffect, useLayoutEffect, useMemo, useRef } from 'react'
 import { useNewcomerView } from '../newcomer/useNewcomer'
 import { useFrame } from '@react-three/fiber'
-import { BoxGeometry, BufferGeometry, Color, DoubleSide, Float32BufferAttribute, type Mesh, ShaderMaterial, Vector3 } from 'three'
-import { formatOps, stepFor, type AxisDirection, type ViewAxes } from '../lib/space'
+import { BoxGeometry, BufferAttribute, BufferGeometry, Color, DoubleSide, type Mesh, ShaderMaterial, Vector3 } from 'three'
+import { formatOps, stepFor, type Position, type ViewAxes } from '../lib/space'
 import { subtreeCantorOps } from 'cyberspace-core'
 import { AXIS_BITS } from 'cyberspace-core'
 import { latticeShade } from '../lib/palette'
@@ -61,7 +61,7 @@ import { walkEye } from '../lib/walkEye'
 import { WorldLabel } from './WorldLabel'
 import { NEAR_FADE_LINES } from './nearFade'
 import { NO_BLOOM_BLEND } from './shardFaces'
-import { alignedOrigin, useCyberspace } from '../store/useCyberspace'
+import { alignedOrigin, useCyberspace, type CyberspaceState } from '../store/useCyberspace'
 import { useMarkerSurvey } from '../store/markerSurvey'
 
 /**
@@ -76,8 +76,10 @@ import { useMarkerSurvey } from '../store/markerSurvey'
  * a footnote.
  *
  * `span` is how many lattice cells either side of the one you occupy a level
- * reaches. All are 0, so each level draws exactly the cell you are standing in
- * and the three nest: the room, the room that room is in, and so on outward.
+ * reaches. All are 0, so each level draws exactly the cell you are in and the
+ * three nest: the room, the room that room is in, and so on outward. "You" is
+ * the cursor or the avatar the camera frames, not the last published move
+ * (nestCentre, below; owner, 2027-01-02).
  *
  * It has come down twice. The lattice first ran the full width of the view at
  * two heights, 147 lines each 48 cells long, which under perspective turns into
@@ -268,118 +270,139 @@ export const UNIT_BOX = new BoxGeometry(1, 1, 1)
 
 interface Props {
   axes: ViewAxes
+  /**
+   * Surround the scene's anchor rather than the cursor: Cyberspace TV, whose tape is another time and whose subject the
+   * scene is anchored on, while your own cursor steps aside.
+   */
+  onAnchor?: boolean
 }
 
 /**
- * Offsets, in cells, of the lattice planes bounding a neighbourhood of cells
- * around `here`.
+ * The place the nest surrounds: what the camera frames (useCyberspace cursorOffset). The cursor whenever it can be
+ * driven, which is the walker in WALK and MAIN (a ship's seat flies the same walker), VIEW's cursor, and the cursor of
+ * a hop being lined up; the anchor otherwise, when the scene shows someone else's chain, your own history or a plain
+ * look at a thing, where no cursor of yours is on show.
  *
- * The planes sit at world multiples of 2^h. Both those and the render origin are
- * multiples of the cell step, so the division is exact and offsets land on whole
- * cells.
+ * The anchor alone is where your chain was last published, which is not where you are (owner, 2027-01-02: "the hX
+ * boxes don't seem to follow the cursor/avatar anymore ... I need the cursor/avatar to always be within the
+ * appropriate hx boxes so you can see where boundaries are going to be"). Fluid WALK publishes on a stop, every 10 s
+ * or at a wall (lib/walkAnchor.ts, #1343), and VIEW's cursor roams a whole field before the view re-anchors
+ * (useCyberspace rideView), so boxes drawn round the anchor were left behind by both.
+ */
+export function nestCentre(s: Pick<CyberspaceState, 'cursor' | 'anchor' | 'canDrive'>): Position {
+  return s.canDrive() ? s.cursor : s.anchor
+}
+
+/**
+ * Offsets, in cells, of the lattice planes bounding a neighbourhood of cells around `here`, written into `out`
+ * (length 2 * span + 2).
+ *
+ * The planes sit at world multiples of 2^h. Both those and the render origin are multiples of the cell step, so the
+ * division is exact and offsets land on whole cells. One plane is found in bigints; the rest are whole multiples of
+ * 2^(height - scaleExp) cells (at most 2^5) past it.
  */
 function latticeOffsets(
-  here: bigint, origin: bigint, scaleExp: number, height: number, span: number,
-): number[] {
-  const step = stepFor(scaleExp)
+  out: number[], here: bigint, origin: bigint, scaleExp: number, height: number, span: number,
+): void {
   const h = BigInt(height)
   const stride = 1n << h
   const base = (here >> h) << h
+  // Half a cell back: a cell drawn at integer index i spans [i - 0.5, i + 0.5]
+  // (pointCentre in lib/space.ts is the convention's statement), so a block
+  // boundary, which is the FACE between two cells, sits on a half-integer.
+  // The sector cage, the covering box and the markers already draw it there;
+  // these walls used to sit on the integers, half a cell into the block,
+  // cutting through the cell they should have bounded.
+  const first = Number((base - BigInt(span) * stride - origin) / stepFor(scaleExp)) - 0.5
+  const cells = 2 ** (height - scaleExp)
+  for (let i = 0; i < out.length; i++) out[i] = first + i * cells
+}
 
-  const out: number[] = []
-  for (let k = -span; k <= span + 1; k++) {
-    // Half a cell back: a cell drawn at integer index i spans [i - 0.5, i + 0.5]
-    // (pointCentre in lib/space.ts is the convention's statement), so a block
-    // boundary, which is the FACE between two cells, sits on a half-integer.
-    // The sector cage, the covering box and the markers already draw it there;
-    // these walls used to sit on the integers, half a cell into the block,
-    // cutting through the cell they should have bounded.
-    out.push(Number((base + BigInt(k) * stride - origin) / step) - 0.5)
-  }
-  return out
+/** How many floats a grid of `n` planes per axis takes: n * n lines along each of the three axes, two ends of three. */
+function gridFloats(n: number): number {
+  return n * n * 3 * 2 * 3
 }
 
 /**
- * A 3D grid of lines at the given lattice offsets, as one merged geometry.
+ * A 3D grid of lines at the given lattice offsets, written into `v` in place.
  *
  * Each line runs only between the first and last plane of its own axis, so the
  * whole thing is a closed block of cells rather than an infinite grid.
  */
-function gridGeometry(
-  right: number[], up: number[], out: number[], axes: ViewAxes,
-): BufferGeometry {
-  const v: number[] = []
-  const dir = (a: AxisDirection, n: number): number => n * a.dir
-  const span = (arr: number[]): [number, number] => [arr[0], arr[arr.length - 1]]
-
-  const [r0, r1] = span(right)
-  const [u0, u1] = span(up)
-  const [o0, o1] = span(out)
-
-  for (const u of up) {
-    for (const o of out) {
-      v.push(dir(axes.right, r0), dir(axes.up, u), dir(axes.out, o))
-      v.push(dir(axes.right, r1), dir(axes.up, u), dir(axes.out, o))
-    }
-  }
-  for (const r of right) {
-    for (const o of out) {
-      v.push(dir(axes.right, r), dir(axes.up, u0), dir(axes.out, o))
-      v.push(dir(axes.right, r), dir(axes.up, u1), dir(axes.out, o))
-    }
-  }
-  for (const r of right) {
-    for (const u of up) {
-      v.push(dir(axes.right, r), dir(axes.up, u), dir(axes.out, o0))
-      v.push(dir(axes.right, r), dir(axes.up, u), dir(axes.out, o1))
-    }
-  }
-
-  const geom = new BufferGeometry()
-  geom.setAttribute('position', new Float32BufferAttribute(v, 3))
-  return geom
+function writeGrid(
+  v: Float32Array, right: readonly number[], up: readonly number[], out: readonly number[], axes: ViewAxes,
+): void {
+  const rd = axes.right.dir, ud = axes.up.dir, od = axes.out.dir
+  const r0 = right[0], r1 = right[right.length - 1]
+  const u0 = up[0], u1 = up[up.length - 1]
+  const o0 = out[0], o1 = out[out.length - 1]
+  let k = 0
+  const put = (r: number, u: number, o: number): void => { v[k++] = r * rd; v[k++] = u * ud; v[k++] = o * od }
+  for (const u of up) for (const o of out) { put(r0, u, o); put(r1, u, o) }
+  for (const r of right) for (const o of out) { put(r, u0, o); put(r, u1, o) }
+  for (const r of right) for (const u of up) { put(r, u, o0); put(r, u, o1) }
 }
 
-export function Rooms({ axes }: Props): JSX.Element {
+/** One level of the nest at one zoom: made once per zoom, placed in place whenever what it surrounds changes cell. */
+interface Level {
+  scaleExp: number
+  height: number
+  span: number
+  geometry: BufferGeometry
+  positions: BufferAttribute
+  /** The planes on each render slot (right, up, out), in cells from the render origin. */
+  offs: [number[], number[], number[]]
+  /** The same box as a solid, for WALK's walls: its extent on each render axis, signs applied as writeGrid applies them. */
+  box: { height: number; min: [number, number, number]; size: [number, number, number] }
+  /** Dead centre of the cell, where its caption sits (read each frame by the label, never made again). */
+  labelAt: [number, number, number]
+  follow: () => [number, number, number]
+  wall: number
+  color: string
+  opacity: number
+  label: string | null
+}
+
+export function Rooms({ axes, onAnchor = false }: Props): JSX.Element {
   // The newcomer view hides movement proof terms (newcomer/reveal.ts 'proof-labels'): the boxes stay, their ops to leave labels go.
   const plain = useNewcomerView()
-  const position = useCyberspace((s) => s.anchor)
+  const anchor = useCyberspace((s) => s.anchor)
   const scaleExp = useCyberspace((s) => s.scaleExp)
   const walking = useCyberspace((s) => s.walking)
+  // The render origin: everything in the scene is drawn from the anchor's aligned cell.
+  const origin = useMemo(() => alignedOrigin(anchor, scaleExp), [anchor, scaleExp])
 
-  const levels = useMemo(() => {
-    const origin = alignedOrigin(position, scaleExp)
+  const levels = useMemo<Level[]>(() => {
     // Nothing above the axis width exists to be drawn. At scaleExp 84 the three
     // levels would be h87, h88 and h89, which are not boundaries of an 85-bit
     // axis; the whole space is one cell by then and the nest has run out.
     return LEVELS.filter(({ d }) => scaleExp + d <= AXIS_BITS).map(({ d, span, opacity, wall }, i) => {
       const height = scaleExp + d
-      const offs = (a: AxisDirection): number[] =>
-        latticeOffsets(position[a.axis], origin[a.axis], scaleExp, height, span)
-      const [right, up, out] = [offs(axes.right), offs(axes.up), offs(axes.out)]
+      const n = 2 * span + 2
+      const positions = new BufferAttribute(new Float32Array(gridFloats(n)), 3)
+      const geometry = new BufferGeometry()
+      geometry.setAttribute('position', positions)
+      const labelAt: [number, number, number] = [0, 0, 0]
       return {
+        scaleExp,
         height,
-        geometry: gridGeometry(right, up, out, axes),
+        span,
+        geometry,
+        positions,
+        offs: [new Array<number>(n).fill(0), new Array<number>(n).fill(0), new Array<number>(n).fill(0)],
+        box: { height, min: [0, 0, 0], size: [0, 0, 0] },
+        labelAt,
+        follow: () => labelAt,
         wall,
-        // The same box as a solid, for WALK's walls: its extent on
-        // each render axis, signs applied the way gridGeometry applies them.
-        walls: (() => {
-          const ext = (arr: number[], a: AxisDirection): [number, number] => {
-            const p = arr[0] * a.dir, q = arr[arr.length - 1] * a.dir
-            return [Math.min(p, q), Math.max(p, q)]
-          }
-          const [x, y, z] = [ext(right, axes.right), ext(up, axes.up), ext(out, axes.out)]
-          return { min: [x[0], y[0], z[0]] as [number, number, number], size: [x[1] - x[0], y[1] - y[0], z[1] - z[0]] as [number, number, number] }
-        })(),
         // Hue from the crossing height, lightness from the level. The walls of
         // this grid ARE crossings, so the grid climbs the same ramp the legend
         // documents as you zoom out.
         color: latticeShade(height, i),
         opacity,
-        // Named, once, on the cell holding the avatar. An 8-cell box is
+        // Named, once, on the cell holding the cursor or avatar. An 8-cell box is
         // meaningless until you know it is a height-27 wall costing 134M to
         // cross, and that number changes with zoom while the box does not.
-        cells: 2 ** d,
+        //
         // What it costs to LEAVE this cell, on one axis, at the cheapest wall.
         //
         // This used to quote subtreeCantorOps(height), which is a different
@@ -398,6 +421,57 @@ export function Rooms({ axes }: Props): JSX.Element {
         // outside to leave to, so a price for leaving it is nonsense, and at
         // the CYBERSPACE view it hung in the middle of the scene saying so.
         label: height === AXIS_BITS ? null : `h${height}  ${formatOps(subtreeCantorOps(height + 1))}+ ops to leave`,
+      }
+    })
+  }, [scaleExp])
+  // The geometries are made once per zoom and written in place; a BufferGeometry's
+  // GL buffers live until dispose() or context loss, so the old zoom's go here.
+  useEffect(() => () => { for (const l of levels) l.geometry.dispose() }, [levels])
+
+  // WALK's walls: one material per level slot, made when the walk starts and
+  // disposed when it ends. A crossing re-places the boxes and rewrites their
+  // numbers in place below; nothing is built or compiled per step.
+  const materials = useMemo(() => (walking ? LEVELS.map(() => gridMaterial()) : []), [walking])
+  useEffect(() => () => { for (const m of materials) m.dispose() }, [materials])
+  const wallMeshes = useRef<Array<Mesh | null>>([])
+
+  /**
+   * FOLLOWING (owner, 2027-01-02). The boxes are placed round nestCentre's cell straight from the store, inside the
+   * very change that moves it: a crossing lands inside a frame (the walk's, a ship's), often several in one frame at
+   * speed, and a React render of the new place would come after that frame was drawn, a frame late at every crossing.
+   * Only a change of cell writes anything: the finest level's cell decides, since every coarser box follows from it.
+   * Then each level's lines are rewritten in place (at most 72 floats), its wall moved and its caption's place set.
+   * Nothing is made: no geometry, no array, no material.
+   *
+   * What React draws from (the levels, the origin, the axes, the wall materials) is read from `live`, kept current on
+   * every render, and a change to any of it places the boxes again before the frame is drawn (the layout effect).
+   */
+  const live = useRef({ levels, origin, axes, materials, onAnchor })
+  live.current = { levels, origin, axes, materials, onAnchor }
+  const placed = useRef<{ at: Position | null; x: bigint; y: bigint; z: bigint }>({ at: null, x: -1n, y: -1n, z: -1n })
+  const place = useRef((force: boolean): void => {
+    const { levels: ls, origin: o, axes: ax, materials: ms, onAnchor: still } = live.current
+    if (ls.length === 0) return
+    const s = useCyberspace.getState()
+    const at = still ? s.anchor : nestCentre(s)
+    const p = placed.current
+    if (!force && at === p.at) return
+    p.at = at
+    const fine = BigInt(ls[0].height)
+    const x = at.x >> fine, y = at.y >> fine, z = at.z >> fine
+    if (!force && x === p.x && y === p.y && z === p.z) return
+    p.x = x; p.y = y; p.z = z
+    const slots = [ax.right, ax.up, ax.out] as const
+    ls.forEach((l, i) => {
+      for (let k = 0; k < 3; k++) latticeOffsets(l.offs[k], at[slots[k].axis], o[slots[k].axis], l.scaleExp, l.height, l.span)
+      writeGrid(l.positions.array as Float32Array, l.offs[0], l.offs[1], l.offs[2], ax)
+      l.positions.needsUpdate = true
+      for (let k = 0; k < 3; k++) {
+        const arr = l.offs[k], dir = slots[k].dir
+        const a = arr[0] * dir, b = arr[arr.length - 1] * dir
+        const lo = Math.min(a, b)
+        l.box.min[k] = lo
+        l.box.size[k] = Math.max(a, b) - lo
         // Dead centre of the cell. Each level captions its own box rather than
         // the three stacking into one block: a caption sitting inside the volume
         // it describes needs no reading order to connect it to its cell.
@@ -406,40 +480,25 @@ export function Rooms({ axes }: Props): JSX.Element {
         // half of its parent on every axis, so its centre is always offset from
         // the parent's by a quarter of the parent's width, whereas their top
         // faces are flush whenever the child is in the upper half.
-        labelAt: [axes.right, axes.up, axes.out].map((a) => {
-          const base = (position[a.axis] >> BigInt(height)) << BigInt(height)
-          const lo = Number((base - origin[a.axis]) / stepFor(scaleExp))
-          return (lo + (2 ** d - 1) / 2) * a.dir
-        }) as [number, number, number],
+        l.labelAt[k] = lo + l.box.size[k] / 2
       }
-    })
-  }, [position, scaleExp, axes])
-  // A rebuilt lattice replaces the geometry prop; nothing disposes the old
-  // one, and a BufferGeometry's GL buffers live until dispose() or context
-  // loss. Every anchor change and zoom leaked three of them.
-  useEffect(() => () => { for (const l of levels) l.geometry.dispose() }, [levels])
-
-  // WALK's walls: one material per level slot, made when the walk starts and
-  // disposed when it ends. A landing re-anchors the boxes and rewrites their
-  // numbers in place below; nothing is built or compiled per step.
-  const materials = useMemo(() => (walking ? LEVELS.map(() => gridMaterial()) : []), [walking])
-  useEffect(() => () => { for (const m of materials) m.dispose() }, [materials])
-  const wallMeshes = useRef<Array<Mesh | null>>([])
-  useLayoutEffect(() => {
-    levels.forEach((l, i) => {
-      const m = materials[i]
+      const m = ms[i]
       const mesh = wallMeshes.current[i]
       if (!m || !mesh) return
-      const { min, size } = l.walls
+      const { min, size } = l.box
       mesh.scale.set(size[0], size[1], size[2])
       mesh.position.set(min[0] + size[0] / 2, min[1] + size[1] / 2, min[2] + size[2] / 2)
       setGrid(m, l.color, l.wall, l.height, min)
     })
-  }, [levels, materials])
+  })
+  useLayoutEffect(() => { place.current(true) }, [levels, origin, axes, materials, onAnchor])
+  useEffect(() => useCyberspace.subscribe(() => place.current(false)), [])
 
   // One wall at a time (lib/walkWall.ts), chosen against the eye every frame
   // and shown by visibility alone, so walking re-renders nothing.
   const shownWall = useRef<number | null>(null)
+  const boxes = useMemo(() => levels.map((l) => l.box), [levels])
+  const eye = useMemo<[number, number, number]>(() => [0, 0, 0], [])
   useFrame(() => {
     if (materials.length === 0) { shownWall.current = null; return }
     // The Region Marker's size survey walls the chosen tier's region itself (MarkerSurveyBox.tsx): the nest's walls,
@@ -451,7 +510,8 @@ export function Rooms({ axes }: Props): JSX.Element {
       return
     }
     tickWallClock()
-    const pick = pickWall(levels.map((l) => ({ height: l.height, ...l.walls })), [walkEye.x, walkEye.y, walkEye.z], shownWall.current)
+    eye[0] = walkEye.x; eye[1] = walkEye.y; eye[2] = walkEye.z
+    const pick = pickWall(boxes, eye, shownWall.current)
     shownWall.current = pick
     levels.forEach((l, i) => { const m = wallMeshes.current[i]; if (m) m.visible = l.height === pick })
   })
@@ -475,7 +535,7 @@ export function Rooms({ axes }: Props): JSX.Element {
             <WorldLabel
               text={l.label}
               color={l.color}
-              at={l.labelAt}
+              follow={l.follow}
               align="center"
               px={9}
               opacity={0.75}

@@ -336,7 +336,8 @@ export function World(): JSX.Element {
         <FrameCommit />
         <BlackSun axes={axes} />
         <TerrainField axes={axes} idle={fieldIdle} dots={dotsOn} nebulas={nebulasOn} sprites={false} />
-        {boxesOn && <Rooms axes={axes} />}
+        {/* Round the tape's subject, where the scene is anchored: your own cursor steps aside under TV (Rooms.tsx nestCentre). */}
+        {boxesOn && <Rooms axes={axes} onAnchor />}
         <SectorBox axes={axes} />
         <Earth axes={axes} />
         <EarthHorizon axes={axes} />

@@ -50,8 +50,8 @@ for (const S of SIZES.length ? SIZES : ['412x915', '1440x900']) {
     await page.addInitScript(([pk, ns]) => { try { localStorage.setItem('onosendai:live', '0'); localStorage.setItem('onosendai:tutorial', 'off'); localStorage.setItem('onosendai:nsec', ns); localStorage.setItem('onosendai:signer', JSON.stringify({ kind: 'local', pubkey: pk, nsec: ns })) } catch {} }, [pk, ns])
 
     const menu = () => page.evaluate(() => [...document.querySelectorAll('h2, h3, summary, button, span, div')].some((e) => e.childElementCount === 0 && e.innerText?.trim() === 'IDENTITY' && e.offsetParent !== null))
-    const arrive = async () => {
-      await page.goto(URL, { waitUntil: 'load' })
+    const arrive = async (extra = '') => {
+      await page.goto(URL + extra, { waitUntil: 'load' })
       await page.waitForTimeout(9000)
       await page.keyboard.press('Escape')
       await page.evaluate(async () => {
@@ -348,7 +348,11 @@ for (const S of SIZES.length ? SIZES : ['412x915', '1440x900']) {
             const k = d.dot(u)
             const aside = d.clone().addScaledVector(u, -k).length()
             const back = cam.position.clone().sub(eye)
-            return { third: followCam.applied, upTilt: +(Math.acos(Math.min(1, Math.abs(u.y))) * 180 / Math.PI).toFixed(1), avatarUnderEye: +k.toFixed(3), avatarAside: +aside.toFixed(3), cameraBack: +back.length().toFixed(2), camInBlock: !!rock?.visible }
+            // The avatar as drawn: its bounding sphere's radius in gibsons (render units at a gibson's zoom).
+            const box = new window.__camera.position.constructor()
+            let radius = 0
+            avatar.traverse((o) => { if (!o.geometry || !o.visible) return; if (!o.geometry.boundingSphere) o.geometry.computeBoundingSphere(); const sc = o.getWorldScale(box.clone()); radius = Math.max(radius, o.geometry.boundingSphere.radius * Math.max(sc.x, sc.y, sc.z)) })
+            return { avatarRadius: +radius.toFixed(3), third: followCam.applied, upTilt: +(Math.acos(Math.min(1, Math.abs(u.y))) * 180 / Math.PI).toFixed(1), avatarUnderEye: +k.toFixed(3), avatarAside: +aside.toFixed(3), cameraBack: +back.length().toFixed(2), camInBlock: !!rock?.visible }
           })
           const a = await against()
           console.log(S, `beside-${face}-${view}`, JSON.stringify({ ...m, walker: a }))
@@ -362,6 +366,71 @@ for (const S of SIZES.length ? SIZES : ['412x915', '1440x900']) {
         }
         await toView('1p')
       }
+    }
+
+    if (ONLY.includes('offwell')) {
+      // The same framing off the well, for comparison: floating in the world, the well planted far away, the preview's
+      // aiming wall (store/useTerrain.ts testWall, kept on this device, never published) three cells ahead; W and D
+      // into it, then turned so it is on your right, as on the well. The stop measured from the eye to the wall's face.
+      await float()
+      await page.waitForTimeout(1500)
+      console.log(S, 'offwell: the well', JSON.stringify(await plant([1, 0, 0], [0, 0, 1], 400)))
+      await arrive('&swarm=1')
+      await float()
+      await page.waitForTimeout(2000)
+      await levelLook(0)
+      const surveyed = await page.evaluate(async () => {
+        const t = await window.__imp('/src/store/useTerrain.ts')
+        let n = 0
+        for (let i = 0; i < 6; i++) { const k = t.surveyTarget(); if (!k) break; await t.useTerrain.getState().survey(k); n++ }
+        return n
+      })
+      await page.waitForTimeout(2000)
+      const set = await page.evaluate(async () => (await window.__imp('/src/store/useTerrain.ts')).useTerrain.getState().testWall(3))
+      console.log(S, 'offwell surveyed', surveyed, 'wall blocks', set)
+      await page.waitForTimeout(2500)
+      const stopOff = () => page.evaluate(async () => {
+        const t = await window.__imp('/src/store/useTerrain.ts')
+        const { terrainCursor } = await window.__imp('/src/lib/terrain/terrainCursor.ts')
+        const s = t.terrainSession, e = terrainCursor.eye
+        if (!s || !e) return null
+        // The nearest solid cell face from the eye, level, over 72 ways (a cell d spans d - 0.5 to d + 0.5 here).
+        let near = 3
+        for (let a = 0; a < 72; a++) {
+          const d = [Math.cos((a / 72) * Math.PI * 2), 0, Math.sin((a / 72) * Math.PI * 2)]
+          for (let r = 0; r < 3; r += 0.005) if (s.world.blockCs(Math.round(e[0] + d[0] * r), Math.round(e[1]), Math.round(e[2] + d[2] * r)) > 0) { near = Math.min(near, r); break }
+        }
+        return +near.toFixed(3)
+      })
+      const bufs = [await shot(null)]
+      await key('KeyW', true); await key('KeyD', true)
+      await page.waitForTimeout(2500)
+      await key('KeyW', false); await key('KeyD', false)
+      await page.waitForTimeout(1000)
+      bufs.push(await shot(null))
+      console.log(S, 'offwell stop after the walk', await stopOff())
+      // Turned a quarter to the left: the wall on your right, as the well's beside scene.
+      await look(-97.5, 0)
+      await page.waitForTimeout(1500)
+      for (const view of ['3p', '1p']) {
+        await toView(view)
+        await page.waitForTimeout(2000)
+        await shot(`offwell-beside-${view}`)
+        const m = await page.evaluate(async () => {
+          const { followCam } = await window.__imp('/src/scene/followCam.ts')
+          let avatar = null, rock = null
+          window.__scene?.traverse?.((o) => { if (o.name === 'focus-avatar') avatar = o; if (o.name === 'follow-rock') rock = o })
+          if (!avatar) return null
+          const v = window.__camera.position.clone()
+          let radius = 0
+          avatar.traverse((o) => { if (!o.geometry || !o.visible) return; if (!o.geometry.boundingSphere) o.geometry.computeBoundingSphere(); const sc = o.getWorldScale(v.clone()); radius = Math.max(radius, o.geometry.boundingSphere.radius * Math.max(sc.x, sc.y, sc.z)) })
+          return { avatarRadius: +radius.toFixed(3), third: followCam.applied, camInBlock: !!rock?.visible }
+        })
+        console.log(S, `offwell-beside-${view}`, JSON.stringify({ ...m, stop: await stopOff() }))
+      }
+      await strip(bufs, 'offwell-walk')
+      await toView('1p')
+      await arrive()
     }
 
     if (ONLY.includes('nudge')) {

@@ -50,6 +50,20 @@ const v0 = (v: number): number => (Number.isFinite(v) ? Math.max(0, v) : 0)
 /** Whether the seated profile has JUMP (UNDERTOW does; APSIS and NOCTURNE do not). */
 export const hoverJumps = (t: HoverTune = HOVER): boolean => t.jump !== false
 
+/**
+ * FLOAT HEIGHT's hold on a crest at height share `x`, gibsons a second per second: a crest pressing past it launches the
+ * craft. With a knee (apsis/tune.ts): all of `holdLow` up to the knee's foot, a smooth step down to `holdHigh` past it.
+ */
+export function heightHold(x: number, t: HoverTune = HOVER): number {
+  const h = t.height
+  if (!h) return Infinity
+  const k = clamp(x, 0, 1)
+  if (h.holdKnee === undefined) return h.holdLow + (h.holdHigh - h.holdLow) * k
+  const w = Math.max(1e-3, h.holdWidth ?? 0.1)
+  const u = clamp((k - (h.holdKnee - w)) / (2 * w), 0, 1)
+  return h.holdLow + (h.holdHigh - h.holdLow) * u * u * (3 - 2 * u)
+}
+
 /** FLOAT HEIGHT's float for a height share `x`, gibsons at scale 1. */
 export function heightFloat(x: number, t: HoverTune = HOVER): number {
   const c = t.floatControl
@@ -189,7 +203,7 @@ export function hoverAfter(dt: number, r: RiderNow): { keep: number; launch: num
     hoverExtra.bottom = road ? clamp((squat - travel) / Math.max(0.05, travel), 0, 1) : 0
     if (hoverExtra.bottom > 0) keep *= 1 - clamp(h.bottomCost * hoverExtra.bottom * d, 0, 1)
     // High, a crest's lift beats the cushion's hold: off it goes.
-    const hold = h.holdLow + (h.holdHigh - h.holdLow) * x
+    const hold = heightHold(x, t)
     // Only off a crest under you the right way up, on the floor: rolled (the corkscrew), upside down or on a wall's curl
     // a launch along your up would throw you off the track's underside (owner, 2027-01-01: "when the APSIS float is too
     // low, I fall through the underside of the corkscrew").
@@ -202,7 +216,9 @@ export function hoverAfter(dt: number, r: RiderNow): { keep: number; launch: num
     // Drawn never under the lowest float there is (a dip's squat and the speed's sink show as the sparks and the scrape,
     // never as the hull in the track), and lifted on a wall's curl, where the hull's wide rear would cut into the curve.
     const floor = t.floatControl.min + CURL_CLEAR * clamp(live.wall * 4, 0, 1)
-    live.float = road ? Math.max(floor, travel - Math.min(travel, squat) * 0.8 - t.float.squat * clamp(v / t.top, 0, 1) * (1 - x)) : travel + 0.15
+    // Over a crest the hull rides up off its float by the height, before the hold lets go (the bumps followed less tightly).
+    const rise = road && press < 0 ? (h.crestRise ?? 0) * x * clamp(-press / Math.max(1, hold), 0, 1) : 0
+    live.float = road ? Math.max(floor, travel - Math.min(travel, squat) * 0.8 - t.float.squat * clamp(v / t.top, 0, 1) * (1 - x) + rise) : travel + 0.15
     if (hoverExtra.bottom > 0) { live.lip = Math.max(live.lip, hoverExtra.bottom); live.lipSide = 0; live.squeeze = 1 }
   }
   const sp = t.spring

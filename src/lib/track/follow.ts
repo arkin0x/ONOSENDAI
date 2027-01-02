@@ -86,6 +86,11 @@ export interface RideInput {
   /** The turn asked, radians a second, positive to the right (lib/ships/ground/ride.ts steerRate), and the push it came from (-1 to 1). */
   yawRate: number
   push: number
+  /**
+   * In the air, the turn the path still takes, radians a second, positive to the right: a hovercraft's airbrakes only
+   * (owner, 2027-01-02: the grip turn never turns you airborne; the airbrakes still do). Left out: none, as ever.
+   */
+  airYaw?: number
   /** LANE: whether the vehicle reads lanes (and the player has it on), and the vehicle's strength. */
   laneOn: boolean
   laneStrength: number
@@ -503,6 +508,13 @@ function airStep(course: Ridden, index: CourseIndex, r: Rider, h: number, at: nu
       const k = Math.max(0, lv * (1 - drag.drag * h) - drag.decel * h) / lv
       r.vel[0] *= k; r.vel[2] *= k
     }
+  }
+  // The airbrakes' turn in the air: the level speed turned about the course's up (RideInput airYaw).
+  const ay = input.airYaw ? input.airYaw * h : 0
+  if (ay !== 0 && Number.isFinite(ay)) {
+    const c = Math.cos(ay), s = Math.sin(ay), x = r.vel[0], z = r.vel[2]
+    r.vel[0] = x * c - z * s
+    r.vel[2] = x * s + z * c
   }
   for (let k = 0; k < 3; k++) r.pos[k] += r.vel[k] * h
   r.airS += h

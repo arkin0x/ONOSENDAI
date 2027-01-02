@@ -5,7 +5,7 @@
  *
  * | Part | What |
  * |---|---|
- * | airbrakes | Q and E held (hoverKeys); steering past `airbrakeFrom` of the travel (a thumb, or A or D held) opens that side's, more the further. One out turns you that way by up to `airbrakeBiteDeg` a second and costs `airbrakeCost` of the speed a second; both out are the FULL BRAKE: S held (hoverKeys.both), or DRIVE pulled down on a phone |
+ * | airbrakes | Q and E held (hoverKeys); with AUTO AIRBRAKE on, the steering held at full lock past a moment opens that side's, eased in (`autoAirbrake`; until 2027-01-02 anything past `airbrakeFrom` of the travel did: steerAirbrake). In the air only the airbrakes turn you. One out turns you that way by up to `airbrakeBiteDeg` a second and costs `airbrakeCost` of the speed a second; both out are the FULL BRAKE: S held (hoverKeys.both), or DRIVE pulled down on a phone |
  * | arc lag | the turn asked (steering and airbrake) reaches the path `arcLag` seconds behind; the nose is drawn ahead by the difference, so the tail swings wide |
  * | the float | the hull over its glide path: squats with speed, dips on a landing, a slow bob at rest; the cushion squeezed high on a wall or scraping a lip, light in the air |
  */
@@ -22,10 +22,16 @@ import { hoverTechnique, techniqueReset } from '../hover/technique'
 /** `release`: the S press that let DRIVE's top detent go (pad.ts hoverLock): it only lets go, a coast, no brake, while it lasts. */
 export const hoverKeys = { left: false, right: false, both: false, up: false, release: false }
 
+/**
+ * AUTO AIRBRAKE's switch, set each frame by the ride from the device's choice (store/autoAirbrake.ts: on by default on a
+ * touch screen, off on a desktop), and how long the steering has been held at full lock on which side.
+ */
+export const hoverAuto = { on: true, heldS: 0, onS: 0, side: 0 }
+
 const ease = (now: number, to: number, dt: number, tau: number): number => (tau > 0 && dt > 0 ? now + (to - now) * (1 - Math.exp(-dt / tau)) : to)
 const clamp = (x: number, a: number, b: number): number => Math.min(b, Math.max(a, Number.isFinite(x) ? x : 0))
 
-/** How far `push` (-1 to 1, the steering: a thumb's slide or A and D's wind-up) opens each airbrake. */
+/** The old trigger (to 2027-01-02, kept for the before-and-after graph): how far `push` (-1 to 1) past `from` opened each airbrake. */
 export function steerAirbrake(push: number, from: number = T.airbrakeFrom): { l: number; r: number } {
   const p = clamp(push, -1, 1), a = Math.abs(p)
   const x = a > from ? Math.min(1, (a - from) / Math.max(1e-6, 1 - from)) : 0
@@ -34,8 +40,30 @@ export function steerAirbrake(push: number, from: number = T.airbrakeFrom): { l:
   return { l: p < 0 ? k : 0, r: p > 0 ? k : 0 }
 }
 
+/**
+ * AUTO AIRBRAKE one frame on (tune.ts autoAirbrake): nothing until the steering `push` is at full lock and the grip
+ * turn (`turn`, radians a second, last frame's) has reached `turnAt` of full lock's (`full`); then eased in over
+ * `easeS`, never before full lock has been held `holdS`; `over` (0 to 1, a thumb pushed on past full lock) brings it in by that much at once. A
+ * partial turn that never reaches full lock never opens it.
+ */
+export function autoAirbrake(dt: number, push: number, turn: number, full: number, over = 0, a = T.autoAirbrake): { l: number; r: number } {
+  const side = Math.sign(push)
+  const d = Math.max(0, Number.isFinite(dt) ? dt : 0)
+  // Held at full lock: how long (the hold counts from the steering's full lock).
+  if (Math.abs(push) < a.satAt || side === 0) { hoverAuto.heldS = 0; hoverAuto.onS = 0; hoverAuto.side = 0; return { l: 0, r: 0 } }
+  if (side !== hoverAuto.side) { hoverAuto.heldS = 0; hoverAuto.onS = 0; hoverAuto.side = side }
+  hoverAuto.heldS += d
+  // And the turn at its most: only then does it ease in, from where it stands (never a snap when the turn arrives late).
+  const atMost = Math.abs(full) > 1e-6 && Math.sign(turn) === side && Math.abs(turn) >= a.turnAt * Math.abs(full)
+  hoverAuto.onS = atMost ? hoverAuto.onS + d : 0
+  const x = clamp(Math.min(hoverAuto.heldS - a.holdS, hoverAuto.onS) / Math.max(1e-6, a.easeS), 0, 1)
+  // A thumb pushed on past full lock: by how far, at once (the input past the saturation point, owner 2027-01-02).
+  const k = Math.max(x * x * (3 - 2 * x), clamp(over, 0, 1))
+  return side < 0 ? { l: k, r: 0 } : { l: 0, r: k }
+}
+
 /** The ride's hover state between frames. */
-export const hover = { lagYaw: 0, yawAdd: 0 }
+export const hover = { lagYaw: 0, yawAdd: 0, gripYaw: 0 }
 
 export interface HoverOut {
   /** The turn the path takes this frame, radians a second, positive right (after the lag). */
@@ -49,12 +77,19 @@ export interface HoverOut {
 /**
  * One frame (`dt` seconds): the airbrakes eased toward what is held, the turn asked (`steerYaw`, radians a second
  * from the steering, positive right) with the airbrakes' bite, lagged onto the path; the nose's lead written to
- * undertowLive. `open`: the controls are the player's (no menu over them).
+ * undertowLive. `open`: the controls are the player's (no menu over them). `over`: a thumb pushed on past STEER's full
+ * lock, 0 to 1 (pad.ts hoverPad.over), for AUTO AIRBRAKE. `air`: airborne, the grip turn turns nothing, the airbrakes' bite
+ * still does (hover.yawAdd).
  */
-export function hoverFrame(dt: number, push: number, steerYaw: number, open: boolean, brake = 0): HoverOut {
-  // The steering past the airbrake point opens that side's, on a phone and a keyboard alike (owner, 2027-01-01: A or D
-  // held must open it as the thumb does).
-  const fromSteer = open ? steerAirbrake(push) : { l: 0, r: 0 }
+export function hoverFrame(dt: number, push: number, steerYaw: number, open: boolean, brake = 0, over = 0, air = false): HoverOut {
+  // In the air the grip turn turns nothing (owner, 2027-01-02): the airbrakes' bite alone (hover.yawAdd, the ride's
+  // RideInput airYaw); for AUTO AIRBRAKE full lock held is then the turn at its most.
+  const fullLock = steerYaw / Math.max(1e-6, Math.abs(push))
+  if (air) steerYaw = 0
+  // AUTO AIRBRAKE (tune.ts autoAirbrake): the steering held at full lock, the turn at its most, past a moment, opens
+  // that side's, on a phone and a keyboard alike; switched off (a desktop's default), only Q and E do.
+  const fromSteer = open && hoverAuto.on ? autoAirbrake(dt, push, air ? fullLock : hover.gripYaw, fullLock, over) : { l: 0, r: 0 }
+  if (!(open && hoverAuto.on)) { hoverAuto.heldS = 0; hoverAuto.onS = 0; hoverAuto.side = 0 }
   // The drive pad pulled down (pad.ts), or S held: both airbrakes out together, the full brake (the pad's by how far).
   const both = open ? Math.max(clamp(brake, 0, 1), hoverKeys.both && !hoverKeys.release ? 1 : 0) : 0
   const wantL = open ? Math.max(hoverKeys.left ? 1 : 0, fromSteer.l, both) : 0
@@ -67,6 +102,8 @@ export function hoverFrame(dt: number, push: number, steerYaw: number, open: boo
   hover.yawAdd = bite
   const asked = steerYaw + bite
   hover.lagYaw = ease(hover.lagYaw, asked, dt, T.arcLag)
+  // The grip turn alone, lagged as the path is (AUTO AIRBRAKE's "the normal turn at its most", without the bite).
+  hover.gripYaw = ease(hover.gripYaw, steerYaw, dt, T.arcLag)
   // The turn as the craft shows it (the antigrav waves out on the outside, the fins): the turn asked against the
   // steering's full turn at this speed (the turn asked a share of push, its power 1; else the floor's), eased as the
   // path is. The hull slides a little to the outside while the path catches up.
@@ -102,7 +139,8 @@ export function floatFrame(clock: number, speed: number, top: number, wall: numb
 
 /** Everything back at rest (getting out). */
 export function hoverReset(): void {
-  hover.lagYaw = 0; hover.yawAdd = 0
+  hover.lagYaw = 0; hover.yawAdd = 0; hover.gripYaw = 0
+  hoverAuto.heldS = 0; hoverAuto.onS = 0; hoverAuto.side = 0
   hoverKeys.left = false; hoverKeys.right = false; hoverKeys.both = false; hoverKeys.up = false; hoverKeys.release = false
   undertowLive.brakeL = 0; undertowLive.brakeR = 0; undertowLive.noseYaw = 0; undertowLive.turn = 0; undertowLive.slide = 0; undertowLive.lip = 0; undertowLive.wall = 0
   undertowLive.squeeze = 0; undertowLive.float = T.float.height; undertowLive.air = false

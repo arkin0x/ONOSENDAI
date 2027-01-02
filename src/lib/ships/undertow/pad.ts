@@ -14,7 +14,7 @@ import { hoverKeys } from './hover'
  * The pads as the thumbs hold them. `drive`: -1 (full brake) to 1 (full drive). `on`: fingers drive the page (the pads
  * are the controls; with a mouse and keys they stand too, moved by the keys: hud/HoverPads.tsx).
  */
-export const hoverPad = { on: false, drive: 0, steer: 0, driving: false, steering: false, locked: false }
+export const hoverPad = { on: false, drive: 0, steer: 0, driving: false, steering: false, locked: false, over: 0 }
 
 /**
  * THE TOP DETENT (owner, 2027-01-01: "I miss the throttle stages on the racers because you could set it for max and not

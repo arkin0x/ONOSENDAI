@@ -24,8 +24,9 @@ import { MERIDIAN } from '../lib/track/course'
 import { courseOf, stackChecks, trackStack, type Stack } from '../lib/track/stack'
 import { CourseIndex, freshNear } from '../lib/track/surface'
 import { freshRider, hoverHit, placeRider, stepRider } from '../lib/track/follow'
-import { floatFrame, hoverFrame, hoverReset } from '../lib/ships/undertow/hover'
-import { padBrake } from '../lib/ships/undertow/pad'
+import { floatFrame, hover, hoverAuto, hoverFrame, hoverReset } from '../lib/ships/undertow/hover'
+import { hoverPad, padBrake } from '../lib/ships/undertow/pad'
+import { autoAirbrakeOn } from '../store/autoAirbrake'
 import { undertowLive } from '../lib/ships/undertow/state'
 // The seated hovercraft's knobs (UNDERTOW's, APSIS's or NOCTURNE's: lib/ships/hover/profile.ts, set by hover/sync.ts), read live.
 import { HOVER } from '../lib/ships/hover/profile'
@@ -304,7 +305,9 @@ function stepRide(dt: number): void {
   const roadBefore = track.rider.mode === 'road'
   // A hovercraft (UNDERTOW, lib/ships/undertow/hover.ts): its airbrakes and the path lagging the nose; the full brake.
   const steerYaw = steerRate(shipFlight.strafe, speed, g)
-  const hv = g.hover ? hoverFrame(dt, shipFlight.strafe, steerYaw, open, padBrake()) : null
+  // AUTO AIRBRAKE as this device has it (store/autoAirbrake.ts).
+  hoverAuto.on = autoAirbrakeOn()
+  const hv = g.hover ? hoverFrame(dt, shipFlight.strafe, steerYaw, open, padBrake(), hoverPad.steering ? hoverPad.over : 0, track.rider.mode !== 'road') : null
   const fullBrake = hv ? hv.full * HOVER.fullBrake : 0
   const asked = open ? Math.max(0, Math.min(shipDrive.cruise, shipDrive.cap)) : 0
   const events = stepRider(c, track.index, track.rider, dt, {
@@ -312,6 +315,8 @@ function stepRide(dt: number): void {
     accel: Math.max(1, shipDrive.accel),
     decel: Math.max(1, shipDrive.decel, fullBrake),
     yawRate: hv ? hv.yaw : steerYaw,
+    // A hovercraft in the air turns on its airbrakes alone (lib/ships/undertow/hover.ts yawAdd).
+    airYaw: hv ? hover.yawAdd : undefined,
     hover: g.hover ? { wallGravity: HOVER.wallRide.gravity, lipBand: HOVER.wallRide.lipBand, lipCost: HOVER.wallRide.lipCost, air: HOVER.air, land: HOVER.land, scrape: HOVER.scrape } : undefined,
     push: shipFlight.strafe,
     laneOn: !!g.lane,

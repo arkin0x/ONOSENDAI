@@ -29,8 +29,11 @@ afterEach(() => { setHoverTuneForTest(null); hoverReset() })
 function brakeTurn(): number {
   hoverReset()
   undertowLive.speed = 200
+  // E held: the right airbrake by hand (the steering alone opens it only at full lock held, AUTO AIRBRAKE).
+  hoverKeys.right = true
   let out = hoverFrame(0.016, 1, 0, true)
   for (let i = 0; i < 125; i++) out = hoverFrame(0.016, 1, 0, true)
+  hoverKeys.right = false
   hoverReset()
   return (out.yaw * 180) / Math.PI
 }

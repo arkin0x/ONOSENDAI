@@ -13,7 +13,7 @@ import { APSIS, NOCTURNE, SAILFIN, UNDERTOW } from '../../shipDef'
 import { APSIS_TUNE } from '../../apsis/tune'
 import { NOCTURNE_TUNE } from '../../nocturne/tune'
 import { UNDERTOW_TUNE } from '../../undertow/tune'
-import { hoverFrame, hoverReset } from '../../undertow/hover'
+import { hoverFrame, hoverKeys, hoverReset } from '../../undertow/hover'
 import { padAsk } from '../../undertow/pad'
 import { undertowLive } from '../../undertow/state'
 import { heightSteer } from '../technique'
@@ -48,8 +48,11 @@ describe('the seated craft\'s knobs', () => {
     const ride = (): { bite: number; climb: number } => {
       hoverReset()
       undertowLive.speed = 200
+      // E held: the right airbrake by hand.
+      hoverKeys.right = true
       let out = hoverFrame(0.016, 1, 0, true)
       for (let i = 0; i < 125; i++) out = hoverFrame(0.016, 1, 0, true)
+      hoverKeys.right = false
       hoverReset()
       return { bite: (out.yaw * 180) / Math.PI, climb: (padAsk(100, 1, 0.1, 100, 256) - 100) / 0.1 }
     }

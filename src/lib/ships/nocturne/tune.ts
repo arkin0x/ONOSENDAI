@@ -28,6 +28,8 @@ export const NOCTURNE_TUNE: HoverTune = {
   airbrakeCost: 0.06,
   airbrakeTau: 0.11,
   airbrakeFrom: 0.9,
+  /** AUTO AIRBRAKE: only past full lock, held (undertow/tune.ts autoAirbrake). */
+  autoAirbrake: { satAt: 0.995, turnAt: 0.8, holdS: 0.25, easeS: 0.45, overPx: 28 },
   fullBrake: 150,
   /** BANK: the least roll. */
   bank: { maxDeg: 2.5, camShare: 0, tau: 0.42 },

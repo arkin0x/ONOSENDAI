@@ -33,11 +33,15 @@ export interface HoverExtras {
    * speed all of it at the lowest, `topHigh` at the highest. A dip's squeeze (gibsons a second per second) sinks the
    * cushion by itself over `stiff`: past the float it bottoms out, costing `bottomCost` of the speed a second. A crest's
    * lift past the hold (`holdLow` at the lowest, `holdHigh` at the highest) launches it at `launchK` of the excess, at
-   * most `launchMost` gibsons a second.
+   * most `launchMost` gibsons a second. With `holdKnee`, the hold stays at `holdLow` to `holdKnee - holdWidth` and falls
+   * to `holdHigh` by `holdKnee + holdWidth` in a smooth step (grip lost near the knee, technique.ts heightHold); else a
+   * straight line. `crestRise`: gibsons the hull rides up off its float over a crest at the highest (a share of the hold
+   * the crest takes, by the height), so a higher float follows the bumps less tightly before it lets go.
    */
   readonly height?: {
     readonly rateS: number; readonly start: number; readonly steerLow: number; readonly steerHigh: number; readonly topHigh: number
     readonly stiff: number; readonly bottomCost: number; readonly holdLow: number; readonly holdHigh: number; readonly launchK: number; readonly launchMost: number
+    readonly holdKnee?: number; readonly holdWidth?: number; readonly crestRise?: number
   }
   /**
    * TURN: the path's turn eased in, never snapped: whatever the steering, the airbrakes and the technique ask, it is held

@@ -48,6 +48,17 @@ export const UNDERTOW_TUNE = {
    * the air breaks kick in later when you make a hard turn"): 0.6 was.
    */
   airbrakeFrom: 0.9,
+  /**
+   * AUTO AIRBRAKE (owner, 2027-01-02, the rule: "the airbrake must NOT deploy until the normal turn has reached its
+   * maximum strength AND the player is still holding the turn past that"; "it wasn't so touchy before": A or D held
+   * reached full lock in a quarter of a second and opened it at once). With AUTO AIRBRAKE on (store/autoAirbrake.ts),
+   * that side's airbrake stays shut until the steering is at full lock (`satAt` of its travel) and the grip turn has
+   * reached `turnAt` of what full lock turns, and full lock has been held `holdS` seconds; then it eases in (a smooth
+   * step) over `easeS`,
+   * and a thumb pushed on past full lock (`overPx` px past it on STEER) brings it in by how far, at once. Let go of full
+   * lock and it folds. Q and E open it by hand, either way.
+   */
+  autoAirbrake: { satAt: 0.995, turnAt: 0.8, holdS: 0.25, easeS: 0.45, overPx: 28 },
   /** FULL BRAKE: both airbrakes out, gibsons a second per second. */
   fullBrake: 150,
   /**

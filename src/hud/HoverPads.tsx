@@ -32,6 +32,7 @@ import { heightIn, hoverExtra } from '../lib/ships/hover/technique'
 // The seated craft's knobs (UNDERTOW's, APSIS's or NOCTURNE's: lib/ships/hover/profile.ts), read live.
 import { HOVER as T } from '../lib/ships/hover/profile'
 import { noCallout } from '../hooks/useRepeatable'
+import { setAutoAirbrake, useAutoAirbrake } from '../store/autoAirbrake'
 import { useCover } from '../hooks/useCover'
 
 const plate = (w: number, h: number): string => `26,2 ${w - 26},2 ${w - 14},14 ${w - 14},${h - 14} ${w - 26},${h - 2} 26,${h - 2} 14,${h - 14} 14,14`
@@ -130,13 +131,15 @@ export function HoverSteerPad({ finger = true, rgb }: RacerPadProps): JSX.Elemen
   const t = useThumb(
     (dx, dy) => {
       const s = padShare(dx, T.pads.steerPx); hoverPad.steer = s; hoverPad.steering = true; shipThumb.on = true; pushSide(s); setSteer(s)
+      // Pushed on past full lock: AUTO AIRBRAKE's extra (tune.ts autoAirbrake overPx).
+      hoverPad.over = Math.max(0, Math.min(1, (Math.abs(dx) - T.pads.steerPx) / Math.max(1, T.autoAirbrake.overPx)))
       if (floats) {
         if (dx === 0 && dy === 0) from.current = hoverExtra.height
         const up = -dy, past = Math.max(0, Math.abs(up) - FLOAT_DEAD) * Math.sign(up)
         heightIn.to = Math.max(0, Math.min(1, from.current + past / FLOAT_PX))
       }
     },
-    () => { hoverPad.steer = 0; hoverPad.steering = false; shipThumb.on = hoverPad.driving; pushSide(0); setSteer(0); heightIn.to = null },
+    () => { hoverPad.steer = 0; hoverPad.steering = false; hoverPad.over = 0; shipThumb.on = hoverPad.driving; pushSide(0); setSteer(0); heightIn.to = null },
   )
   // Held, the thumb's slide; else the steer as it is (A and D winding up, or nothing).
   const keyed = useFrameValue(() => shipFlight.strafe, !t.held)
@@ -149,8 +152,8 @@ export function HoverSteerPad({ finger = true, rgb }: RacerPadProps): JSX.Elemen
   const hiY = 46, loY = H - 66
   const y = floats ? loY + (hiY - loY) * Math.max(0, Math.min(1, level)) : SH / 2 - 6
   const hx = mid + steer * reach
-  // The airbrake's point on each side (tune.ts airbrakeFrom): a short mark where it starts to open.
-  const brakeAt = T.airbrakeFrom * reach
+  // The airbrake's point on each side: full lock, where AUTO AIRBRAKE starts to open it when held (tune.ts autoAirbrake).
+  const brakeAt = reach
   const RUNGS = 6
   const ladder = (x: number): JSX.Element[] => Array.from({ length: RUNGS }, (_, i) => {
     const k = i / (RUNGS - 1), yy = loY + (hiY - loY) * k
@@ -237,11 +240,31 @@ export function HoverDrivePad({ finger = true, rgb }: RacerPadProps): JSX.Elemen
  * (hud/WalkLookSphere.tsx rideTurn).
  */
 /**
+ * AUTO AIRBRAKE, the racer's cockpit switch (store/autoAirbrake.ts; owner, 2027-01-02): a chamfered plate in the
+ * cluster over LOOK, lit in the craft's color when on. On by default on a touch screen, off on a desktop, kept per
+ * device. Off, the airbrakes open only by hand (Q and E, printed on STEER).
+ */
+function AutoAirbrakeSwitch(): JSX.Element {
+  const on = useAutoAirbrake()
+  return (
+    <button type="button" className={`hoverpad autobrake${on ? ' is-on' : ''}`} role="switch" aria-checked={on} aria-label="Auto airbrake"
+      onClick={() => setAutoAirbrake(!on)} onPointerDown={(e) => e.stopPropagation()}>
+      <svg className="hoverpad__face" viewBox="0 0 104 36" preserveAspectRatio="none" aria-hidden>
+        <polygon className="hoverpad__plate autobrake__plate" points="8,1.5 96,1.5 102.5,8 102.5,28 96,34.5 8,34.5 1.5,28 1.5,8" />
+      </svg>
+      <span className="autobrake__lamp" aria-hidden />
+      <span className="autobrake__word">AUTO<br />AIRBRAKE</span>
+      <span className="autobrake__state" aria-hidden>{on ? 'ON' : 'OFF'}</span>
+    </button>
+  )
+}
+
+/**
  * A racer's own control in the cluster's middle, standing over LOOK: keyed by the seat's kind (shipDef.ts), one line
  * each; a kind with none has nothing there. It takes the seat's colours as the pads do. None now: APSIS's float moved
  * onto STEER (owner, 2027-01-01: "the current arrangement is impossible because you need to hold the throttle").
  */
-export const RACER_MIDDLE: Partial<Record<string, () => JSX.Element>> = {}
+export const RACER_MIDDLE: Partial<Record<string, () => JSX.Element>> = { undertow: AutoAirbrakeSwitch, apsis: AutoAirbrakeSwitch, nocturne: AutoAirbrakeSwitch }
 
 /** The seat's middle control, if its kind has one (RACER_MIDDLE), in the cluster's slot over LOOK. */
 export function RacerMiddle({ kind, rgb }: { kind: string | null; rgb?: string }): JSX.Element | null {

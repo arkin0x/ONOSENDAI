@@ -4,7 +4,7 @@
  * antigrav waves on the outside.
  */
 import { afterEach, describe, expect, it } from 'vitest'
-import { hoverFrame, hoverKeys, hoverReset, steerAirbrake } from '../hover'
+import { hover, hoverAuto, hoverFrame, hoverKeys, hoverReset } from '../hover'
 import { keySteerOut, keySteerStep } from '../../ground/keySteer'
 import { landingCost, scrapeCost } from '../../../track/follow'
 import { hoverDrive, hoverLockFrame, hoverPad, hoverPadLet, padAsk, padBrake, padDriveMove, padShare } from '../pad'
@@ -13,24 +13,83 @@ import { UNDERTOW_TUNE as T } from '../tune'
 
 afterEach(() => { hoverReset(); hoverPadLet(); hoverPad.on = false })
 
-describe('the touch airbrake', () => {
-  it('stays shut up to 90% of the steering, then eases open, never snapping', () => {
-    expect(T.airbrakeFrom).toBe(0.9)
-    expect(steerAirbrake(0.6)).toEqual({ l: 0, r: 0 })
-    expect(steerAirbrake(0.9)).toEqual({ l: 0, r: 0 })
-    const a = steerAirbrake(0.92).r, b = steerAirbrake(0.95).r, c = steerAirbrake(0.98).r
-    expect(a).toBeGreaterThan(0)
-    expect(a).toBeLessThan(0.15)
-    expect(b).toBeCloseTo(0.5, 5)
-    expect(c).toBeGreaterThan(0.85)
-    expect(steerAirbrake(-1)).toEqual({ l: 1, r: 0 })
+describe('AUTO AIRBRAKE (owner, 2027-01-02)', () => {
+  // The steering's full turn at this speed, radians a second (what steerRate gives at full lock).
+  const FULL = (40 * Math.PI) / 180
+  const run = (push: (t: number) => number, seconds: number, dt = 1 / 120): number[] => {
+    const out: number[] = []
+    for (let i = 0; i * dt < seconds; i++) { const p = push(i * dt); hoverFrame(dt, p, FULL * p, true); out.push(undertowLive.brakeR) }
+    return out
+  }
+  it('never opens below full lock, however long the turn is held', () => {
+    expect(T.autoAirbrake.satAt).toBeGreaterThan(0.99)
+    expect(Math.max(...run(() => 0.9, 4))).toBe(0)
+    hoverReset()
+    expect(Math.max(...run(() => 0.98, 4))).toBe(0)
+  })
+  it('at full lock, nothing for the hold, then eased in, never snapping', () => {
+    const dt = 1 / 120, b = run(() => 1, 3, dt)
+    const at = (t: number): number => b[Math.round(t / dt) - 1]
+    // The turn reaching its most, then the hold: still shut.
+    expect(at(T.autoAirbrake.holdS)).toBe(0)
+    expect(at(T.autoAirbrake.holdS + 0.04)).toBeLessThan(0.05)
+    expect(at(T.autoAirbrake.holdS + T.autoAirbrake.easeS / 2)).toBeGreaterThan(0.2)
+    expect(at(T.autoAirbrake.holdS + T.autoAirbrake.easeS / 2)).toBeLessThan(0.7)
+    expect(at(2.5)).toBeGreaterThan(0.98)
+    let most = 0
+    for (let i = 1; i < b.length; i++) most = Math.max(most, b[i] - b[i - 1])
+    expect(most / dt).toBeLessThan(6)
+  })
+  it('folds as soon as the steering comes off full lock', () => {
+    run(() => 1, 2.5)
+    expect(undertowLive.brakeR).toBeGreaterThan(0.95)
+    run(() => 0.9, 1)
+    expect(undertowLive.brakeR).toBeLessThan(0.01)
+  })
+  it('a thumb pushed on past full lock brings it in by how far, at once', () => {
+    let b = 0
+    for (let i = 0; i < 60; i++) { hoverFrame(1 / 120, 1, FULL, true, 0, 0.5); b = undertowLive.brakeR }
+    expect(b).toBeGreaterThan(0.4)
+  })
+  it('switched off, the steering never opens it; Q and E still do', () => {
+    hoverAuto.on = false
+    expect(Math.max(...run(() => 1, 3))).toBe(0)
+    hoverKeys.left = true
+    for (let i = 0; i < 120; i++) hoverFrame(1 / 120, 1, FULL, true)
+    expect(undertowLive.brakeL).toBeGreaterThan(0.95)
+    hoverKeys.left = false
+    hoverAuto.on = true
   })
   it('bites half what it did (60 degrees a second was)', () => {
     expect(T.airbrakeBiteDeg).toBe(30)
+    hoverKeys.right = true
     let out = hoverFrame(0.016, 1, 0, true)
     for (let i = 0; i < 120; i++) out = hoverFrame(0.016, 1, 0, true)
+    hoverKeys.right = false
     expect(undertowLive.brakeR).toBeCloseTo(1, 3)
     expect((out.yaw * 180) / Math.PI).toBeCloseTo(30, 0)
+  })
+})
+
+describe('in the air (owner, 2027-01-02)', () => {
+  it('the grip turn turns nothing; an airbrake still does', () => {
+    const FULL = (40 * Math.PI) / 180
+    hoverAuto.on = false
+    let out = hoverFrame(0.016, 1, FULL, true, 0, 0, true)
+    for (let i = 0; i < 120; i++) out = hoverFrame(0.016, 1, FULL, true, 0, 0, true)
+    expect(Math.abs(out.yaw)).toBeLessThan(1e-6)
+    expect(hover.yawAdd).toBe(0)
+    hoverKeys.right = true
+    for (let i = 0; i < 120; i++) out = hoverFrame(0.016, 1, FULL, true, 0, 0, true)
+    hoverKeys.right = false
+    expect((hover.yawAdd * 180) / Math.PI).toBeCloseTo(T.airbrakeBiteDeg, 0)
+    hoverAuto.on = true
+  })
+  it('AUTO AIRBRAKE in the air: full lock held is the turn at its most, so the airbrake comes in after the hold', () => {
+    const FULL = (40 * Math.PI) / 180
+    for (let i = 0; i < 300; i++) hoverFrame(0.01, 1, FULL, true, 0, 0, true)
+    expect(undertowLive.brakeR).toBeGreaterThan(0.95)
+    expect(hover.yawAdd).toBeGreaterThan(0)
   })
 })
 
@@ -86,7 +145,7 @@ describe('the turn shown', () => {
 })
 
 describe('on a keyboard (owner, 2027-01-01)', () => {
-  it('A held is a full stick within a quarter second, eased in, and opens the left airbrake past 90% as a thumb does', () => {
+  it('A held is a full stick within a quarter second, eased in; the airbrake only after full lock is held (AUTO AIRBRAKE)', () => {
     const wind = { wind: 0 }
     const dt = 1 / 120
     const at = (t: number): number => { wind.wind = 0; for (let i = 0; i < Math.round(t / dt); i++) keySteerStep(wind, -1, dt, T.keys); return keySteerOut(wind, T.keys) }
@@ -94,12 +153,15 @@ describe('on a keyboard (owner, 2027-01-01)', () => {
     expect(Math.abs(at(0.05))).toBeLessThan(0.15)
     expect(at(0.25)).toBeCloseTo(-1, 3)
     expect(at(1)).toBe(-1)
-    // The full stick from A, through the airbrake's frame: the left panel eased out, the right shut.
-    let out = hoverFrame(dt, at(0.25), 0, true)
-    for (let i = 0; i < 120; i++) out = hoverFrame(dt, -1, 0, true)
-    expect(undertowLive.brakeL).toBeCloseTo(1, 3)
+    // Held on at full lock: shut for the hold, then the left panel eased out, the right shut.
+    const FULL = (40 * Math.PI) / 180
+    wind.wind = 0
+    let p = 0
+    for (let i = 0; i < Math.round(0.4 / dt); i++) { keySteerStep(wind, -1, dt, T.keys); p = keySteerOut(wind, T.keys); hoverFrame(dt, p, FULL * p, true) }
+    expect(undertowLive.brakeL).toBeLessThan(0.05)
+    for (let i = 0; i < Math.round(2 / dt); i++) { keySteerStep(wind, -1, dt, T.keys); p = keySteerOut(wind, T.keys); hoverFrame(dt, p, FULL * p, true) }
+    expect(undertowLive.brakeL).toBeGreaterThan(0.98)
     expect(undertowLive.brakeR).toBe(0)
-    expect((out.yaw * 180) / Math.PI).toBeCloseTo(-T.airbrakeBiteDeg, 0)
   })
   it('S held puts both airbrakes out, the full brake, as DRIVE pulled down; let go, they close', () => {
     hoverKeys.both = true

@@ -149,8 +149,8 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name ==
     check(name, 'the pads are up: STEER on the left, DRIVE on the right, no throttle lever', !!drive && !!steerPad && drive.x > steerPad.x && !lever, JSON.stringify({ drive, steerPad, lever }))
     const look = await padBox('.hoverpad.hoverlook'), jump = await padBox('.walkside .touchpad__key--jump')
     const middle = await padBox('.racer-middle')
-    // No JUMP (air only off the track's shape); nothing over LOOK: APSIS's float is on STEER now (hud/HoverPads.tsx).
-    check(name, 'LOOK inboard of DRIVE; no JUMP; nothing over LOOK', !!look && look.x + look.width <= drive.x + 1 && !jump && !middle, JSON.stringify({ look, jump, middle }))
+    // No JUMP (air only off the track's shape); over LOOK only AUTO AIRBRAKE (hud/HoverPads.tsx; APSIS's float is on STEER).
+    check(name, 'LOOK inboard of DRIVE; no JUMP; AUTO AIRBRAKE over LOOK', !!look && look.x + look.width <= drive.x + 1 && !jump && !!middle && middle.y + middle.height <= look.y + 1, JSON.stringify({ look, jump, middle }))
     const floatPad = await padBox('.hoverpad.hoversteer--float')
     if (craft === 'apsis') check(name, 'STEER is the pad of two ways (the float up and down it), clear of DRIVE and on the screen', !!floatPad && floatPad.x + floatPad.width <= drive.x && floatPad.y + floatPad.height <= 915, JSON.stringify(floatPad))
     else check(name, 'STEER is one way only', !floatPad, JSON.stringify(floatPad))

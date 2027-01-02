@@ -63,6 +63,12 @@ const LIVERY = {
 // (the screen's display in the same hand: hud.ts). No staff and no keys (owner, 2027-01-01: "The music note HUD on the
 // Nocturne is silly ... I only liked the stave taillights").
 export const DASH = { phi: 40 * D, at: [0, 2.46, -0.02], X0: -0.62, X1: 0.62, Y0: -0.11, Y1: 0.13, brow: [[-0.62, 0], [-0.5, 0.058], [-0.17, 0.1], [0.17, 0.1], [0.5, 0.058], [0.62, 0]] }
+/**
+ * The dash's three bars each side: their nearest to the middle `from` out (dash units; the core's lozenge reaches 0.082),
+ * `step` apart, `w` wide and `h` tall, leaning out at the top `lean` of their height, as the airbrake blades do (the
+ * blades here and hud.ts's: 0.026 over 0.08, 0.2 over 0.56 of the size).
+ */
+export const TICKS = { from: 0.078, step: 0.012, w: 0.006, h: 0.012, lean: 0.34, y: 0.064 }
 const GRAY = 'rgba(196,202,214,', VIO = '#b47aff', HOT = '#f4f6ff', AMBER = '#ffb000'
 /** The dash's picture (no speed on it: the screen's display has the number), drawn onto `c` again whenever an airbrake on it changes. */
 export function dashArt(c, brake) {
@@ -73,7 +79,12 @@ export function dashArt(c, brake) {
   for (const s of [1, -1]) {
     p.poly([[s * 0.1, -0.012], [s * 0.44, -0.012], [s * 0.47, -0.016], [s * 0.44, -0.02], [s * 0.1, -0.02]], GRAY + '1)', null, 0.002, 0.55)
     p.line([[s * 0.12, -0.034], [s * 0.4, -0.034]], GRAY + '1)', 0.0012, 0.3)
-    for (let k = 0; k < 3; k++) p.rect(s * (0.135 + k * 0.012) - 0.003, 0.064, 0.006, 0.012, GRAY + '1)', 0.4)
+    // three short bars each side, in close by the speed (owner, 2027-01-02: "so far to the side", "not slanted like the
+    // ones in the HUD"): slanted as the airbrake blades are, splayed outward at the top, mirrored left and right
+    for (let k = 0; k < 3; k++) {
+      const x = s * (TICKS.from + k * TICKS.step), y = TICKS.y, t = TICKS.h, w = TICKS.w / 2, l = s * TICKS.lean * t
+      p.poly([[x - w, y], [x + w, y], [x + w + l, y + t], [x - w + l, y + t]], GRAY + '1)', null, 0, 0.4)
+    }
   }
   // the core: a broad lozenge in a chrome bezel, the only color here
   p.poly([[-0.082, -0.016], [0, 0.046], [0.082, -0.016], [0, -0.078]], '#040506', GRAY + '1)', 0.004)

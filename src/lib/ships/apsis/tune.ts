@@ -34,6 +34,8 @@ export const APSIS_TUNE: HoverTune = {
   airbrakeCost: 0.09,
   airbrakeTau: 0.08,
   airbrakeFrom: 0.9,
+  /** AUTO AIRBRAKE: only past full lock, held (undertow/tune.ts autoAirbrake). */
+  autoAirbrake: { satAt: 0.995, turnAt: 0.8, holdS: 0.25, easeS: 0.45, overPx: 28 },
   fullBrake: 160,
   /** BANK: a touch more roll than UNDERTOW, still slight (the owner's rule for floating craft). */
   bank: { maxDeg: 5, camShare: 0, tau: 0.22 },
@@ -45,10 +47,14 @@ export const APSIS_TUNE: HoverTune = {
   /**
    * FLOAT HEIGHT, APSIS's technique (owner, 2027-01-01): R raises, F lowers (the HEIGHT rocker on a phone), bottom to top
    * in 0.9 s. Low: 15% more steering and the full 256, but a dip at speed bottoms it out (a 1024 dip at 256 does, at the
-   * lowest). High: 15% less steering and 230 at most, rides every dip, but crests lift it off (a 1024 crest at 256 does,
-   * from the middle up). Air costs 6% of the speed a second.
+   * lowest). High: 15% less steering and 230 at most, rides every dip. Crests (owner, 2027-01-02: "at MINIMUM float he
+   * still flew off the track on the bumps"; "not all or nothing ... a critical point near 70% float where grip is lost"):
+   * up to 65% the hold is 240, over any crest of THE TIDEWAY at 256 (its dip's crest presses about 210 flat out); from
+   * there it falls in a smooth step through the knee at 77% to 25 at 90% and over, so grip goes at about 71%
+   * (technique.ts heightHold; lap-sim sweep in floatSweep.test.ts). Under it, the hull rides up over a crest by the height
+   * (`crestRise` at the highest), following the bumps less tightly as the float rises. Air costs 6% of the speed a second.
    */
-  height: { rateS: 0.9, start: 0.4, steerLow: 1.15, steerHigh: 0.85, topHigh: 0.9, stiff: 120, bottomCost: 0.6, holdLow: 90, holdHigh: 25, launchK: 0.12, launchMost: 24 },
+  height: { rateS: 0.9, start: 0.4, steerLow: 1.15, steerHigh: 0.85, topHigh: 0.9, stiff: 120, bottomCost: 0.6, holdLow: 240, holdHigh: 25, holdKnee: 0.774, holdWidth: 0.126, crestRise: 0.55, launchK: 0.12, launchMost: 24 },
   jump: false,
   /** AIR: the shared rule (undertow/tune.ts air), a little harsher for the light craft: a high float that launches pays. */
   air: { drag: 0.07, decel: 14 },

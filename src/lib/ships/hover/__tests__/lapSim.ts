@@ -11,10 +11,10 @@ import { ARC, ST, addPieces, pieceDef, type PieceDef } from '../../../track/piec
 import { CourseIndex } from '../../../track/surface'
 import { HV_HALF, TIDEWAY } from '../../../track/hoverKit'
 import { steerRate } from '../../ground/ride'
-import { hoverFrame, hoverReset } from '../../undertow/hover'
+import { hoverAuto, hoverFrame, hoverKeys, hoverReset } from '../../undertow/hover'
 import { undertowLive } from '../../undertow/state'
 import { hoverTuneOf, setHoverTuneForTest, type HoverTune } from '../profile'
-import { hoverExtra } from '../technique'
+import { hoverAfter, hoverExtra, hoverLaunch, techniqueReset } from '../technique'
 import { seatSteer, SIM_DT, holdTurn } from './turnSim'
 
 const chan = pieceDef('HV-ST-256').sec
@@ -37,7 +37,13 @@ export const WRACKLINE_TURNS: CourseDef = {
   ].map((x) => (Array.isArray(x) ? { id: x[0] as string, m: x[1] as boolean } : { id: x })),
 }
 
-export interface Lap { seconds: number; finished: boolean; curlShare: number; edgeShare: number; mostW: number; slowest: number; lost: number; air: number; brakeShare: number; mostYaw: number }
+export interface Lap {
+  seconds: number; finished: boolean; curlShare: number; edgeShare: number; mostW: number; slowest: number; lost: number; air: number; brakeShare: number; mostYaw: number
+  /** With `technique` (the seat's after-step, technique.ts hoverAfter): the crests' launches, the time in the air, the most a crest pressed (gibsons a second per second) and where, and the highest the hull rose over the track. */
+  /** Where the craft was lost or first left the track (piece id @ s, speed), if it was. */
+  lostAt?: string
+  launches?: number; airS?: number; mostCrest?: number; mostCrestAt?: string; mostRise?: number
+}
 
 const dot = (a: readonly number[], b: readonly number[]) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 
@@ -64,7 +70,7 @@ function roadTurn(c: Course, probe: Rider, piece: number, s: number, dist: numbe
 }
 
 /** One lap (or the open course's length) for the craft `id`, the driver as described above. */
-export function lapSim(id: string, def: CourseDef, opts: { top?: number; most?: number } = {}): Lap {
+export function lapSim(id: string, def: CourseDef, opts: { top?: number; most?: number; technique?: boolean; float?: number; airbrake?: 'auto' | 'keys' } = {}): Lap {
   const t: HoverTune = hoverTuneOf(id)!
   const c = layCourse(def)
   const index = new CourseIndex(c.placed)
@@ -74,15 +80,29 @@ export function lapSim(id: string, def: CourseDef, opts: { top?: number; most?: 
   r.v = 96
   // The craft's steady full turn at each speed (a thumb held all the way), for the driver's feel of it.
   const full = new Map<number, number>()
+  // With the airbrake in (held 2.5 s): the driver's speed for a corner.
   const fullAt = (v: number) => {
     const k = Math.max(32, Math.min(320, Math.round(v / 32) * 32))
-    if (!full.has(k)) { const run = holdTurn(id, 'thumb', 1, k, 1.5); full.set(k, Math.abs(run.yaw[run.yaw.length - 1]) * (Math.PI / 180)) }
+    if (!full.has(k)) { const run = holdTurn(id, 'thumb', 1, k, 2.5); full.set(k, Math.abs(run.yaw[run.yaw.length - 1]) * (Math.PI / 180)) }
     return full.get(k)!
   }
-  for (const v of [32, 64, 96, 128, 160, 192, 224, 256, 288, 320]) fullAt(v)
+  // The grip turn alone (AUTO AIRBRAKE off): a driver steers by it, at full lock for a corner tighter than it, where
+  // AUTO AIRBRAKE brings the airbrake in (owner, 2027-01-02: only past full lock, held).
+  const grip = new Map<number, number>()
+  const gripAt = (v: number) => {
+    const k = Math.max(32, Math.min(320, Math.round(v / 32) * 32))
+    if (!grip.has(k)) { const was = hoverAuto.on; hoverAuto.on = false; const run = holdTurn(id, 'thumb', 1, k, 1.5); hoverAuto.on = was; grip.set(k, Math.abs(run.yaw[run.yaw.length - 1]) * (Math.PI / 180)) }
+    return grip.get(k)!
+  }
+  for (const v of [32, 64, 96, 128, 160, 192, 224, 256, 288, 320]) { fullAt(v); gripAt(v) }
   setHoverTuneForTest(t)
   hoverReset()
-  hoverExtra.height = t.height ? t.height.start : 0.5
+  const autoWas = hoverAuto.on
+  hoverAuto.on = opts.airbrake !== 'keys'
+  if (opts.technique) techniqueReset(t)
+  hoverExtra.height = opts.float ?? (t.height ? t.height.start : 0.5)
+  let lostAt = ''
+  let launches = 0, airS = 0, mostCrest = 0, mostCrestAt = '', mostRise = 0
   const ride = seatSteer(t)
   const hover = { wallGravity: t.wallRide.gravity, lipBand: t.wallRide.lipBand, lipCost: t.wallRide.lipCost, air: t.air, land: t.land, scrape: t.scrape } as RideInput['hover']
   let time = 0, curl = 0, edge = 0, frames = 0, mostW = 0, slowest = Infinity, lost = 0, air = 0, braking = 0, mostYaw = 0, steer = 0
@@ -96,7 +116,7 @@ export function lapSim(id: string, def: CourseDef, opts: { top?: number; most?: 
     const look = Math.max(24, v * 0.3)
     const roadRate = (roadTurn(c, probe, r.piece, r.s, look) / look) * v
     const yawCmd = roadRate - 3 * Math.sin(r.psi) * Math.min(1, v / 64) - 0.012 * r.w
-    const push = Math.max(-1, Math.min(1, yawCmd / Math.max(0.05, fullAt(v)) * 1.05))
+    const push = Math.max(-1, Math.min(1, yawCmd / Math.max(0.05, gripAt(v)) * 1.05))
     // Speed: the tightest of the road over the next 2.5 s, taken at 90% of the craft's full turn.
     let need = top
     for (let d = 32; d < Math.max(160, v * 2.5); d += 32) {
@@ -109,17 +129,38 @@ export function lapSim(id: string, def: CourseDef, opts: { top?: number; most?: 
       }
     }
     const brake = v > need + 6 ? 1 : 0
+    // The airbrakes: AUTO AIRBRAKE (a touch screen's default: full lock held brings them), or by hand on Q and E (a
+    // desktop's default): that side's held while the turn wanted passes the grip turn's.
+    if (opts.airbrake === 'keys') {
+      const over = Math.abs(yawCmd) / Math.max(0.05, gripAt(v))
+      const on = over > (hoverKeys.left || hoverKeys.right ? 0.95 : 1.05)
+      hoverKeys.left = on && yawCmd < 0
+      hoverKeys.right = on && yawCmd > 0
+    }
     if (brake) braking++
     undertowLive.speed = v
     steer += (push - steer) * (1 - Math.exp(-SIM_DT / 0.03))
-    const hv = hoverFrame(SIM_DT, steer, steerRate(steer, v, ride), true, brake)
+    // On a touch screen a thumb can push on past full lock (STEER's overPx): the driver does for a turn well past the grip's.
+    const over = opts.airbrake === 'keys' ? 0 : Math.max(0, Math.min(1, (Math.abs(yawCmd) / Math.max(0.05, gripAt(v)) - 1.2) / 0.6))
+    const hv = hoverFrame(SIM_DT, steer, steerRate(steer, v, ride), true, brake, Math.abs(steer) >= 0.995 ? over : 0)
     mostYaw = Math.max(mostYaw, Math.abs(hv.yaw))
     const ev = stepRider(c, index, r, SIM_DT, {
       target: hv.full > 0.5 ? 0 : Math.min(top, need), accel: 40, decel: Math.max(22, hv.full * t.fullBrake), yawRate: hv.yaw,
-      push: steer, laneOn: false, laneStrength: 1, jump: 0, top, hover,
+      push: steer, laneOn: false, laneStrength: 1, jump: opts.technique ? hoverLaunch.next : 0, top, hover,
     }, time)
     if (hv.scrub > 0) r.v *= 1 - hv.scrub
-    for (const e of ev) { if (e.kind === 'lost') lost++; if (e.kind === 'air') air++ }
+    if (opts.technique) {
+      if (hoverLaunch.next > 0 && r.mode !== 'road') launches++
+      if (opts.float !== undefined) hoverExtra.height = opts.float
+      const after = hoverAfter(SIM_DT, r)
+      r.v *= after.keep
+      hoverLaunch.next = after.launch
+      const press = -(Math.max(0, r.v) ** 2) * hoverExtra.curve
+      if (r.mode === 'road' && press > mostCrest) { mostCrest = press; mostCrestAt = `${c.placed[r.piece].def.id}@${Math.round(r.s)} v${Math.round(r.v)}` }
+      if (r.mode !== 'road') airS += SIM_DT
+      if (r.mode === 'road') mostRise = Math.max(mostRise, undertowLive.float)
+    }
+    for (const e of ev) { if (e.kind === 'lost') lost++; if (e.kind === 'air') { air++; if (!lostAt) lostAt = `${c.placed[r.piece].def.id}@${Math.round(r.s)} v${Math.round(r.v)} w${Math.round(r.w)} t${time.toFixed(1)}` } }
     time += SIM_DT; frames++
     if (r.mode === 'road') {
       if (Math.abs(r.w) > HV_HALF) curl++
@@ -135,7 +176,9 @@ export function lapSim(id: string, def: CourseDef, opts: { top?: number; most?: 
     if (gone >= length) { finished = true; break }
   }
   setHoverTuneForTest(null)
-  return { seconds: time, finished, curlShare: curl / Math.max(1, frames), edgeShare: edge / Math.max(1, frames), mostW, slowest, lost, air, brakeShare: braking / Math.max(1, frames), mostYaw: (mostYaw * 180) / Math.PI }
+  hoverAuto.on = autoWas; hoverKeys.left = false; hoverKeys.right = false
+  if (opts.technique) { hoverLaunch.next = 0; techniqueReset(t) }
+  return { lostAt, launches, airS, mostCrest, mostCrestAt, mostRise, seconds: time, finished, curlShare: curl / Math.max(1, frames), edgeShare: edge / Math.max(1, frames), mostW, slowest, lost, air, brakeShare: braking / Math.max(1, frames), mostYaw: (mostYaw * 180) / Math.PI }
 }
 
 export const TIDEWAY_DEF = TIDEWAY

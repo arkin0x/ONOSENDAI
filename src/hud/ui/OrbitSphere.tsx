@@ -54,6 +54,8 @@ interface OrbitSphereProps {
   children?: ReactNode
   /** Extra attributes for the button (aria-expanded and the like). */
   aria?: Record<`aria-${string}`, string | boolean>
+  /** The button itself, for a caller that measures it (a vehicle's LOOK is a cover: hud/RacerPads.tsx). */
+  buttonRef?: (el: HTMLButtonElement | null) => void
 }
 
 /**
@@ -66,7 +68,7 @@ const TAP_SLOP = 6
 /** The document events a drag is followed through, in the capture phase. */
 const FOLLOWED = ['pointermove', 'pointerup', 'pointercancel'] as const
 
-export function OrbitSphere({ onTurn, onTap, onEnd, label, title, ariaLabel, className, square = false, children, aria }: OrbitSphereProps): JSX.Element {
+export function OrbitSphere({ onTurn, onTap, onEnd, label, title, ariaLabel, className, square = false, children, aria, buttonRef }: OrbitSphereProps): JSX.Element {
   // The newest callbacks, read when an event arrives rather than when the drag began.
   const turn = useRef(onTurn)
   turn.current = onTurn
@@ -133,7 +135,7 @@ export function OrbitSphere({ onTurn, onTap, onEnd, label, title, ariaLabel, cla
   const handlers = { ...noCallout, ...aria, onPointerDown: down, onLostPointerCapture: lost }
   if (children !== undefined) {
     return (
-      <button className={className} title={title} aria-label={ariaLabel} {...handlers}>
+      <button ref={buttonRef} className={className} title={title} aria-label={ariaLabel} {...handlers}>
         {children}
       </button>
     )

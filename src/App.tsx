@@ -140,6 +140,7 @@ import { CursorReadout } from './hud/CursorReadout'
 import { ViewMenu } from './hud/ViewMenu'
 import { MenuButton } from './hud/MenuButton'
 import { Compass3D } from './scene/Compass3D'
+import { useInVehicle } from './hud/VehicleHud'
 import { RightShipButton } from './hud/RightShipButton'
 import { RecentreButton } from './hud/RecentreButton'
 import { PlaneChip } from './hud/PlaneChip'
@@ -466,7 +467,9 @@ export default function App(): JSX.Element {
   // 2026-10-30: walking stuttered).
   const [offerUp, setOfferUp] = useState(false)
   // The compass and the plane letter on it go out of the way together.
-  const compassHidden = crowded || offerUp || deploying || !shows('compass')
+  // Riding a vehicle (the Cyber Hornet, a hovercraft racer; hud/VehicleHud.tsx): no compass, LOOK stands in its place.
+  const vehicleOn = useInVehicle() && terrainOn
+  const compassHidden = crowded || offerUp || deploying || !shows('compass') || vehicleOn
 
   // Escape closes the menu after any modal and before any chip (arkinox,
   // 2026-10-01: "ESC should exit modals, then exit menu, then close ui
@@ -655,7 +658,7 @@ export default function App(): JSX.Element {
   }
 
   return (
-    <div className={`app${bagOpen ? ' app--bag' : ''}${noHudHides ? ' app--nohud' : ''}${noHudHides && menuShown ? ' app--nohud-shown' : ''}`} data-veil={veiledParts}>
+    <div className={`app${bagOpen ? ' app--bag' : ''}${vehicleOn ? ' app--vehicle' : ''}${noHudHides ? ' app--nohud' : ''}${noHudHides && menuShown ? ' app--nohud-shown' : ''}`} data-veil={veiledParts}>
       <WorldScans />
       <OfferWatch hidden={crowded || secretOpen} onChange={setOfferUp} />
       {/* A 3D view that cannot start (no WebGL 2 context on an old iPad, say)

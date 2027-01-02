@@ -138,6 +138,7 @@ import { pressNearestKey } from './padGap'
 import { WalkStickHome, WalkStickZone } from './WalkStick'
 import { ShipThrottle } from './ShipThrottle'
 import { RacerLook, RacerMiddle, RacerSpeedSlot, RacerSteerPad } from './RacerPads'
+import { VehicleExit } from './VehicleHud'
 import { ShipRefuel } from './ShipRefuel'
 import { holdAccel, useShip, useShipAccel } from '../store/useShip'
 import { padKeyStyle, rgbOf } from '../lib/ships/padKeys'
@@ -1017,6 +1018,8 @@ export function TouchControls(): JSX.Element {
       {walking && atHead && racerSeat && <RacerSpeedSlot rgb={racerRgb}><ShipThrottle finger={finger} terrain={terrainOn} racer /></RacerSpeedSlot>}
       {walking && atHead && racerSeat && <RacerLook rgb={racerRgb} />}
       {walking && atHead && racerSeat && <RacerMiddle kind={seatKind} rgb={racerRgb} />}
+      {/* A vehicle's way out at the bottom's middle, with the hotbar gone (hud/VehicleHud.tsx). */}
+      {walking && atHead && groundSeat && <VehicleExit rgb={racerRgb} />}
       {walking && (
         <div ref={sideGuard} className={`walkside${racerSeat ? ' walkside--racer' : ''}`} data-ship-keys={keyStyle ? '' : undefined} style={keyStyle as CSSProperties | undefined} role="group" aria-label="Jump and down">
           {sideKeys.map(padKey)}

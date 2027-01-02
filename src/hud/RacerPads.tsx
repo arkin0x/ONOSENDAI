@@ -118,7 +118,7 @@ const SW = 150, SH = 104
 /** The left pad: the steering, analog. With the keys (A and D) its handle shows the steer as it winds up. */
 export function RacerSteerPad({ finger = true, rgb }: RacerPadProps): JSX.Element {
   const [thumb, setSteer] = useState(0)
-  const cover = useCover('left', true)
+  const cover = useCover('left', true, { guard: true })
   const curve = useShip((s) => s.seated?.ground?.steer.thumb)
   useEffect(() => () => { pushSide(0); shipThumb.on = false }, [])
   const t = useThumb(
@@ -161,10 +161,13 @@ export function RacerLook({ rgb }: Pick<RacerPadProps, 'rgb'> = {}): JSX.Element
     rideLookBy(dx * k, -dy * k)
   }
   const end = (): void => { setHeld(false); rideLookLet() }
+  // A target marker stops short of it and a scene label gives way to it (hooks/useCover.ts): in a vehicle it stands at
+  // the top right, in the compass's place (hud/VehicleHud.tsx).
+  const cover = useCover('right', true, { guard: true })
   const L = 100, c = L / 2, r = 27, cy = c - 7
   return (
     <span className="racerlook-slot" style={racerTone(rgb)}>
-      <OrbitSphere className={`racerpad racerlook${held ? ' is-held' : ''}`} onTurn={turn} onEnd={end} label="LOOK" title="" ariaLabel="Look around. Drag to turn your view.">
+      <OrbitSphere buttonRef={cover} className={`racerpad racerlook${held ? ' is-held' : ''}`} onTurn={turn} onEnd={end} label="LOOK" title="" ariaLabel="Look around. Drag to turn your view.">
         <svg className="racerpad__face" viewBox={`0 0 ${L} ${L}`} aria-hidden>
           <polygon className="racerpad__plate" points={platePx(L, L)} />
           <circle className="racerlook__globe" cx={c} cy={cy} r={r} />

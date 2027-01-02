@@ -69,12 +69,18 @@ export function chevronSvg(o: ChevronInput): string {
   const lowFoot = Math.min(h * 0.615, h * (1 - Math.min(0.6, Math.max(0, o.clearBottom ?? 0))) - 8 * s - unit,
     o.keepAbove !== undefined && Number.isFinite(o.keepAbove) ? o.keepAbove - 8 * s - unit : Infinity)
   const cx = w / 2, hw = (phone ? 68 : 190) * s, hh = (phone ? 44 : 96) * s, tmax = (phone ? 26 : 54) * s
-  const ay = phone ? lowFoot - hh : 640 * sy
+  // Wide, the unit stands as the study had it, lifted whole just enough that the pips' foot clears a control under the
+  // digits (keepAbove: a vehicle's EXIT at the bottom's middle, hud/VehicleHud.tsx).
+  const wideY = Math.min(764 * sy, floor)
+  const wideLift = !phone && o.keepAbove !== undefined && Number.isFinite(o.keepAbove) ? Math.max(0, wideY + size * 0.385 - (o.keepAbove - 8 * s)) : 0
+  const ay = phone ? lowFoot - hh : 640 * sy - wideLift
   const t = chevronThick(k, 1.6 * s, tmax)
   const vee = (tt: number): string => P([[cx, ay], [cx + hw, ay + hh], [cx + hw - tt * 1.5, ay + hh], [cx, ay + tt * 1.05], [cx - hw + tt * 1.5, ay + hh], [cx - hw, ay + hh]])
   let out = `<defs><filter id="hc-glow" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="${f1((phone ? 5 : 7) * s)}" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>`
   out += `<filter id="hc-soft" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="${f1(2.2 * s)}" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>`
   out += `<filter id="hc-sh" x="-20%" y="-20%" width="140%" height="140%"><feDropShadow dx="0" dy="1" stdDeviation="2.5" flood-color="#000" flood-opacity="0.85"/></filter></defs>`
+  // One group round everything drawn, so the page can measure the unit (terrain/TrackLapHud.tsx keeps clear of it).
+  out += '<g class="hud-readout">'
   out += `<polygon points="${vee(tmax + 3 * s)}" fill="rgba(0,0,0,0.22)" stroke="rgba(255,255,255,0.32)" stroke-width="1"/>`
   out += `<polygon points="${vee(t)}" fill="${fill}" stroke="${edge}" stroke-width="${hot ? 2.5 : 1.2}" stroke-linejoin="miter" filter="url(#${k > 0.4 ? 'hc-glow' : 'hc-soft'})"/>`
   for (const mk of [top / 4, top / 2, (top * 3) / 4]) {
@@ -103,9 +109,9 @@ export function chevronSvg(o: ChevronInput): string {
   }
   const font = `font-family="'Monaspace Argon', 'Monaspace Krypton', ui-monospace, monospace" font-weight="700" fill="#fff"`
   // Under the chevron's feet, between its arms' ends: nothing of the cluster crosses a line of it.
-  const y = phone ? ay + hh + 6 * s + size * 0.78 : Math.min(764 * sy, floor)
+  const y = phone ? ay + hh + 6 * s + size * 0.78 : wideY - wideLift
   out += `<g filter="url(#hc-sh)"><text x="${f1(cx)}" y="${f1(y)}" text-anchor="middle" font-size="${f1(size)}" ${font}><tspan fill="rgba(255,255,255,0.28)">${d.dim}</tspan><tspan>${d.lit}</tspan></text>`
   out += `<text x="${f1(cx + size * 0.95)}" y="${f1(y)}" font-size="${f1(Math.max(9, size * 0.23))}" letter-spacing="1.5" ${font}>G/S</text>`
-  out += pips(y + size * 0.16) + '</g>'
+  out += pips(y + size * 0.16) + '</g></g>'
   return out
 }

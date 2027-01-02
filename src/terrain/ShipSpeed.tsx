@@ -23,8 +23,15 @@ const EVERY_MS = 100
  */
 function alignRight(box: HTMLDivElement): void {
   const bar = document.querySelector('.terrain-hotbar')
-  if (!bar) return
-  const right = Math.round(window.innerWidth - bar.getBoundingClientRect().right)
+  const at = bar?.getBoundingClientRect()
+  // Riding a vehicle the hotbar is gone (hud/VehicleHud.tsx): the plate stands over EXIT in the middle (styles.css), and
+  // nothing steps up for it.
+  if (!at || at.width === 0) {
+    box.classList.add('is-placed')
+    document.documentElement.style.removeProperty('--speed-lift')
+    return
+  }
+  const right = Math.round(window.innerWidth - at.right)
   const was = box.style.getPropertyValue('--speed-right')
   if (was !== `${right}px`) box.style.setProperty('--speed-right', `${right}px`)
   box.classList.add('is-placed')

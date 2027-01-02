@@ -68,18 +68,23 @@ export function leverFit(n: number, room: number): LeverFit {
  * nothing moves as it opens (hud/NoticeLine.tsx), and the lever does not move for it either.
  */
 const CHIPS = '.statusrow, .hudnotices__first'
+/** Riding a vehicle (hud/VehicleHud.tsx), at every height: LOOK at the top right over the lever's column, and what stands under it. */
+const VEHICLE_OVER = '.racerpad.racerlook, .racer-middle'
+/** Kept clear under LOOK in a vehicle's column, px (styles.css --v-gap's size). */
+const VEHICLE_CLEAR = 8
 
 /** How much height the lever has under the lowest chip over it, or Infinity when no chip is over it or the window is tall. */
 function roomUnderChips(el: HTMLElement): number {
-  if (typeof window === 'undefined' || window.innerHeight >= SIDEWAYS_UNDER) return Infinity
+  const vehicle = typeof el.closest === 'function' && !!el.closest('.app--vehicle')
+  if (typeof window === 'undefined' || (window.innerHeight >= SIDEWAYS_UNDER && !vehicle)) return Infinity
   const me = el.getBoundingClientRect()
   let lowest = -Infinity
-  for (const c of document.querySelectorAll(CHIPS)) {
+  for (const c of document.querySelectorAll(vehicle ? `${CHIPS}, ${VEHICLE_OVER}` : CHIPS)) {
     const r = c.getBoundingClientRect()
     if (r.width === 0 || r.height === 0 || r.right <= me.left + 14 || r.left >= me.right - 14 || r.top >= me.bottom) continue
     lowest = Math.max(lowest, r.bottom)
   }
-  return lowest === -Infinity ? Infinity : me.bottom - lowest - CLEAR
+  return lowest === -Infinity ? Infinity : me.bottom - lowest - (vehicle ? VEHICLE_CLEAR : CLEAR)
 }
 
 /** The lever's classes: TERRAIN's colour, the afterburner, back thrust, an empty tank, an analog band in its tone. */
@@ -120,7 +125,7 @@ export function ShipThrottle({ finger, terrain, racer = false }: { finger: boole
   const [room, setRoom] = useState(Infinity)
   // What stands in the lever's place while the pad is out shows for every input; the lever itself only under a finger.
   const on = !!kind && (finger || padOut || racer)
-  const cover = useCover(racer ? 'right' : 'left', on)
+  const cover = useCover(racer ? 'right' : 'left', on, { guard: racer })
   const hold = useCallback((el: HTMLDivElement | null) => { box.current = el; cover(el) }, [cover])
   useEffect(() => {
     if (!on) return

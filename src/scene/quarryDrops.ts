@@ -28,12 +28,12 @@
  * shading off) the light is full and they look as they always did. Every kind of drop alike.
  */
 
-import { BoxGeometry, BufferGeometry, DataTexture, DynamicDrawUsage, Float32BufferAttribute, Group, InstancedBufferAttribute, InstancedMesh, Matrix4, NearestFilter, RGBAFormat, ShaderMaterial, Vector2, Vector3 } from 'three'
+import { BoxGeometry, BufferGeometry, DataTexture, DynamicDrawUsage, Group, InstancedBufferAttribute, InstancedMesh, Matrix4, NearestFilter, RGBAFormat, ShaderMaterial, Vector2, Vector3 } from 'three'
 import { DECK_TO_KIND, UNKNOWN_KIND, type BlockKind } from '../lib/terrain/blocks'
 import { makeTile } from '../lib/terrain/tiles'
 import { crafted } from '../lib/materials/craft/cells'
-import { faceLight } from '../lib/blueprint/prizeViews'
-import { materialShape } from '../lib/materials/materialShape'
+import { onePiece } from '../lib/materials/craft/one'
+import { craftGeometry, dropCraft, type DropCraft } from '../terrain/craftMaterial'
 import { DROP_FADE_MS, DROP_SIZE, HOME_ACCEL, dropPlace, HOME_MAX_SPEED, HOME_REDUCED_MS, type Drop } from '../lib/terrain/quarry'
 import type { Flight } from '../store/quarryHoming'
 import { NO_BLOOM_BLEND } from './shardFaces'
@@ -53,7 +53,12 @@ export interface DropLight { epoch: () => number; shine: (x: number, y: number, 
 const EPOCH = Date.now()
 export const secondsOf = (wallMs: number): number => (wallMs - EPOCH) / 1000
 
-const DROP_VERTEX = /* glsl */ `
+/**
+ * A drop's motion and light, for every kind's vertex shader (the tiled cube's here, a crafted material's piece in
+ * terrain/craftMaterial.ts dropCraft): the turning, the bob, the fade, the flight and the light of its cell, from the
+ * time uniform and its instance, worked out in one place so every kind moves alike.
+ */
+export const DROP_MOTION = /* glsl */ `
   attribute vec2 aDrop;
   // The light of its cell (DropLight), 0 to DROP_SHINE.most a channel.
   attribute vec3 aLight;
@@ -62,7 +67,6 @@ const DROP_VERTEX = /* glsl */ `
   uniform vec4 shipGlowPos[${SHIP_GLOWS}];
   uniform vec4 shipGlowCol[${SHIP_GLOWS}];
   uniform int shipGlowN;
-  varying vec3 vLight;
   // A flight: when it set off (seconds, -1 for none), how far it had to go (cells), its arc's lean, and 1 for reduced motion.
   attribute vec4 aHome;
   uniform float uTime;
@@ -71,18 +75,15 @@ const DROP_VERTEX = /* glsl */ `
   uniform float uAccel;
   uniform float uVmax;
   uniform float uReduced;
-  varying vec2 vUv;
-  varying float vShade;
-  varying float vLevel;
-  #ifdef USE_COLOR
-  // A crafted material's drop: its own block's colours, facet by facet (dropShape).
-  varying vec3 vColor;
-  #endif
   float flownAt(float t) {
     float tv = uVmax / uAccel;
     return t < tv ? 0.5 * uAccel * t * t : 0.5 * uAccel * tv * tv + uVmax * (t - tv);
   }
-  void main() {
+  // Where a drop is now: its middle (the field's cells), how far it is turned about the up axis, how big it is (its
+  // instance's size times its shrink) and how much of it is left to draw (0 once it arrives).
+  struct DropPose { vec3 mid; float spin; float size; float level; };
+  DropPose dropPose() {
+    DropPose o;
     // How much of its flight it has made (lib/terrain/quarry.ts flightShare), 0 while it floats.
     float prog = 0.0;
     bool reduced = aHome.w > 0.5;
@@ -92,43 +93,39 @@ const DROP_VERTEX = /* glsl */ `
     }
     float flying = reduced ? 0.0 : prog;
     // Turning slowly about the up axis, each drop at its own phase, and faster as it flies.
-    float a = uTime * 0.9 + aDrop.x + flying * flying * 6.0;
-    float c = cos(a), s = sin(a);
-    vec3 p = vec3(c * position.x + s * position.z, position.y, -s * position.x + c * position.z);
-    vec3 n = vec3(c * normal.x + s * normal.z, normal.y, -s * normal.x + c * normal.z);
+    o.spin = uTime * 0.9 + aDrop.x + flying * flying * 6.0;
     // Whole until its last seconds, then shrinking as it fades; gone once it arrives (or, reduced, as it fades out).
     float lv = clamp((aDrop.y - uTime) / uFade, 0.0, 1.0);
-    p *= (0.35 + 0.65 * lv) * (1.0 - 0.45 * flying * flying);
+    o.size = length(instanceMatrix[0].xyz) * (0.35 + 0.65 * lv) * (1.0 - 0.45 * flying * flying);
     // Reduced motion: only its light goes, where it is (no shrink, no rise).
-    vLevel = reduced ? lv * (1.0 - prog) : lv;
-    if (prog >= 0.999) vLevel = 0.0;
-    vec4 w = instanceMatrix * vec4(p, 1.0);
+    o.level = reduced ? lv * (1.0 - prog) : lv;
+    if (prog >= 0.999) o.level = 0.0;
+    vec3 p0 = instanceMatrix[3].xyz;
+    o.mid = p0;
     // The bob, in cells, and a little rise as it evaporates; the bob settles as it flies.
-    w.y += (0.07 * sin(uTime * 2.1 + aDrop.x * 1.7)) * (1.0 - flying) + 0.25 * (1.0 - lv);
+    o.mid.y += (0.07 * sin(uTime * 2.1 + aDrop.x * 1.7)) * (1.0 - flying) + 0.25 * (1.0 - lv);
     if (flying > 0.0) {
       // From its cell to the body's middle on a slight arc: up, and leaning to one side of the line.
-      vec3 p0 = instanceMatrix[3].xyz;
       vec3 d = uBody - p0;
       vec3 across = cross(d, vec3(0.0, 1.0, 0.0));
       float l = length(across);
       across = l > 0.001 ? across / l : vec3(1.0, 0.0, 0.0);
       vec3 mid = p0 + 0.5 * d + vec3(0.0, 0.3 * aHome.y, 0.0) + across * (aHome.z * 0.35 * aHome.y);
       float u = flying, v = 1.0 - flying;
-      w.xyz += v * v * p0 + 2.0 * v * u * mid + u * u * uBody - p0;
+      o.mid += v * v * p0 + 2.0 * v * u * mid + u * u * uBody - p0;
     }
-    vShade = n.y > 0.5 ? 1.0 : n.y < -0.5 ? 0.5 : abs(n.x) > 0.5 ? 0.78 : 0.66;
-    vUv = uv;
-    #ifdef USE_COLOR
-    vColor = color;
-    #endif
-    vec4 wp = modelMatrix * w;
-    vec4 mv = viewMatrix * wp;
-    gl_Position = projectionMatrix * mv;
-    // Lit as the blocks round it: its cell's light, never under the lamp at your eye (cells from it: the field's own size).
+    return o;
+  }
+  // A point or direction in the drop's own frame, turned as the drop is.
+  vec3 dropTurn(vec3 p, float a) {
+    float c = cos(a), s = sin(a);
+    return vec3(c * p.x + s * p.z, p.y, -s * p.x + c * p.z);
+  }
+  // The light on it: its cell's, never under the lamp at your eye (cells from it: the field's own size), and a ship's lights, as they light the blocks (terrainMaterial.ts).
+  vec3 dropLight(vec4 wp, vec4 mv, vec3 n) {
     float gib = length(mv.xyz) / max(length(modelMatrix[0].xyz), 1e-6);
     float near = clamp(1.0 - gib / max(uLamp.y, 1e-3), 0.0, 1.0);
     vec3 lit = max(aLight, vec3(max(${DROP_SHINE.floor.toFixed(3)}, uLamp.x * near * near)));
-    // And a ship's lights, as they light the blocks (terrainMaterial.ts).
     if (shipGlowN > 0) {
       vec3 wn = normalize(mat3(modelMatrix) * n);
       vec3 sg = vec3(0.0);
@@ -142,7 +139,27 @@ const DROP_VERTEX = /* glsl */ `
       }
       lit += sg * (${SHIP_GLOW_MOST.toFixed(3)} / max(${SHIP_GLOW_MOST.toFixed(3)}, max(sg.r, max(sg.g, sg.b))));
     }
-    vLight = lit;
+    return lit;
+  }
+`
+
+const DROP_VERTEX = /* glsl */ `
+  ${DROP_MOTION}
+  varying vec3 vLight;
+  varying vec2 vUv;
+  varying float vShade;
+  varying float vLevel;
+  void main() {
+    DropPose d = dropPose();
+    vLevel = d.level;
+    vec3 n = dropTurn(normal, d.spin);
+    vec4 w = vec4(d.mid + dropTurn(position, d.spin) * d.size, 1.0);
+    vShade = n.y > 0.5 ? 1.0 : n.y < -0.5 ? 0.5 : abs(n.x) > 0.5 ? 0.78 : 0.66;
+    vUv = uv;
+    vec4 wp = modelMatrix * w;
+    vec4 mv = viewMatrix * wp;
+    gl_Position = projectionMatrix * mv;
+    vLight = dropLight(wp, mv, n);
   }
 `
 
@@ -153,17 +170,8 @@ const DROP_FRAGMENT = /* glsl */ `
   varying float vShade;
   varying float vLevel;
   varying vec3 vLight;
-  #ifdef USE_COLOR
-  varying vec3 vColor;
-  #endif
   void main() {
     if (vLevel <= 0.01) discard;
-    #ifdef USE_COLOR
-    // A crafted material: its block's own faces in its pictures' colours (shaded already, facet by facet), lit by the
-    // field as the drops are; its facets are its edges, so no rim.
-    gl_FragColor = vec4(clamp(vColor * 1.1 * vLight, 0.0, 64.0), vLevel);
-    return;
-    #endif
     vec4 t = texture2D(uMap, vUv);
     // A bright edge, so a small block reads against the ground it floats over: as dim as the drop in the dark.
     vec2 e = min(vUv, 1.0 - vUv);
@@ -189,40 +197,20 @@ export function tileTexture(kind: BlockKind, face = 1): DataTexture {
   return t
 }
 
-const dropShapes = new Map<number, BufferGeometry | null>()
+const dropPieces = new Map<number, { solid: BufferGeometry; glass: BufferGeometry | null } | null>()
 /**
  * A crafted material's drop (owner, 2027-01-01: "the block that pops out is the small version of the material block
- * model"): the block it places (craft/one.ts onePiece, the same piece the world and its pictures draw since 2.73.0), in
- * the field's axes on a unit cell, each facet in its own colour and glow (materials/materialShape.ts), flat shaded. Null
- * for every other block, which floats as its own tiled cube. Made once per kind.
+ * model"): the piece it places (craft/one.ts onePiece), as geometries the craft materials read (terrain/craftMaterial.ts
+ * craftGeometry): its metal, and its glass where it has any. Drawn in the field's own metal, glass and glow
+ * (craftMaterial.ts dropCraft). Null for every other block, which floats as its own tiled cube. Made once per kind.
  */
-export function dropShape(id: number): BufferGeometry | null {
-  if (dropShapes.has(id)) return dropShapes.get(id)!
-  const shape = crafted(id) ? materialShape(id) : null
-  let made: BufferGeometry | null = null
-  if (shape && shape.index.length) {
-    // materialShape is in render axes (z the other way): back to the field's. Its facets keep their own order, which
-    // faces out once z is the field's again (the mirror and its undoing turn them twice).
-    const n = shape.index.length, pos = new Float32Array(n * 3), col = new Float32Array(n * 3)
-    for (let t = 0; t < n; t += 3) {
-      for (let k = 0; k < 3; k++) {
-        const v = shape.index[t + k], o = (t + k) * 3
-        pos[o] = shape.positions[v * 3]; pos[o + 1] = shape.positions[v * 3 + 1]; pos[o + 2] = -shape.positions[v * 3 + 2]
-      }
-      // Its colours are lifted by the light a card's picture takes off each facet (prizeViews.ts faceLight): taken
-      // off here too, so the drop is the colour of its pictures, lit only by the field's light in the shader.
-      const o = t * 3, at = (i: number): number[] => [pos[o + i], pos[o + i + 1], pos[o + i + 2]], lit = faceLight(at(0), at(3), at(6))
-      for (let k = 0; k < 3; k++) {
-        const v = shape.index[t + k], q = (t + k) * 3
-        col[q] = shape.colors[v * 3] * lit; col[q + 1] = shape.colors[v * 3 + 1] * lit; col[q + 2] = shape.colors[v * 3 + 2] * lit
-      }
-    }
-    made = new BufferGeometry()
-    made.setAttribute('position', new Float32BufferAttribute(pos, 3))
-    made.setAttribute('color', new Float32BufferAttribute(col, 3))
-    made.computeVertexNormals()
-  }
-  dropShapes.set(id, made)
+export function dropPiece(id: number): { solid: BufferGeometry; glass: BufferGeometry | null } | null {
+  if (dropPieces.has(id)) return dropPieces.get(id)!
+  const p = crafted(id) ? onePiece(id) : null
+  const made = p && (p.solid.indices.length || p.glass.indices.length)
+    ? { solid: craftGeometry(p.solid), glass: p.glass.indices.length ? craftGeometry(p.glass) : null }
+    : null
+  dropPieces.set(id, made)
   return made
 }
 
@@ -233,7 +221,8 @@ function raw(hex: string): Vector3 {
 }
 
 /** One kind's drops on the GPU. */
-export interface KindDrops { mesh: InstancedMesh; drop: InstancedBufferAttribute; home: InstancedBufferAttribute; light: InstancedBufferAttribute; material: ShaderMaterial; texture: DataTexture; capacity: number }
+/** A crafted material's `mesh` is its piece's metal in the craft look, `glass` its glass (a child, so it shows with it), `material` null: the field's one craft pair. */
+export interface KindDrops { mesh: InstancedMesh; glass: InstancedMesh | null; drop: InstancedBufferAttribute; home: InstancedBufferAttribute; light: InstancedBufferAttribute; material: ShaderMaterial | null; texture: DataTexture | null; capacity: number }
 
 const UNIT_BOX = new BoxGeometry(1, 1, 1)
 const scratch = new Matrix4()
@@ -268,6 +257,8 @@ export class DropField {
   /** The field's origin and plane the instances stand in. */
   private origin: { x: bigint; y: bigint; z: bigint } = { x: 0n, y: 0n, z: 0n }
   private plane = 0
+  /** The crafted kinds' materials, one pair for them all, made with the first crafted drop. */
+  private craft: DropCraft | null = null
   /** The drops now, kept between updates so an update makes no set. */
   private readonly alive = new Set<Drop>()
 
@@ -343,20 +334,26 @@ export class DropField {
     if (had && had.capacity >= n) return had
     if (had) this.free(had)
     const capacity = Math.max(16, 2 ** Math.ceil(Math.log2(Math.max(1, n))))
-    const kind = DECK_TO_KIND[id] ?? UNKNOWN_KIND
-    const texture = tileTexture(kind)
-    // A crafted material floats as the small block it places, in its own colours; any other block as its tiled cube.
-    const shape = dropShape(id)
-    const material = new ShaderMaterial({
-      vertexShader: DROP_VERTEX, fragmentShader: DROP_FRAGMENT,
-      uniforms: {
-        uTime: this.time, uFade: { value: DROP_FADE_MS / 1000 }, uMap: { value: texture }, uEdge: { value: raw(kind.edge) },
-        uBody: this.body, uAccel: { value: HOME_ACCEL }, uVmax: { value: HOME_MAX_SPEED }, uReduced: { value: HOME_REDUCED_MS / 1000 },
-        uLamp: this.lamp, ...shipGlowUniforms,
-      },
-      transparent: true, depthWrite: true, toneMapped: false, vertexColors: !!shape, ...NO_BLOOM_BLEND,
-    })
-    const geometry = (shape ?? UNIT_BOX).clone()
+    const uniforms = {
+      uTime: this.time, uFade: { value: DROP_FADE_MS / 1000 }, uBody: this.body, uAccel: { value: HOME_ACCEL }, uVmax: { value: HOME_MAX_SPEED },
+      uReduced: { value: HOME_REDUCED_MS / 1000 }, uLamp: this.lamp, ...shipGlowUniforms,
+    }
+    // A crafted material floats as the piece it places, in the field's own metal, glass and glow; any other block as its tiled cube.
+    const piece = dropPiece(id)
+    let material: ShaderMaterial | null = null, texture: DataTexture | null = null, geometry: BufferGeometry
+    if (piece) {
+      this.craft ??= dropCraft(uniforms, DROP_MOTION)
+      geometry = piece.solid.clone()
+    } else {
+      const kind = DECK_TO_KIND[id] ?? UNKNOWN_KIND
+      texture = tileTexture(kind)
+      material = new ShaderMaterial({
+        vertexShader: DROP_VERTEX, fragmentShader: DROP_FRAGMENT,
+        uniforms: { ...uniforms, uMap: { value: texture }, uEdge: { value: raw(kind.edge) } },
+        transparent: true, depthWrite: true, toneMapped: false, ...NO_BLOOM_BLEND,
+      })
+      geometry = UNIT_BOX.clone()
+    }
     const drop = new InstancedBufferAttribute(new Float32Array(capacity * 2), 2)
     drop.setUsage(DynamicDrawUsage)
     geometry.setAttribute('aDrop', drop)
@@ -366,8 +363,24 @@ export class DropField {
     const light = new InstancedBufferAttribute(new Float32Array(capacity * 3).fill(1), 3)
     light.setUsage(DynamicDrawUsage)
     geometry.setAttribute('aLight', light)
-    const mesh = new InstancedMesh(geometry, material, capacity)
+    const craft = piece ? this.craft! : null
+    const mesh = new InstancedMesh(geometry, material ?? craft!.solid, capacity)
     mesh.instanceMatrix.setUsage(DynamicDrawUsage)
+    // The craft look's mirror is turned to the world before each draw (its sky stays level however the field turns).
+    if (craft) mesh.onBeforeRender = () => craft.turnTo(mesh)
+    let glass: InstancedMesh | null = null
+    if (craft && piece!.glass) {
+      const gg = piece!.glass.clone()
+      gg.setAttribute('aDrop', drop); gg.setAttribute('aHome', home); gg.setAttribute('aLight', light)
+      glass = new InstancedMesh(gg, craft.glass, capacity)
+      // The same instances as the metal's: its matrices, and how many, set before each draw.
+      glass.instanceMatrix = mesh.instanceMatrix
+      glass.frustumCulled = false
+      glass.renderOrder = 7
+      glass.raycast = () => {}
+      glass.onBeforeRender = () => { glass!.count = mesh.count; craft.turnTo(glass!) }
+      mesh.add(glass)
+    }
     // Its bounds are one box at the origin; where the drops float is the instances'.
     mesh.frustumCulled = false
     mesh.renderOrder = 6
@@ -376,7 +389,7 @@ export class DropField {
     mesh.count = 0
     mesh.visible = false
     this.group.add(mesh)
-    const k = { mesh, drop, home, light, material, texture, capacity }
+    const k = { mesh, glass, drop, home, light, material, texture, capacity }
     this.kinds.set(id, k)
     return k
   }
@@ -384,8 +397,9 @@ export class DropField {
   private free(k: KindDrops): void {
     k.mesh.removeFromParent()
     k.mesh.geometry.dispose()
-    k.material.dispose()
-    k.texture.dispose()
+    k.glass?.geometry.dispose()
+    k.material?.dispose()
+    k.texture?.dispose()
   }
 
   /** One drop into instance `i` of its kind: where it floats in this field, its size, its phase, when it evaporates and its flight. */
@@ -527,6 +541,8 @@ export class DropField {
   dispose(): void {
     for (const k of this.kinds.values()) this.free(k)
     this.kinds.clear()
+    this.craft?.dispose()
+    this.craft = null
     this.lists.clear()
     this.at.clear()
     this.flown.clear()

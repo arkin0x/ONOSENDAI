@@ -294,6 +294,28 @@ describe('a held turn on a well: full lock as tight as the core', () => {
   }, 60_000)
 })
 
+describe('between frames the field and the walker agree', () => {
+  /** The field's own centres (private: read here only), as a probe in the page reads them between frames. */
+  const field = wellField as unknown as { cx: Float64Array; cy: Float64Array; cz: Float64Array; rc: Float64Array }
+  for (const cores of [8, 32]) for (const [label, dts] of Object.entries(DTS)) it(`${cores} cores, 128 g/s, ${label}: the walker's point on its core's surface as the field measures it, every frame`, async () => {
+    await onWell(cores)
+    setThrottle(4)
+    let t = 0, k = 0, worst = 0, worstUp = 0
+    while (t < 4000) {
+      const dt = dts[k++ % dts.length]
+      frame(dt); t += dt
+      await land()
+      const i = wellWalker.core
+      const p = wellWalker.p
+      const d: V3 = [p[0] - field.cx[i], p[1] - field.cy[i], p[2] - field.cz[i]]
+      worst = Math.max(worst, Math.abs(Math.hypot(...d) - field.rc[i]))
+      worstUp = Math.max(worstUp, angle(wellWalker.up, unit(d)))
+    }
+    expect(worst).toBeLessThan(0.02)
+    expect(worstUp).toBeLessThan(0.5)
+  }, 60_000)
+})
+
 describe('the rig follows the ride round a well', () => {
   /**
    * The rig's follow (scene/Scene.tsx) replayed on the walker's points, frame by frame, the avatar drawn at the point
@@ -321,8 +343,8 @@ describe('the rig follows the ride round a well', () => {
     return low
   }
 
-  it('before: eased, the bike drawn at 64 g/s and 30 frames a second sank into an 8-core well', async () => {
-    expect(await drawnLow(8, 2, [33.3], false)).toBeLessThan(coreRadiusOf(8) - 1)
+  it('before: eased, the bike drawn at 64 g/s and uneven frames sank into an 8-core well', async () => {
+    expect(await drawnLow(8, 2, DTS.uneven, false)).toBeLessThan(coreRadiusOf(8) - 1)
   }, 60_000)
 
   for (const cores of [8, 32]) for (const stage of [1, 2, 3, 4]) for (const [label, dts] of Object.entries(DTS)) {

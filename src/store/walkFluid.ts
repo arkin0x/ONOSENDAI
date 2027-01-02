@@ -1691,6 +1691,12 @@ function wellWalk(dt: number, now: number, length: bigint, plane: number): void 
     wellSubstep(length, plane)
   }
   walkFromBody(k)
+  // The field's centres from the gibson the walker ends the frame in, as its point is: a crossing in the last substep
+  // moved the point into the next gibson while the centres stayed measured from the one that substep began in, so
+  // anything reading both between frames (a probe, the compass: scene/compassGravity.ts) saw the walker up to a gibson
+  // in or out of the surface and its up tipped by as much (the UNDERTOW builder's browser probe, 2027-01-01: 0.9 in to
+  // 1.1 out, up 7 degrees off, where the ride itself held the surface to a hair). The next substep anchors here anyway.
+  if (st.anchor) wellField.setAnchor(st.anchor)
   carryNext()
   // Standing again: the double jump is back.
   if (b.grounded) wellAir.spent = false

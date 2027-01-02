@@ -13,6 +13,9 @@
  *          round: third person (3p) and the saddle (1p) at each
  *   strip  from the top over the side at 32 g/s, a picture every 250 ms of game time (3p, eight), and one sheet of them
  *   turn   D held at 32 g/s on the well: the path must curve off the great circle it was on (logged, checked)
+ *   stages the ride at each throttle stage (1 to 4: 32 to 128 g/s), 2 s each, its numbers read every 50 ms of game time
+ *          with the drawing skipped (the frame loop, the rig and the bike's pose still run): the walker on the surface
+ *          within 0.05 and its up within 1 degree of the normal, checked, one picture at the end
  *   pole   full lock at 128 g/s (POLE_STAGE) on the well (CORES=8 for Well 8): D held on a desktop, the throttle's side
  *          push all the way (as the thumb gives it) on a phone; eight pictures POLE_MS (20) apart as it goes over the
  *          pole of the great circle it rode (logged, checked: past 80 degrees off it), and one sheet
@@ -191,7 +194,7 @@ async function setWell(page, cores = Number(process.env.CORES ?? 32)) {
 const throttle = (page, step) => page.evaluate(async (step) => { (await import('/src/store/useShip.ts')).setThrottle(step) }, step)
 
 for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name === process.env.SHOT_SCREEN)) {
-  if (SCENES.includes('well') || SCENES.includes('strip') || SCENES.includes('turn') || SCENES.includes('pole')) {
+  if (SCENES.includes('well') || SCENES.includes('strip') || SCENES.includes('turn') || SCENES.includes('pole') || SCENES.includes('stages')) {
     const { ctx, page, name } = await open(screen, '?ship=1')
     await setWell(page)
     await page.waitForTimeout(5000)
@@ -241,6 +244,28 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name ==
         await page.clock.runFor(2500)
         await page.clock.resume()
       }
+    }
+    if (SCENES.includes('stages')) {
+      await page.clock.pauseAt((await now(page)) + 500)
+      await page.evaluate(() => { const g = window.__gl; window.__draw = g.render.bind(g); g.render = () => {} })
+      for (const stage of [1, 2, 3, 4]) {
+        await throttle(page, stage)
+        let h = 0, u = 0, drawn = 0, n = 0, speed = 0
+        for (let t = 0; t < 2000; t += 50) {
+          await page.clock.runFor(50)
+          const s = await sample(page)
+          if (!s.onCore) continue
+          n++; speed = s.speed
+          h = Math.max(h, Math.abs(s.walkH)); u = Math.max(u, s.walkUpOff); drawn = Math.max(drawn, s.drawnUpOff ?? 0)
+        }
+        console.log(`[${name}] stage ${stage}: ${speed} g/s, ${n} samples on the core, most off the surface ${h.toFixed(3)}, up off ${u.toFixed(1)} deg, drawn up off ${drawn.toFixed(1)} deg`)
+        check(name, `stage ${stage}: on the surface, square to it`, n > 30 && h < 0.05 && u < 1 && drawn < 1, `${h.toFixed(3)} / ${u.toFixed(1)} / ${drawn.toFixed(1)}`)
+      }
+      await page.evaluate(() => { window.__gl.render = window.__draw })
+      await shot(page, name, 'stages-128')
+      await throttle(page, 0)
+      await page.clock.runFor(2500)
+      await page.clock.resume()
     }
     if (SCENES.includes('pole')) {
       // Full lock at speed: over the pole of the great circle it rode (coordinator for the owner, 2027-01-01, option A).

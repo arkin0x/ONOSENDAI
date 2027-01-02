@@ -34,6 +34,11 @@ import { previewHost } from '../blueprint/devGrant'
 import { undertowOn } from './undertow/flag'
 import { UNDERTOW_TUNE as UT } from './undertow/tune'
 import { UNDERTOW_EYE_G } from './undertow/look'
+import { hoverKind } from './hover/kind'
+import { APSIS_TUNE } from './apsis/tune'
+import { APSIS_EYE_G } from './apsis/look'
+import { NOCTURNE_TUNE } from './nocturne/tune'
+import { NOCTURNE_EYE_G } from './nocturne/look'
 
 export interface ShipKind {
   /** Its id: in the prize (`{ type: 'tool', tool: 'ship', ship: id }`), the inventory, the synced record (`ship_<id>`), the cockpit. Lowercase letters only. */
@@ -472,8 +477,48 @@ export const UNDERTOW: ShipKind = {
   ],
 }
 
-/** Every kind of ship, in the order their blueprints are listed: the starter first (UNDERTOW only on its preview page). */
-export const SHIP_KINDS: readonly ShipKind[] = [SAILFIN, SKIFF, BRAWLER, ...HORNET_KINDS, ...(undertowOn() ? [UNDERTOW] : [])]
+/**
+ * APSIS (owner, 2027-01-01: PERIGEE picked with THE PASS tail lights, then renamed APSIS), the 256 class's light racer
+ * in Gibsonite magenta: UNDERTOW's ride on its own profile (apsis/tune.ts), the same preview page (`?undertow=1`).
+ */
+export const APSIS: ShipKind = hoverKind(UNDERTOW, {
+  id: 'apsis',
+  name: 'APSIS',
+  itemId: 1113,
+  cardId: 'game:ship-apsis',
+  about: 'A light anti-gravity racer in Gibsonite magenta. It floats low over the track at up to 256 gibsons a second and turns quickest of its class.',
+  tune: APSIS_TUNE,
+  eye: APSIS_EYE_G,
+  colors: { main: '#f08cff', sub: '#e23bff' },
+  padKeys: () => padKeysFrom('#e23bff'),
+  chaseScale: 0.95,
+  // UNDERTOW's keys, and FLOAT, its height, on Space (up) and C (down); on a phone STEER slid up or down (hud/HoverPads.tsx).
+  keys: [...(UNDERTOW.keys ?? []), { label: 'FLOAT', keys: ['SPACE', 'C'] }],
+})
+
+/**
+ * NOCTURNE (owner, 2027-01-01: picked with THE STAVE tail lights), the 256 class's heavy racer in black and chrome:
+ * UNDERTOW's ride on its own profile (nocturne/tune.ts), the same preview page (`?undertow=1`).
+ */
+export const NOCTURNE: ShipKind = hoverKind(UNDERTOW, {
+  id: 'nocturne',
+  name: 'NOCTURNE',
+  itemId: 1114,
+  cardId: 'game:ship-nocturne',
+  about: 'A heavy anti-gravity racer in black and chrome on a Well Core 8. It rides high and steady at up to 256 gibsons a second and turns hardest on its airbrakes.',
+  tune: NOCTURNE_TUNE,
+  eye: NOCTURNE_EYE_G,
+  colors: { main: '#e6ebf2', sub: '#a9b1c0' },
+  // The pads in THE STAVE's cool chrome (nocturne/model.ts LAMP: its tail lights burn a blue-white).
+  padKeys: () => padKeysFrom('#c9d2ea'),
+  chaseScale: 1.08,
+})
+
+/** The 256 class hovercraft, in their hotbar order: UNDERTOW, APSIS, NOCTURNE (only on the preview page). */
+export const HOVER_KINDS: readonly ShipKind[] = [UNDERTOW, APSIS, NOCTURNE]
+
+/** Every kind of ship, in the order their blueprints are listed: the starter first (the hovercraft only on their preview page). */
+export const SHIP_KINDS: readonly ShipKind[] = [SAILFIN, SKIFF, BRAWLER, ...HORNET_KINDS, ...(undertowOn() ? HOVER_KINDS : [])]
 
 /** The exact builds of a kind's blueprint and the kind each makes: its `builds`, else its recipe making itself. */
 export const shipBuildsOf = (k: BlueprintShip): ReadonlyArray<{ arrangement: Arrangement; ship: string }> => k.builds ?? [{ arrangement: k.recipe, ship: k.id }]

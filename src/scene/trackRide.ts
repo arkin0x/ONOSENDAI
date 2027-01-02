@@ -27,7 +27,10 @@ import { freshRider, hoverHit, placeRider, stepRider } from '../lib/track/follow
 import { floatFrame, hoverFrame, hoverReset } from '../lib/ships/undertow/hover'
 import { padBrake } from '../lib/ships/undertow/pad'
 import { undertowLive } from '../lib/ships/undertow/state'
-import { UNDERTOW_TUNE } from '../lib/ships/undertow/tune'
+// The seated hovercraft's knobs (UNDERTOW's, APSIS's or NOCTURNE's: lib/ships/hover/profile.ts, set by hover/sync.ts), read live.
+import { HOVER } from '../lib/ships/hover/profile'
+import '../lib/ships/hover/sync'
+import { hoverAfter, hoverJumps, hoverLaunch } from '../lib/ships/hover/technique'
 import { UNDERTOW_SCALE, UNDERTOW_SPAN } from '../lib/ships/undertow/look'
 import { edgeL, edgeR } from '../lib/track/pieces'
 import { surfAt, freshSurf } from '../lib/track/surface'
@@ -302,21 +305,22 @@ function stepRide(dt: number): void {
   // A hovercraft (UNDERTOW, lib/ships/undertow/hover.ts): its airbrakes and the path lagging the nose; the full brake.
   const steerYaw = steerRate(shipFlight.strafe, speed, g)
   const hv = g.hover ? hoverFrame(dt, shipFlight.strafe, steerYaw, open, padBrake()) : null
-  const fullBrake = hv ? hv.full * UNDERTOW_TUNE.fullBrake : 0
+  const fullBrake = hv ? hv.full * HOVER.fullBrake : 0
   const asked = open ? Math.max(0, Math.min(shipDrive.cruise, shipDrive.cap)) : 0
   const events = stepRider(c, track.index, track.rider, dt, {
     target: hv && hv.full > 0.5 ? 0 : asked,
     accel: Math.max(1, shipDrive.accel),
     decel: Math.max(1, shipDrive.decel, fullBrake),
     yawRate: hv ? hv.yaw : steerYaw,
-    hover: g.hover ? { wallGravity: UNDERTOW_TUNE.wallRide.gravity, lipBand: UNDERTOW_TUNE.wallRide.lipBand, lipCost: UNDERTOW_TUNE.wallRide.lipCost, air: UNDERTOW_TUNE.air, land: UNDERTOW_TUNE.land, scrape: UNDERTOW_TUNE.scrape } : undefined,
+    hover: g.hover ? { wallGravity: HOVER.wallRide.gravity, lipBand: HOVER.wallRide.lipBand, lipCost: HOVER.wallRide.lipCost, air: HOVER.air, land: HOVER.land, scrape: HOVER.scrape } : undefined,
     push: shipFlight.strafe,
     laneOn: !!g.lane,
     laneStrength: g.lane?.strength ?? 1,
     top: k?.burn,
     rail: g.lane?.rail,
-    // A hovercraft has no JUMP (UNDERTOW_TUNE.jump; 2027-01-01): its air comes only from kickers, ramps and crests.
-    jump: jumped && open && (!g.hover || UNDERTOW_TUNE.jump) ? JUMP_SPEED : 0,
+    // No JUMP on a hovercraft whose profile has none (all three since 2027-01-01): its air comes only from kickers, ramps
+    // and crests, and APSIS's crest launch (lib/ships/hover/technique.ts).
+    jump: (jumped && open && (!g.hover || hoverJumps()) ? JUMP_SPEED : 0) + (g.hover ? hoverLaunch.next : 0),
     airRight: g.airRight,
   }, track.clock)
   track.clock += Math.max(0, Math.min(0.25, dt))
@@ -356,22 +360,28 @@ function stepRide(dt: number): void {
   trackHold.speed = track.rider.v
   if (g.hover) { undertowLive.scrape = track.rider.mode === 'road' ? hoverHit.scrape : 0; undertowLive.scrapeSide = hoverHit.scrapeSide }
   if (g.hover) hoverLook()
+  // The seated craft's technique after the step (lib/ships/hover/technique.ts): the curve, bottoming out, a crest's launch, the soft float, the air's cost.
+  if (g.hover) {
+    const after = hoverAfter(dt, track.rider)
+    track.rider.v *= after.keep
+    hoverLaunch.next = after.launch
+  }
   followWalker()
 }
 
-/** How hard a landing hit, 0 to 1, from the share of the speed it cost (UNDERTOW_TUNE.land.hardAt is a full hit). */
+/** How hard a landing hit, 0 to 1, from the share of the speed it cost (the seated craft's land.hardAt is a full hit). */
 export function landImpact(cost: number | undefined): number {
-  return cost === undefined || !Number.isFinite(cost) ? 0 : Math.max(0, Math.min(1, cost / UNDERTOW_TUNE.land.hardAt))
+  return cost === undefined || !Number.isFinite(cost) ? 0 : Math.max(0, Math.min(1, cost / HOVER.land.hardAt))
 }
 
 /**
  * The camera's jolt as a hovercraft hits the course, gibsons down its up (never a roll): a quick drop and a damped
- * rebound over about a fifth of a second, by how hard it hit (UNDERTOW_TUNE.land.joltG at a full hit).
+ * rebound over about a fifth of a second, by how hard it hit (the seated craft's land.joltG at a full hit).
  */
 export function landJolt(since: number, impact: number): number {
   if (!(since >= 0) || since > 0.4 || !(impact > 0)) return 0
   // Down to its deepest in 40 ms, a smaller rebound over its eighth of a second after, settled by 0.4 s.
-  return UNDERTOW_TUNE.land.joltG * Math.min(1, impact) * Math.exp(-since / 0.1) * Math.sin((2 * Math.PI * since) / 0.16)
+  return HOVER.land.joltG * Math.min(1, impact) * Math.exp(-since / 0.1) * Math.sin((2 * Math.PI * since) / 0.16)
 }
 
 /** The last lap line a hovercraft crossed going forward (its respawn point), or -1: the course's start gate. */

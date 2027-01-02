@@ -75,7 +75,8 @@ import { addWalkInputCloser, setWalkMenuCovering, walkInputOpen, walkMenuCoverin
 import { allStop, gravityChoice, holdAccel, holdBurn, holdReverse, useShip, shipParked, shipKeysReleased, throttleDown, throttleHeld, throttleUp, throttleUpLet } from '../store/useShip'
 import { refuel, useFuelPlate } from '../store/shipFuel'
 import { hoverKeys } from '../lib/ships/undertow/hover'
-import { UNDERTOW_TUNE } from '../lib/ships/undertow/tune'
+import { heightIn, hoverJumps } from '../lib/ships/hover/technique'
+import { HOVER } from '../lib/ships/hover/profile'
 import { canFly, stopFlyHere, useViewFly, type FlyDir } from '../lib/viewFly'
 import { useRegion } from '../store/useRegion'
 import { buildToScan, currentPadMode, hotkeyMode, inRing, leaveWalk, MODE_HOTKEYS, viewToAvatar } from '../store/padMode'
@@ -226,10 +227,17 @@ export function walkKeyDown(event: Pick<KeyboardEvent, 'code' | 'ctrlKey' | 'shi
     // afterburner's and DOWN's places; Z is nothing, its GRAVITY being the seat's. A and D steer (WALK's side holds,
     // store/useShip.ts groundFrame), and Space is the walk's own jump.
     if (useShip.getState().seated?.ground) {
+      // APSIS (lib/ships/hover/technique.ts FLOAT HEIGHT): Space raises its float and C lowers it while held (owner,
+      // 2027-01-01), before C's ACCEL and Space's jump.
+      if (useShip.getState().seated?.ground?.hover && HOVER.height && (event.code === 'Space' || event.code === 'KeyC')) {
+        event.preventDefault()
+        if (walkInputOpen(true)) { if (event.code === 'Space') heightIn.up = true; else heightIn.down = true }
+        return true
+      }
       if (isShift(event.code) || event.code === 'KeyC') { event.preventDefault(); if (!event.repeat && walkInputOpen(true)) holdAccel(true); return true }
       if (event.code === 'KeyZ') { event.preventDefault(); return true }
-      // A hovercraft has no JUMP (UNDERTOW_TUNE.jump): Space does nothing in its seat, never the walk's own jump.
-      if (event.code === 'Space' && useShip.getState().seated?.ground?.hover && !UNDERTOW_TUNE.jump) { event.preventDefault(); return true }
+      // A hovercraft has no JUMP (its profile's jump, lib/ships/hover/technique.ts hoverJumps): Space does nothing in its seat, never the walk's own jump.
+      if (event.code === 'Space' && useShip.getState().seated?.ground?.hover && !hoverJumps()) { event.preventDefault(); return true }
       // A hovercraft (UNDERTOW, lib/ships/undertow/hover.ts): Q and E are its left and right airbrakes while held, both the
       // full brake; S (or the down arrow) is both at once, the full brake, as DRIVE pulled down on a phone (owner,
       // 2027-01-01: "S on WASD does not deploy double air brake"). Never back thrust here.
@@ -316,6 +324,8 @@ export function walkKeyUp(code: string, shiftKey = false): void {
   if (code === 'KeyE') hoverKeys.right = false
   if (code === 'KeyS' || code === 'ArrowDown') hoverKeys.both = false
   if (code === 'KeyW' || code === 'ArrowUp') hoverKeys.up = false
+  if (code === 'Space') heightIn.up = false
+  if (code === 'KeyC') heightIn.down = false
   if (useShip.getState().seated) {
     if (isShift(code)) holdBurn(false)
     if (isShift(code) || code === 'KeyC') holdAccel(false)

@@ -21,7 +21,7 @@
  */
 
 import { registerShipLook, shipFlight, type ShipFlight, type ShipLook } from './flight'
-import { BRAWLER, HORNET_KINDS, SAILFIN, SHIP_KINDS, SKIFF, UNDERTOW, type ShipKind } from './shipDef'
+import { APSIS, BRAWLER, HORNET_KINDS, NOCTURNE, SAILFIN, SHIP_KINDS, SKIFF, UNDERTOW, type ShipKind } from './shipDef'
 import { buildBrawlerCockpit } from './brawler/brawlerCockpit'
 import { brawlerData, loadBrawler } from './brawler/data'
 import { brawlerLaunch, brawlerSeat } from './brawler/launch'
@@ -47,6 +47,18 @@ import { speedSvg } from './undertow/hud'
 import { undertowToyGeometry } from './undertow/item'
 import undertowIcon from './undertow/undertow.png'
 import { undertowSound } from './undertow/undertowVoice'
+import { buildHoverCockpit } from './hover/cockpit'
+import { hoverToyGeometry } from './hover/item'
+import { APSIS_CRAFT } from './apsis/craft'
+import { loadApsis } from './apsis/data'
+import { apsisSvg } from './apsis/hud'
+import apsisIcon from './apsis/apsis.png'
+import { apsisSound } from './apsis/apsisVoice'
+import { NOCTURNE_CRAFT } from './nocturne/craft'
+import { loadNocturne } from './nocturne/data'
+import { nocturneSvg } from './nocturne/hud'
+import nocturneIcon from './nocturne/nocturne.png'
+import { nocturneSound } from './nocturne/nocturneVoice'
 import { buildSailfinCockpit } from './sailfin/sailfinCockpit'
 import { sailfinToyGeometry } from './sailfin/sailfinItem'
 import sailfinIcon from './sailfin/sailfin.png'
@@ -110,6 +122,18 @@ export const SHIP_PARTS: Record<string, ShipParts> = {
     sound: undertowSound, cockpit: buildUndertowCockpit, icon: undertowIcon, geometry: undertowToyGeometry,
     model: { load: loadUndertow, loaded: () => undertowModule() !== null },
     screenHud: (o) => speedSvg(o),
+  },
+  // APSIS and NOCTURNE, the 256 class's next two (previews with UNDERTOW): UNDERTOW's seat and outside drawn by the
+  // shared hover parts (hover/cockpit.ts, hover/outside.ts), each with its own model, voice, picture and display.
+  [APSIS.id]: {
+    sound: apsisSound, cockpit: () => buildHoverCockpit(APSIS_CRAFT), icon: apsisIcon, geometry: () => hoverToyGeometry(APSIS_CRAFT),
+    model: { load: loadApsis, loaded: () => APSIS_CRAFT.module() !== null },
+    screenHud: (o) => apsisSvg(o),
+  },
+  [NOCTURNE.id]: {
+    sound: nocturneSound, cockpit: () => buildHoverCockpit(NOCTURNE_CRAFT), icon: nocturneIcon, geometry: () => hoverToyGeometry(NOCTURNE_CRAFT),
+    model: { load: loadNocturne, loaded: () => NOCTURNE_CRAFT.module() !== null },
+    screenHud: (o) => nocturneSvg(o),
   },
 }
 

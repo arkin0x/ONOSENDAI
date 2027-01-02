@@ -138,7 +138,7 @@ import { pressNearestKey } from './padGap'
 import { WalkStickHome, WalkStickZone } from './WalkStick'
 import { ShipThrottle } from './ShipThrottle'
 import { HoverDrivePad, HoverLook, HoverSteerPad, RacerMiddle } from './HoverPads'
-import { UNDERTOW_TUNE } from '../lib/ships/undertow/tune'
+import { HOVER } from '../lib/ships/hover/profile'
 import { ShipRefuel } from './ShipRefuel'
 import { holdAccel, useShip, useShipAccel } from '../store/useShip'
 import { padKeyStyle, rgbOf } from '../lib/ships/padKeys'
@@ -1019,7 +1019,7 @@ export function TouchControls(): JSX.Element {
       {/* A racer's own middle control over LOOK, if its kind has one (hud/HoverPads.tsx RACER_MIDDLE). */}
       {walking && atHead && hoverSeat && <RacerMiddle kind={seatKind} rgb={racerRgb} />}
       {/* No JUMP in a hovercraft's seat (lib/ships/undertow/tune.ts jump), nor ACCEL: DRIVE is both. */}
-      {walking && !(hoverSeat && !UNDERTOW_TUNE.jump) && (
+      {walking && !(hoverSeat && HOVER.jump === false) && (
         <div ref={sideGuard} className="walkside" data-ship-keys={keyStyle ? '' : undefined} style={keyStyle as CSSProperties | undefined} role="group" aria-label="Jump and down">
           {sideKeys.map(padKey)}
         </div>

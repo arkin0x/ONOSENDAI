@@ -6,7 +6,8 @@
  * the further the harder. Drawn by hud/HoverPads.tsx; every number in tune.ts (pads, climb, coast, fullBrake).
  */
 
-import { UNDERTOW_TUNE as T } from './tune'
+// The seated craft's knobs (UNDERTOW's, APSIS's or NOCTURNE's: hover/profile.ts), read live.
+import { HOVER as T } from '../hover/profile'
 import { hoverKeys } from './hover'
 
 /**

@@ -467,8 +467,8 @@ describe("the game's own blueprints say how to build them isolated (owner's lost
   })
 
   it('the cards\' own lines say it too, and no blueprint copy uses the words for upright posture', () => {
-    expect(GAME_NO_DEPLOY).toBe('Everyone gets this one. The Compiler can smash a 16x16x16 blueprint build with speed and style.')
-    expect(QUARRY_NO_DEPLOY).toBe('Everyone gets this one. Quarry Charges loosen all blocks in a 7x7x7 area so you can easily collect them.')
+    expect(GAME_NO_DEPLOY).toBe('The Compiler can smash a 16x16x16 blueprint build with speed and style.')
+    expect(QUARRY_NO_DEPLOY).toBe('Quarry Charges loosen all blocks in a 7x7x7 area so you can easily collect them.')
     const forbidden = /stand-alone|standalone|stand alone|\bstands?\b|\bstanding\b|—|–/i
     for (const line of [GAME_NO_DEPLOY, QUARRY_NO_DEPLOY, GAME_CONSTRUCTION, GAME_CONSTRUCTION_SHEET, GAME_CONSTRUCTION_SHORT]) expect(line).not.toMatch(forbidden)
   })

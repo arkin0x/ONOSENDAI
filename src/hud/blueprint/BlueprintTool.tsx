@@ -2,7 +2,7 @@
  * BlueprintTool.tsx - the BLUEPRINT tool in BUILD (design page 4.8): four
  * steps on one sheet, in the workshop's style (store/useBlueprintTool.ts).
  *
- * 1. ARRANGEMENT: CAPTURE FROM TERRAIN (aim at a build that stands alone,
+ * 1. ARRANGEMENT: CAPTURE FROM THE WORLD (aim at a build that stands alone,
  *    RECORD; the blocks stay where they are) or COMPOSE in a 16 by 16 by 16
  *    cage, a layer at a time, placing kinds without spending them. The cage
  *    is drawn from above as the game's top-down view shows it: +X to the
@@ -314,9 +314,9 @@ function ArrangementStep(): JSX.Element {
           <span>{blockCount(st.arrangement)} blocks, a box {st.arrangement.size[0]} by {st.arrangement.size[1]} by {st.arrangement.size[2]}</span>
         </div>
       )}
-      <button className="bpt-choice" onClick={() => { st.set({ capturing: true, open: false }); if (!enterTerrainMode()) st.set({ capturing: false, open: true, error: 'TERRAIN cannot open here right now.' }) }}>
+      <button className="bpt-choice" onClick={() => { st.set({ capturing: true, open: false }); if (!enterTerrainMode()) st.set({ capturing: false, open: true, error: 'Capture cannot start here right now.' }) }}>
         <Radar size={22} strokeWidth={1.75} aria-hidden />
-        <span><b>CAPTURE FROM TERRAIN</b><small>Aim at an air gapped build and press RECORD.</small></span>
+        <span><b>CAPTURE FROM THE WORLD</b><small>Aim at an air gapped build and press RECORD.</small></span>
       </button>
       <button className="bpt-choice" onClick={() => st.set({ composing: true })}>
         <Boxes size={22} strokeWidth={1.75} aria-hidden />

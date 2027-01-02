@@ -250,6 +250,83 @@ export function shipAttStep(dt: number): void {
   if (x >= 1) righting.on = false
 }
 
+// ---------------------------------------------------------------------------
+// LOCK UPRIGHT (owner, 2027-01-01: "while locked, we go back to non-quaternion Y+ rotation"; store/lockUpright.ts):
+// the ship is eased level with RIGHT SHIP's own turn, the heading and climb kept, and then the attitude is parked
+// (shipAttPark): the ship flies by the walk's upright look again, as before the whole attitude came (#1691), a yaw
+// about the world's up and a pitch no further than straight up or down. Turning the lock off takes the attitude up
+// again from that look as it is (shipAttBegin), so nothing turns.
+
+/** How close to straight up or down the level nose comes, radians: the walk's own look (workshop/benchAxes.ts orbitOffset, POLE_MARGIN). */
+export const GIMBAL_POLE = 0.02
+/** The most the nose climbs or dives as it is levelled, radians from level. */
+export const GIMBAL_LIMIT = Math.PI / 2 - GIMBAL_POLE
+/** Off level by more than this (radians), the lock eases the ship level over RIGHT_SHIP_S rather than at once. */
+export const LEVEL_EASE = (2 * Math.PI) / 180
+
+const lv = { h: [0, 0, 0], n: [0, 0, 0], u: [0, 0, 0] }
+
+/**
+ * The level attitude nearest the ship as it is, into lv: the heading the nose laid flat on `up` (straight up or down,
+ * the belly's way as the nose came there), the climb held inside GIMBAL_LIMIT, the wings level. False when not flying.
+ */
+function levelOf(up: AxisDirection): boolean {
+  if (!shipAtt.on) return false
+  const i = up.axis === 'x' ? 0 : up.axis === 'y' ? 1 : 2, d = up.dir
+  const N = shipAtt.nose, U = shipAtt.up
+  const h = lv.h
+  h[0] = N[0]; h[1] = N[1]; h[2] = N[2]; h[i] = 0
+  if (!(Math.hypot(h[0], h[1], h[2]) > 1e-6)) {
+    // Straight up: the top faces back, so the heading is against it; straight down, along it.
+    const s = N[i] * d > 0 ? -1 : 1
+    h[0] = U[0] * s; h[1] = U[1] * s; h[2] = U[2] * s; h[i] = 0
+  }
+  const k = Math.hypot(h[0], h[1], h[2])
+  if (!(k > 1e-9)) return false
+  h[0] /= k; h[1] /= k; h[2] /= k
+  const e = Math.max(-GIMBAL_LIMIT, Math.min(GIMBAL_LIMIT, Math.asin(Math.max(-1, Math.min(1, N[i] * d)))))
+  const c = Math.cos(e), s = Math.sin(e)
+  for (let j = 0; j < 3; j++) { lv.n[j] = h[j] * c; lv.u[j] = -h[j] * s }
+  lv.n[i] += d * s
+  lv.u[i] += d * c
+  return true
+}
+
+const qa = new Quaternion(), qb = new Quaternion()
+
+/**
+ * Bring the ship level on `up`, the heading and climb kept: at once when it is off by LEVEL_EASE or less, else eased
+ * there with RIGHT SHIP's turn (shipAttStep). True once it is level and no turn runs.
+ */
+export function shipLevelStep(up: AxisDirection): boolean {
+  if (righting.on || !levelOf(up)) return false
+  toQuat(shipAtt.nose, shipAtt.up, shipAtt.right, qa)
+  const r = [lv.u[1] * lv.n[2] - lv.u[2] * lv.n[1], lv.u[2] * lv.n[0] - lv.u[0] * lv.n[2], lv.u[0] * lv.n[1] - lv.u[1] * lv.n[0]]
+  toQuat(lv.n, lv.u, r, qb)
+  const off = 2 * Math.acos(Math.min(1, Math.abs(qa.dot(qb))))
+  if (off > LEVEL_EASE) {
+    righting.from.copy(qa)
+    righting.to.copy(qb)
+    righting.t = 0
+    righting.on = true
+    return false
+  }
+  shipAtt.nose[0] = lv.n[0]; shipAtt.nose[1] = lv.n[1]; shipAtt.nose[2] = lv.n[2]
+  shipAtt.up[0] = lv.u[0]; shipAtt.up[1] = lv.u[1]; shipAtt.up[2] = lv.u[2]
+  square()
+  face()
+  return true
+}
+
+/**
+ * Locked and level: the attitude lets go while you stay seated, and the walk's upright look (the nose, as face() last
+ * wrote it) flies the ship. Unlike getting out (shipAttEnd) nothing is laid flat or faced again.
+ */
+export function shipAttPark(): void {
+  shipAtt.on = false
+  righting.on = false
+}
+
 /** For tests: forget it. */
 export function resetShipAttForTest(): void {
   righting.on = false

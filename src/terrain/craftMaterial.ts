@@ -144,7 +144,14 @@ vec3 env(vec3 d, float r) {
 vec3 seen(vec3 d) { return vec3(d.xy, -d.z); }
 #else
 uniform mat3 uTurn;
+#ifdef DROP
+// A drop turns about its up axis as it floats (dropVertex): its own frame turned by its spin, then the field's.
+flat varying float vSpin;
+varying vec3 vDropLight;
+vec3 seen(vec3 d) { float c = cos(vSpin), s = sin(vSpin); return dirOf(uTurn * vec3(c * d.x + s * d.z, d.y, -s * d.x + c * d.z)); }
+#else
 vec3 seen(vec3 d) { return dirOf(uTurn * d); }
+#endif
 #endif
 #ifdef FIELD
 void cutaway() {
@@ -344,6 +351,9 @@ void main() {
   col = mix(col, bg, fog);
   alpha *= glow * (1.0 - fog);
 #endif
+#ifdef DROP
+  col *= vDropLight;
+#endif
 #ifdef DIRECT
   col = pow(clamp(col * 2.6 + 0.012, 1e-5, 1.0), vec3(1.0 / 2.2));
   alpha = 1.0;
@@ -447,6 +457,9 @@ void cube() {
 #ifdef FIELD
   col = mix(col * lit(n), bg, fogAt());
 #endif
+#ifdef DROP
+  col *= vDropLight;
+#endif
 #ifdef DIRECT
   col = pow(clamp(col * 2.6 + 0.012, 1e-5, 1.0), vec3(1.0 / 2.2));
 #endif
@@ -510,6 +523,9 @@ void main() {
   float a = min(mix(0.74, 0.95, fres) + line * 0.2, 1.0);
 #ifdef FIELD
   col = mix(col, bg, fogAt());
+#endif
+#ifdef DROP
+  col *= vDropLight;
 #endif
 #ifdef DIRECT
   col = pow(clamp(col * 2.6 + 0.012, 1e-5, 1.0), vec3(1.0 / 2.2));
@@ -611,6 +627,74 @@ export function craftMaterials(o: CraftOptions = {}): LooseCraft {
     p.solid.uniformsNeedUpdate = p.glass.uniformsNeedUpdate = true
   }
   return { ...p, turnTo, showCell: (x, y, z, half) => { uCell.value.set(x, y, z, half) }, dispose: () => { p.solid.dispose(); p.glass.dispose() } }
+}
+
+/**
+ * A crafted material's drop (owner, 2027-01-01: "the block that pops out is the small version of the material block
+ * model"): the piece it places, in its own metal, glass and glow as the field draws it, made small and moved as every
+ * drop is (`motion`: scene/quarryDrops.ts DROP_MOTION, its turning, bob, fade and flight, from each instance). Its frame
+ * is the piece's own turned by its spin, so the mirror's sky stays level; the light of its cell dims it as it dims the
+ * tiled drops. The Darkglass cube's dusk on the rock is not drawn: a drop floats over nothing of its own.
+ */
+const dropVertex = (motion: string): string => /* glsl */ `
+${motion}
+attribute vec4 aCol; attribute vec4 aFx; attribute vec2 aUv;
+attribute vec4 aL1; attribute vec4 aC1; attribute vec4 aL2; attribute vec4 aC2;
+varying vec3 vP; varying vec3 vLocal; varying vec2 vU; varying vec3 vL1; varying vec3 vL2;
+flat varying vec3 vN; flat varying vec4 vC; flat varying vec3 vF; flat varying vec4 vC1; flat varying vec4 vC2;
+flat varying float vSpin; varying vec3 vDropLight;
+void main() {
+  float gz = floor(aFx.y / 8.0);
+  DropPose d = dropPose();
+#ifdef GLASSY
+  if (aFx.y - 8.0 * gz > 5.5) d.level = 0.0;
+#endif
+  if (d.level <= 0.0) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
+  // The piece's cell about its middle, one cell a side, turned and made small.
+  vec4 w = vec4(d.mid + dropTurn(position - 0.5, d.spin) * d.size, 1.0);
+  vec4 wp = modelMatrix * w;
+  vec4 mv = viewMatrix * wp;
+  // The eye in the piece's own frame: from the field's, back by the drop's spin and size.
+  vec3 eye = (inverse(modelViewMatrix) * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
+  vec3 rel = dropTurn(eye - d.mid, -d.spin) / max(d.size, 1e-4) + 0.5;
+  vP = position - rel;
+  vLocal = position; vU = aUv; vN = normal;
+  vC = aCol;
+  vF = vec3(aFx.x / ${EMIT_SCALE.toFixed(1)}, aFx.y - 8.0 * gz, aFx.z / 255.0);
+  vL1 = aL1.xyz * ${LAMP_REACH.toFixed(1)}; vL2 = aL2.xyz * ${LAMP_REACH.toFixed(1)};
+  vC1 = vec4(aC1.rgb / 255.0, aC1.a / ${LAMP_SCALE.toFixed(1)}); vC2 = vec4(aC2.rgb / 255.0, aC2.a / ${LAMP_SCALE.toFixed(1)});
+  vSpin = d.spin;
+  vDropLight = dropLight(wp, mv, dropTurn(normal, d.spin));
+  gl_Position = projectionMatrix * mv;
+}
+`
+
+export interface DropCraft extends CraftPair {
+  /** Which way the world lies from the drops' field (their mesh), so every mirror shows the world's sky; call it before each draw. */
+  turnTo: (mesh: Object3D) => void
+  dispose: () => void
+}
+
+/**
+ * The materials for crafted drops, one pair for every kind: `uniforms` are the drops' own (their time, body, lamp and
+ * ship's glow, shared with the tiled kinds), `motion` their motion's GLSL. In the field's look, as the placed pieces are.
+ */
+export function dropCraft(uniforms: Record<string, IUniform>, motion: string): DropCraft {
+  takeSky()
+  const uTurn = { value: new Matrix3() }
+  const all = { ...lookUniforms(FIELD_LOOK), ...uniforms, uTurn }
+  const vertexShader = dropVertex(motion)
+  // Front faces only: every facet of a piece faces out (craft/kit.ts Kit.face). Opaque and tagged for the bloom as the placed metal is.
+  const solid = new ShaderMaterial({ vertexShader, fragmentShader: METAL, uniforms: all, defines: { DROP: '' }, side: FrontSide, blending: NoBlending })
+  const glass = new ShaderMaterial({
+    vertexShader, fragmentShader: GLASS, uniforms: all, defines: { DROP: '', GLASSY: '' }, side: DoubleSide, depthWrite: false,
+    transparent: true, blending: CustomBlending, blendEquation: AddEquation, blendSrc: SrcAlphaFactor, blendDst: OneMinusSrcAlphaFactor, blendSrcAlpha: ZeroFactor, blendDstAlpha: OneFactor,
+  })
+  const turnTo = (mesh: Object3D): void => {
+    uTurn.value.setFromMatrix4(mesh.matrixWorld)
+    solid.uniformsNeedUpdate = glass.uniformsNeedUpdate = true
+  }
+  return { solid, glass, turnTo, dispose: () => { solid.dispose(); glass.dispose() } }
 }
 
 /**

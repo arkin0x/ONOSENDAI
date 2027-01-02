@@ -6928,7 +6928,7 @@ input.dcard__typed { box-sizing: content-box; height: 1em; background: rgba(6, 1
   margin: 0;
   font: inherit;
   font-family: var(--mono);
-  font-size: 7.5px;
+  font-size: 9px;
   line-height: 1;
   letter-spacing: 0.1em;
   white-space: nowrap;
@@ -6957,8 +6957,17 @@ input.dcard__typed { box-sizing: content-box; height: 1em; background: rgba(6, 1
   transition: opacity 220ms ease, visibility 0s, var(--compass-ease);
 }
 .rightship__icon { flex: none; display: block; filter: drop-shadow(0 1px 1px rgba(0, 0, 0, 0.9)); }
-.rightship__word { display: block; padding-left: 0.1em; }
-.rightship__key { display: none; font-size: 7px; line-height: 1; padding: 1px 3px; color: #fff; opacity: 0.75; }
+/* LOCK UPRIGHT in RIGHT SHIP's slot (owner, 2027-01-01): both words in one cell, the one not shown kept for its width,
+ * so the button never changes size; locked, the line, the icon and the words go gold (the saved chunk's gold). */
+.rightship__words { display: grid; }
+/* A little bigger and in the middle by its ink (owner, 2027-01-01: "the text should be centered vertically, maybe a
+ * little bit bigger"): 9px as the chips at the top left, and each word and the key trimmed to their capitals
+ * (text-box), as RECENTER's are, so the row centres what the eye sees. */
+.rightship__word { display: block; grid-area: 1 / 1; padding-left: 0.1em; text-align: left; text-box: trim-both cap alphabetic; }
+.rightship__word.is-spare { visibility: hidden; }
+.rightship.is-locked { --border-c: #ffcf4a; color: #ffcf4a; }
+.rightship.is-locked .rightship__key { color: #ffcf4a; border-color: rgba(255, 207, 74, 0.45); background: rgba(255, 207, 74, 0.08); }
+.rightship__key { display: none; font-size: 8px; line-height: 1; padding: 2px 3px; color: #fff; opacity: 0.75; text-box: trim-both cap alphabetic; }
 @media (hover: hover) and (pointer: fine) { .rightship__key { display: block; } }
 .rightship:active { --fill: var(--hudplate-press); }
 .rightship:focus-visible { outline: none; --border-w: 2px; --border-c: #fff; }
@@ -17169,7 +17178,7 @@ body:has(.terrainview.is-bag) :is(.terrain-crosshair, .terrain-crosshair-ring) {
 .chiptabs__count { font-variant-numeric: tabular-nums; color: rgba(255, 255, 255, 0.6); }
 .chiptabs__tab.is-on .chiptabs__count { color: inherit; }
 /* BLUEPRINTS' seven tabs (hud/blueprint/BlueprintsModal.tsx; owner, 2026-12-23, and VEHICLES 2026-12-29): two rows at
-   every size, TOOLS VEHICLES MATERIALS SHARDS over OBTAINED MY DESIGNS BUILT (seven in one row no longer fit the card on
+   every size, TOOLS VEHICLES MATERIALS SHARDS over ALL MY DESIGNS BUILT (seven in one row no longer fit the card on
    a desktop), each row filling the card's width with tabs of one width, none narrower than its words; never a sideways
    scroll. The break between the rows is the strip's own ::after, ordered between them. */
 .bp-lists__tab { gap: 4px; padding: 0 2px; letter-spacing: 0; }
@@ -17178,8 +17187,17 @@ body:has(.terrainview.is-bag) :is(.terrain-crosshair, .terrain-crosshair-ring) {
 .bp-lists > .bp-lists__tab { flex: 1 1 0; min-width: max-content; }
 .bp-lists > .bp-lists__tab:nth-child(n + 5) { order: 2; }
 .bagpick > .bp-lists__tab { flex: none; padding: 0 8px; }
+/* Each tab's icon (2027-01-01) sits left of its words; on a phone it, its gap and the gap between tabs shrink so four
+   buttons with two-digit counts still fit a row at 360px (bagLayout2Browser's blueprints-two-digits), and
+   under 360px wide, where four tabs' words alone fill a row, the words stand alone. */
+@media (max-width: 419.98px) {
+  .bp-lists { column-gap: 2px; }
+  .bp-lists__tab { gap: 2px; padding: 0 1px; }
+  .bp-lists__tab > svg { width: 9px; height: 9px; }
+}
 @media (max-width: 359.98px) {
   .bp-lists__tab { padding: 0 1px; font-size: 10px; letter-spacing: 0; }
+  .bp-lists__tab > svg { display: none; }
 }
 /* FEED (hud/StashModals.tsx BagFeed, the Shard Feed's body): the feed's own list is what scrolls, filling the room under
    the bar (its observer reads more as its end comes near), its REFRESH and EXPLAIN under it. */

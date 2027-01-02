@@ -133,7 +133,7 @@ for (const s of SCREENS) {
     }
     // A found card stands under OBTAINED.
     if (!await ev((key) => [...document.querySelectorAll('.bp-row')].some((r) => r.dataset.blueprint === key), key)) {
-      await ev(() => [...document.querySelectorAll('button')].find((b) => /^\s*OBTAINED/.test(b.textContent ?? ''))?.click())
+      await ev(() => [...document.querySelectorAll('button')].find((b) => /^\s*ALL\b/.test(b.textContent ?? ''))?.click())
       await sleep(2000)
     }
     await shot(`list-${who}`)

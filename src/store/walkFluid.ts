@@ -54,7 +54,7 @@ import { walkerBody } from './walkBody'
 import { DOUBLE_JUMP_SPEED, JUMP_SPEED, WALK_GRAVITY } from './walkGravity'
 import { groundFacing, shipDrive } from '../lib/ships/drive'
 import { shipAtt, shipAttBegin, shipAttEnd, shipAttFollow, shipAttStep } from './shipAttitude'
-import { rightShipFrame } from './rightShip'
+import { rightShipFrame, shipAttParked } from './rightShip'
 import { trackHold } from '../lib/track/hold'
 import { shipWellsAfter, shipWellsBefore, shipWellsDone, shipWellsFrame, shipWellsOff, shipWellsPush, shipWellsWall } from './shipWells'
 import { orbitEasesPull, orbitFrame, orbitOff, orbitSubstep } from './shipOrbit'
@@ -317,8 +317,10 @@ export function tickFluid(now: number = walkNow()): boolean {
   // A ship that flies is one whole attitude (store/shipAttitude.ts): taken up as soon as there is a facing to start
   // from, and the walk's facing is always its nose and right.
   if (shipDrive.seated && !shipDrive.ground) {
+    // LOCK UPRIGHT parks it (store/rightShip.ts shipAttParked): the walk's upright look flies the ship, and unlocked
+    // again the attitude is taken up from that look as it is.
     if (shipAtt.on) shipAttFollow(upOf(walkDown()))
-    else if (walkFacing.valid) shipAttBegin(walkFacing.forward, walkFacing.right, upOf(walkDown()))
+    else if (walkFacing.valid && !shipAttParked()) shipAttBegin(walkFacing.forward, walkFacing.right, upOf(walkDown()))
   } else if (shipAtt.on) shipAttEnd(upOf(walkDown()))
   shipAttStep(dt)
   rightShipFrame(upOf(walkDown()))

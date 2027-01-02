@@ -134,7 +134,7 @@ describe('the BLUEPRINT tool\'s first page', () => {
     await m.unmount()
   })
 
-  it('lists MY DESIGNS and OBTAINED, not archived, newest first, the one just made first with NEW; yours shows every block', async () => {
+  it('lists MY DESIGNS and ALL, not archived, newest first, the one just made first with NEW; yours shows every block', async () => {
     const old = made('Old Shrine', SEEN_SINCE + 1)
     const cipher = found('Pocket Cipher', SEEN_SINCE + 9)
     const filed = made('Filed Away', SEEN_SINCE + 5, { archived: SEEN_SINCE + 6 })

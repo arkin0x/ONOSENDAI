@@ -69,6 +69,11 @@ export type CompassOrientation = 'iso' | '-iso' | AxisView
 /** Block tile pictures, by block id and face (0 top, 1 side, 2 bottom); null until loaded, when the drawing uses flat colours. */
 export interface TileImages {
   get(id: number, face: number): CanvasImageSource | null
+  /**
+   * The block a cell of `id` shows now, where it is not `id` itself: a guide's "any block" cell cycling (CYCLING_TILES,
+   * WELL_CORE_TILES), so a material it lands on is drawn as every material is, its tinted cell and its piece.
+   */
+  shown?(id: number): number
 }
 
 export interface IsoOpts {
@@ -391,8 +396,31 @@ export function iconPlace(c: readonly [number, number], u: number): [number, num
   const s = ICON_SIDE * u
   return [c[0] - s / 2, c[1] - s / 2, s, s]
 }
-/** The smallest cell, in the drawing's own units (points) to a block, that still shows its piece: under it the piece is only noise and the tint carries the material. */
+/**
+ * A small cell, in the drawing's own units (points) to a block: under it a buried cell is not outlined, and a piece is
+ * drawn from a copy made small once (smallPiece), so a thumbnail never shrinks the full picture cell by cell.
+ */
 export const PIECE_MIN_UNIT = 14
+/** How wide the small copy of a piece is, in pixels: enough for a cell under PIECE_MIN_UNIT at twice the pixel ratio. */
+const SMALL_PIECE_PX = 64
+const smallPieces = new WeakMap<object, CanvasImageSource>()
+/** A piece's picture made small once, smoothly, for cells under PIECE_MIN_UNIT; the picture itself where there is no canvas. */
+function smallPiece(img: CanvasImageSource): CanvasImageSource {
+  const had = smallPieces.get(img)
+  if (had) return had
+  const w = Number((img as HTMLImageElement).naturalWidth ?? 0), h = Number((img as HTMLImageElement).naturalHeight ?? 0)
+  if (typeof document === 'undefined' || !(w > SMALL_PIECE_PX) || !(h > 0)) return img
+  const cv = document.createElement('canvas')
+  cv.width = SMALL_PIECE_PX
+  cv.height = Math.max(1, Math.round((h * SMALL_PIECE_PX) / w))
+  const c = cv.getContext('2d')
+  if (!c) return img
+  c.imageSmoothingEnabled = true
+  c.imageSmoothingQuality = 'high'
+  c.drawImage(img, 0, 0, cv.width, cv.height)
+  smallPieces.set(img, cv)
+  return cv
+}
 /** How strong the outline of a cell is that no face of shows from this side, drawn through what covers it. */
 const BURIED_LINE = 0.6
 
@@ -430,7 +458,9 @@ export function drawIso(ctx: CanvasRenderingContext2D, view: FinderView, opts: I
   const tiles = opts.tiles ?? TILE_IMAGES
   const order = isoOrder(view, opts.cutaway)
   const drawn = new Set(order)
-  const pieces = opts.pieces === false || L.u < PIECE_MIN_UNIT ? null : opts.pieces ?? PIECE_IMAGES
+  // Every size shows the pieces: each is the block it places (2.73.0), so it reads as that block even in a list's thumbnail.
+  const pieces = opts.pieces === false ? null : opts.pieces ?? PIECE_IMAGES
+  const small = L.u < PIECE_MIN_UNIT
   const lw = Math.max(0.75, L.u * 0.035)
 
   ctx.save()
@@ -507,7 +537,8 @@ export function drawIso(ctx: CanvasRenderingContext2D, view: FinderView, opts: I
     const dX: Pt = [TX[0] - T[0], TX[1] - T[1]]
     const dZ: Pt = [TZ[0] - T[0], TZ[1] - T[1]]
     const down: Pt = [0, L.u]
-    const id = view.revealed.get(i)
+    const kept = view.revealed.get(i)
+    const id = kept !== undefined && tiles.shown ? tiles.shown(kept) : kept
     if (id === undefined) {
       const seed = X * 7 + Y * 131 + Z * 29
       if (top) smokeFace(ctx, T, dX, dZ, SHADE.top, phase, seed)
@@ -536,7 +567,7 @@ export function drawIso(ctx: CanvasRenderingContext2D, view: FinderView, opts: I
           ctx.save()
           ctx.imageSmoothingEnabled = true
           ctx.imageSmoothingQuality = 'high'
-          ctx.drawImage(img, at[0], at[1], at[2], at[3])
+          ctx.drawImage(small ? smallPiece(img) : img, at[0], at[1], at[2], at[3])
           ctx.restore()
         }
         continue
@@ -709,7 +740,8 @@ function gridEdge(ctx: CanvasRenderingContext2D, ox: number, oy: number, w: numb
 /** One square cell: the block's own picture, solid (or its flat colour) if revealed, smoke if hidden. */
 function flatCell(ctx: CanvasRenderingContext2D, view: FinderView, index: number, px: number, py: number, c: number, phase: number, tiles: TileImages, seed: number): void {
   if (isSmoke(view, index)) { smokeFace(ctx, [px, py], [c, 0], [0, c], 0, phase, seed); return }
-  const id = view.revealed.get(index)!
+  const kept = view.revealed.get(index)!
+  const id = tiles.shown ? tiles.shown(kept) : kept
   const kind = blockKind(id)
   if (kind) tileFace(ctx, tiles.get(id, FLAT_FACE), kind, [px, py], [c, 0], [0, c], 0, true)
 }
@@ -1034,9 +1066,13 @@ const anyKinds = (): readonly BlockKind[] => (materialsOn() ? KINDS : ROCK_KINDS
 const ROCK_KINDS = KINDS.filter((k) => !isMade(k.id))
 
 export const CYCLING_TILES: TileImages = {
+  shown(id: number): number {
+    if (id !== 255 || reducedMotion()) return id
+    const any = anyKinds()
+    return any[Math.floor(Date.now() / ANY_CYCLE_MS) % any.length].id
+  },
   get(id: number, face: number): CanvasImageSource | null {
-    if (id === 255 && !reducedMotion()) { const any = anyKinds(); id = any[Math.floor(Date.now() / ANY_CYCLE_MS) % any.length].id }
-    return TILE_IMAGES.get(id, face)
+    return TILE_IMAGES.get(CYCLING_TILES.shown!(id), face)
   },
 }
 
@@ -1047,8 +1083,10 @@ export const WELL_CORE_IDS: readonly number[] = [72, 73, 74, 75, 76, 77]
  * standing for "a Well Core of your choice", cycles slowly through the six; still under reduced motion, hatched.
  */
 export const WELL_CORE_TILES: TileImages = {
+  shown(id: number): number {
+    return id === 255 && !reducedMotion() ? WELL_CORE_IDS[Math.floor(Date.now() / ANY_CYCLE_MS) % WELL_CORE_IDS.length] : id
+  },
   get(id: number, face: number): CanvasImageSource | null {
-    if (id === 255 && !reducedMotion()) id = WELL_CORE_IDS[Math.floor(Date.now() / ANY_CYCLE_MS) % WELL_CORE_IDS.length]
-    return TILE_IMAGES.get(id, face)
+    return TILE_IMAGES.get(WELL_CORE_TILES.shown!(id), face)
   },
 }

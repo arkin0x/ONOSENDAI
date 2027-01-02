@@ -259,7 +259,11 @@ for (const screen of SCREENS.filter((x) => !wanted.length || wanted.includes(x.n
       // The chips' plates, for the timer's room on the top line.
       const chipRects = [...document.querySelectorAll('.instruments .chamfered')].filter((e) => seen(e) && e.getBoundingClientRect().width > 0)
         .map((e) => { const r = e.getBoundingClientRect(); return { l: r.left, t: r.top, r: r.right, b: r.bottom } })
-      return { boxes, gone, stackChips, plates, taps, chipRects, vw: innerWidth, vh: innerHeight }
+      // What the timer keeps clear of on the top line between the chips and LOOK (told when it is not pinned there).
+      const lookL = plates.look ? plates.look.l : innerWidth, chipR = Math.max(0, ...chipRects.filter((c) => c.t < (plates.chain?.t ?? 0) + 32 && c.b > (plates.chain?.t ?? 0)).map((c) => c.r))
+      const topLine = [...document.querySelectorAll('body *')].filter((e) => { const r = e.getBoundingClientRect(); const t = plates.chain?.t ?? 0; return r.width > 0 && r.height > 0 && r.height < innerHeight / 2 && r.top < t + 32 && r.bottom > t && r.right > chipR + 1 && r.left < lookL - 1 && !e.closest('.track-lap') && getComputedStyle(e).visibility !== 'hidden' })
+        .map((e) => `${e.tagName.toLowerCase()}.${(e.className?.baseVal ?? e.className ?? '').toString().split(/\s+/).slice(0, 2).join('.')}@${Math.round(e.getBoundingClientRect().left)}-${Math.round(e.getBoundingClientRect().right)}`).slice(0, 12)
+      return { boxes, gone, stackChips, plates, taps, chipRects, topLine, vw: innerWidth, vh: innerHeight }
     }, [foot ? FOOT_PARTS : PARTS, foot ? {} : GONE])
     const cross = (boxes) => {
       const hits = [], passing = []
@@ -317,7 +321,9 @@ for (const screen of SCREENS.filter((x) => !wanted.length || wanted.includes(x.n
       if (vw < 600 && vh > vw && P.lap) {
         const L = P.lap, band = got.chipRects.filter((c) => c.t < L.b && c.b > L.t)
         const room = Math.min(...band.map((c) => L.l >= c.r ? L.l - c.r : c.l >= L.r ? c.l - L.r : -1), P.look ? P.look.l - L.r : Infinity)
-        check(name, `${where}: the timer on the top line, clear of the chips and LOOK`, Math.abs(L.t - inset.chainT) <= 1 && room > 0, JSON.stringify({ top: r1(L.t), h: r1(L.b - L.t), w: r1(L.r - L.l), room: r1(room), left: r1(band.length ? L.l - Math.max(...band.filter((c) => c.r <= L.l).map((c) => c.r)) : null), right: r1(P.look && P.look.l - L.r) }))
+        const pinned = Math.abs(L.t - inset.chainT) <= 1 && room > 0
+        if (!pinned) console.log(`[${name}]   ${where}: on the top line between the chips and LOOK: ${got.topLine.join(', ') || 'nothing'}`)
+        check(name, `${where}: the timer on the top line, clear of the chips and LOOK`, pinned, JSON.stringify({ top: r1(L.t), h: r1(L.b - L.t), w: r1(L.r - L.l), room: r1(room), left: r1(band.length ? L.l - Math.max(...band.filter((c) => c.r <= L.l).map((c) => c.r)) : null), right: r1(P.look && P.look.l - L.r) }))
       }
       for (const t of got.taps) check(name, `${where}: ${t.chip} a finger's 44 to tap (drawn ${t.h}, tap area ${t.tap})`, t.ok)
     }

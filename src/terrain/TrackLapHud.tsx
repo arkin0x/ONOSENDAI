@@ -38,6 +38,13 @@ const ROOM = 14
  * screen: his 1078 x 1376, between the throttle and LOOK); only then the first clear spot down the middle. Measured from
  * the page, so it holds at every size and in either view. `scale` is how much smaller it's drawn (1: as it is).
  */
+/** Drawn at no opacity (itself or what holds it): on the page, seen nowhere (a toast's slot between notes, a faded chip). */
+function faded(e: Element): boolean {
+  let o = 1
+  for (let p: Element | null = e; p; p = p.parentElement) { o *= Number(getComputedStyle(p).opacity || 1); if (o < 0.05) return true }
+  return false
+}
+
 /** Where the timer is its compact self, pinned on the top line (trackLapHud.css, the same query): an upright phone. */
 const COMPACT = '(orientation: portrait) and (max-width: 599px)'
 
@@ -126,7 +133,7 @@ export function TrackLapHud(): JSX.Element | null {
       const clear: Box[] = []
       for (const q of KEEP_CLEAR) for (const e of document.querySelectorAll(q)) {
         const b = e.getBoundingClientRect()
-        if (b.width && b.height && getComputedStyle(e).visibility !== 'hidden') clear.push({ l: b.left, t: b.top, r: b.right, b: b.bottom })
+        if (b.width && b.height && getComputedStyle(e).visibility !== 'hidden' && !faded(e)) clear.push({ l: b.left, t: b.top, r: b.right, b: b.bottom })
       }
       // On the top edge line the chips and LOOK stand on (styles.css .app--vehicle --v-edge-t, the stack's top).
       const stack = document.querySelector('.app--vehicle .instruments')

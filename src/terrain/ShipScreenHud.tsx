@@ -28,7 +28,7 @@ function middleControlTop(w: number, h: number): number | undefined {
   const [left, right] = useShip.getState().seated?.ground?.hover ? speedSpan(w, h) : [w / 2 - half, w / 2 + half]
   let top: number | undefined
   // A vehicle's lever and EXIT too (hud/VehicleHud.tsx): the lever on a narrow phone reaches under the digits.
-  for (const el of document.querySelectorAll('.racerpad, .hoverpad, .racer-middle, .walkside--racer .touchpad__key, .racer-speed .ship-throttle, .vehicle-view')) {
+  for (const el of document.querySelectorAll('.racerpad, .hoverpad, .walkside--racer .touchpad__key, .racer-speed .ship-throttle, .vslot-steer, .vslot-lever, .vslot-under, .vslot-look, .vslot-middle, .vehicle-view')) {
     const r = el.getBoundingClientRect()
     // Only one in the lower part of the screen: LOOK at the top right of a vehicle's HUD is over nothing of it.
     if (r.width > 0 && r.top > window.innerHeight * 0.4 && r.left < right && r.right > left) top = Math.min(top ?? Infinity, r.top)

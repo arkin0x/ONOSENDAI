@@ -130,7 +130,9 @@ describe.skipIf(!HAVE_CHROMIUM)('the card as drawn', () => {
     const page = await open(844, 390, `<div style="width:44px;height:44px"></div><div class="bpunlock-line">${card(0, 80)}</div>`)
     const w = await page.evaluate(() => document.querySelector('.instruments')!.getBoundingClientRect().width)
     await page.close()
-    expect(w).toBe(44)
+    // Its line is a row of its own in a stack that runs across (owner, 2027-01-02): at most the stack's 6px gap before
+    // it, as wide as nothing; the card itself adds no width.
+    expect(w).toBeLessThanOrEqual(44 + 6)
   }, 60_000)
 
   it("counts MOVE's place while a thumb hides it, and nothing of its own or hidden", async () => {

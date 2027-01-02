@@ -6,13 +6,14 @@
  * The top-left stack as App.tsx draws it (InstrumentStack.tsx groups, each piece's own classes, the arrow last), the
  * app's own stylesheet, the row fitted to its fullest case and the arrow placed as the app does on every change
  * (fitStatusRow, liftFoldArrow), in headless Chromium at 390x844 with a finger, 1024x768 and 1440x900 with a mouse, in
- * MAIN (TERRAIN's big compass, where a phone's row holds room for a second line) and in VIEW. In each state the arrow's
- * top is the lowest chip's foot plus the stack's gap:
+ * MAIN (TERRAIN's big compass, where a phone's row holds room for a second line) and in VIEW. The stack runs across
+ * (owner, 2027-01-02: "not every chip needs to be on its own row"): in each state the arrow stands beside the last chip
+ * where its row has room, else its top is the lowest chip's foot plus the stack's gap, and never over a chip:
  *   - few: CHAIN alone in the row (the held room under it empty);
  *   - row full: CHAIN, NEARBY 168 +12, who is here and NOW PLAYING (a second line beside MAIN's compass on a phone);
  *   - many: the row, a notice, the line, XOR BITS, a toast;
  *   - many with XOR BITS drawn 20px taller than v2's 44px plate (#1235 made it the row's height, so the old 44px
- *     variant became the plain case): the arrow follows the real height;
+ *     variant became the plain case): the arrow keeps clear of the real height;
  *   - folded: alone where the first chip would be; and folded in BUILD, under BUILD's bar, which never folds.
  * With the CHAIN chip's panel open the arrow is out of sight with every other chip (styles.css "One chip open") and
  * keeps its box, so it never shows over or under the panel and nothing moves as the panel opens or closes.
@@ -77,7 +78,8 @@ let browser: Browser | null = null
 beforeAll(async () => { if (HAVE_CHROMIUM) browser = await chromium.launch() }, 90_000)
 afterAll(async () => { await browser?.close() })
 
-type Measured = { arrow: { t: number; b: number; l: number; r: number }; lowest: number | null; stackTop: number; gap: number; panel: { t: number; b: number } | null; seen: boolean }
+type Rect = { t: number; b: number; l: number; r: number }
+type Measured = { arrow: Rect; chips: Rect[]; lowest: number | null; stackTop: number; gap: number; panel: { t: number; b: number } | null; seen: boolean }
 
 /**
  * The app's own row fit and arrow placing (InstrumentStack.tsx), put on the page as they are, as `window.fold`: what
@@ -107,6 +109,7 @@ async function draw(tab: Page, html: string): Promise<Measured> {
     const panel = document.querySelector('.explorer__body')?.getBoundingClientRect() ?? null
     return {
       arrow: { t: a.top, b: a.bottom, l: a.left, r: a.right },
+      chips: chips.map((c) => { const r = c.getBoundingClientRect(); return { t: r.top, b: r.bottom, l: r.left, r: r.right } }),
       lowest: chips.length ? Math.max(...chips.map((c) => c.getBoundingClientRect().bottom)) : null,
       stackTop: stackEl.getBoundingClientRect().top,
       gap: parseFloat(getComputedStyle(stackEl).rowGap),
@@ -144,10 +147,12 @@ describe.skipIf(!HAVE_CHROMIUM)('the fold arrow right under the lowest chip, in 
           const { arrow, lowest, gap } = m[s]
           expect(gap, 'the stack\'s gap').toBe(8)
           expect(lowest, `${s}: a chip above the arrow`).not.toBeNull()
-          expect(Math.abs(arrow.t - (lowest! + gap)), `${s}: arrow top ${arrow.t}, lowest chip's foot ${lowest} + ${gap}`).toBeLessThanOrEqual(0.5)
+          // The stack runs across (owner, 2027-01-02): the arrow stands beside the last chip where its row has room, else
+          // right under the lowest chip; never lower, never over a chip.
+          expect(arrow.t, `${s}: arrow top ${arrow.t}, no lower than the lowest chip's foot ${lowest} + ${gap}`).toBeLessThanOrEqual(lowest! + gap + 0.5)
+          if (arrow.t > lowest! - 0.5) expect(Math.abs(arrow.t - (lowest! + gap)), `${s}: under the chips, right under the lowest`).toBeLessThanOrEqual(0.5)
+          for (const c of m[s].chips) expect(c.l < arrow.r - 0.5 && arrow.l < c.r - 0.5 && c.t < arrow.b - 0.5 && arrow.t < c.b - 0.5, `${s}: the arrow over a chip ${JSON.stringify(c)}`).toBe(false)
         }
-        // XOR BITS 20px taller takes the arrow down by what it grew: the real height is followed.
-        expect(Math.abs(m.manyTall.arrow.t - m.many.arrow.t - 20), 'the arrow down by what XOR BITS grew').toBeLessThanOrEqual(0.5)
         // Folded with nothing kept: alone where the first chip would be.
         expect(m.folded.lowest).toBeNull()
         expect(Math.abs(m.folded.arrow.t - m.folded.stackTop), 'folded: at the stack\'s top').toBeLessThanOrEqual(0.5)

@@ -26,11 +26,15 @@ const check = (screen, what, ok, extra = '') => { if (!ok) bad++; console.log(`[
 const table = []
 
 const phone = (w, h) => ({ name: `${w}x${h}`, viewport: { width: w, height: h }, hasTouch: true, isMobile: true, deviceScaleFactor: 1 })
+const desk = (w, h) => ({ name: `${w}x${h}`, viewport: { width: w, height: h }, hasTouch: false, isMobile: false, deviceScaleFactor: 1 })
 const SCREENS = [
   phone(412, 915), phone(360, 780), phone(915, 412), phone(780, 360),
   // A foldable opened (upright, then on its side) and a tablet on its side.
   phone(832, 1000), phone(1000, 832), phone(1280, 800),
-  { name: '1440x900', viewport: { width: 1440, height: 900 }, hasTouch: false, isMobile: false, deviceScaleFactor: 1 },
+  desk(1440, 900),
+  // The owner's list (2027-01-02): upright phones, phones on their side, tablets both ways, desktops.
+  phone(360, 640), phone(390, 844), phone(430, 932), phone(640, 360), phone(844, 390), phone(768, 1024), phone(1024, 768),
+  desk(1280, 720), desk(1920, 1080),
 ]
 const only = (env) => (process.env[env] ?? '').split(',').filter(Boolean)
 const wanted = only('SHOT_SCREEN')
@@ -42,11 +46,13 @@ const SUN_S = Number(process.env.SUN_S ?? 150)
 
 /** The HUD elements the check measures, by name: every box visible on the page for each selector. */
 const PARTS = {
-  steer: '.racerpad.racersteer',
-  throttle: '.racer-speed .ship-throttle',
-  jump: '.walkside--racer .touchpad__key--jump',
-  look: '.racerpad.racerlook',
-  middle: '.racer-middle',
+  // The pads by their plates: what shows (their boxes keep a clear margin round the plate, past the screen's edge).
+  // A vehicle's generic slots (styles.css .app--vehicle), whichever vehicle's pads stand in them.
+  steer: '.vslot-steer .vslot-plate, .vslot-steer:not(:has(.vslot-plate))',
+  throttle: '.vslot-lever .vslot-plate, .vslot-lever:not(:has(.vslot-plate))',
+  jump: '.vslot-under .vslot-plate, .vslot-under:not(:has(.vslot-plate))',
+  look: '.vslot-look .vslot-plate, .vslot-look:not(:has(.vslot-plate))',
+  middle: '.vslot-middle',
   exit: '.vehicle-exit',
   view: '.vehicle-view',
   // The seat's display as drawn, whichever craft's (terrain/ShipScreenHud.tsx).
@@ -60,6 +66,12 @@ const PARTS = {
   earth: '.target',
   // A racer's own HUD pieces where a branch has them (UNDERTOW's chevrons, APSIS's and NOCTURNE's).
   'racer hud': '.undertow-hud, .racer-hud, .apsis-hud, .nocturne-hud',
+}
+/** On foot, out of the vehicle: the chips at the top left and everything else the HUD draws there. */
+const FOOT_PARTS = {
+  chip: PARTS.chip, earth: PARTS.earth,
+  hotbar: '.terrain-hotbar', 'bottom row': '.terraindock', compass: '.compassdock .compass-3d', menu: '.hamburger-menu',
+  chat: '.chatdock__chip', stick: '.walkside', 'look pad': '.orbsquare.walklook', tools: '.terrain-tools',
 }
 /** What must be gone while riding. */
 const GONE = { hotbar: '.terrain-hotbar', 'bottom row': '.terraindock', menu: '.hamburger-menu', chat: '.chatdock, .chatdock__chip', compass: '.compassdock .compass-3d' }
@@ -185,7 +197,7 @@ for (const screen of SCREENS.filter((x) => !wanted.length || wanted.includes(x.n
   check(name, 'riding at speed with the lap timer running', st.riding && st.speed > 20 && st.lap !== null, JSON.stringify(st))
 
   /** Every part's boxes and the check: none crosses another, none leaves the screen, the gone parts gone. */
-  const overlapCheck = async (where) => {
+  const overlapCheck = async (where, foot = false) => {
     const measure = () => page.evaluate(([PARTS, GONE]) => {
       const seen = (e) => {
         const cs = getComputedStyle(e)
@@ -219,8 +231,18 @@ for (const screen of SCREENS.filter((x) => !wanted.length || wanted.includes(x.n
       }
       const gone = {}
       for (const [part, sel] of Object.entries(GONE)) gone[part] = [...document.querySelectorAll(sel)].some((e) => seen(e) && e.getBoundingClientRect().width > 0)
-      return { boxes, gone, vw: innerWidth, vh: innerHeight }
-    }, [PARTS, GONE])
+      // The chips of the top-left stack outside the status row (its own chips wrap beside the compass as ever), and where
+      // each row of them starts: the stack runs across, side by side.
+      const stackChips = [...document.querySelectorAll('.instruments .chamfered')].filter((e) => seen(e) && !e.parentElement?.closest('.instruments .chamfered') && !e.closest('.statusrow') && e.getBoundingClientRect().width > 0)
+        .map((e) => { const r = e.getBoundingClientRect(); return { chip: (e.textContent ?? '').trim().slice(0, 24) || e.className.toString().split(/\s+/)[0], x: Math.round(r.left), y: Math.round(r.top), r: Math.round(r.right) } })
+      // The edge lines as drawn: each panel by its plate (what shows), for the one spacing system (styles.css .app--vehicle).
+      const rect = (q) => { const e = [...document.querySelectorAll(q)].find((x) => seen(x) && x.getBoundingClientRect().width > 0); if (!e) return null; const r = e.getBoundingClientRect(); return { l: r.left, t: r.top, r: r.right, b: r.bottom } }
+      const plates = {
+        steer: rect(PARTS.steer), throttle: rect(PARTS.throttle), look: rect(PARTS.look), jump: rect(PARTS.jump), view: rect('.vehicle-view'), chain: rect('.instruments .explorer__toggle, .instruments .statusrow > *'),
+        lap: rect('.track-lap'), speed: rect('.ship-speed--edge .ship-speed__digits, .ship-speed--edge'),
+      }
+      return { boxes, gone, stackChips, plates, vw: innerWidth, vh: innerHeight }
+    }, [foot ? FOOT_PARTS : PARTS, foot ? {} : GONE])
     const cross = (boxes) => {
       const hits = [], passing = []
       for (let i = 0; i < boxes.length; i++) for (let j = i + 1; j < boxes.length; j++) {
@@ -240,15 +262,42 @@ for (const screen of SCREENS.filter((x) => !wanted.length || wanted.includes(x.n
       ;({ hits, passing } = cross(got.boxes))
     }
     const { boxes, gone, vw, vh } = got
+    // On foot the walker's own HUD holds its buttons inside its rows (the bottom row round the menu and chat): only what
+    // crosses the top-left chips (or a marker on the edge) counts there.
+    if (foot) hits = hits.filter((h) => /chip |marker /.test(h))
     if (passing.length) console.log(`[${name}]   ${where}: a marker on its place passes under: ${passing.join(', ')}`)
     const off = boxes.filter((b) => b.x < -0.5 || b.y < -0.5 || b.x + b.w > vw + 0.5 || b.y + b.h > vh + 0.5).map((b) => b.part)
     const shown = Object.entries(gone).filter(([, v]) => v).map(([k]) => k)
-    const need = ['steer', 'throttle', 'jump', 'look', 'exit', 'view', 'lap'].filter((p) => !boxes.some((b) => b.part === p))
+    const need = (foot ? [] : ['steer', 'throttle', 'jump', 'look', 'exit', 'view', 'lap']).filter((p) => !boxes.some((b) => b.part === p))
+    if (!foot && !got.stackChips.some((c) => /EXIT/.test(c.chip))) need.push('EXIT chip')
     check(name, `${where}: no HUD boxes cross (${boxes.length} boxes)`, hits.length === 0, hits.join(', '))
     check(name, `${where}: nothing off screen`, off.length === 0, off.join(', '))
-    check(name, `${where}: hotbar, bottom row, menu, chat and compass gone`, shown.length === 0, shown.join(', '))
-    check(name, `${where}: STEER, THROTTLE, JUMP, LOOK, EXIT, VIEW and the lap timer all shown`, need.length === 0, need.join(', '))
-    table.push({ size: name, view: where, boxes: boxes.length, crossings: hits, markerPassing: passing, offScreen: off, stillShown: shown, missing: need })
+    if (!foot) check(name, `${where}: hotbar, bottom row, menu, chat and compass gone`, shown.length === 0, shown.join(', '))
+    if (!foot) check(name, `${where}: STEER, THROTTLE, JUMP, LOOK, EXIT, VIEW and the lap timer all shown`, need.length === 0, need.join(', '))
+    // The one spacing system, from the plates as drawn: one edge inset on every side, one bottom line.
+    const P = got.plates, r1 = (n) => (n === null || n === undefined ? null : Math.round(n * 10) / 10)
+    const inset = {
+      steerL: r1(P.steer?.l), steerB: r1(P.steer && vh - P.steer.b), throttleR: r1(P.throttle && vw - P.throttle.r), throttleB: r1(P.throttle && vh - P.throttle.b),
+      lookR: r1(P.look && vw - P.look.r), lookT: r1(P.look?.t), chainL: r1(P.chain?.l), chainT: r1(P.chain?.t), jumpB: r1(P.jump && vh - P.jump.b), viewB: r1(P.view && vh - P.view.b),
+      gapLookLever: r1(P.look && P.throttle && P.throttle.t - P.look.b), gapLeverJump: r1(P.throttle && P.jump && P.jump.t - P.throttle.b), gapViewJump: r1(P.view && P.jump && P.jump.l - P.view.r),
+      lapCenterOff: r1(P.lap && (P.lap.l + P.lap.r) / 2 - vw / 2), lapT: r1(P.lap?.t), speedCenterOff: r1(where === 'behind' && P.speed ? (P.speed.l + P.speed.r) / 2 - vw / 2 : null),
+    }
+    if (!foot) {
+      const same = (xs) => { const v = xs.filter((x) => x !== null); return v.length < 2 || Math.max(...v) - Math.min(...v) <= 1.5 }
+      check(name, `${where}: one side inset (STEER left, THROTTLE right, LOOK right, CHAIN left)`, same([inset.steerL, inset.throttleR, inset.lookR, inset.chainL]), JSON.stringify(inset))
+      check(name, `${where}: one top line (LOOK, CHAIN)`, same([inset.lookT, inset.chainT]))
+      check(name, `${where}: one bottom line (JUMP, VIEW/GO)`, same([inset.jumpB, inset.viewB]))
+      check(name, `${where}: STEER and the lever on one line, a mirrored pair`, same([inset.steerB, inset.throttleB]))
+      check(name, `${where}: VIEW/GO a gap from JUMP, the lever a gap over JUMP`, same([inset.gapViewJump, inset.gapLeverJump]))
+      if (where === 'behind') check(name, 'behind: the speed in the middle of the bottom', inset.speedCenterOff !== null && Math.abs(inset.speedCenterOff) <= 12.5, String(inset.speedCenterOff))
+    }
+    // The stack across: its rows as drawn, and each chip clear of the middle of the screen.
+    const rows = [...new Set(got.stackChips.map((c) => c.y))].sort((a, b) => a - b).map((y) => got.stackChips.filter((c) => c.y === y).sort((a, b) => a.x - b.x).map((c) => c.chip).join(' | '))
+    console.log(`[${name}]   ${where}: top-left rows: ${rows.map((r, i) => `${i + 1}) ${r}`).join('  ')}`)
+    const middle = got.stackChips.filter((c) => c.r > vw / 2 + 0.5).map((c) => c.chip)
+    check(name, `${where}: the top-left chips clear of the middle of the screen`, middle.length === 0, middle.join(', '))
+    if (middle.length) need.push(...middle.map((c) => `${c} past the middle`))
+    table.push({ size: name, view: where, boxes: boxes.length, crossings: hits, markerPassing: passing, offScreen: off, stillShown: foot ? [] : shown, missing: need, rows, inset })
     writeFileSync(`${OUT}/boxes-${where}-${name}.json`, JSON.stringify(got, null, 1))
   }
 
@@ -260,6 +309,20 @@ for (const screen of SCREENS.filter((x) => !wanted.length || wanted.includes(x.n
   await overlapCheck('behind')
   await shot('behind')
   await view(false)
+  // On foot: out by the EXIT chip, the stack and the HUD as a walker has them; then in again.
+  {
+    const ex = page.locator('.vehicle-exit').first()
+    if (touch) await ex.tap(); else await ex.click()
+    const out = await until((s) => s.seated === null, 5000)
+    await page.waitForTimeout(1500)
+    check(name, 'out by the EXIT chip, on foot', out.seated === null, JSON.stringify(out))
+    await overlapCheck('foot', true)
+    await shot('foot')
+    await pressHornet()
+    const back = await until((s) => s.seated === 'hornet', 6000)
+    check(name, 'in again for what follows', back.seated === 'hornet', JSON.stringify(back))
+    await page.waitForTimeout(1500)
+  }
 
   if (EXIT_AT.includes(name)) {
     const hotbarShown = () => page.evaluate(() => { const e = document.querySelector('.terrain-hotbar'); return !!e && getComputedStyle(e).display !== 'none' && e.getBoundingClientRect().width > 0 })

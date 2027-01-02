@@ -16,8 +16,13 @@
  * | LOOK | inboard of the speed control, its foot on its foot | a drag turns the head round the craft, never the craft (lib/ships/rideLook.ts) |
  * | a middle control | over LOOK | a craft's own, when it has one (RACER_MIDDLE) |
  *
- * JUMP, where a craft has it, stands inboard of LOOK (TouchControls' walkside). No ACCEL button: the speed control is it.
- * No hint text.
+ * JUMP, where a craft has it, stands under the speed control (TouchControls' walkside). No ACCEL button: the speed
+ * control is it. No hint text.
+ *
+ * Each pad is in a generic slot of a vehicle's HUD (styles.css .app--vehicle, one spacing system for every vehicle):
+ * vslot-steer, vslot-lever (the speed control), vslot-under (what stands under it: the Hornet's JUMP), vslot-look,
+ * vslot-middle; its drawn plate is vslot-plate, which the slot's edge lines are measured to. Another vehicle's pads take
+ * the same classes and snap to the same margins and gaps.
  */
 
 import { useEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
@@ -143,10 +148,10 @@ export function RacerSteerPad({ finger = true, rgb }: RacerPadProps): JSX.Elemen
   const mid = sw / 2, y = SH / 2 - 6, reach = mid - 34
   const hx = mid + steer * reach
   return (
-    <div ref={cover} className={`racerpad racersteer${t.held ? ' is-held' : ''}`} style={{ width: sw, height: SH, ...racerTone(rgb) }} role="slider" aria-orientation="horizontal" aria-label="Steer"
+    <div ref={cover} className={`racerpad racersteer vslot-steer${t.held ? ' is-held' : ''}`} style={{ width: sw, height: SH, ...racerTone(rgb) }} role="slider" aria-orientation="horizontal" aria-label="Steer"
       aria-valuemin={-100} aria-valuemax={100} aria-valuenow={Math.round(steer * 100)} {...noCallout} onPointerDown={t.down} onPointerMove={t.move}>
       <svg className="racerpad__face" viewBox={`0 0 ${sw} ${SH}`} aria-hidden>
-        <polygon className="racerpad__plate" points={plate(sw, SH)} />
+        <polygon className="racerpad__plate vslot-plate" points={plate(sw, SH)} />
         <line className="racerpad__track" x1={mid - reach} y1={y} x2={mid + reach} y2={y} />
         <line className="racerpad__zero" x1={mid} y1={y - 9} x2={mid} y2={y + 9} />
         {steer !== 0 && <line className="racerpad__fill" x1={mid} y1={y} x2={hx} y2={y} />}
@@ -179,9 +184,9 @@ export function RacerLook({ rgb }: Pick<RacerPadProps, 'rgb'> = {}): JSX.Element
   const L = 100, c = L / 2, r = 27, cy = c - 7
   return (
     <span className="racerlook-slot" style={racerTone(rgb)}>
-      <OrbitSphere buttonRef={cover} className={`racerpad racerlook${held ? ' is-held' : ''}`} onTurn={turn} onEnd={end} label="LOOK" title="" ariaLabel="Look around. Drag to turn your view.">
+      <OrbitSphere buttonRef={cover} className={`racerpad racerlook vslot-look${held ? ' is-held' : ''}`} onTurn={turn} onEnd={end} label="LOOK" title="" ariaLabel="Look around. Drag to turn your view.">
         <svg className="racerpad__face" viewBox={`0 0 ${L} ${L}`} aria-hidden>
-          <polygon className="racerpad__plate" points={platePx(L, L)} />
+          <polygon className="racerpad__plate vslot-plate" points={platePx(L, L)} />
           <circle className="racerlook__globe" cx={c} cy={cy} r={r} />
           <ellipse className="racerlook__line" cx={c} cy={cy} rx={r} ry={r * 0.34} />
           <ellipse className="racerlook__line" cx={c} cy={cy} rx={r * 0.4} ry={r} />
@@ -195,7 +200,7 @@ export function RacerLook({ rgb }: Pick<RacerPadProps, 'rgb'> = {}): JSX.Element
 
 /** The craft's own speed control in the cluster's right-hand slot (the Cyber Hornet's lever: hud/ShipThrottle.tsx). */
 export function RacerSpeedSlot({ rgb, children }: { rgb?: string; children: ReactNode }): JSX.Element {
-  return <span className="racer-speed" style={racerTone(rgb)}>{children}</span>
+  return <span className="racer-speed vslot-lever" style={racerTone(rgb)}>{children}</span>
 }
 
 /**
@@ -208,5 +213,5 @@ export const RACER_MIDDLE: Partial<Record<string, () => JSX.Element>> = {}
 export function RacerMiddle({ kind, rgb }: { kind: string | null; rgb?: string }): JSX.Element | null {
   const Middle = kind ? RACER_MIDDLE[kind] : undefined
   if (!Middle) return null
-  return <div className="racer-middle" style={racerTone(rgb)}><Middle /></div>
+  return <div className="racer-middle vslot-middle" style={racerTone(rgb)}><Middle /></div>
 }

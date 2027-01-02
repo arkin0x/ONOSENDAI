@@ -1033,7 +1033,7 @@ export function TouchControls(): JSX.Element {
       {walking && atHead && groundSeat && <VehicleRow />}
       {/* No JUMP in a hovercraft's seat (lib/ships/undertow/tune.ts jump), nor ACCEL: DRIVE is both. */}
       {walking && !(hoverSeat && HOVER.jump === false) && (
-        <div ref={sideGuard} className={`walkside${racerSeat ? ' walkside--racer' : ''}`} data-ship-keys={keyStyle ? '' : undefined} style={keyStyle as CSSProperties | undefined} role="group" aria-label="Jump and down">
+        <div ref={sideGuard} className={`walkside${racerSeat ? ' walkside--racer vslot-under' : ''}`} data-ship-keys={keyStyle ? '' : undefined} style={keyStyle as CSSProperties | undefined} role="group" aria-label="Jump and down">
           {sideKeys.map(padKey)}
         </div>
       )}

@@ -984,11 +984,29 @@ body {
      instrument stack is what is being read, nothing may cover it. */
   z-index: 102;
   pointer-events: none;
+  /* Across, not one chip to a row (owner, 2027-01-02: "not every chip needs to be on its own row. they are supposed to
+     stack across to save space"): the chips stand side by side left to right in the groups' order and wrap onto a new
+     row only where the row runs out of room. The room: clear of the middle of the screen, of a lap timer centered at
+     the top (about 170px wide, and the room it keeps round it; on a narrow phone it moves under the compass, so the
+     chips may come near the middle),
+     and of the compass's corner. */
   display: flex;
-  flex-direction: column;
+  flex-direction: row;
+  flex-wrap: wrap;
   align-items: flex-start;
-  gap: 8px;
+  align-content: flex-start;
+  gap: 8px 6px;
+  --instruments-across: max(calc(50vw - 104px - var(--instruments-x)), min(calc(50vw - 6px - var(--instruments-x)), 190px));
+  max-width: min(var(--instruments-across), calc(100vw - var(--instruments-x) - var(--compass-reserve) - var(--hud-shift-l, 0px) - var(--hud-shift-r, 0px)));
 }
+/* Every chip, card and toast keeps the size it had (a card's words on as few lines as before): none is squeezed to the
+   room across; one wider than that stands on a row of its own. Their own max-width, where they have one, still holds. */
+:where(.instruments__group, .instruments) > * { flex-shrink: 0; max-width: calc(100vw - var(--instruments-x)); }
+/* The lines under the arrow (the OPEN chip, a ride, a failure, a block's HYPERSPACE, a blueprint's unlock) glide with
+   the arrow as the chips fold (hud/ChipFold.tsx), and the Region Marker's name is its own line above the row
+   (hud/MarkerChip.tsx): each keeps a row of its own. */
+.instruments > :is(.shardoffer-line, .ridebar-line, .failureline, .blockchip-line, .bpunlock-line),
+.instruments__group--row > .markerline { flex-basis: 100%; }
 /* The stack's three groups (InstrumentStack.tsx) take no box of their own:
    the stack's gap and alignment run across them as one list. */
 .instruments__group { display: contents; }
@@ -1056,7 +1074,7 @@ body {
    gone above them they glide up to the top by --fold-dy (hud/ChipFold.tsx prepareMove), as the arrow glides, and back
    down when the row returns: at rest no translate, so they land with nothing moving. */
 .instruments--leaving .instruments__group--return > *,
-.instruments--arriving .instruments__group--return > * { translate: 0 var(--fold-dy, 0px); }
+.instruments--arriving .instruments__group--return > * { translate: var(--fold-dx, 0px) var(--fold-dy, 0px); }
 .instruments--leaving .instruments__group--return > * { transition: translate 300ms var(--fold-glide) 40ms; }
 .instruments--entering .instruments__group--return > * { transition: translate 320ms var(--fold-glide); }
 
@@ -22114,7 +22132,9 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 /* The fluid pause's word: laid over the space under the status row (wrapped or not: the row is the explorer's height), absolutely placed, no pointer, so its pauses and
    returns during WALK move nothing (it stood beside the chip, where NEARBY is now). */
 .explorer:has(> .fluidnote) { position: relative; }
-.explorer > .fluidnote { left: 0; top: calc(100% + 6px); transform: none; z-index: 4; max-width: calc(100vw - var(--instruments-x) - var(--compass-reserve)); }
+/* Where the fold arrow stands at the start of that line (the stack runs across), the word starts after it
+   (hud/InstrumentStack.tsx liftFoldArrow, --fluidnote-left). */
+.explorer > .fluidnote { left: var(--fluidnote-left, 0px); top: calc(100% + 6px); transform: none; z-index: 4; max-width: calc(100vw - var(--instruments-x) - var(--compass-reserve) - var(--fluidnote-left, 0px)); }
 /* Over whatever is drawn right under the row (a notice, a status, a toast: hud/InstrumentStack.tsx readFoldLift `under`,
    data-row-under on the stack), it lies where that is, as on v2: right under the row's lowest chip, the room the row
    holds for a second line given back as that has it (liftFoldArrow), so it never reaches down over the fold arrow, a
@@ -25618,7 +25638,7 @@ body:has(.terrainview.is-behind) :is(.terrain-held, .terrain-compiler, .terrain-
   pointer-events: auto;
 }
 /* The speed from behind at the hotbar's right end lifts the whole cluster together (terrain/ShipSpeed.tsx liftPad). */
-.app:has(.ship-speed--edge) :is(.racer-speed, .racerpad.racerlook, .racer-middle) { translate: 0 calc(-1 * var(--speed-lift, 0px)); }
+.app:not(.app--vehicle):has(.ship-speed--edge) :is(.racer-speed, .racerpad.racerlook, .racer-middle) { translate: 0 calc(-1 * var(--speed-lift, 0px)); }
 /* The keys printed on the pads with a mouse and keys: A and D at STEER's ends, W and S at the lever's top and foot. */
 .racerpad__caps { position: absolute; inset: 0; pointer-events: none; }
 .racerpad__cap { position: absolute; display: flex; gap: 3px; }
@@ -25638,60 +25658,87 @@ body:has(.terrainview.is-behind) :is(.terrain-held, .terrain-compiler, .terrain-
 
 /* ===== A vehicle's HUD (hud/VehicleHud.tsx; owner, 2027-01-02, after his phone test in every orientation) =====
    While you ride a vehicle (the Cyber Hornet, a hovercraft racer; not a ship) the hotbar, MAIN's bottom row (menu, chat,
-   the star, the bag, GO) and the 3D compass are gone; their number keys still work with a keyboard. EXIT stands small at
-   the bottom's middle; LOOK in the compass's place at the top right; STEER at the bottom left; the lever on the right
+   the star, the bag, GO) and the 3D compass are gone; their number keys still work with a keyboard. EXIT is a chip in
+   the top-left stack; LOOK in the compass's place at the top right; STEER at the bottom left; the lever on the right
    with JUMP right under it, one column (owner: "jump goes below the throttle"). On a short screen on its side LOOK,
    JUMP and the lever are smaller (owner: "you might have to scale down the LOOK sphere and maybe THROTTLE too"): the
    lever only looks shorter, its thumb's travel a stage is the same (hud/ShipThrottle.tsx leverFit). What is placed by
    measuring (the lap timer, the seat's speed, the target markers) keeps clear of all of it. */
 .app.app--vehicle {
-  --v-edge-l: max(12px, env(safe-area-inset-left, 0px));
-  --v-edge-r: max(12px, env(safe-area-inset-right, 0px));
-  --v-top: calc(env(safe-area-inset-top, 0px) + 12px);
-  --v-bottom: max(12px, env(safe-area-inset-bottom, 0px));
-  --v-look: 96px;
-  --v-jump: 60px;
-  --v-exit-h: 36px;
-  --v-gap: 8px;
-  /* The lever's box (hud/ShipThrottle.tsx W). */
+  /* ONE SPACING SYSTEM (owner, 2027-01-02: "get it right. check every size"): one edge inset and one gap, both the
+     breakpoint's scale `--v-s` times a base, and every panel snaps to them by what it draws (its plate), not by its box.
+     The slots are every vehicle's, not one craft's (hud/RacerPads.tsx vslot-*): a vehicle puts its pads in them.
+       - the top line, `--v-edge` down: the top-left chips, LOOK (vslot-look), the lap timer where it is centered there;
+       - the side lines, `--v-edge` in: the chips and STEER (vslot-steer) at the left; LOOK, the lever (vslot-lever) and
+         what stands under it (vslot-under) in one column at the right, LOOK as wide as the lever's plate;
+       - the lever line: STEER's and the lever's plates stand on one line, a mirrored pair (owner: THROTTLE's right and
+         bottom insets "mirror" STEER's left and bottom), `--v-gap` over what stands under the lever;
+       - the bottom line, `--v-edge` up: what stands under the lever, VIEW/GO `--v-gap` beside it, and the speed from
+         behind in the middle (hud/vehicleLayout.ts reads the line and the gap off the page).
+     Safe areas (a notch, the home bar) only ever add to an inset. */
+  --v-s: 1;
+  --v-edge: calc(12px * var(--v-s));
+  --v-gap: calc(8px * var(--v-s));
+  --v-edge-l: max(var(--v-edge), env(safe-area-inset-left, 0px));
+  --v-edge-r: max(var(--v-edge), env(safe-area-inset-right, 0px));
+  --v-edge-t: calc(env(safe-area-inset-top, 0px) + var(--v-edge));
+  --v-edge-b: max(var(--v-edge), env(safe-area-inset-bottom, 0px));
+  /* The Hornet's parts; another vehicle sets its own from one rule of its own (as `.app.app--vehicle:has(.its-pad)`):
+     the plates' insets in their boxes (STEER's and the lever's plate 14px in across, 2px down; hud/RacerPads.tsx plate,
+     hud/ShipThrottle.tsx), the lever's box width, and what stands under the lever (the Hornet's round JUMP). */
+  --v-steer-px: 14px;
+  --v-steer-py: 2px;
+  --v-lever-px: 14px;
+  --v-lever-py: 2px;
   --v-lever-w: 122px;
-  /* A hovercraft's AUTO AIRBRAKE under DRIVE (hud/HoverPads.tsx HoverUnder; .hoverpad.autobrake's height). */
-  --v-under-h: 36px;
+  --v-jump: 60px;
+  --v-under-w: var(--v-jump);
+  --v-under-h: var(--v-jump);
+  /* LOOK as wide as the lever's plate (122 less 2 x 14 = 94) at every size: its box 94 / 0.96 (its plate 2% in). */
+  --v-look: calc((var(--v-lever-w) - 2 * var(--v-lever-px)) / 0.96);
+  /* The lever line, from the bottom. */
+  --v-lever-line: calc(var(--v-edge-b) + var(--v-under-h) + var(--v-gap));
+  /* The top-left chips on the same edge lines (App.tsx .instruments). */
+  --instruments-x: var(--v-edge-l);
 }
+/* A phone on its side, short: the spacing a size down, JUMP smaller (over a finger's 44); LOOK keeps the lever's
+   width, and the lever gives up the height (hud/ShipThrottle.tsx leverFit) so the column keeps one gap top to bottom. */
 @media (max-height: 480px) {
-  .app.app--vehicle { --v-top: calc(env(safe-area-inset-top, 0px) + 8px); --v-bottom: max(8px, env(safe-area-inset-bottom, 0px)); --v-look: 64px; --v-jump: 50px; --v-exit-h: 32px; --v-gap: 6px; }
+  .app.app--vehicle { --v-s: 0.75; --v-jump: 50px; }
 }
+/* A big desktop screen: more room round the same controls. */
 @media (min-width: 1101px) and (min-height: 700px) {
-  .app.app--vehicle { --v-look: 112px; --v-jump: 64px; }
+  .app.app--vehicle { --v-s: 1.5; --v-jump: 64px; }
 }
 /* Gone while you ride: kept on the page (their keys, and the rules that ask whether they are there), drawn nowhere. */
 .app.app--vehicle :is(.terrain-hotbar, .terraindock, .hamburger-menu, .chatdock, .chatdock__chip) { display: none !important; }
-/* STEER at the bottom left (a hovercraft's too: hud/HoverPads.tsx HoverSteerPad). */
-.app.app--vehicle .touchpad--mode-walk:has(:is(.racersteer, .hoversteer)) { left: var(--v-edge-l); right: auto; bottom: var(--v-bottom); translate: none; transform: none; }
-/* The lever on the right, over JUMP. */
-.app.app--vehicle .racer-speed { right: var(--v-edge-r); bottom: calc(var(--v-bottom) + var(--v-jump) + var(--v-gap)); translate: none; }
-/* JUMP right under the lever, in the middle of its column. */
-.app.app--vehicle .walkside.walkside--racer {
-  right: calc(var(--v-edge-r) + (var(--v-lever-w) - var(--v-jump)) / 2);
-  bottom: var(--v-bottom);
-  width: var(--v-jump);
-  height: var(--v-jump);
+/* The chips at the top left on the edge lines, the system's gap between them. */
+.app.app--vehicle .instruments { top: var(--v-edge-t); gap: var(--v-gap); }
+/* STEER at the left: its plate on the left edge line and the lever line. */
+.app.app--vehicle .touchpad--mode-walk:has(.vslot-steer) { left: calc(var(--v-edge-l) - var(--v-steer-px)); right: auto; bottom: calc(var(--v-lever-line) - var(--v-steer-py)); translate: none; transform: none; }
+/* The lever on the right, STEER's mirror: its plate on the right edge line and the lever line. */
+.app.app--vehicle .vslot-lever { right: calc(var(--v-edge-r) - var(--v-lever-px)); bottom: calc(var(--v-lever-line) - var(--v-lever-py)); translate: none; }
+/* What stands under the lever (the Hornet's JUMP), in the middle of its column, on the bottom line. */
+.app.app--vehicle .vslot-under {
+  right: calc(var(--v-edge-r) - var(--v-lever-px) + (var(--v-lever-w) - var(--v-under-w)) / 2);
+  bottom: var(--v-edge-b);
+  width: var(--v-under-w);
+  height: var(--v-under-h);
   translate: none;
 }
-.app.app--vehicle .walkside.walkside--racer .touchpad__key--jump { width: var(--v-jump); height: var(--v-jump); }
-/* LOOK where the compass stands. */
-.app.app--vehicle .racerpad.racerlook { top: var(--v-top); right: var(--v-edge-r); bottom: auto; width: var(--v-look); height: var(--v-look); translate: none; }
+.app.app--vehicle .walkside.vslot-under .touchpad__key--jump { width: var(--v-under-w); height: var(--v-under-h); }
+/* LOOK where the compass stands: its plate on the top and right edge lines, in the lever's column. */
+.app.app--vehicle .vslot-look { top: calc(var(--v-edge-t) - var(--v-look) * 0.02); right: calc(var(--v-edge-r) - var(--v-look) * 0.02); bottom: auto; width: var(--v-look); height: var(--v-look); translate: none; }
 /* A craft's own middle control (RACER_MIDDLE) under LOOK, as wide. */
-.app.app--vehicle .racer-middle { top: calc(var(--v-top) + var(--v-look) + var(--v-gap)); right: var(--v-edge-r); bottom: auto; width: var(--v-look); translate: none; }
-/* A hovercraft (hud/HoverPads.tsx; owner, 2027-01-02: "auto airbrake can go under throttle. size down throttle if
-   needed"): DRIVE in the lever's place on the right, AUTO AIRBRAKE right under it in JUMP's place, as wide as the
-   column; DRIVE drawn shorter where the column has no room under LOOK (HoverPads driveHeight). */
-.app.app--vehicle .hoverdrive { right: var(--v-edge-r); bottom: calc(var(--v-bottom) + var(--v-under-h) + var(--v-gap)); translate: none; }
-.app.app--vehicle .hover-under { position: fixed; right: var(--v-edge-r); bottom: var(--v-bottom); z-index: 103; width: var(--v-lever-w); pointer-events: auto; translate: none; }
+.app.app--vehicle .vslot-middle { top: calc(var(--v-edge-t) + var(--v-look) * 0.98 + var(--v-gap)); right: calc(var(--v-edge-r) - var(--v-look) * 0.02); bottom: auto; width: var(--v-look); translate: none; }
+/* A hovercraft (hud/HoverPads.tsx; owner, 2027-01-02: "auto airbrake can go under throttle"): its pads in the same
+   slots, STEER in STEER's, DRIVE in the lever's, AUTO AIRBRAKE under DRIVE as wide as DRIVE's plate. */
+.app.app--vehicle:has(.hover-under) { --v-under-h: 36px; --v-under-w: calc(var(--v-lever-w) - 2 * var(--v-lever-px) + 3px); }
+.app.app--vehicle .hover-under { position: fixed; z-index: 103; pointer-events: auto; }
 /* The seat's color on AUTO AIRBRAKE (its slot carries it, hud/HoverPads.tsx tone): .hoverpad's own violet would win. */
 .hover-under[style] .hoverpad { --stick-rgb: inherit; }
-/* The speed from behind (terrain/ShipSpeed.tsx) at the bike's bottom left, EXIT in the middle and VIEW at its bottom
-   right (hud/vehicleLayout.ts writes their places). As narrow as its digits. */
+/* The speed from behind (terrain/ShipSpeed.tsx) in the middle of the bottom line, VIEW/GO beside JUMP
+   (hud/vehicleLayout.ts writes their places). As narrow as its digits. */
 .app.app--vehicle .ship-speed.ship-speed--edge { right: auto; bottom: auto; translate: none; width: max-content; }
 /* Upright, the unit under the number, narrow enough to stand over STEER. */
 @media (orientation: portrait) { .app.app--vehicle .ship-speed.ship-speed--edge { width: 80px; } }
@@ -25742,7 +25789,8 @@ body:has(.terrainview.is-behind) :is(.terrain-held, .terrain-compiler, .terrain-
   top: 0;
   z-index: 103;
   width: 96px;
-  height: 40px;
+  /* A finger's 44 tall, on JUMP's bottom line. */
+  height: 44px;
   visibility: hidden;
   pointer-events: none;
 }
@@ -25750,4 +25798,3 @@ body:has(.terrainview.is-behind) :is(.terrain-held, .terrain-compiler, .terrain-
 .vehicle-view .terraindock__btn { width: 100%; height: 100%; pointer-events: auto; }
 .vehicle-view.is-finger .terrain-key { display: none; }
 @media (orientation: portrait) { .vehicle-view { width: 72px; } }
-@media (max-height: 480px) { .vehicle-view { height: 36px; } }

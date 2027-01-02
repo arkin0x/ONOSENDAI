@@ -161,10 +161,10 @@ export function HoverSteerPad({ finger = true, rgb }: RacerPadProps): JSX.Elemen
     return <line key={i} className={`hoversteer__rung${level >= k - 0.02 ? ' is-lit' : ''}`} x1={x - 3 - 2 * k} y1={yy} x2={x + 3 + 2 * k} y2={yy} />
   })
   return (
-    <div ref={cover} className={`hoverpad hoversteer${floats ? ' hoversteer--float' : ''}${t.held ? ' is-held' : ''}`} style={{ width: sw, height: H, ...tone(rgb) }} role="slider" aria-orientation="horizontal" aria-label={floats ? 'Steer, and the float up and down' : 'Steer'}
+    <div ref={cover} className={`hoverpad hoversteer vslot-steer${floats ? ' hoversteer--float' : ''}${t.held ? ' is-held' : ''}`} style={{ width: sw, height: H, ...tone(rgb) }} role="slider" aria-orientation="horizontal" aria-label={floats ? 'Steer, and the float up and down' : 'Steer'}
       aria-valuemin={-100} aria-valuemax={100} aria-valuenow={Math.round(steer * 100)} {...(floats ? { 'aria-valuetext': `steer ${Math.round(steer * 100)}, float ${Math.round(level * 100)}%` } : {})} {...noCallout} onPointerDown={t.down} onPointerMove={t.move}>
       <svg className="hoverpad__face" viewBox={`0 0 ${sw} ${H}`} aria-hidden>
-        <polygon className="hoverpad__plate" points={plate(sw, H)} />
+        <polygon className="hoverpad__plate vslot-plate" points={plate(sw, H)} />
         {floats && <>
           <line className="hoverpad__track hoversteer__float" x1={mid} y1={hiY} x2={mid} y2={loY} />
           <g className="hoversteer__ladder">{ladder(24)}{ladder(sw - 24)}</g>
@@ -209,7 +209,7 @@ function useDriveHeight(el: { current: HTMLDivElement | null }): number {
     const fit = (): void => {
       const me = el.current
       if (!me || !me.closest('.app--vehicle')) { setH(DH); return }
-      const look = document.querySelector('.racerpad.racerlook')?.getBoundingClientRect()
+      const look = document.querySelector('.vslot-look')?.getBoundingClientRect()
       const r = me.getBoundingClientRect()
       setH(driveHeight(r.bottom, look && look.width > 0 ? look.bottom : null))
     }
@@ -245,10 +245,10 @@ export function HoverDrivePad({ finger = true, rgb }: RacerPadProps): JSX.Elemen
   // The drive's wedge widening toward the top, filled to the thumb; the brake's bars under the line.
   const wedge = (to: number): string => { const w = (yy: number): number => 4 + ((zero - yy) / Math.max(1, upReach)) * 14; return `${mid - w(to)},${to} ${mid + w(to)},${to} ${mid + 4},${zero} ${mid - 4},${zero}` }
   return (
-    <div ref={refs} className={`hoverpad hoverdrive${t.held ? ' is-held' : ''}${drive < 0 ? ' is-brake' : ''}${locked ? ' is-locked' : ''}`} style={{ width: DW, height: dh, ...tone(rgb) }} role="slider" aria-orientation="vertical" aria-label="Drive and brake"
+    <div ref={refs} className={`hoverpad hoverdrive vslot-lever${t.held ? ' is-held' : ''}${drive < 0 ? ' is-brake' : ''}${locked ? ' is-locked' : ''}`} style={{ width: DW, height: dh, ...tone(rgb) }} role="slider" aria-orientation="vertical" aria-label="Drive and brake"
       aria-valuemin={-100} aria-valuemax={100} aria-valuenow={Math.round(drive * 100)} aria-valuetext={locked ? 'locked at full' : undefined} {...noCallout} onPointerDown={t.down} onPointerMove={t.move}>
       <svg className="hoverpad__face" viewBox={`0 0 ${DW} ${dh}`} aria-hidden>
-        <polygon className="hoverpad__plate" points={plate(DW, dh)} />
+        <polygon className="hoverpad__plate vslot-plate" points={plate(DW, dh)} />
         <polygon className="hoverpad__wedge" points={wedge(zero - upReach)} />
         {drive > 0 && <polygon className="hoverpad__wedge is-lit" points={wedge(hy)} />}
         <line className="hoverpad__zero" x1={mid - 14} y1={zero} x2={mid + 14} y2={zero} />
@@ -284,7 +284,7 @@ function AutoAirbrakeSwitch(): JSX.Element {
       /* Never keeps the focus (a focused button takes Space and Enter: APSIS's float up would switch it instead). */
       onClick={(e) => { toggleAutoAirbrake(); e.currentTarget.blur() }} onPointerDown={(e) => e.stopPropagation()} onMouseDown={(e) => e.preventDefault()}>
       <svg className="hoverpad__face" viewBox="0 0 104 36" preserveAspectRatio="none" aria-hidden>
-        <polygon className="hoverpad__plate autobrake__plate" points="8,1.5 96,1.5 102.5,8 102.5,28 96,34.5 8,34.5 1.5,28 1.5,8" />
+        <polygon className="hoverpad__plate autobrake__plate vslot-plate" points="8,1.5 96,1.5 102.5,8 102.5,28 96,34.5 8,34.5 1.5,28 1.5,8" />
       </svg>
       <span className="autobrake__lamp" aria-hidden />
       <span className="autobrake__word">AUTO<br />AIRBRAKE</span>
@@ -305,6 +305,6 @@ export const HOVER_UNDER: Partial<Record<string, () => JSX.Element>> = { underto
 export function HoverUnder({ kind, rgb }: { kind: string | null; rgb?: string }): JSX.Element | null {
   const Under = kind ? HOVER_UNDER[kind] : undefined
   if (!Under) return null
-  return <div className="hover-under" style={tone(rgb)}><Under /></div>
+  return <div className="hover-under vslot-under" style={tone(rgb)}><Under /></div>
 }
 

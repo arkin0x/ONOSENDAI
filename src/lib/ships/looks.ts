@@ -45,7 +45,7 @@ import { TRIARCH_ON } from './triarch/flag'
 import { buildTriarchCockpit } from './triarch/triarchCockpit'
 import { loadTriarch, triarchModule } from './triarch/data'
 import { triarchHud, triarchHudKey } from './triarch/hud'
-import { TRIARCH_VOICE } from './sound/triarchVoice'
+import { triarchSound } from './sound/triarchSound'
 import { buildSailfinCockpit } from './sailfin/sailfinCockpit'
 import { sailfinToyGeometry } from './sailfin/sailfinItem'
 import sailfinIcon from './sailfin/sailfin.png'
@@ -108,10 +108,10 @@ export const SHIP_PARTS: Record<string, ShipParts> = {
   // Each colorway (shipDef.ts HORNET_KINDS) the same bike in its own color, its own picture from the bay (hornet/paint/).
   ...Object.fromEntries(HORNET_KINDS.map((k) => [k.id, hornetParts(k.paint)])),
   // TRIARCH, only where its preview switch is on (triarch/flag.ts): its body in a chunk of its own (triarch/data.ts), its
-  // display on the screen in both views (triarch/hud.ts). Its engine is TEMPORARY (sound/triarchVoice.ts).
+  // display on the screen in both views (triarch/hud.ts). Its engine is recordings, its own (sound/triarchSound.ts).
   ...(TRIARCH_ON ? {
     [TRIARCH.id]: {
-      voice: TRIARCH_VOICE, cockpit: buildTriarchCockpit, icon: TRIARCH_ICON, geometry: () => triarchModule()?.triarchToy() ?? { positions: new Float32Array(0), colors: new Float32Array(0), index: [] },
+      sound: triarchSound, cockpit: buildTriarchCockpit, icon: TRIARCH_ICON, geometry: () => triarchModule()?.triarchToy() ?? { positions: new Float32Array(0), colors: new Float32Array(0), index: [] },
       model: { load: loadTriarch, loaded: () => triarchModule() !== null },
       screenHud: triarchHud, screenHudKey: triarchHudKey, screenHudWhole: true,
     } satisfies ShipParts,

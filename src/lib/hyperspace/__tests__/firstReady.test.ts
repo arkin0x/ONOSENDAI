@@ -156,6 +156,16 @@ describe('the relay beside the header files', { timeout: 20_000 }, () => {
     expect(anchors.anchorIndex.size).toBe(4)
   })
 
+  it('finishes the merge before READY even when the browser is never idle', async () => {
+    // A phone busy drawing every frame: idle callbacks come only on their timeout (here: never).
+    vi.stubGlobal('requestIdleCallback', () => 0)
+    vi.stubGlobal('fetch', (async () => new Response(blob.slice() as BufferSource, { status: 200 })) as unknown as typeof fetch)
+    const { anchors, done } = await boot()
+    await done
+    expect(anchors.anchorIndex.size).toBe(10)
+    expect(anchors.anchorIndex.permCount).toBe(10)
+  })
+
   it('makes the same line as when the phases took turns', async () => {
     // Turns: the file first, then the relay (the fetch answers at once).
     vi.stubGlobal('fetch', (async () => new Response(blob.slice() as BufferSource, { status: 200 })) as unknown as typeof fetch)

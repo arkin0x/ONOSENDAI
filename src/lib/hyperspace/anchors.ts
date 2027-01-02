@@ -392,6 +392,32 @@ function scheduleBump(cb: SyncCallbacks): void {
 // ---------------------------------------------------------------------------
 
 let mergePumping = false
+/**
+ * Set while READY waits on nothing but the merge (whenMerged, urgent). Then the
+ * slices follow one another as tasks, not idle callbacks: a phone that is never
+ * idle while it draws gave the pump one 12 ms slice per 200 ms idle timeout, and
+ * the last merge before READY took about 15 s. Frames still come between slices.
+ */
+let mergeUrgent = false
+/** Each scheduled slice's ticket: only the newest runs, so a slice moved up to a task is not run again by its idle callback. */
+let sliceTicket = 0
+/** The slice waiting for idle time, if one is. */
+let idleSlice: ((idle?: IdleDeadline) => void) | null = null
+/** The next slice: as a task while urgent, else when the browser is idle. */
+function nextSlice(run: (idle?: IdleDeadline) => void): void {
+  const ticket = ++sliceTicket
+  const once = (idle?: IdleDeadline): void => {
+    if (ticket !== sliceTicket) return
+    idleSlice = null
+    run(idle)
+  }
+  if (mergeUrgent) {
+    void yieldTask('merge').then(() => once())
+  } else {
+    idleSlice = run
+    later(once)
+  }
+}
 let mergeWaiters: Array<() => void> = []
 
 /** Fold pending rows into the sorted view in idle-time slices. Reentrant:
@@ -410,7 +436,7 @@ function pumpMerge(cb: SyncCallbacks): void {
       done = mergeStep(anchorIndex, Math.min(MERGE_SLICE_MS, idle.timeRemaining() - 2))
     }
     if (!done) {
-      later(run)
+      nextSlice(run)
       return
     }
     mergePumping = false
@@ -419,12 +445,20 @@ function pumpMerge(cb: SyncCallbacks): void {
     mergeWaiters = []
     for (const w of waiters) w()
   }
-  later(run)
+  nextSlice(run)
 }
 
-/** Resolves once nothing is pending and no merge is in flight. */
-function whenMerged(): Promise<void> {
+/**
+ * Resolves once nothing is pending and no merge is in flight. `urgent` (the
+ * READY gate) runs the rest of the merge as tasks until then (mergeUrgent).
+ */
+function whenMerged(urgent = false): Promise<void> {
   if (!mergePumping && !hasPending(anchorIndex)) return Promise.resolve()
+  if (urgent) {
+    mergeUrgent = true
+    // A slice waiting for idle time could wait for its timeout: it goes now, as a task.
+    if (idleSlice) nextSlice(idleSlice)
+  }
   return new Promise((resolve) => mergeWaiters.push(resolve))
 }
 
@@ -884,7 +918,8 @@ export async function runAnchorSync(cb: SyncCallbacks): Promise<void> {
       // Do not declare ready with rows still outside the sorted view; the
       // panel's nearest-stop answers should be over the full line.
       pumpMerge(cb)
-      await whenMerged()
+      await whenMerged(true)
+      mergeUrgent = false
       setStatus(cb, 'ready')
       cb.onIndexChanged()
       // Where a boot's time went, from the manifest request (seconds since).

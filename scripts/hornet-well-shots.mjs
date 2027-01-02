@@ -163,10 +163,9 @@ const shot = async (page, name, what) => {
 }
 const now = (page) => page.evaluate(() => Date.now())
 
-/** A 32-core well of another owner, its core's top one gibson under you: into the store (drawn) and the field (pulls). */
-async function setWell(page) {
-  return page.evaluate(async () => {
-    const cores = 32
+/** A well of another owner (CORES, 32 when left out), its core's top one gibson under you: into the store (drawn) and the field (pulls). */
+async function setWell(page, cores = Number(process.env.CORES ?? 32)) {
+  return page.evaluate(async (cores) => {
     const { headNow } = await import('/src/store/useTerrain.ts')
     const cs = (await import('/src/store/useCyberspace.ts')).useCyberspace.getState()
     const { useGravityWells } = await import('/src/store/useGravityWells.ts')
@@ -184,7 +183,7 @@ async function setWell(page) {
     w.getState().setGravity(true)
     w.getState().enter?.()
     return cores
-  })
+  }, cores)
 }
 const throttle = (page, step) => page.evaluate(async (step) => { (await import('/src/store/useShip.ts')).setThrottle(step) }, step)
 
@@ -198,17 +197,19 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name ==
     const s0 = await sample(page)
     check(name, 'on the well\'s core', s0.onCore === true, JSON.stringify(s0))
     if (SCENES.includes('strip')) {
-      // From the top over the side, at 32 g/s: a picture every 250 ms of game time.
+      // From the top over the side, at 32 g/s: a picture every 250 ms of game time. STRIP_STAGE=4 STRIP_MS=120: at full
+      // speed (up to it for 4 s first), a picture every 120 ms.
+      const stage = Number(process.env.STRIP_STAGE ?? 1), every = Number(process.env.STRIP_MS ?? 250)
       await page.clock.pauseAt((await now(page)) + 500)
-      await throttle(page, 1)
-      await page.clock.runFor(1200)
+      await throttle(page, stage)
+      await page.clock.runFor(stage > 1 ? 4000 : 1200)
       const files = [], seen = []
       for (let k = 0; k < 8; k++) {
         const s = await sample(page)
         seen.push(s)
-        console.log(`[${name}] strip ${k * 250} ms ${JSON.stringify(s)}`)
+        console.log(`[${name}] strip ${k * every} ms ${JSON.stringify(s)}`)
         files.push(await shot(page, name, `strip-${String(k).padStart(2, '0')}`))
-        await page.clock.runFor(250)
+        await page.clock.runFor(every)
       }
       await throttle(page, 0)
       await page.clock.runFor(2500)

@@ -74,7 +74,7 @@ import { tickWalkClock } from '../lib/stallDt'
 import { tickFall, tickRide, useWalk, walkDown } from '../store/useWalk'
 import { groundFluid, stepFloor, tickFluid } from '../store/walkFluid'
 import { rollCamera, walkerUp, unrollCamera, wellTurn, wellUp } from './wellRoll'
-import { groundOnWell } from '../store/groundWell'
+import { groundOnWell, groundWellFollows } from '../store/groundWell'
 import { orbitCamera, orbitUp, unOrbitCamera } from './orbitRoll'
 import { OrbitTube } from './OrbitTube'
 import { orbitsOn } from '../lib/ships/orbitSwitch'
@@ -1623,7 +1623,9 @@ export function Rig(): JSX.Element {
     // is already smooth. A jump of the target it did not make (more than a
     // few cells in one frame) still eases.
     // Nor is the body in contact with a moving object (walkRide): it moves as smoothly as what carries it.
-    if (s.walking && (walkGlide.exact || walkRide.active) && Math.abs(tx - smooth.current.x) + Math.abs(ty - smooth.current.y) + Math.abs(tz - smooth.current.z) < 3) {
+    // A ground vehicle round a gravity well's core follows exactly at any speed (store/groundWell.ts groundWellFollows).
+    const gap = Math.abs(tx - smooth.current.x) + Math.abs(ty - smooth.current.y) + Math.abs(tz - smooth.current.z)
+    if (s.walking && (walkGlide.exact || walkRide.active) && (gap < 3 || groundWellFollows(gap))) {
       dx = tx - smooth.current.x
       dy = ty - smooth.current.y
       dz = tz - smooth.current.z

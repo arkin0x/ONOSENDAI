@@ -194,7 +194,7 @@ afterEach(() => {
 })
 
 describe('DELETE is only on an archived row, and refused when the row is not archived', () => {
-  it('MY DESIGNS, OBTAINED and BUILT rows have no DELETE; an archived row has EXAMINE, UNARCHIVE and a red DELETE', async () => {
+  it('MY DESIGNS, ALL and BUILT rows have no DELETE; an archived row has EXAMINE, UNARCHIVE and a red DELETE', async () => {
     const shrine = made('Sky Shrine', SEEN_SINCE + 5, { built: 1 })
     const filed = made('Low Gate', SEEN_SINCE + 4, { archived: ARCHIVED_AT })
     hold([shrine, filed])
@@ -314,7 +314,7 @@ describe('the confirmation names the blueprint and says what is lost', () => {
     expect(B().cards[0]!.published).toBe(false)
   })
 
-  it('a found one (OBTAINED): copies in the world stay, so it can be found and taken again', async () => {
+  it('a found one (ALL): copies in the world stay, so it can be found and taken again', async () => {
     const filed = found('Pocket Cipher', SEEN_SINCE + 4, { archived: ARCHIVED_AT })
     hold([filed])
     const m = await openArchived()

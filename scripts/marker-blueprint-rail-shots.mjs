@@ -94,7 +94,7 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name ==
   await page.waitForTimeout(1500)
   const row = await page.evaluate(async (rowKey) => {
     const sel = `li[data-blueprint="${CSS.escape(rowKey ?? '')}"]`
-    for (const word of [/^\s*BLUEPRINTS\s*$/, /^\s*TOOLS/, /^\s*OBTAINED/]) {
+    for (const word of [/^\s*BLUEPRINTS\s*$/, /^\s*TOOLS/, /^\s*ALL\b/]) {
       if (document.querySelector(sel)) break
       ;[...document.querySelectorAll('button, [role=tab]')].find((b) => word.test(b.textContent ?? ''))?.click()
       await new Promise((r) => setTimeout(r, 800))

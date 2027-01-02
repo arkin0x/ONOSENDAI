@@ -6,7 +6,7 @@
  *
  * - CREATE NEW on top, the whole width: it starts a new blueprint (onCreate).
  * - Under it, every blueprint held that is not archived, yours (MY DESIGNS) and
- *   the ones you found (OBTAINED), as tiles in the ITEMS style: the 80px
+ *   the ones you found (ALL), as tiles in the ITEMS style: the 80px
  *   chamfered smoke model (every block for your own, what a finder sees for
  *   a found one), the name and who made it. The tile just made, when there
  *   is one, comes first and wears NEW.

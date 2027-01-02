@@ -71,7 +71,7 @@ for (const size of [{ w: 390, h: 844, touch: true }, { w: 1440, h: 900, touch: f
     const held = await read()
     await page.locator('.terrain-sheet__tab', { hasText: 'BLUEPRINTS' }).first().click({ force: true })
     await page.waitForTimeout(1500)
-    if (!(await page.locator('[data-blueprint]').count())) { await page.locator('button', { hasText: 'OBTAINED' }).first().click({ force: true }).catch(() => {}); await page.waitForTimeout(1200) }
+    if (!(await page.locator('[data-blueprint]').count())) { await page.locator('button', { hasText: /^\s*ALL\b/ }).first().click({ force: true }).catch(() => {}); await page.waitForTimeout(1200) }
     await shot('list')
     const rows = await page.evaluate(() => [...document.querySelectorAll('[data-blueprint]')].map((r) => ({ at: r.getAttribute('data-blueprint').split('/').pop(), text: r.textContent.slice(0, 60), isNew: /\bNEW\b/.test(r.textContent) || !!r.querySelector('[class*="new"]') })))
     console.log(s, JSON.stringify(held), JSON.stringify(rows))

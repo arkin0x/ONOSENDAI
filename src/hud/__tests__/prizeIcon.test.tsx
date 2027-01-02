@@ -261,12 +261,13 @@ describe('what the prize does, up front (owner, 2026-12-23: "we need to show tha
       const said = textOf(r.all().find((h) => h.type === 'li')!)
       expect(said.split(words), gift.cardId).toHaveLength(2)
       expect(said.indexOf(words)).toBeGreaterThan(-1)
-      expect(said.indexOf(words)).toBeLessThan(said.indexOf('MATERIALS'))
+      // The settings after the words (looked for after them: a chip's MATERIAL before words that start with S reads as MATERIALS).
+      expect(said.indexOf('MATERIALS', said.indexOf(words) + words.length), gift.cardId).toBeGreaterThan(-1)
       await r.unmount()
       const s = await sheet(card)
       const title = textOf(s.all().find((h) => h.type === 'section')!)
       expect(title.split(words), gift.cardId).toHaveLength(2)
-      expect(title.indexOf(words)).toBeLessThan(title.indexOf('MATERIALS'))
+      expect(title.indexOf('MATERIALS', title.indexOf(words) + words.length), gift.cardId).toBeGreaterThan(-1)
       await s.unmount()
     }
   })

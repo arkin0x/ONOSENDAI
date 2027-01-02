@@ -71,7 +71,7 @@ for (const size of SIZES) {
       const tab = [...document.querySelectorAll('button, [role=tab]')].find((b) => /^\s*BLUEPRINTS\s*$/.test(b.textContent ?? ''))
       if (!document.querySelector(sel)) tab?.click()
       await new Promise((r) => setTimeout(r, 800))
-      const held = [...document.querySelectorAll('button, [role=tab]')].find((b) => /^\s*OBTAINED/.test(b.textContent ?? ''))
+      const held = [...document.querySelectorAll('button, [role=tab]')].find((b) => /^\s*ALL\b/.test(b.textContent ?? ''))
       if (!document.querySelector(sel)) held?.click()
       await new Promise((r) => setTimeout(r, 800))
       const row = document.querySelector(sel)

@@ -10,7 +10,7 @@
  *   game's own are tools, vehicles and materials, every player's is a shard's (owner, 2026-12-23: "I want the new tabs
  *   to be thus: Tools, materials, shards, obtained, my designs (created), built"; 2026-12-29: "In blueprints, same
  *   order. Tools, vehicles, materials, shards"). VEHICLES has every ship's, the Skiff's found card among them.
- * - OBTAINED: all of them, the game's own and those you found, in the world, a chest or behind a door.
+ * - ALL (was OBTAINED): all of them, the game's own and those you found, in the world, a chest or behind a door; not your own designs, not the archived.
  * - MY DESIGNS: the blueprints you made, on this device or another (any card signed by you: store/designsSync.ts
  *   brings the ones made elsewhere, and their whole arrangement where that device has sent it). The picture shows the whole arrangement;
  *   EXAMINE opens on what a finder gets, with a switch to every block.
@@ -53,7 +53,7 @@
  */
 
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from 'react'
-import { Archive, ArchiveRestore, Hammer, PackageCheck, PackagePlus, Pin, PinOff, Rocket, DraftingCompass, ScanSearch, Sparkles, Trash2, Undo2 } from 'lucide-react'
+import { Archive, ArchiveRestore, Gem, Hammer, Layers, LayoutGrid, PackageCheck, PackagePlus, PencilRuler, Pin, PinOff, Rocket, DraftingCompass, ScanSearch, Sparkles, Trash2, Undo2, type LucideIcon } from 'lucide-react'
 import { isShipPrize } from '../../lib/ships/shipDef'
 import { isRetiredWellCard } from '../../lib/gravityWell/wellItem'
 import { fromPayload } from 'sno-core/shards'
@@ -135,22 +135,27 @@ export function settingsLine(v: Pick<CardViews, 'record' | 'finder'>, game = fal
   return settingsParts(v, game, gamePrize, requires).map(([k, w]) => `${k} ${w}`).join(' · ')
 }
 
-/** Which tab a card is looked for under: an obtained one by what it makes, or OBTAINED, which has them all, where that is not known. */
+/** Which tab a card is looked for under: an obtained one by what it makes, or ALL, which has them all, where that is not known. */
 export function tabOf(card: Pick<BlueprintCard, 'source' | 'archived' | 'rowKey' | 'record' | 'lookup' | 'owner'>): BlueprintsTab {
   if (card.archived) return 'archived'
   // Yours wherever it was made: signed by you is MY DESIGNS, as its "by you" says (owner, 2027-01-01).
   return isOwnDesign(card) ? 'mine' : makesOf(card) ?? 'held'
 }
 
-/** The tabs in their order (owner, 2026-12-23), and what each says when it is empty. BUILT has its own words. */
-const LISTS: ReadonlyArray<{ id: Exclude<BlueprintsTab, 'archived'>; label: string; none: string }> = [
-  { id: 'tools', label: 'TOOLS', none: NO_BLUEPRINTS },
-  { id: 'vehicles', label: 'VEHICLES', none: NO_BLUEPRINTS },
-  { id: 'materials', label: 'MATERIALS', none: NO_BLUEPRINTS },
-  { id: 'shards', label: 'SHARDS', none: NO_HELD },
-  { id: 'held', label: 'OBTAINED', none: NO_HELD },
-  { id: 'mine', label: 'MY DESIGNS', none: NO_MINE },
-  { id: 'built', label: 'BUILT', none: NO_BUILT },
+/**
+ * The tabs in their order (owner, 2026-12-23), what each says when it is empty, and its lucide icon before its words
+ * (owner, 2027-01-01: "give an appropriate Lucide icon to all the category buttons"): TOOLS and MATERIALS the marks
+ * their cards wear (lib/blueprint/itemMark.ts). BUILT has its own words. ALL was OBTAINED (owner, 2027-01-01): every
+ * blueprint you obtained, not your own designs and not the archived.
+ */
+const LISTS: ReadonlyArray<{ id: Exclude<BlueprintsTab, 'archived'>; label: string; none: string; icon: LucideIcon }> = [
+  { id: 'tools', label: 'TOOLS', none: NO_BLUEPRINTS, icon: Hammer },
+  { id: 'vehicles', label: 'VEHICLES', none: NO_BLUEPRINTS, icon: Rocket },
+  { id: 'materials', label: 'MATERIALS', none: NO_BLUEPRINTS, icon: Layers },
+  { id: 'shards', label: 'SHARDS', none: NO_HELD, icon: Gem },
+  { id: 'held', label: 'ALL', none: NO_HELD, icon: LayoutGrid },
+  { id: 'mine', label: 'MY DESIGNS', none: NO_MINE, icon: PencilRuler },
+  { id: 'built', label: 'BUILT', none: NO_BUILT, icon: PackageCheck },
 ]
 
 /** A person's name over a blueprint: ONOSENDAI for the game's own (no profile is looked up), "you", their display name, or a short npub. */
@@ -465,7 +470,7 @@ export function BagBlueprints(): JSX.Element {
     for (const l of listed) {
       const tab = tabOf(l.card)
       t[tab].push(l)
-      // OBTAINED has every one obtained, whatever tab it stands in by what it makes.
+      // ALL has every one obtained, whatever tab it stands in by what it makes.
       if (tab !== 'held' && tab !== 'mine' && tab !== 'archived') t.held.push(l)
       if (!l.card.archived && l.card.built) t.built.push(l)
     }
@@ -558,9 +563,10 @@ export function BagBlueprints(): JSX.Element {
   }
   // Buttons acting as tabs, in SHARDS' MINE and FEED look, as ITEMS' rows are (hud/ui/ChipTabs.tsx; owner, 2026-12-10:
   // "convert CREATED, OBTAINED, BUILT tabs to buttons like on SHARDS' MINE and FEED buttons").
-  const lists: Array<ChipTab<BlueprintsTab>> = LISTS.map(({ id, label }) => ({ id, label, count: by[id].length + (id === 'built' ? toys.length : 0) }))
+  const lists: Array<ChipTab<BlueprintsTab>> = LISTS.map(({ id, label, icon }) => ({ id, label, icon, count: by[id].length + (id === 'built' ? toys.length : 0) }))
   const filed = by.archived.length > 0 || deleting ? (
     <button type="button" id="bp-lists-tab-archived" className={`bagshards__chip chiptabs__tab chamfered bp-lists__tab${showing === 'archived' ? ' is-on' : ''}`} aria-pressed={showing === 'archived'} onClick={() => setTab('archived')}>
+      <Archive size={12} strokeWidth={2.5} aria-hidden />
       <span className="chiptabs__word">ARCHIVED</span>{' '}<span className="chiptabs__count">{by.archived.length}</span>
     </button>
   ) : undefined

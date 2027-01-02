@@ -143,6 +143,16 @@ describe('a block taken, floating and flying to you', () => {
       expect(g, String(id)).not.toBeNull()
       expect(g!.getAttribute('position').count, String(id)).toBe(materialShape(id)!.index.length)
       expect(g!.getAttribute('color'), String(id)).toBeTruthy()
+      // Every facet of a solid block faces out (the scene draws only front faces): Hullplate's, all of them.
+      if (id === 64) {
+        const p = g!.getAttribute('position').array as Float32Array
+        for (let o = 0; o < p.length; o += 9) {
+          const u = [p[o + 3] - p[o], p[o + 4] - p[o + 1], p[o + 5] - p[o + 2]], w = [p[o + 6] - p[o], p[o + 7] - p[o + 1], p[o + 8] - p[o + 2]]
+          const n = [u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2], u[0] * w[1] - u[1] * w[0]]
+          const m = [0, 1, 2].map((i) => p[o + i] + p[o + 3 + i] + p[o + 6 + i])
+          expect(n[0] * m[0] + n[1] * m[1] + n[2] * m[2], `Hullplate facet ${o / 9} faces out`).toBeGreaterThan(0)
+        }
+      }
       // In its pictures' colours: each facet's colour as the card draws it (the card's light taken off), never lifted.
       const pos = g!.getAttribute('position').array as Float32Array, col = g!.getAttribute('color').array as Float32Array, s = materialShape(id)!
       for (let t = 0; t < s.index.length; t += 3) {

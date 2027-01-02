@@ -201,18 +201,19 @@ export function dropShape(id: number): BufferGeometry | null {
   const shape = crafted(id) ? materialShape(id) : null
   let made: BufferGeometry | null = null
   if (shape && shape.index.length) {
-    // materialShape is in render axes (z the other way): back to the field's, each triangle turned to face out again.
+    // materialShape is in render axes (z the other way): back to the field's. Its facets keep their own order, which
+    // faces out once z is the field's again (the mirror and its undoing turn them twice).
     const n = shape.index.length, pos = new Float32Array(n * 3), col = new Float32Array(n * 3)
     for (let t = 0; t < n; t += 3) {
       for (let k = 0; k < 3; k++) {
-        const v = shape.index[t + (k === 0 ? 0 : 3 - k)], o = (t + k) * 3
+        const v = shape.index[t + k], o = (t + k) * 3
         pos[o] = shape.positions[v * 3]; pos[o + 1] = shape.positions[v * 3 + 1]; pos[o + 2] = -shape.positions[v * 3 + 2]
       }
       // Its colours are lifted by the light a card's picture takes off each facet (prizeViews.ts faceLight): taken
       // off here too, so the drop is the colour of its pictures, lit only by the field's light in the shader.
       const o = t * 3, at = (i: number): number[] => [pos[o + i], pos[o + i + 1], pos[o + i + 2]], lit = faceLight(at(0), at(3), at(6))
       for (let k = 0; k < 3; k++) {
-        const v = shape.index[t + (k === 0 ? 0 : 3 - k)], q = (t + k) * 3
+        const v = shape.index[t + k], q = (t + k) * 3
         col[q] = shape.colors[v * 3] * lit; col[q + 1] = shape.colors[v * 3 + 1] * lit; col[q + 2] = shape.colors[v * 3 + 2] * lit
       }
     }

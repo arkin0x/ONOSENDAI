@@ -132,6 +132,24 @@ async function loadBlobBytes(url: string, expectedSha256: string, use: HeaderCac
   return bytes
 }
 
+/**
+ * Downloads in flight at once: the blob being verified's and the next one's.
+ * Verifying a blob takes about half as long as downloading it on a phone, and
+ * the two used to take turns, so the link sat idle for every verify (about a
+ * third of a first visit's header phase). Two, not more: each transfer's
+ * deadline is sized for a slow link carrying it alone (BLOB_LIMITS).
+ */
+export const BLOB_LOOKAHEAD = 2
+
+/** Whether a blob will be downloaded: not skipped, and its checkpoint is there and agrees with the embedded one. */
+function wanted(blob: HeadersManifest['blobs'][number], skip: Array<[number, number]>, manifestCp: Map<number, string>, embedded: Map<number, string>): boolean {
+  if (shouldSkipBlob(blob, skip)) return false
+  const finalHeight = blob.startHeight + blob.count - 1
+  const cp = manifestCp.get(finalHeight)
+  const pinned = embedded.get(finalHeight)
+  return cp !== undefined && (pinned === undefined || pinned === cp)
+}
+
 function post(msg: HeadersResponse, transfer?: Transferable[]): void {
   if (transfer) self.postMessage(msg, { transfer })
   else self.postMessage(msg)
@@ -145,6 +163,33 @@ self.onmessage = async (event: MessageEvent<HeadersRequest>) => {
   // Chain state carried blob to blob; null after a discarded blob, until the
   // next one can be re-seeded from a checkpoint.
   let state: ChainState | null = genesisState()
+
+  // Bytes by blob ordinal, fetched up to BLOB_LOOKAHEAD ahead of the verify.
+  // Verification still walks the blobs in order; only the waiting overlaps.
+  const urlOf = (blob: HeadersManifest['blobs'][number]): string => new URL(blob.file, manifestUrl).toString()
+  const queue = manifest.blobs.filter((b) => wanted(b, skip, manifestCp, embedded))
+  const loads = new Map<number, Promise<Uint8Array>>()
+  let next = 0
+  // `limit` counts the downloads waited on here: all of them before one is
+  // taken, the rest once it is (so the taken one plus these stay at the lookahead).
+  const topUp = (limit: number): void => {
+    while (next < queue.length && loads.size < limit) {
+      const blob = queue[next++]
+      const load = loadBlobBytes(urlOf(blob), blob.sha256, cache)
+      load.catch(() => { /* reported when its blob's turn comes */ })
+      loads.set(blob.ordinal, load)
+    }
+  }
+  const bytesOf = (blob: HeadersManifest['blobs'][number]): Promise<Uint8Array> => {
+    // A blob discarded before its bytes were asked for (no linkage seed) gives up its place.
+    for (const ordinal of loads.keys()) if (ordinal < blob.ordinal) loads.delete(ordinal)
+    topUp(BLOB_LOOKAHEAD)
+    const load = loads.get(blob.ordinal) ?? loadBlobBytes(urlOf(blob), blob.sha256, cache)
+    loads.delete(blob.ordinal)
+    // The next download is under way while this one is awaited and verified.
+    topUp(BLOB_LOOKAHEAD - 1)
+    return load
+  }
 
   for (const blob of manifest.blobs) {
     const fail = (reason: string): void => {
@@ -186,7 +231,7 @@ self.onmessage = async (event: MessageEvent<HeadersRequest>) => {
 
     let bytes: Uint8Array
     try {
-      bytes = await loadBlobBytes(new URL(blob.file, manifestUrl).toString(), blob.sha256, cache)
+      bytes = await bytesOf(blob)
     } catch (err) {
       fail(err instanceof Error ? err.message : String(err))
       continue

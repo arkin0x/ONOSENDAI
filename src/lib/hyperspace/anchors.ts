@@ -60,7 +60,7 @@ import {
   serializeIndexSliced,
   type StopIndex,
 } from './compactIndex'
-import { fetchManifest, runHeaderSync } from './headerSync'
+import { fetchManifest, runHeaderSync, type HeadersManifest } from './headerSync'
 import {
   deleteRange,
   getMeta,
@@ -358,10 +358,10 @@ let bumpTimer: ReturnType<typeof setTimeout> | null = null
 
 const delay = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms))
 
-/** Idle-time scheduling where the platform offers it, macrotask elsewhere. */
-function later(fn: () => void): void {
-  if (typeof requestIdleCallback === 'function') requestIdleCallback(() => fn(), { timeout: 200 })
-  else setTimeout(fn, 0)
+/** Idle-time scheduling where the platform offers it (with its deadline), macrotask elsewhere. */
+function later(fn: (idle?: IdleDeadline) => void): void {
+  if (typeof requestIdleCallback === 'function') requestIdleCallback((idle) => fn(idle), { timeout: 200 })
+  else setTimeout(() => fn(), 0)
 }
 
 function setStatus(cb: SyncCallbacks, status: typeof currentStatus, error?: string): void {
@@ -400,8 +400,15 @@ function pumpMerge(cb: SyncCallbacks): void {
   if (mergePumping) return
   if (!hasPending(anchorIndex)) return
   mergePumping = true
-  const run = (): void => {
-    const done = mergeStep(anchorIndex, MERGE_SLICE_MS)
+  const run = (idle?: IdleDeadline): void => {
+    let done = mergeStep(anchorIndex, MERGE_SLICE_MS)
+    // Go on while the browser says it is idle: one slice per callback left a
+    // phone whose frames are slow merging a 12 ms slice per frame, and the
+    // last merge before READY took seconds. Never past the idle deadline, so a
+    // frame is not delayed; a callback the timeout forced does one slice only.
+    while (!done && idle && !idle.didTimeout && idle.timeRemaining() > 4) {
+      done = mergeStep(anchorIndex, Math.min(MERGE_SLICE_MS, idle.timeRemaining() - 2))
+    }
     if (!done) {
       later(run)
       return
@@ -658,8 +665,11 @@ async function processBatch(heights: number[], cb: SyncCallbacks): Promise<void>
   persistCovered()
 }
 
-async function syncMissing(tip: number, cb: SyncCallbacks): Promise<void> {
-  const batches = batchesOf(missingRanges(effectiveCovered(), tip), BATCH_SIZE)
+async function syncMissing(tip: number, cb: SyncCallbacks, assumed: Array<[number, number]> = []): Promise<void> {
+  let done = effectiveCovered()
+  // Heights another source is about to give (the header blobs, while they download).
+  for (const range of assumed) done = mergeCovered(done, range)
+  const batches = batchesOf(missingRanges(done, tip), BATCH_SIZE)
   let next = 0
   const worker = async (): Promise<void> => {
     while (next < batches.length) {
@@ -671,6 +681,31 @@ async function syncMissing(tip: number, cb: SyncCallbacks): Promise<void> {
   }
   await Promise.all(Array.from({ length: CONCURRENCY }, () => worker()))
 }
+
+/**
+ * The relay backfill of the heights no header blob will give (the line past
+ * the manifest, about 33,000 blocks today), run beside the header phase rather
+ * than after it: on a first visit the two took turns, about 75 s of downloads
+ * and then about 60 s of relay reads. Every blob range counts as coming, so
+ * nothing here asks for a height a blob gives; a blob that then fails is the
+ * main loop's, as before. Never throws: whatever this misses, that loop asks for.
+ */
+async function relayBesideBlobs(manifest: HeadersManifest, cb: SyncCallbacks): Promise<void> {
+  try {
+    const relayTip = await discoverTip()
+    if (relayTip === null) return
+    if (knownTip === null || relayTip > knownTip) {
+      knownTip = relayTip
+      cb.onTip(relayTip)
+      persistTip(relayTip)
+    }
+    const blobs = manifest.blobs.map((b): [number, number] => [b.startHeight, b.startHeight + b.count - 1])
+    await syncMissing(knownTip, cb, blobs)
+  } catch { /* the main loop covers it */ }
+}
+
+/** Seconds since `t0`, one decimal, for the ready line. */
+const since = (t0: number): string => ((performance.now() - t0) / 1000).toFixed(1)
 
 /** Hold a subscription so new blocks land as the publisher anchors them. */
 function startTail(cb: SyncCallbacks): void {
@@ -776,13 +811,18 @@ export async function runAnchorSync(cb: SyncCallbacks): Promise<void> {
 
   // Header-blob phase. fetchManifest never throws; null means the relay owns
   // everything this session.
+  const bootAt = performance.now()
   const mf = await fetchManifest()
+  const manifestS = since(bootAt)
+  let relayBeside: Promise<void> = Promise.resolve()
+  let headersS = '-'
   if (mf) {
     cb.onSource('blobs')
     setStatus(cb, 'syncing')
     knownTip = Math.max(mf.manifest.generatedAtHeight, knownTip ?? 0)
     cb.onTip(knownTip)
     persistTip(knownTip)
+    relayBeside = relayBesideBlobs(mf.manifest, cb)
     const result = await runHeaderSync(mf.manifest, mf.url, {
       onProgress: (_startHeight, verified) => cb.onLoaded(anchorIndex.size + verified),
       onColumns: (cols) => {
@@ -810,9 +850,14 @@ export async function runAnchorSync(cb: SyncCallbacks): Promise<void> {
       console.info(`[hyperspace] header phase: ${result.skipped} blobs (${result.skippedHeights} heights) already in the cache, ${result.covered.length} verified`)
     }
     announceSource(cb)
+    headersS = since(bootAt)
   } else {
     cb.onSource('relay')
   }
+  // Its heights are in `covered` once it ends: the loop below then asks only
+  // for what is left (a failed blob's range, blocks found since).
+  await relayBeside
+  const relayBesideS = since(bootAt)
   // The adopted snapshot holds the line, so raw blobs kept beside it (every
   // player from before one copy) are a second copy. Dropped only now, so a blob
   // the snapshot did not reach was read from them rather than downloaded again.
@@ -835,12 +880,15 @@ export async function runAnchorSync(cb: SyncCallbacks): Promise<void> {
       persistTip(tip)
       setStatus(cb, 'syncing')
       await syncMissing(tip, cb)
+      const relayS = since(bootAt)
       // Do not declare ready with rows still outside the sorted view; the
       // panel's nearest-stop answers should be over the full line.
       pumpMerge(cb)
       await whenMerged()
       setStatus(cb, 'ready')
       cb.onIndexChanged()
+      // Where a boot's time went, from the manifest request (seconds since).
+      console.info(`[hyperspace] ready at ${since(bootAt)} s: manifest ${manifestS}, headers ${headersS}, relay beside ${relayBesideS}, relay ${relayS}, merged ${since(bootAt)}`)
       break
     } catch (e) {
       setStatus(cb, 'error', e instanceof Error ? e.message : String(e))

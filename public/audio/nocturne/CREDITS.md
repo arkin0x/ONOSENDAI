@@ -7,12 +7,12 @@
 | tremolo-loop.mp3 | the tremolo (ACCEL, and a squeezed cushion): the double bass and the cello section with the bows shaking, everything above about 150 Hz, brought onto E (the bass's two takes are on B flat: one brought down to the low E, one up to the E above; the cellos' G brought down to E, and their E). 6 s, written twice | Freesound 373156, 373164, 372864, 373157 and 372847, all CC0 |
 | thrust-loop.mp3 | the thrust: a bass drum roll, two gong rolls, a suspended cymbal roll. 6 s, written twice. The app low-passes it and opens it with ACCEL | Freesound 375283, 375547, 375546 and 375522, all CC0 |
 | rush-loop.mp3 | the rush: a strong wind (two parts of one recording), and a double bass's harmonics played tremolo. 6 s, written twice | Freesound 376534 and 846668, both CC0 |
-| brake-buffet-loop.mp3 | a panel of the cape out in the wind: a flag flapping in the wind, and two flags in a high wind on a mountain. 6 s, written twice; the app plays it once for each panel, each in its own ear | Freesound 154794 and 451958, both CC0 |
+| brake-woosh-loop.mp3 | an airbrake out in the air (the woosh, deep and smooth): smooth muffled rushing air, low-passed at about 2200 Hz, and a strong wind's low end. 6 s, written twice; the app plays it once for each panel, each in its own ear, low-passed, its pitch, its low-pass and its level following how far the panel is out (src/lib/ships/undertow/undertowVoice.ts brakeWoosh, with NOCTURNE's own numbers) | Freesound 454072 and 376534, both CC0 |
 | lip-scrape-loop.mp3 | the hull grinding on a wall's lip: a cello scraped, the pauses between strokes taken out. A 4 s loop, written twice (8 s; looped from 2 s) | Freesound 571173, CC0 |
 | start.mp3 | getting in: a short bow stroke on the double bass's low E, a soft bass drum under it, a suspended cymbal roll swelling | Freesound 373075, 375275 and 375519, all CC0 |
 | land.mp3 | a landing: a bass drum struck hard, the double bass's low E plucked, a gong low-passed | Freesound 375260, 373054 and 373430, all CC0 |
 | jump.mp3 | a jump (the cape kicking): a plucked double bass string and a short bow stroke, both brought onto B, and cloth snapping | Freesound 373046, 373069 and 391945, all CC0 |
-| brake-open.mp3 | a panel of the cape opening: two snaps of cloth | Freesound 244976 and 391945, both CC0 |
+| brake-chunk.mp3 | an airbrake opening (the chunk): a struck metal pipe, an octave down and low-passed, as the latch; then a heavy car door shut, a truck's door and a soft bass drum stroke as the panel seats; all of it low-passed at 2400 Hz | Freesound 96137, 50698, 538947 and 375275, all CC0 |
 
 Nothing here is synthesised and nothing is from Mixkit: every file is made only of Creative Commons 0 recordings, so
 none of them needs an exclusion from the code license. All made on 2027-01-01 from the original files (Freesound,
@@ -51,8 +51,6 @@ joins do not fall together; nothing else.
 | 375522 | Cymbals (susp_hit_softmall_roll5_long_p.wav) | sgossner | https://freesound.org/people/sgossner/sounds/375522/ |
 | 376534 | Strong Wind Recorded with Soundfield Microphone Manchester 2 | keirofinch | https://freesound.org/people/keirofinch/sounds/376534/ |
 | 846668 | Cb harmonics tremolo | NikoletB | https://freesound.org/people/NikoletB/sounds/846668/ |
-| 154794 | A flag flapping in the wind, at the small village of Assem Souk, in the High Atlas (Morocco). | felix.blume | https://freesound.org/people/felix.blume/sounds/154794/ |
-| 451958 | flag flaps back and forth between 2 flags in high wind on mountain good crisp fabric detail.flac | kyles | https://freesound.org/people/kyles/sounds/451958/ |
 | 571173 | Concrete Cello_18_Scrapes_low_level.wav | PLukx | https://freesound.org/people/PLukx/sounds/571173/ |
 | 373075 | Solo Contrabass - spiccato - E1 (BKCtbss_Spic_E0_v3_rr1.wav) | sgossner | https://freesound.org/people/sgossner/sounds/373075/ |
 | 375275 | Bass drum (bdrum_p_1.wav) | sgossner | https://freesound.org/people/sgossner/sounds/375275/ |
@@ -63,7 +61,10 @@ joins do not fall together; nothing else.
 | 373046 | Solo Contrabass - pizzicato - E3 (BKCtbss_Pizz_E2_v1_rr2.wav) | sgossner | https://freesound.org/people/sgossner/sounds/373046/ |
 | 373069 | Solo Contrabass - spiccato - G2 (BKCtbss_Spic_G#1_v1_rr1.wav) | sgossner | https://freesound.org/people/sgossner/sounds/373069/ |
 | 391945 | cloth flap | ssierra1202 | https://freesound.org/people/ssierra1202/sounds/391945/ |
-| 244976 | Wing Flap (Flag Flapping) 4a | ani_music | https://freesound.org/people/ani_music/sounds/244976/ |
+| 454072 | loop smooth muffled rushing air tone skyline traffic distant wind trees forest.flac | kyles | https://freesound.org/people/kyles/sounds/454072/ |
+| 96137 | Thud2.wav | BMacZero | https://freesound.org/people/BMacZero/sounds/96137/ |
+| 50698 | Car Door Porter Closing Muffled.wav | RutgerMuller | https://freesound.org/people/RutgerMuller/sounds/50698/ |
+| 538947 | Truck door closed. | SubwaySandwitch420 | https://freesound.org/people/SubwaySandwitch420/sounds/538947/ |
 
 Every sgossner recording is from the VSCO 2 Community Edition orchestra (Versilian Studios), which its makers gave
 to the public domain (CC0). Some titles on Freesound name a different note from the one played; the notes in the
@@ -71,3 +72,5 @@ table above are the ones measured from the recordings.
 
 The double bass "section" is one player recorded many times: different takes, bowings with and without vibrato, and
 neighboring notes brought onto the same pitch, layered. The cello section is a real section.
+
+The airbrake's two files (brake-woosh-loop.mp3 and brake-chunk.mp3) were made on 2027-01-02, in place of the ones before them (brake-buffet-loop.mp3 and brake-open.mp3), the same way and from original files. Where the table says a recording is a third or an octave down, it is played that much slower; the chunk is leveled under a soft ceiling, which rounds off the very top of its hit. The woosh is low-passed in the file (nothing of it is left above about 3 kHz), and again by the app as it plays.

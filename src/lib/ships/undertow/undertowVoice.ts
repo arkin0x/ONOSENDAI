@@ -10,7 +10,7 @@
  * | the thrust | a rocket's roar and a gas furnace, low-passed (up to THRUST_CUT_TOP, 4800 Hz) | its gain and its brightness follow ACCEL's spool at once; no click on ACCEL |
  * | the rush | wind, low-passed (up to RUSH_CUT_TOP, 6500 Hz) | silent under RUSH_FROM gibsons a second, full at the top speed |
  * | the engine's trim | one gain over the four layers above (ENGINE_TRIM_DB) | 8.5 dB down at rest, easing to 3.5 dB down at the top speed: quiet to sit in, its full character only when fast |
- * | the airbrakes | a pneumatic release as a panel opens, wind buffet while it is out | each panel in its own ear |
+ * | the airbrakes | a chunk as a panel opens (a latch let go, then a heavy door's thud), and a woosh of air while it is out (wind heard from inside a car, a tunnel's wind), low-passed (BRAKE_WOOSH) | each panel in its own ear; the woosh is silent folded, low and soft a little out, fuller and higher fully out (brakeWoosh), and only at speed |
  * | the scrape | metal ground on concrete, low-passed (SCRAPE_CUT, 2200 Hz opening to 4200 Hz with how hard) | while the hull touches a curled wall or its lip (the stronger of the two), on that side; light contact is heard, louder and higher the harder and the faster |
  * | a landing | the landing's hit, the same hit an octave down under a low-pass (the thump), and a short burst of the scrape on a hard one (landThud) | by how hard it hit (state.ts impact): next to nothing under 0.1, all of it at 1, the scrape burst over LAND_SCRAPE_FROM; the hum sags under it by as much |
  * | one-shots | the start (a breaker thrown, the hum rising out of it), a jump | once each |
@@ -29,7 +29,7 @@ import { shipSoundAllowed, type ShipSound } from '../sound/shipSound'
 import { undertowLive } from './state'
 
 /** The loops, each a file written twice over with one turn of it looped from inside (the encoder's start is never in the loop). */
-export type ChoirLoop = 'hum' | 'rough' | 'thrust' | 'rush' | 'buffet' | 'scrape'
+export type ChoirLoop = 'hum' | 'rough' | 'thrust' | 'rush' | 'woosh' | 'scrape'
 /** What happens on the craft that has a one-shot of its own. */
 export type ChoirShot = 'start' | 'land' | 'jump' | 'brakeOpen'
 
@@ -46,14 +46,14 @@ export const UNDERTOW_CHOIR: ChoirDef = {
     rough: { file: '/audio/undertow/hum-rough-loop.mp3', loopStart: 3, loopEnd: 9, level: 0.5 },
     thrust: { file: '/audio/undertow/thrust-loop.mp3', loopStart: 3, loopEnd: 9, level: 0.6 },
     rush: { file: '/audio/undertow/rush-loop.mp3', loopStart: 3, loopEnd: 9, level: 0.5 },
-    buffet: { file: '/audio/undertow/brake-buffet-loop.mp3', loopStart: 3, loopEnd: 9, level: 0.6 },
+    woosh: { file: '/audio/undertow/brake-woosh-loop.mp3', loopStart: 3, loopEnd: 9, level: 0.33 },
     scrape: { file: '/audio/undertow/lip-scrape-loop.mp3', loopStart: 2, loopEnd: 6, level: 0.6 },
   },
   shots: {
     start: { file: '/audio/undertow/start.mp3', level: 0.7 },
     land: { file: '/audio/undertow/land.mp3', level: 0.8 },
     jump: { file: '/audio/undertow/jump.mp3', level: 0.55 },
-    brakeOpen: { file: '/audio/undertow/brake-open.mp3', level: 0.5 },
+    brakeOpen: { file: '/audio/undertow/brake-chunk.mp3', level: 0.39 },
   },
   startRise: { from: 0.25, s: 0.9 },
 }
@@ -77,6 +77,14 @@ export const LIP_PAN = 0.8
 /** The hum's sag on a landing: how far its pitch drops, and how long it takes to come back, seconds. */
 export const SAG_DROP = 0.2
 export const SAG_S = 0.32
+/**
+ * An airbrake's woosh for a craft: its pitch (the loop's playback rate) and its low-pass, Hz, each from a panel barely
+ * out (`low`) to fully out (`full`), and the low-pass's Q (a BiquadFilterNode low-pass's: dB of lift at the cutoff; a
+ * few, so the air has a body that is heard to rise with the panel). The top is well under anything shrill.
+ */
+export interface BrakeWooshDef { rate: { low: number; full: number }; cut: { low: number; full: number }; q: number }
+/** UNDERTOW's: heavy and dark. */
+export const BRAKE_WOOSH: BrakeWooshDef = { rate: { low: 0.7, full: 1.1 }, cut: { low: 240, full: 1500 }, q: 5 }
 /** An airbrake's opening is heard as its panel passes BRAKE_OPEN_AT, and can be again once it is back under BRAKE_REARM_AT. */
 export const BRAKE_OPEN_AT = 0.12
 export const BRAKE_REARM_AT = 0.04
@@ -121,10 +129,31 @@ export interface ChoirMix {
   roughGain: number; roughCutoff: number
   thrustRate: number; thrustGain: number; thrustCutoff: number
   rushRate: number; rushGain: number; rushCutoff: number
-  buffetRate: number; brakeLGain: number; brakeRGain: number
+  brakeLRate: number; brakeLGain: number; brakeLCutoff: number
+  brakeRRate: number; brakeRGain: number; brakeRCutoff: number
   scrapeRate: number; scrapeGain: number; scrapePan: number; scrapeCutoff: number
   /** The engine's trim, a gain (under 1) over the hum, the rough hum, the thrust and the rush, on top of their own gains. */
   engineTrim: number
+}
+
+/** One airbrake's woosh for a frame: its gain (0 to 1, before the loop's level), its playback rate, its low-pass, Hz. */
+export interface BrakeWooshMix { gain: number; rate: number; cutoff: number }
+
+/**
+ * One airbrake's woosh by how far its panel is out (0 folded to 1 out) and the share of the top speed: folded or at
+ * rest it is silent; a little out it is low and soft; fully out it is fuller and somewhat higher. Its gain, its pitch
+ * and its low-pass all rise with the panel, and never fall as it opens. Plain, for tests.
+ */
+export function brakeWoosh(deploy: number, speedShare: number, def: BrakeWooshDef = BRAKE_WOOSH): BrakeWooshMix {
+  const d = clamp01(deploy), x = clamp01(speedShare)
+  // A panel out in still air is silent; the air over it comes with speed.
+  const wind = Math.pow(x, 1.2)
+  return {
+    gain: Math.pow(d, 1.1) * wind,
+    // The pitch leans up a little with speed as well, so the same panel is not the same note at every speed.
+    rate: (def.rate.low + (def.rate.full - def.rate.low) * d) * (0.92 + 0.08 * x),
+    cutoff: def.cut.low * Math.pow(def.cut.full / def.cut.low, d),
+  }
 }
 
 /** Every layer's pitch, gain and brightness for a frame of the craft. Gains are 0 to about 1, before each loop's level and the engine's trim. Plain, for tests. */
@@ -148,8 +177,8 @@ export function choirMix(i: ChoirInput): ChoirMix {
   // The rush: nothing under RUSH_FROM, all of it at the top speed.
   const r = clamp01((Math.abs(i.speed) - RUSH_FROM) / Math.max(1, top - RUSH_FROM))
   const rushGain = Math.pow(r, 1.4) * life
-  // The airbrakes: a panel out in still air is silent; at speed it buffets.
-  const wind = 0.1 + 0.9 * Math.pow(x, 1.2)
+  // The airbrakes: each panel's woosh by how far it is out.
+  const wl = brakeWoosh(i.brakeL, x), wr = brakeWoosh(i.brakeR, x)
   // The scrape: the stronger of the lip and the wall, on that one's side. Light contact is well up (the root), so a
   // hull running along a wall is heard; speed and strength raise it and open its low-pass a little.
   const lip = clamp01(i.lip), wall = clamp01(i.scrape ?? 0)
@@ -158,7 +187,8 @@ export function choirMix(i: ChoirInput): ChoirMix {
     humRate, humGain, humCutoff, roughGain, roughCutoff,
     thrustRate, thrustGain, thrustCutoff,
     rushRate: 0.85 + 0.3 * r, rushGain, rushCutoff: 1600 * Math.pow(RUSH_CUT_TOP / 1600, r),
-    buffetRate: 0.85 + 0.3 * x, brakeLGain: Math.pow(clamp01(i.brakeL), 0.8) * wind * life, brakeRGain: Math.pow(clamp01(i.brakeR), 0.8) * wind * life,
+    brakeLRate: wl.rate, brakeLGain: wl.gain * life, brakeLCutoff: wl.cutoff,
+    brakeRRate: wr.rate, brakeRGain: wr.gain * life, brakeRCutoff: wr.cutoff,
     scrapeRate: 0.8 + 0.25 * x + 0.15 * rub, scrapeGain: Math.sqrt(rub) * (0.35 + 0.65 * x) * life, scrapePan: LIP_PAN * Math.sign(rubSide),
     scrapeCutoff: SCRAPE_CUT.light * Math.pow(SCRAPE_CUT.hard / SCRAPE_CUT.light, rub),
     engineTrim: Math.pow(10, (ENGINE_TRIM_DB.rest + (ENGINE_TRIM_DB.top - ENGINE_TRIM_DB.rest) * x) / 20),
@@ -217,7 +247,7 @@ interface Live {
   ac: AudioContext; gate: GainNode; bus: AudioNode
   hum: Voice; rough: Voice; thrust: Voice; rush: Voice; brakeL: Voice; brakeR: Voice; scrape: Voice
   humLp: BiquadFilterNode; roughLp: BiquadFilterNode; thrustLp1: BiquadFilterNode; thrustLp2: BiquadFilterNode; rushLp: BiquadFilterNode
-  scrapePan: StereoPannerNode | null; scrapeLp: BiquadFilterNode
+  scrapePan: StereoPannerNode | null; scrapeLp: BiquadFilterNode; brakeLLp: BiquadFilterNode; brakeRLp: BiquadFilterNode
   nodes: number; open: boolean; timer: ReturnType<typeof setTimeout> | null; gone: boolean
 }
 
@@ -345,8 +375,10 @@ export function makeChoirSound(def: ChoirDef = UNDERTOW_CHOIR): ShipSound & { up
     to(l.thrustLp1.frequency, Math.min(m.thrustCutoff, nyq), 0.04); to(l.thrustLp2.frequency, Math.min(m.thrustCutoff, nyq), 0.04)
     to(l.rush.src?.playbackRate, m.rushRate, 0.15); to(l.rush.gain.gain, m.rushGain * L.rush.level * k, 0.12)
     to(l.rushLp.frequency, Math.min(m.rushCutoff, nyq), 0.12)
-    to(l.brakeL.src?.playbackRate, m.buffetRate, 0.15); to(l.brakeR.src?.playbackRate, m.buffetRate, 0.15)
-    to(l.brakeL.gain.gain, m.brakeLGain * L.buffet.level, 0.05); to(l.brakeR.gain.gain, m.brakeRGain * L.buffet.level, 0.05)
+    // Each airbrake's woosh follows its own panel: pitch, low-pass and level together, eased (no steps are heard).
+    to(l.brakeL.src?.playbackRate, m.brakeLRate, 0.08); to(l.brakeR.src?.playbackRate, m.brakeRRate, 0.08)
+    to(l.brakeL.gain.gain, m.brakeLGain * L.woosh.level, 0.05); to(l.brakeR.gain.gain, m.brakeRGain * L.woosh.level, 0.05)
+    to(l.brakeLLp.frequency, Math.min(m.brakeLCutoff, nyq), 0.06); to(l.brakeRLp.frequency, Math.min(m.brakeRCutoff, nyq), 0.06)
     to(l.scrape.src?.playbackRate, m.scrapeRate, 0.1); to(l.scrape.gain.gain, m.scrapeGain * L.scrape.level, 0.03)
     to(l.scrapeLp.frequency, Math.min(m.scrapeCutoff, nyq), 0.05)
     if (m.scrapeGain > 0) to(l.scrapePan?.pan, m.scrapePan, 0.03)
@@ -376,11 +408,14 @@ export function makeChoirSound(def: ChoirDef = UNDERTOW_CHOIR): ShipSound & { up
         nodes += (panL ? 1 : 0) + (panR ? 1 : 0) + (scrapePan ? 1 : 0)
         const scrapeLp = lowpass(0.707)
         scrapeLp.connect(scrapePan ?? bus)
+        const brakeLLp = lowpass(BRAKE_WOOSH.q), brakeRLp = lowpass(BRAKE_WOOSH.q)
+        brakeLLp.frequency.value = BRAKE_WOOSH.cut.low; brakeRLp.frequency.value = BRAKE_WOOSH.cut.low
+        brakeLLp.connect(panL ?? bus); brakeRLp.connect(panR ?? bus)
         const l: Live = {
           ac, gate: gateNode, bus,
           hum: voice(humLp), rough: voice(roughLp), thrust: voice(thrustLp1), rush: voice(rushLp),
-          brakeL: voice(panL ?? bus), brakeR: voice(panR ?? bus), scrape: voice(scrapeLp),
-          humLp, roughLp, thrustLp1, thrustLp2, rushLp, scrapePan, scrapeLp, nodes, open: false, timer: null, gone: false,
+          brakeL: voice(brakeLLp), brakeR: voice(brakeRLp), scrape: voice(scrapeLp),
+          humLp, roughLp, thrustLp1, thrustLp2, rushLp, scrapePan, scrapeLp, brakeLLp, brakeRLp, nodes, open: false, timer: null, gone: false,
         }
         live = l
         gate(l)
@@ -394,7 +429,7 @@ export function makeChoirSound(def: ChoirDef = UNDERTOW_CHOIR): ShipSound & { up
         armedR = undertowLive.brakeR < BRAKE_REARM_AT
         frameAt = nowS()
         // Each loop starts as its file comes in. The right airbrake starts further round the same loop, so the two
-        // sides are never the same wind.
+        // sides are never the same air.
         const start = (v: Voice, name: ChoirLoop, offset = 0): void => {
           const d = def.loops[name]
           void bufferOf(ac, d.file).then((buf) => {
@@ -414,7 +449,7 @@ export function makeChoirSound(def: ChoirDef = UNDERTOW_CHOIR): ShipSound & { up
           })
         }
         start(l.hum, 'hum'); start(l.rough, 'rough', 1.3); start(l.thrust, 'thrust'); start(l.rush, 'rush')
-        start(l.brakeL, 'buffet'); start(l.brakeR, 'buffet', 2.7); start(l.scrape, 'scrape')
+        start(l.brakeL, 'woosh'); start(l.brakeR, 'woosh', 2.7); start(l.scrape, 'scrape')
         set(l, choirMix(input(state, ac.currentTime)), 0.01)
       } catch { end() }
     },

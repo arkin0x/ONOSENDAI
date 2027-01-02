@@ -227,7 +227,7 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name ==
   // A fresh wall ahead of where it stopped: as far ahead as the field the ship stopped in has room for.
   await page.waitForTimeout(3000)
   let wallAt = 0
-  for (const ahead of [46, 38, 30, 24]) {
+  for (const ahead of [38, 30, 24]) {
     await lay(ahead)
     await page.waitForTimeout(2500)
     if ((await wallBlocks()) === 2880) { wallAt = ahead; break }
@@ -286,16 +286,24 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name ==
     await hold('LASER', 0, async () => { await page.waitForTimeout(60); await shot(`laser-tap-${where}`) })
     await page.waitForTimeout(700)
     const afterTap = await wallBlocks()
-    const tapState = await page.evaluate(async () => { const p = (await import('/src/lib/ships/triarch/prism.ts')).prismFx; return { held: p.held, t: p.t, hits: p.rays.filter((r) => r.hit).length } })
+    const tapState = await page.evaluate(async () => { const p = (await import('/src/lib/ships/triarch/prism.ts')).prismFx; const xs = p.rays.filter((r) => r.hit).map((r) => r.to[0]); return { held: p.held, t: p.t, hits: xs.length, span: xs.length ? Math.round(Math.max(...xs) - Math.min(...xs)) : 0 } })
     check(name, `a tap of LASER is one wide pulse, and it lets go (${where})`, !tapState.held && tapState.t === 0, `wall ${afterGun} > ${afterTap} ${JSON.stringify(tapState)}`)
-    // LASER held three seconds: the fans close to one point.
+    // LASER held: the fans close to one point over three seconds. A picture takes this machine seconds, so the hold's
+    // clock is held still at each moment pictured (the design's four: 0, 1, 2 and 3 s), then let run on to full focus.
     let focus = null
+    const pin = (sec) => page.evaluate(async (sec) => {
+      const p = (await import('/src/lib/ships/triarch/prism.ts')).prismFx
+      clearInterval(window.__pin)
+      if (sec !== null) { const set = () => { p.since = performance.now() - sec * 1000 }; set(); window.__pin = setInterval(set, 8) }
+    }, sec)
     await hold('LASER', 0, async () => {
-      for (const sec of [1, 2, 3]) {
-        await page.waitForTimeout(sec === 1 ? 1000 : 1000)
-        if (sec === 3) await page.waitForTimeout(250)
+      for (const sec of [0, 1, 2, 3]) {
+        await pin(sec === 0 ? 0.02 : sec === 3 ? 3.05 : sec)
+        await page.waitForTimeout(900)
         await shot(`laser-${sec}s-${where}`)
       }
+      await pin(null)
+      await page.waitForTimeout(600)
       focus = await page.evaluate(async () => {
         const m = await import('/src/lib/ships/triarch/prism.ts'), p = m.prismFx, a = m.prismAt(p.t)
         const ends = p.rays.map((r) => r.to)

@@ -31,7 +31,7 @@ export const PRISM_RAYS = PRISM_FAN * 2
 /** Pulses a second while held: each pulse every ray strikes once. A tap is one pulse. */
 export const PRISM_RATE = 4
 /** How long a pulse's light stays once let go, ms. */
-export const PRISM_AFTER_MS = 160
+export const PRISM_AFTER_MS = 420
 /** The nearest the rays may be asked to meet, gibsons: nearer than the bow they would cross inside the hull. */
 export const PRISM_NEAREST_G = 10
 

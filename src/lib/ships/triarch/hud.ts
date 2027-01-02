@@ -181,9 +181,10 @@ export function triarchHudSvg(o: TriarchHudInput): string {
   // ---- the reticle, where the aim falls ------------------------------------------------------------------------
   const ax = o.aim?.x ?? w / 2, ay = o.aim?.y ?? h / 2
   const k = phone ? Math.min(1, (w - 24) / 300) : 1
-  if (o.laserHeld || o.laserGlow > 0) s += prismReticle(ax, ay, o.laserHeld ? o.laserT : 0, k, o.laserHeld ? 1 : o.laserGlow)
+  // The PRISM's reticle stands open at rest, dimmed (the design's 0 s frame); the chain gun's takes its place while it turns.
+  if (o.laserHeld || o.laserGlow > 0) s += prismReticle(ax, ay, o.laserHeld ? o.laserT : 0, k, o.laserHeld ? 1 : 0.5 + 0.5 * o.laserGlow)
   else if (o.gunHeld || o.gunSpeed > 0.02) s += gunReticle(ax, ay, o.gunSpeed, false)
-  else s += `<g opacity="0.7"><circle cx="${f1(ax)}" cy="${f1(ay)}" r="1.4" fill="${WHITE}"/><path d="M${f1(ax - 12)},${f1(ay)} h5 M${f1(ax + 7)},${f1(ay)} h5" stroke="${WHITE}" stroke-width="1.2"/></g>`
+  else s += prismReticle(ax, ay, 0, k, 0.5)
   return `${s}</g>`
 }
 

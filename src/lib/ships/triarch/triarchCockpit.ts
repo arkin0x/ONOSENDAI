@@ -7,14 +7,14 @@
  * The model must have come (data.ts loadTriarch): until then it is empty.
  */
 
-import { Group, Matrix4, type Camera, type Mesh, type MeshBasicMaterial, type WebGLRenderer } from 'three'
+import { Group, Matrix4, Vector3, type Camera, type Mesh, type MeshBasicMaterial, type PerspectiveCamera, type WebGLRenderer } from 'three'
 import type { Cockpit } from '../look/cockpit'
 import { seatDepthClear, seatPartOrder } from '../look/seatDepth'
 import type { ShipFlightState } from '../look/shipFlightState'
 import { turnGun } from '../seatWeapon'
 import type { TriarchLit } from './body'
 import { triarchModule } from './data'
-import { TRIARCH_EYE, TRIARCH_SCALE } from './look'
+import { TRIARCH_EYE, TRIARCH_SCALE, TRIARCH_SEAT_FRAME } from './look'
 import { triarchLit } from './triarchOutside'
 
 export function buildTriarchCockpit(): Cockpit {
@@ -24,8 +24,20 @@ export function buildTriarchCockpit(): Cockpit {
   const body = mod.buildTriarchBody('seat')
   const root = body.group
   root.matrixAutoUpdate = false
-  // The ship from the eye: the eye at the origin, the nose down the look.
-  root.matrix.makeScale(TRIARCH_SCALE, TRIARCH_SCALE, TRIARCH_SCALE).multiply(new Matrix4().makeTranslation(-TRIARCH_EYE[0], -TRIARCH_EYE[1], -TRIARCH_EYE[2]))
+  // The bridge from the eye, framed as the approved pictures are (look.ts TRIARCH_SEAT_FRAME): the eye at the origin, the
+  // design camera's own aim down the look, and its lens's angle whatever the game's lens is: a thing rigid to the
+  // camera seen through a lens of another angle is the same thing drawn wider or narrower across the picture.
+  const aimOf = new Matrix4(), shift = new Matrix4().makeTranslation(-TRIARCH_EYE[0], -TRIARCH_EYE[1], -TRIARCH_EYE[2])
+  const ORIGIN = new Vector3(), UP = new Vector3(0, 1, 0), at = new Vector3()
+  let framedFov = NaN, framedTall = false
+  const frame = (fov: number, tall: boolean): void => {
+    framedFov = fov; framedTall = tall
+    const f = tall ? TRIARCH_SEAT_FRAME.tall : TRIARCH_SEAT_FRAME.wide
+    const k = Math.tan((fov * Math.PI) / 360) / Math.tan((f.fov * Math.PI) / 360)
+    aimOf.lookAt(ORIGIN, at.set(f.aim[0], f.aim[1], f.aim[2]), UP).invert()
+    root.matrix.makeScale(TRIARCH_SCALE * k, TRIARCH_SCALE * k, TRIARCH_SCALE).multiply(aimOf).multiply(shift)
+  }
+  frame(TRIARCH_SEAT_FRAME.wide.fov, false)
   const eyeOf = new Map<Mesh, Matrix4>()
   const partOrder = seatPartOrder()
   let order = 0
@@ -40,7 +52,12 @@ export function buildTriarchCockpit(): Cockpit {
         m.frustumCulled = false
         // After the world's see-through things, so they stay behind the bridge (look/seatDepth.ts).
         m.renderOrder = partOrder(m, order++)
-        m.onBeforeRender = (_r: WebGLRenderer, _s, camera: Camera) => { m.matrixWorld.multiplyMatrices(camera.matrixWorld, eyeOf.get(m)!) }
+        m.onBeforeRender = (_r: WebGLRenderer, _s, camera: Camera) => {
+          // The lens changed (a phone turned, the angle set): framed again for it, every part placed again.
+          const lens = camera as PerspectiveCamera
+          if (lens.isPerspectiveCamera && (lens.fov !== framedFov || (lens.aspect < 1) !== framedTall)) { frame(lens.fov, lens.aspect < 1); place() }
+          m.matrixWorld.multiplyMatrices(camera.matrixWorld, eyeOf.get(m)!)
+        }
       }
       eyeOf.get(m)!.copy(m.matrixWorld)
     })

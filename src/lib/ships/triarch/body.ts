@@ -172,8 +172,12 @@ export function kindOf(mat: number, layer: string): Kind {
 }
 
 const LITE_LAYERS = new Set(['hull', 'pods', 'pylons', 'engines', 'canopy', 'radiators'])
-/** From the seat: the bridge, and what of the ship stands ahead of and round it (nothing behind the bridge is in sight). */
-const SEAT_LAYERS = new Set(['cockpit', 'bridge roof', 'canopy', 'hull', 'detail', 'lights', 'sensors', 'reaction control', 'emitter'])
+/**
+ * From the seat: the bridge and its roof, nothing else, as the approved pictures are drawn (round-3 gen/shots.mjs: only
+ * 'cockpit' and 'bridge roof'): a few strong golden mullions, big clear panes, the gold upper band with its white strip.
+ * The hull's own canopy bars, seen from inside, were a second lattice across the panes.
+ */
+const SEAT_LAYERS = new Set(['cockpit', 'bridge roof'])
 const SEAT_BEHIND = -9
 
 class Pile {
@@ -334,10 +338,10 @@ export function buildTriarchBody(view: TriarchView): TriarchBody {
   for (const p of triarchGroups()) {
     if (lite && !LITE_LAYERS.has(p.layer)) continue
     if (seat && !SEAT_LAYERS.has(p.layer)) continue
-    // Outside, the bridge is seen only through the canopy's smoked glass: its room, never its small lit keys and holograms.
+    // Outside, the bridge is behind the canopy's smoked glass, which is all but dark from there (its 8,000 triangles
+    // were a quarter of the ship, drawn for nothing anyone saw): the room, its roof, its keys and holograms are the seat's.
     const kind = kindOf(p.mat, p.layer)
-    if (!seat && p.layer === 'cockpit' && (kind === 'holo' || kind === 'accent' || kind === 'steady')) continue
-    if (!seat && p.layer === 'bridge roof') continue
+    if (!seat && (p.layer === 'cockpit' || p.layer === 'bridge roof')) continue
     if (seat && kind === 'glass') continue
     if (!seat && kind === 'holo') continue
     // The light ship: one mesh in the chrome, its lights left out but the throats.
@@ -356,9 +360,10 @@ export function buildTriarchBody(view: TriarchView): TriarchBody {
     free.push(() => { geo.dispose(); mat.dispose() })
     return mesh
   }
-  // From the seat the bridge's own room is round you: its chrome a shade calmer, so the gold frames the view and never glares.
-  const chrome = tagged(new MeshStandardMaterial({ vertexColors: true, metalness: 1, roughness: 0.07, envMap: env, envMapIntensity: GAME_ENV * (seat ? 0.8 : 1), side: FrontSide }))
-  const matte = tagged(new MeshStandardMaterial({ vertexColors: true, metalness: 0.3, roughness: 0.58, envMap: env, envMapIntensity: GAME_ENV * (seat ? 1.6 : 0.8), side: FrontSide }))
+  // From the seat the bridge's own room is round you: its frames the hull's own golden chrome, reflections and all, and
+  // its graphite deep (the approved pictures' roof band is near black under its white strip).
+  const chrome = tagged(new MeshStandardMaterial({ vertexColors: true, metalness: 1, roughness: 0.07, envMap: env, envMapIntensity: GAME_ENV, side: FrontSide }))
+  const matte = tagged(new MeshStandardMaterial({ vertexColors: true, metalness: 0.3, roughness: 0.58, envMap: env, envMapIntensity: GAME_ENV * (seat ? 0.55 : 0.8), side: FrontSide }))
   add(piles.chrome, chrome)
   add(piles.matte, matte)
   // The barrels about their own line, so they turn (lib/ships/seatWeapon.ts turnGun).
@@ -367,9 +372,10 @@ export function buildTriarchBody(view: TriarchView): TriarchBody {
   group.add(spin)
   const barrels = add(piles.barrels, chrome, spin, true)
   if (barrels) { barrels.position.set(-TRIARCH_GUN[0], -TRIARCH_GUN[1], 0); materials.pop() }
-  const glass = add(piles.glass, new MeshStandardMaterial({ vertexColors: true, metalness: 1, roughness: 0.04, envMap: env, envMapIntensity: GAME_ENV, transparent: true, opacity: 0.72, depthWrite: false, side: FrontSide, ...NO_BLOOM_BLEND }))
+  const glass = add(piles.glass, new MeshStandardMaterial({ vertexColors: true, metalness: 1, roughness: 0.04, envMap: env, envMapIntensity: GAME_ENV, transparent: true, opacity: 0.95, depthWrite: false, side: FrontSide, ...NO_BLOOM_BLEND }))
   if (glass) glass.renderOrder = 2
-  const light = (): MeshBasicMaterial => new MeshBasicMaterial({ vertexColors: true, toneMapped: false, side: DoubleSide })
+  // The bridge's own lights are crisp from the seat, as the approved pictures draw them: lit, never a haze over the console.
+  const light = (): MeshBasicMaterial => new MeshBasicMaterial({ vertexColors: true, toneMapped: false, side: DoubleSide, ...(seat ? { transparent: true, ...NO_BLOOM_BLEND } : {}) })
   add(piles.steady, light())
   const accentMat = light(), exhaustMat = light()
   add(piles.accent, accentMat)

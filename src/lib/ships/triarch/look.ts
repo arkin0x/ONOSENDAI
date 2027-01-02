@@ -9,6 +9,15 @@ import type { GlowLight } from '../shipGlow'
 /** The pilot's eye on the bridge: the left seat, at avatar eye height over its floor (the model's `eye` mark). */
 export const TRIARCH_EYE: readonly [number, number, number] = [-0.561, 0.7496, -15.234]
 /**
+ * How the bridge is framed from the seat, as the approved pictures are (round-3 gen/shots.mjs seatCam: 13-pilot-seat
+ * on a wide screen, 14-pilot-seat on a phone held upright): where the design's camera aims from the eye, ship units
+ * (a little to starboard, across the wide front panes, the console's arc low in the frame), and its lens's upright angle.
+ */
+export const TRIARCH_SEAT_FRAME = {
+  wide: { aim: [0.45, -0.02, -4] as const, fov: 66 },
+  tall: { aim: [0.16, -0.22, -4] as const, fov: 84 },
+} as const
+/**
  * What it is built about seen from outside: the pilot's place on the long axis, so from behind you it stands square in
  * the picture (the seat is 0.56 to port of the axis, a width nobody sees from 40 gibsons back).
  */

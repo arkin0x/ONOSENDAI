@@ -182,7 +182,7 @@ describe('the drops on the GPU', () => {
     expect(k.home.array[3]).toBe(0)
     expect(k.home.array[4]).toBe(-1)
     // The shader works the flight from the same numbers as lib/terrain/quarry.ts.
-    const u = k.material.uniforms
+    const u = k.material!.uniforms
     expect(u.uAccel.value).toBe(HOME_ACCEL)
     expect(u.uVmax.value).toBe(HOME_MAX_SPEED)
     expect(u.uReduced.value).toBeCloseTo(HOME_REDUCED_MS / 1000)

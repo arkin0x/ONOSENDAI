@@ -10,8 +10,8 @@
  * - EXAMINE's prize pictures and the card's prize corner: the card's record, drawn from PIECE_PRIZE, and drawn again for
  *   a card held from before (MATERIAL_LOOK);
  * - the Beacon Flare's and the Gravity Well's "any block" cell, where it lands on a material: as that material's cell;
- * - a drop (a Hammer's or the Compiler's take, a smash's return, a Quarry Charge's blast, a missile's): dropShape, the
- *   block itself made small.
+ * - a drop (a Hammer's or the Compiler's take, a smash's return, a Quarry Charge's blast, a missile's): dropPiece, the
+ *   piece it places made small, in the field's own metal, glass and glow (terrain/craftMaterial.ts dropCraft).
  * The three made-by-script tables are one look (scripts/material-pictures.mjs), and no surface reads the old flat tile.
  */
 
@@ -27,14 +27,14 @@ import { PIECE_PICTURES, PICTURES_LOOK } from '../piecePictures.gen'
 import { PIECE_PRIZE, PRIZE_LOOK } from '../piecePrize.gen'
 import { MATERIAL_GIFTS, MATERIAL_LOOK, WELL_CORE_GIFTS, WELL_GIFT } from '../materialGifts'
 import { materialTint } from '../materialTints'
-import { materialShape } from '../materialShape'
 import { staleLook } from '../../blueprint/gameBlueprint'
 import { ANY_CYCLE_MS, WELL_CORE_IDS, WELL_CORE_TILES, drawIso } from '../../blueprint/draw'
 import type { FinderView } from '../../blueprint/format'
 import { THUMB_PX } from '../../../hud/ui/Chamfer'
-import { DropField, dropShape } from '../../../scene/quarryDrops'
+import { DropField, dropPiece } from '../../../scene/quarryDrops'
+import { onePiece } from '../craft/one'
+import type { InstancedBufferGeometry, ShaderMaterial } from 'three'
 import { makeDrop } from '../../terrain/quarry'
-import { faceLight } from '../../blueprint/prizeViews'
 
 const MADE = KINDS.filter((k) => crafted(k.id) && PIECE_PICTURES[k.id]).map((k) => k.id)
 const ROOT = join(__dirname, '../../../..')
@@ -137,38 +137,50 @@ describe('every blueprint surface', () => {
 })
 
 describe('a block taken, floating and flying to you', () => {
-  it("a crafted material's drop is its own block made small; any other block's is its tiled cube", () => {
+  it("a crafted material's drop is the piece it places, in the field's own metal, glass and glow; any other block's is its tiled cube", () => {
     for (const id of MADE) {
-      const g = dropShape(id)
+      const g = dropPiece(id), p = onePiece(id)!
       expect(g, String(id)).not.toBeNull()
-      expect(g!.getAttribute('position').count, String(id)).toBe(materialShape(id)!.index.length)
-      expect(g!.getAttribute('color'), String(id)).toBeTruthy()
-      // Every facet of a solid block faces out (the scene draws only front faces): Hullplate's, all of them.
-      if (id === 64) {
-        const p = g!.getAttribute('position').array as Float32Array
-        for (let o = 0; o < p.length; o += 9) {
-          const u = [p[o + 3] - p[o], p[o + 4] - p[o + 1], p[o + 5] - p[o + 2]], w = [p[o + 6] - p[o], p[o + 7] - p[o + 1], p[o + 8] - p[o + 2]]
-          const n = [u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2], u[0] * w[1] - u[1] * w[0]]
-          const m = [0, 1, 2].map((i) => p[o + i] + p[o + 3 + i] + p[o + 6 + i])
-          expect(n[0] * m[0] + n[1] * m[1] + n[2] * m[2], `Hullplate facet ${o / 9} faces out`).toBeGreaterThan(0)
-        }
-      }
-      // In its pictures' colours: each facet's colour as the card draws it (the card's light taken off), never lifted.
-      const pos = g!.getAttribute('position').array as Float32Array, col = g!.getAttribute('color').array as Float32Array, s = materialShape(id)!
-      for (let t = 0; t < s.index.length; t += 3) {
-        const v = s.index[t], at = (i: number): number[] => Array.from(pos.subarray(t * 3 + i, t * 3 + i + 3)), lit = faceLight(at(0), at(3), at(6))
-        for (let k = 0; k < 3; k++) expect(col[t * 3 + k], `${id} facet ${t / 3}`).toBeCloseTo(s.colors[v * 3 + k] * lit, 5)
-      }
+      // The very piece the world places: its metal's and its glass's facets, every one.
+      expect(g!.solid.getIndex()!.count, String(id)).toBe(p.solid.indices.length)
+      expect(g!.glass?.getIndex()!.count ?? 0, String(id)).toBe(p.glass.indices.length)
+      // Read as the craft materials read it: the metal's and glass's own attributes, no flat colours.
+      for (const a of ['aCol', 'aFx', 'aL1', 'aC1']) expect(g!.solid.getAttribute(a), `${id} ${a}`).toBeTruthy()
+      expect(g!.solid.getAttribute('color'), String(id)).toBeUndefined()
     }
-    expect(dropShape(1)).toBeNull()
+    expect(dropPiece(1)).toBeNull()
     const f = new DropField()
     const field = { world: { origin: { x: 1000n, y: 2000n, z: 3000n } }, plane: 0 }
-    f.update(field, [makeDrop(1000n, 2000n, 3000n, 0, 64, Date.now()), makeDrop(1001n, 2000n, 3000n, 0, 1, Date.now())], 1)
-    const hull = f.kinds.get(64)!, rock = f.kinds.get(1)!
-    expect(hull.mesh.geometry.getAttribute('position').count).toBe(dropShape(64)!.getAttribute('position').count)
-    expect(hull.material.vertexColors).toBe(true)
+    f.update(field, [makeDrop(1000n, 2000n, 3000n, 0, 64, Date.now()), makeDrop(1001n, 2000n, 3000n, 0, 66, Date.now()), makeDrop(1002n, 2000n, 3000n, 0, 1, Date.now()), makeDrop(1003n, 2000n, 3000n, 0, 65, Date.now())], 1)
+    const hull = f.kinds.get(64)!, dark = f.kinds.get(66)!, rock = f.kinds.get(1)!
+    // Hullplate in the field's metal (the craft look's fragment, moved as a drop); Darkglass's glass over it, on the same instances.
+    expect(hull.piece[0].geometry.getIndex()!.count).toBe(onePiece(64)!.solid.indices.length)
+    const metal = hull.piece[0].material as ShaderMaterial
+    expect(metal.defines.DROP).toBe('')
+    expect(metal.vertexShader).toContain('dropPose()')
+    expect(metal.fragmentShader).toContain('col *= vDropLight')
+    expect(metal.uniforms.uTime).toBe(f.time)
+    // Within what every GPU takes (16 attributes, counted as declared): three's own three, the piece's, the drop's and its
+    // place (aPlace), on a plain mesh so no instance matrix (four more) is declared.
+    const slots = [...metal.vertexShader.matchAll(/attribute\s+\w+\s+(\w+)/g)].map((m) => m[1]).concat(['position', 'normal', 'uv'])
+    expect(slots).toContain('aPlace')
+    expect(slots.length).toBeLessThanOrEqual(14)
+    for (const m of hull.piece) expect((m as { isInstancedMesh?: boolean }).isInstancedMesh).toBeFalsy()
+    const glass = dark.piece.find((m) => (m.material as ShaderMaterial).defines?.GLASSY === '')!
+    expect(glass).toBeTruthy()
+    for (const m of dark.piece) expect(m.geometry.getAttribute('aDrop')).toBe(dark.drop)
+    // Drawn as many as its kind holds (the holder itself draws nothing).
+    dark.mesh.count = 1
+    glass.onBeforeRender(null as never, null as never, null as never, null as never, null as never, null as never)
+    expect((glass.geometry as InstancedBufferGeometry).instanceCount).toBe(1)
+    expect((dark.mesh.material as { visible: boolean }).visible).toBe(false)
+    // Every crafted kind shares the one pair; a rock keeps its tiled cube and its own shader.
+    for (const m of dark.piece) expect([metal, glass.material]).toContain(m.material)
+    expect(f.kinds.get(65)!.piece[0].material).toBe(metal)
+    expect(rock.piece).toEqual([])
     expect(rock.mesh.geometry.getAttribute('position').count).toBe(24)
-    expect(rock.material.vertexColors).toBe(false)
+    expect((rock.mesh.material as ShaderMaterial).vertexShader).toContain('dropPose()')
+    expect((rock.mesh.material as ShaderMaterial).defines?.DROP).toBeUndefined()
     f.dispose()
   })
 })

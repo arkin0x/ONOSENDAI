@@ -139,13 +139,13 @@ function box(name: string, lo: V3, hi: V3): ShardModel {
 const FACES: Array<[string, V3]> = [['top', [0, 1, 0]], ['side', [1, 0, 0]], ['underside', [0, -1, 0]]]
 const CUBE = box('Cube', [-0.5, 0, -0.5], [0.5, 1, 0.5])
 
-interface Run { stop: number; inside: boolean }
+interface Run { stop: number; inside: boolean; passed: boolean }
 
 /**
  * The sandbox well planted so the walker stands on its face `n`, a cube (a block, or a cube shard) `ahead` gibsons
  * along the way `way` (a tangent way on that face: across, down, or between them), and W held for `ms` at `dt` a frame.
  */
-function runInto(n: V3, way: (a: V3, d: V3) => V3, what: 'block' | 'shard', ms = 3000, dt: number | ((n: number) => number) = 16): Run {
+function runInto(n: V3, way: (a: V3, d: V3) => V3, what: 'block' | 'shard', ms = 3000, dt: number | ((n: number) => number) = 16, wide = false): Run {
   const plane = useCyberspace.getState().plane
   const r = BigInt(SANDBOX_CORES)
   centre = { x: start.x - BigInt(n[0]) * (r + 1n), y: start.y - BigInt(n[1]) * (r + 1n), z: start.z - BigInt(n[2]) * (r + 1n) }
@@ -171,7 +171,14 @@ function runInto(n: V3, way: (a: V3, d: V3) => V3, what: 'block' | 'shard', ms =
   const aim = [p0[0] + w[0] * 2.5, p0[1] + w[1] * 2.5, p0[2] + w[2] * 2.5]
   const cube = { ...cellOf(g, aim[0], aim[1], aim[2]), k: 0 }
   const b = buildsOf(well.id)
-  if (what === 'block') { b.blocks.set(cellKey(cube), 1); b.blocks.set(cellKey({ ...cube, k: 1 }), 1) }
+  // A wide wall: about eleven cells across the way, with no gap (a cell is 0.785 across on r 32).
+  const side = unit3(cross3(way(ax.across, ax.down), unit3(p0)))
+  if (what === 'block' && wide) {
+    for (let s = -12; s <= 12; s++) {
+      const c = { ...cellOf(g, aim[0] + side[0] * s * 0.35, aim[1] + side[1] * s * 0.35, aim[2] + side[2] * s * 0.35), k: 0 }
+      b.blocks.set(cellKey(c), 1); b.blocks.set(cellKey({ ...c, k: 1 }), 1)
+    }
+  } else if (what === 'block') { b.blocks.set(cellKey(cube), 1); b.blocks.set(cellKey({ ...cube, k: 1 }), 1) }
   else b.shards.set(cellKey(cube), 'cube')
   useWellBuilds.setState((s) => ({ version: s.version + 1 }))
   const solid = (f: number, i: number, j: number, k: number): boolean => b.blocks.has(`${f}:${i}:${j}:${k}`)
@@ -211,7 +218,7 @@ function runInto(n: V3, way: (a: V3, d: V3) => V3, what: 'block' | 'shard', ms =
     }
     return least
   }
-  let stop = Infinity, inside = false
+  let stop = Infinity, inside = false, passed = false
   walkKeyDown(key('KeyW'))
   let t = 0, nf = 0
   while (t < ms) {
@@ -222,9 +229,11 @@ function runInto(n: V3, way: (a: V3, d: V3) => V3, what: 'block' | 'shard', ms =
     const u = unit3(p)
     for (const hgt of [0.02, 0.25, 0.5, 0.75, 0.98]) if (inCube([p[0] + u[0] * hgt, p[1] + u[1] * hgt, p[2] + u[2] * hgt])) inside = true
     stop = Math.min(stop, clearance(p))
+    // Past the wall: further along the way than its far face.
+    if ((p[0] - p0[0]) * w[0] + (p[1] - p0[1]) * w[1] + (p[2] - p0[2]) * w[2] > 3.6) passed = true
   }
   walkKeyUp('KeyW')
-  return { stop, inside }
+  return { stop, inside, passed }
 }
 
 const FACE_OF = new Map<string, number>([['1,0,0', 0], ['-1,0,0', 1], ['0,1,0', 2], ['0,-1,0', 3], ['0,0,1', 4], ['0,0,-1', 5]])
@@ -257,6 +266,18 @@ describe('running into a cube on a well: the same stop on every face of the well
       const r = runInto([0, 1, 0], way, what, 10_000, dt)
       rows.push(`${what} top ${wname}@${rate.replace(' ', '')} ${r.stop.toFixed(3)} ${r.inside}`)
       expect(r.inside).toBe(false)
+      expect(r.stop).toBeGreaterThan(BODY_ROOM - 0.01)
+    })
+  }
+})
+
+describe('a wide wall of blocks on a well through long frames: held off it, never through it (the 2027-01-02 browser round)', () => {
+  // A software-drawn browser runs at 2 to 3 frames a second; a phone hitches. The walk's stall cut holds a frame to 0.25 s.
+  for (const dt of [100, 250, 400]) for (const [wname, way] of [WAYS[0], WAYS[2], WAYS[4]]) {
+    it(`frames of ${dt} ms, walking ${wname}, ten seconds: never inside, never past`, () => {
+      const r = runInto([0, 1, 0], way, 'block', 10_000, dt, true)
+      expect(r.inside).toBe(false)
+      expect(r.passed).toBe(false)
       expect(r.stop).toBeGreaterThan(BODY_ROOM - 0.01)
     })
   }

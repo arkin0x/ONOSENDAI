@@ -284,12 +284,13 @@ for (const S of SIZES.length ? SIZES : ['412x915', '1440x900']) {
             const at = await here()
             if (!at || !at.held) { fail(S, `walls ${face}: not on the well`, at); continue }
             // Straight ahead, or aslant: the same wall, walked into at 45 degrees (W and D held), so the walker slides along it.
-            const ahead = at.d.map((x, i) => x + at.f[i] * 2.5)
+            // (Aslant, the wall's middle is as far to the right as ahead, where a walk at 45 degrees meets it.)
+            const ahead = at.d.map((x, i) => x + at.f[i] * 2.5 + (aslant ? at.rt[i] * 2.5 : 0))
             const cell = await cellAt(ahead, at.f.map((x) => -x))
             if (kind === 'blocks') {
               const blocks = {}
-              for (let s = -4; s <= 6; s++) {
-                const c = (await cellAt(ahead.map((x, i) => x + at.rt[i] * s * 0.8), null)).c
+              for (let s = -10; s <= 14; s++) {
+                const c = (await cellAt(ahead.map((x, i) => x + at.rt[i] * s * 0.35), null)).c
                 for (let k = 0; k < 2; k++) blocks[`${c.f}:${c.i}:${c.j}:${k}`] = k ? 4 : 1
               }
               await setBuilds(blocks, {})
@@ -316,8 +317,8 @@ for (const S of SIZES.length ? SIZES : ['412x915', '1440x900']) {
         if (!at || !at.held) { fail(S, `beside ${face}: not on the well`, at); continue }
         // A wall of blocks two high along the walker's right, the way it looks, as in the owner's clip.
         const blocks = {}
-        for (let s = -3; s <= 24; s++) {
-          const p = at.d.map((x, i) => x + at.f[i] * s * 0.7 + at.rt[i] * 1.0)
+        for (let s = -6; s <= 48; s++) {
+          const p = at.d.map((x, i) => x + at.f[i] * s * 0.35 + at.rt[i] * 1.0)
           const c = (await cellAt(p, null)).c
           for (let k = 0; k < 2; k++) blocks[`${c.f}:${c.i}:${c.j}:${k}`] = k ? 4 : 1
         }

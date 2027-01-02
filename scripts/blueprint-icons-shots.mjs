@@ -8,7 +8,7 @@
  *   <LABEL>-<size>-row-<card>.png             each card's row in the list (its thumbnail, its words)
  *   <LABEL>-<size>-ex-<card>-<panel>.png      its EXAMINE sheet: parts (the materials list), iso, views, layers, cut, prize
  *   <LABEL>-<size>-tabs.png                   the category buttons (and <LABEL>-360x800-tabs.png on the phone run)
- *   <LABEL>-<size>-drops-near.png, -drops-fly-<n>.png, and -zoom: blocks taken floating near you and flying in:
+ *   <LABEL>-<size>-drops-near.png (and -zoom), -drops-fly-<n>.png, -drops-eye.png: blocks taken floating near you, flying in close to the eye, floating by the eye:
  *                                             Gridstone, Glowcore, a rare band, and placed materials
  *
  * The owner's way there, clicked as he would: the BAG button in the bottom row, the BLUEPRINTS tab, a category
@@ -183,8 +183,9 @@ for (const name of (process.env.SIZES ?? '412x915,1440x900').split(',')) {
       if (here?.slot && !here.slot.surveyed) { await t.useTerrain.getState().survey(here.slot.key); await new Promise((r) => setTimeout(r, 1500)) }
       const l = c.look ?? [0, 0, -1]
       const ax = Math.abs(l[0]) >= Math.abs(l[2]) ? 0 : 2
-      return { at, ax, sg: l[ax] >= 0 ? 1 : -1 }
+      return { at, ax, sg: l[ax] >= 0 ? 1 : -1, eye: c.eye ? [...c.eye] : null, look: [...l] }
     })
+    console.log(`[${name}] walker ${base.at.map((v) => v.toFixed(1))} eye ${base.eye?.map((v) => v.toFixed(1))} look ${base.look.map((v) => v.toFixed(2))}`)
     // Gridstone (common), Glowcore, a rare band's block, then placed materials: Hullplate, Darkglass, Strut, Coil, Lens.
     const KINDS = [1, 42, 197, 64, 66, 67, 68, 70]
     const scene = (f0, u) => page.evaluate(async ({ base, f0, u, kinds }) => {
@@ -202,20 +203,37 @@ for (const name of (process.env.SIZES ?? '412x915,1440x900').split(',')) {
       t.useTerrain.setState({})
       q.useQuarry.setState({ drops: [], version: q.useQuarry.getState().version + 1 })
       const o = s.world.origin, now = Date.now(), ids = kinds.filter((k) => B.blockKind(k))
-      const made = ids.map((k, i) => { const c = [at[0], at[1] + u, at[2]]; c[ax] += sg * (f0 + (i % 2)); c[side] += i - (ids.length >> 1); return Q.makeDrop(o.x + BigInt(c[0]), o.y + BigInt(c[1]), o.z + BigInt(c[2]), s.plane, k, now) })
+      // From the eye (the camera): f0 cells along the look, a row across it a cell apart, so each is big on screen.
+      const e = base.eye, lk = base.look
+      const across = [-lk[2], 0, lk[0]], n = Math.hypot(across[0], across[2]) || 1
+      const made = ids.map((k, i) => {
+        const c = e && u === 'eye'
+          ? [0, 1, 2].map((a) => Math.round(e[a] + lk[a] * f0 + (across[a] / n) * (i - (ids.length >> 1))))
+          : (() => { const c = [at[0], at[1], at[2]]; c[ax] += sg * (f0 + (i % 2)); c[side] += i - (ids.length >> 1); return c })()
+        if (e && u === 'eye') c[1] = Math.round(e[1] + lk[1] * f0) - 1
+        return Q.makeDrop(o.x + BigInt(c[0]), o.y + BigInt(c[1]), o.z + BigInt(c[2]), s.plane, k, now)
+      })
       q.useQuarry.getState().addLoose(s.owner, made)
-      return ids
+      return { ids, where: made.map((d) => [d.x - o.x, d.y - o.y, d.z - o.z].join(',')).join(' ') }
     }, { base, f0, u, kinds: KINDS })
     const zoom = async (path) => { const v = page.viewportSize(); await page.screenshot({ path, clip: { x: v.width / 6, y: v.height / 2 - v.height / 6, width: (2 * v.width) / 3, height: v.height / 3 }, timeout: 90_000 }) }
-    // Near you, floating: 8 cells off, just outside the reach that pulls them in.
-    const ids = await scene(8, 0)
+    // Near you, floating: 8 cells off, just outside the reach that pulls them in (HOME_RADIUS 7).
+    const near = await scene(8, 0)
+    console.log(`[${name}] near at ${near.where}`)
     await page.waitForTimeout(6000); await dismiss()
     await page.screenshot({ path: `${OUT}/${LABEL}-${name}-drops-near.png`, timeout: 90_000 })
     await zoom(`${OUT}/${LABEL}-${name}-drops-near-zoom.png`)
-    check(name, 'drops floating near', ids.length >= 7, ids.join(' '))
-    // Flying in: 5 cells off, inside the reach, a burst of pictures as they come.
-    await scene(5, 0)
-    for (let n = 0; n < 4; n++) { await zoom(`${OUT}/${LABEL}-${name}-drops-fly-${n}.png`); await page.waitForTimeout(120) }
+    check(name, 'drops floating near', near.ids.length >= 7, near.ids.join(' '))
+    // Close to the eye, a row across the view a few cells out: big enough on screen to see each one's shape. Within
+    // the reach they set off for you at once, so these are in flight: a burst of pictures as they come.
+    const fly = await scene(4, 'eye')
+    console.log(`[${name}] in flight from ${fly.where}`)
+    for (let n = 0; n < 6; n++) await page.screenshot({ path: `${OUT}/${LABEL}-${name}-drops-fly-${n}.png`, timeout: 90_000 })
+    // And out of the reach, the same row farther along the look, floating, when the eye is far enough behind you.
+    const far = await scene(Math.max(4, Math.hypot(...[0, 1, 2].map((a) => (base.eye?.[a] ?? 0) - base.at[a])) - 9), 'eye')
+    console.log(`[${name}] floating by the eye at ${far.where}`)
+    await page.waitForTimeout(3000)
+    await page.screenshot({ path: `${OUT}/${LABEL}-${name}-drops-eye.png`, timeout: 90_000 })
   }
   await ctx.close()
 }

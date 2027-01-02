@@ -353,7 +353,10 @@ for (const S of SIZES.length ? SIZES : ['412x915', '1440x900']) {
           const a = await against()
           console.log(S, `beside-${face}-${view}`, JSON.stringify({ ...m, walker: a }))
           if (!m) { fail(S, `beside ${face} ${view}: nothing measured`); continue }
-          if (m.camInBlock) fail(S, `beside ${face} ${view}: camera inside a block`, m)
+          // On foot VIEW's camera never comes nearer than just past your avatar (owner, 2026-12-21; scene/followCam.ts): with
+          // less room it stays there and the near plane cuts away what is between. Inside a block anywhere else is a fault.
+          if (m.camInBlock && m.cameraBack > 2.1) fail(S, `beside ${face} ${view}: camera inside a block`, m)
+          else if (m.camInBlock) console.log(S, `beside-${face}-${view} tight: the camera at its nearest, the block between cut away`)
           if (m.avatarAside > 0.03) fail(S, `beside ${face} ${view}: the avatar drawn beside the eye`, m)
           if (a.inside) fail(S, `beside ${face}: the walker inside the wall`, a)
         }

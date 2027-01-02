@@ -987,7 +987,8 @@ body {
   /* Across, not one chip to a row (owner, 2027-01-02: "not every chip needs to be on its own row. they are supposed to
      stack across to save space"): the chips stand side by side left to right in the groups' order and wrap onto a new
      row only where the row runs out of room. The room: clear of the middle of the screen, of a lap timer centered at
-     the top (about 170px wide; on a narrow phone it moves under the compass, so the chips may come near the middle),
+     the top (about 170px wide, and the room it keeps round it; on a narrow phone it moves under the compass, so the
+     chips may come near the middle),
      and of the compass's corner. */
   display: flex;
   flex-direction: row;
@@ -995,7 +996,7 @@ body {
   align-items: flex-start;
   align-content: flex-start;
   gap: 8px 6px;
-  --instruments-across: max(calc(50vw - 92px - var(--instruments-x)), min(calc(50vw - 6px - var(--instruments-x)), 190px));
+  --instruments-across: max(calc(50vw - 104px - var(--instruments-x)), min(calc(50vw - 6px - var(--instruments-x)), 190px));
   max-width: min(var(--instruments-across), calc(100vw - var(--instruments-x) - var(--compass-reserve) - var(--hud-shift-l, 0px) - var(--hud-shift-r, 0px)));
 }
 /* Every chip, card and toast keeps the size it had (a card's words on as few lines as before): none is squeezed to the

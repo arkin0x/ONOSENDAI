@@ -250,6 +250,9 @@ for (const screen of SCREENS.filter((x) => !wanted.length || wanted.includes(x.n
       ;({ hits, passing } = cross(got.boxes))
     }
     const { boxes, gone, vw, vh } = got
+    // On foot the walker's own HUD holds its buttons inside its rows (the bottom row round the menu and chat): only what
+    // crosses the top-left chips (or a marker on the edge) counts there.
+    if (foot) hits = hits.filter((h) => /chip |marker /.test(h))
     if (passing.length) console.log(`[${name}]   ${where}: a marker on its place passes under: ${passing.join(', ')}`)
     const off = boxes.filter((b) => b.x < -0.5 || b.y < -0.5 || b.x + b.w > vw + 0.5 || b.y + b.h > vh + 0.5).map((b) => b.part)
     const shown = Object.entries(gone).filter(([, v]) => v).map(([k]) => k)

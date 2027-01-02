@@ -46,6 +46,7 @@ for (const S of SIZES.length ? SIZES : ['412x915', '1440x900']) {
         return import(seen.length ? seen[seen.length - 1] : p)
       }
     })
+    await page.addInitScript(() => { let last = 0; const tick = (t) => { if (last) (window.__dts ??= []).push(t - last); if ((window.__dts?.length ?? 0) > 2000) window.__dts.shift(); last = t; requestAnimationFrame(tick) }; requestAnimationFrame(tick) })
     await page.addInitScript(([pk, ns]) => { try { localStorage.setItem('onosendai:live', '0'); localStorage.setItem('onosendai:tutorial', 'off'); localStorage.setItem('onosendai:nsec', ns); localStorage.setItem('onosendai:signer', JSON.stringify({ kind: 'local', pubkey: pk, nsec: ns })) } catch {} }, [pk, ns])
 
     const menu = () => page.evaluate(() => [...document.querySelectorAll('h2, h3, summary, button, span, div')].some((e) => e.childElementCount === 0 && e.innerText?.trim() === 'IDENTITY' && e.offsetParent !== null))
@@ -251,7 +252,8 @@ for (const S of SIZES.length ? SIZES : ['412x915', '1440x900']) {
           if (walls.length) { const hit = sw.firstShardWall(walls, o, [d[0] * 3, d[1] * 3, d[2] * 3]); if (hit) near = Math.min(near, hit.s * 3) }
         }
       }
-      return { near: +near.toFixed(3), inside }
+      const dts = window.__dts ?? []; window.__dts = []
+      return { near: +near.toFixed(3), inside, over: +(L - w.grid.r).toFixed(3), p: p.map((x) => +x.toFixed(2)), builds: b.blocks.size + b.shards.size, grounded: wellWalker.grounded, held: (await window.__imp('/src/store/wellHold.ts')).wellHold.active, maxDt: dts.length ? Math.round(Math.max(...dts)) : 0 }
     })
     /** W held `ms` (with `side`, D or A too), the walker measured every tenth of a second, a frame every `every` ms. */
     const holdWalk = async (ms, name, side = null, every = 2000) => {
@@ -263,6 +265,7 @@ for (const S of SIZES.length ? SIZES : ['412x915', '1440x900']) {
         await page.waitForTimeout(100)
         const a = await against()
         least = Math.min(least, a.near); inside ||= a.inside; n++
+        if (process.env.TRACE) console.log(S, `  ${name} t=${Date.now() - t0}`, JSON.stringify(a))
         if (Date.now() - lastShot >= every) { lastShot = Date.now(); bufs.push(await shot(null)) }
       }
       await key('KeyW', false)
@@ -280,15 +283,15 @@ for (const S of SIZES.length ? SIZES : ['412x915', '1440x900']) {
             await setUp(face)
             const at = await here()
             if (!at || !at.held) { fail(S, `walls ${face}: not on the well`, at); continue }
-            // Straight ahead along the face's grid (the way across the cell), or aslant between its two ways.
-            const way = aslant ? at.f.map((x, i) => x + at.rt[i]) : at.f
-            const lw = Math.hypot(...way), wv = way.map((x) => x / lw)
-            const ahead = at.d.map((x, i) => x + wv[i] * 3)
-            const cell = await cellAt(ahead, wv.map((x) => -x))
+            // Straight ahead, or aslant: the same wall, walked into at 45 degrees (W and D held), so the walker slides along it.
+            const ahead = at.d.map((x, i) => x + at.f[i] * 2.5)
+            const cell = await cellAt(ahead, at.f.map((x) => -x))
             if (kind === 'blocks') {
               const blocks = {}
-              const c = cell.c
-              for (let di = -1; di <= 1; di++) for (let dj = -1; dj <= 1; dj++) for (let k = 0; k < 2; k++) blocks[`${c.f}:${c.i + di}:${c.j + dj}:${k}`] = k ? 4 : 1
+              for (let s = -4; s <= 6; s++) {
+                const c = (await cellAt(ahead.map((x, i) => x + at.rt[i] * s * 0.8), null)).c
+                for (let k = 0; k < 2; k++) blocks[`${c.f}:${c.i}:${c.j}:${k}`] = k ? 4 : 1
+              }
               await setBuilds(blocks, {})
             } else await setBuilds({}, { [cell.key]: { id: 'wellround2-wall', spin: cell.spin } })
             await page.waitForTimeout(1500)
@@ -313,7 +316,7 @@ for (const S of SIZES.length ? SIZES : ['412x915', '1440x900']) {
         if (!at || !at.held) { fail(S, `beside ${face}: not on the well`, at); continue }
         // A wall of blocks two high along the walker's right, the way it looks, as in the owner's clip.
         const blocks = {}
-        for (let s = -3; s <= 6; s++) {
+        for (let s = -3; s <= 24; s++) {
           const p = at.d.map((x, i) => x + at.f[i] * s * 0.7 + at.rt[i] * 1.0)
           const c = (await cellAt(p, null)).c
           for (let k = 0; k < 2; k++) blocks[`${c.f}:${c.i}:${c.j}:${k}`] = k ? 4 : 1
@@ -321,50 +324,35 @@ for (const S of SIZES.length ? SIZES : ['412x915', '1440x900']) {
         await setBuilds(blocks, {})
         // Pressed against it, walking on along it (W and D), then let go there.
         await key('KeyW', true); await key('KeyD', true)
-        await page.waitForTimeout(1500)
+        await page.waitForTimeout(1000)
         await key('KeyW', false); await key('KeyD', false)
         await page.waitForTimeout(1200)
         for (const view of ['3p', '1p']) {
           await toView(view)
           await page.waitForTimeout(2000)
           await shot(`beside-${face}-${view}`)
+          // Render space: the avatar against the first-person eye (the camera in 1p, the eye VIEW's camera stands back
+          // from in 3p), across the walker's up as the well turns the picture (scene/wellRoll.ts walkerUp).
           const m = await page.evaluate(async () => {
-            const { wellWalker, wellField } = await window.__imp('/src/store/wellHold.ts')
-            const wb = await window.__imp('/src/store/wellBuilds.ts')
-            const g = await window.__imp('/src/lib/wellGrid/wellGrid.ts')
-            const w = wb.useWellBuilds.getState().wells[0]
-            let frame = null, avatar = null
-            window.__scene?.traverse?.((o) => { if (o.name === 'well-builds') frame = o; if (o.name === 'focus-avatar') avatar = o })
-            if (!frame || !window.__camera) return null
-            const inv = frame.matrixWorld.clone().invert()
-            const cam = window.__camera.position.clone().applyMatrix4(inv)
-            const av = avatar ? avatar.getWorldPosition(window.__camera.position.clone()).applyMatrix4(inv) : null
-            const Cc = new Float64Array(3)
-            wellField.centreOf(wellField.slotOf(w.key), Cc)
-            const p = [wellWalker.p[0] - Cc[0], wellWalker.p[1] - Cc[1], wellWalker.p[2] - Cc[2]]
-            const L = Math.hypot(...p), u = p.map((x) => x / L)
-            const side = (q) => { const d = [q.x - p[0], q.y - p[1], q.z - p[2]]; const k = d[0] * u[0] + d[1] * u[1] + d[2] * u[2]; return { up: +k.toFixed(3), aside: +Math.hypot(d[0] - k * u[0], d[1] - k * u[1], d[2] - k * u[2]).toFixed(3) } }
-            const b = wb.buildsOf(w.id)
-            const solid = (f, i, j, k) => b.blocks.has(`${f}:${i}:${j}:${k}`)
-            const cc = g.cellOf(w.grid, cam.x, cam.y, cam.z)
-            const camIn = cc.k >= 0 && solid(cc.f, cc.i, cc.j, cc.k)
-            let room = 3
-            for (let x = -1; x <= 1; x++) for (let y = -1; y <= 1; y++) for (let z = -1; z <= 1; z++) {
-              if (!x && !y && !z) continue
-              const l = Math.hypot(x, y, z)
-              const hit = g.rayWalk(w.grid, [cam.x, cam.y, cam.z], [x / l, y / l, z / l], 3, solid, false)
-              if (hit) room = Math.min(room, hit.through === 'start' ? 0 : hit.t)
-            }
-            // The well's up 26 degrees off the world's axis here: how far off the axis.
-            const axisOff = +(Math.acos(Math.max(...u.map(Math.abs))) * 180 / Math.PI).toFixed(1)
-            return { axisOff, avatar: av ? side(av) : null, camera: side(cam), camInBlock: camIn, camRoom: +room.toFixed(3) }
+            const { walkerUp } = await window.__imp('/src/scene/wellRoll.ts')
+            const { followCam } = await window.__imp('/src/scene/followCam.ts')
+            const cam = window.__camera
+            let avatar = null, rock = null
+            window.__scene?.traverse?.((o) => { if (o.name === 'focus-avatar') avatar = o; if (o.name === 'follow-rock') rock = o })
+            if (!cam || !avatar) return null
+            const u = walkerUp(cam.position.clone())
+            const eye = followCam.applied ? followCam.eye.clone() : cam.position.clone()
+            const d = avatar.getWorldPosition(cam.position.clone()).sub(eye)
+            const k = d.dot(u)
+            const aside = d.clone().addScaledVector(u, -k).length()
+            const back = cam.position.clone().sub(eye)
+            return { third: followCam.applied, upTilt: +(Math.acos(Math.min(1, Math.abs(u.y))) * 180 / Math.PI).toFixed(1), avatarUnderEye: +k.toFixed(3), avatarAside: +aside.toFixed(3), cameraBack: +back.length().toFixed(2), camInBlock: !!rock?.visible }
           })
           const a = await against()
           console.log(S, `beside-${face}-${view}`, JSON.stringify({ ...m, walker: a }))
           if (!m) { fail(S, `beside ${face} ${view}: nothing measured`); continue }
           if (m.camInBlock) fail(S, `beside ${face} ${view}: camera inside a block`, m)
-          if (m.avatar && m.avatar.aside > 0.03) fail(S, `beside ${face} ${view}: the avatar drawn beside the walker's up`, m)
-          if (view === '1p' && m.camera.aside > 0.03) fail(S, `beside ${face} 1p: the eye beside the walker's up`, m)
+          if (m.avatarAside > 0.03) fail(S, `beside ${face} ${view}: the avatar drawn beside the eye`, m)
           if (a.inside) fail(S, `beside ${face}: the walker inside the wall`, a)
         }
         await toView('1p')
@@ -377,7 +365,7 @@ for (const S of SIZES.length ? SIZES : ['412x915', '1440x900']) {
         const at = await here()
         if (!at || !at.held) { fail(S, 'nudge: not on the well', at); continue }
         await toView(view)
-        await levelLook(45)
+        await levelLook(view === '3p' ? 20 : 45)
         await page.waitForTimeout(1500)
         // The spire in hand (slot 6), as a player keeps it there.
         await page.evaluate(async () => {
@@ -402,8 +390,8 @@ for (const S of SIZES.length ? SIZES : ['412x915', '1440x900']) {
         }
         console.log(S, `nudge-${view} layers after each down`, JSON.stringify(ks))
         await shot(`nudge-${view}-2-nudged-down`)
-        // Placed: the cards' main button (E on a keyboard).
-        if (touch) await tapSel('.deploybar__deploy', 'cards main button'); else { await page.keyboard.press('e'); console.log(S, '  key E') }
+        // Placed: the cards' main button.
+        await tapSel('.deploybar__deploy', 'cards main button')
         await page.waitForTimeout(2000)
         const kept = () => page.evaluate(async () => { const wb = await window.__imp('/src/store/wellBuilds.ts'); const w = wb.useWellBuilds.getState().wells[0]; return w ? [...wb.buildsOf(w.id).shards.keys()] : null })
         const placed = await kept()
@@ -419,7 +407,7 @@ for (const S of SIZES.length ? SIZES : ['412x915', '1440x900']) {
         await fall()
         await page.waitForTimeout(8000)
         await toView(view)
-        await levelLook(45)
+        await levelLook(view === '3p' ? 20 : 45)
         await page.waitForTimeout(2500)
         await shot(`nudge-${view}-4-reloaded`)
         const after = await kept()

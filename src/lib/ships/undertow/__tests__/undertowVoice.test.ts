@@ -4,7 +4,7 @@
  */
 import { existsSync, readFileSync, statSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
-import { BRAKE_OPEN_AT, BRAKE_REARM_AT, ENGINE_TRIM_DB, HUM_CUT, LAND_PLAIN, LAND_SCRAPE_FROM, LAND_SOFT, LIP_PAN, ROUGH_CUT, RUSH_CUT_TOP, RUSH_FROM, SAG_DROP, SCRAPE_CUT, THRUST_CUT_TOP, UNDERTOW_CHOIR, brakeOpens, choirMix, landThud, undertowSound, type ChoirInput } from '../undertowVoice'
+import { BRAKE_OPEN_AT, BRAKE_REARM_AT, BRAKE_WOOSH, ENGINE_TRIM_DB, HUM_CUT, LAND_PLAIN, LAND_SCRAPE_FROM, LAND_SOFT, LIP_PAN, ROUGH_CUT, RUSH_CUT_TOP, RUSH_FROM, SAG_DROP, SCRAPE_CUT, THRUST_CUT_TOP, UNDERTOW_CHOIR, brakeOpens, brakeWoosh, choirMix, landThud, undertowSound, type ChoirInput } from '../undertowVoice'
 
 const at = (o: Partial<ChoirInput>): ChoirInput => ({ speed: 0, top: 256, accel: 0, squeeze: 0, brakeL: 0, brakeR: 0, lip: 0, lipSide: 0, sag: 0, life: 1, ...o })
 
@@ -109,6 +109,46 @@ describe('the airbrakes and the lip', () => {
     expect(right.brakeLGain).toBe(0)
     expect(right.brakeRGain).toBeGreaterThan(0.4)
     expect(choirMix(at({ speed: 0, brakeL: 1 })).brakeLGain).toBeLessThan(0.15)
+  })
+  it('the woosh follows the panel: silent folded and at rest, louder, higher and brighter all the way out, never shrill', () => {
+    // Folded, or with no air over it, there is no woosh at all.
+    for (const x of [0, 0.3, 1]) expect(brakeWoosh(0, x).gain).toBe(0)
+    for (const d of [0, 0.5, 1]) expect(brakeWoosh(d, 0).gain).toBe(0)
+    expect(brakeWoosh(1, 1).gain).toBeCloseTo(1, 6)
+    for (const x of [0.25, 0.6, 1]) {
+      let last = brakeWoosh(0, x)
+      expect(last.rate).toBeCloseTo(BRAKE_WOOSH.rate.low * (0.92 + 0.08 * x), 6)
+      expect(last.cutoff).toBeCloseTo(BRAKE_WOOSH.cut.low, 6)
+      for (let d = 0.05; d <= 1.0001; d += 0.05) {
+        const w = brakeWoosh(d, x)
+        expect(w.gain).toBeGreaterThan(last.gain)
+        expect(w.rate).toBeGreaterThan(last.rate)
+        expect(w.cutoff).toBeGreaterThan(last.cutoff)
+        last = w
+      }
+      expect(last.rate).toBeCloseTo(BRAKE_WOOSH.rate.full * (0.92 + 0.08 * x), 6)
+      expect(last.cutoff).toBeCloseTo(BRAKE_WOOSH.cut.full, 6)
+    }
+    // A little out it is low and soft: well under half the level, under the recording's own pitch, its low-pass low.
+    const little = brakeWoosh(0.2, 1)
+    expect(little.gain).toBeLessThan(0.2)
+    expect(little.rate).toBeLessThan(0.85)
+    expect(little.cutoff).toBeLessThan(400)
+    // More speed is more air over the same panel.
+    expect(brakeWoosh(1, 0.5).gain).toBeLessThan(brakeWoosh(1, 1).gain)
+    // Never shrill: the pitch is at most a little over the recording's own, the low-pass well under 3 kHz.
+    expect(BRAKE_WOOSH.rate.full).toBeLessThanOrEqual(1.25)
+    expect(BRAKE_WOOSH.cut.full).toBeLessThan(3000)
+    // Out of range and not-a-number inputs are held.
+    for (const w of [brakeWoosh(NaN, NaN), brakeWoosh(7, 9), brakeWoosh(-1, -1)]) for (const v of Object.values(w)) expect(Number.isFinite(v)).toBe(true)
+    expect(brakeWoosh(7, 9)).toEqual(brakeWoosh(1, 1))
+  })
+  it('each panel has its own woosh in the mix', () => {
+    const m = choirMix(at({ speed: 256, brakeL: 1, brakeR: 0.3 }))
+    expect(m.brakeLGain).toBeGreaterThan(m.brakeRGain)
+    expect(m.brakeLRate).toBeGreaterThan(m.brakeRRate)
+    expect(m.brakeLCutoff).toBeGreaterThan(m.brakeRCutoff)
+    expect(m.brakeLCutoff).toBeCloseTo(BRAKE_WOOSH.cut.full, 6)
   })
   it('an opening is heard once as the panel passes the mark, and again only after it has folded', () => {
     let armed = true
@@ -228,7 +268,7 @@ describe('the files', () => {
     expect(bytes).toBeLessThan(1_500_000)
     expect(notice).toContain('`public/audio/undertow/`')
     expect(notice).toContain('public/audio/undertow/CREDITS.md')
-    for (const n of ['144559', '125168', '849949', '173991', '685077', '234537', '453637', '20108', '819581', '383794', '104361', '139970', '131599', '262509', '653294', '406493', '392008', '384701', '131302', '504865']) expect(credits).toContain(`| ${n} |`)
+    for (const n of ['144559', '125168', '849949', '173991', '685077', '234537', '453637', '82267', '94127', '406197', '383794', '104361', '139970', '131599', '262509', '653294', '406493', '392008', '384701', '131302', '504865']) expect(credits).toContain(`| ${n} |`)
     expect(credits).not.toMatch(/mixkit\.co/)
   })
   it('each loop turns inside its file', () => {

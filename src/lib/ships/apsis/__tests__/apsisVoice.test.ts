@@ -5,8 +5,8 @@
  */
 import { existsSync, readFileSync, statSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
-import { BRAKE_PAN, LIP_PAN, RUSH_FROM, SAG_DROP, type ChoirInput } from '../../undertow/undertowVoice'
-import { APSIS_VOICE, BEAT_DEPTH, BEAT_MERGE_FROM, BEAT_REST_HZ, BEAT_TOP_HZ, SWELL_LEAN, apsisMix, apsisSound, beatShape, beatSide } from '../apsisVoice'
+import { BRAKE_PAN, BRAKE_WOOSH, LIP_PAN, RUSH_FROM, SAG_DROP, brakeWoosh, type ChoirInput } from '../../undertow/undertowVoice'
+import { APSIS_VOICE, APSIS_WOOSH, BEAT_DEPTH, BEAT_MERGE_FROM, BEAT_REST_HZ, BEAT_TOP_HZ, SWELL_LEAN, apsisMix, apsisSound, beatShape, beatSide } from '../apsisVoice'
 
 const at = (o: Partial<ChoirInput>): ChoirInput => ({ speed: 0, top: 256, accel: 0, squeeze: 0, brakeL: 0, brakeR: 0, lip: 0, lipSide: 0, sag: 0, life: 1, ...o })
 const mix = (o: Partial<ChoirInput>) => apsisMix(at(o))
@@ -115,6 +115,25 @@ describe('the rush, the airbrakes and the lip', () => {
     expect(APSIS_VOICE.loops.brakeR.pan).toBe(BRAKE_PAN)
     expect(APSIS_VOICE.loops.brakeL.file).toBe(APSIS_VOICE.loops.brakeR.file)
     expect(APSIS_VOICE.loops.brakeR.offset).toBeGreaterThan(0)
+  })
+  it('the woosh is APSIS\'s own: it follows each panel (pitch, low-pass, level) through a low-pass of its own', () => {
+    expect(APSIS_WOOSH).not.toEqual(BRAKE_WOOSH)
+    expect(APSIS_WOOSH.cut.full).toBeLessThan(3000)
+    let last = mix({ speed: 256, brakeL: 0 }).layers.brakeL
+    expect(last.gain).toBe(0)
+    for (let d = 0.1; d <= 1.0001; d += 0.1) {
+      const w = mix({ speed: 256, brakeL: d }).layers.brakeL
+      expect(w.gain).toBeGreaterThan(last.gain)
+      expect(w.rate).toBeGreaterThan(last.rate)
+      expect(w.cutoff!).toBeGreaterThan(last.cutoff!)
+      last = w
+    }
+    expect(mix({ speed: 256, brakeL: 1 }).layers.brakeL).toEqual(brakeWoosh(1, 1, APSIS_WOOSH))
+    for (const k of ['brakeL', 'brakeR'] as const) {
+      expect(APSIS_VOICE.loops[k].lowpass).toEqual([APSIS_WOOSH.q])
+      expect(APSIS_VOICE.loops[k].file).toContain('brake-woosh-loop.mp3')
+    }
+    expect(APSIS_VOICE.shots.brakeOpen.file).toContain('brake-chunk.mp3')
   })
   it('the lip scrapes on its side', () => {
     expect(mix({ speed: 200 }).layers.scrape.gain).toBe(0)

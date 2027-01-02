@@ -11,7 +11,7 @@
  * | the rough swell | the same hall's upper air | comes in as the cushion is squeezed, beating with the swell |
  * | the thrust | the ventilation hall at full power and a dam's spillway, low-passed | its gain and its brightness follow ACCEL's spool at once, and it beats a little with the swell |
  * | the rush | desert wind | silent under RUSH_FROM gibsons a second, full at the top speed |
- * | the airbrakes | a burst of compressed air as a panel opens, a wind turbine's blades overhead while it is out | each panel in its own ear |
+ * | the airbrakes | a chunk as a panel opens (a mechanical clank, then a boot shut on its strut), and a woosh of air while it is out (an air vent, a ventilation outlet), low-passed (APSIS_WOOSH) | each panel in its own ear; the woosh is silent folded, low and soft a little out, fuller and higher fully out, and only at speed |
  * | the lip | metal dragged on metal | while the hull scrapes a wall's lip, on that side |
  * | one-shots | the start (a helicopter's turbine spooling up), a landing (the swell sagging under it), a jump | once each |
  *
@@ -28,7 +28,7 @@ import { FALL_S, RISE_S, shotsFor } from '../hornet/hornetVoice'
 import type { ShipFlightState } from '../look/shipFlightState'
 import { shipSoundAllowed, type ShipSound } from '../sound/shipSound'
 import { undertowLive } from '../undertow/state'
-import { BRAKE_PAN, BRAKE_REARM_AT, LAND_GAP_S, LIP_PAN, RUSH_FROM, SAG_DROP, SAG_S, brakeOpens, type ChoirInput, type ChoirShot } from '../undertow/undertowVoice'
+import { BRAKE_PAN, BRAKE_REARM_AT, BRAKE_WOOSH, LAND_GAP_S, LIP_PAN, RUSH_FROM, SAG_DROP, SAG_S, brakeOpens, brakeWoosh, type BrakeWooshDef, type ChoirInput, type ChoirShot } from '../undertow/undertowVoice'
 
 const clamp01 = (n: number): number => (Number.isFinite(n) ? Math.min(1, Math.max(0, n)) : 0)
 const clamp11 = (n: number): number => (Number.isFinite(n) ? Math.min(1, Math.max(-1, n)) : 0)
@@ -358,21 +358,24 @@ export function makeHoverVoice<K extends string>(def: HoverVoiceDef<K>): ShipSou
   }
 }
 
-/** What every hovercraft's wind, airbrakes and lip do, the same as UNDERTOW's (undertowVoice.ts choirMix). Plain. */
-export function hoverCommonMix(i: ChoirInput): { x: number; rush: HoverLayerMix; brakeL: HoverLayerMix; brakeR: HoverLayerMix; scrape: HoverLayerMix } {
+/**
+ * What every hovercraft's wind, airbrakes and lip do, the same as UNDERTOW's (undertowVoice.ts choirMix), each craft
+ * with its own airbrake woosh (`woosh`: its pitches and low-passes; undertowVoice.ts brakeWoosh). Plain.
+ */
+export function hoverCommonMix(i: ChoirInput, woosh: BrakeWooshDef = BRAKE_WOOSH): { x: number; rush: HoverLayerMix; brakeL: HoverLayerMix; brakeR: HoverLayerMix; scrape: HoverLayerMix } {
   const top = i.top > 0 ? i.top : 256
   const speed = Number.isFinite(i.speed) ? Math.abs(i.speed) : 0
   const x = clamp01(speed / top), life = clamp01(i.life)
   // The rush: nothing under RUSH_FROM, all of it at the top speed.
   const r = clamp01((speed - RUSH_FROM) / Math.max(1, top - RUSH_FROM))
-  // The airbrakes: a panel out in still air is silent; at speed it buffets.
-  const wind = 0.1 + 0.9 * Math.pow(x, 1.2)
+  // The airbrakes: each panel's woosh by how far it is out (silent folded, and in still air).
+  const wl = brakeWoosh(i.brakeL, x, woosh), wr = brakeWoosh(i.brakeR, x, woosh)
   const lip = clamp01(i.lip)
   return {
     x,
     rush: { rate: 0.85 + 0.3 * r, gain: Math.pow(r, 1.4) * life, cutoff: 1600 * Math.pow(10000 / 1600, r) },
-    brakeL: { rate: 0.85 + 0.3 * x, gain: Math.pow(clamp01(i.brakeL), 0.8) * wind * life },
-    brakeR: { rate: 0.85 + 0.3 * x, gain: Math.pow(clamp01(i.brakeR), 0.8) * wind * life },
+    brakeL: { rate: wl.rate, gain: wl.gain * life, cutoff: wl.cutoff },
+    brakeR: { rate: wr.rate, gain: wr.gain * life, cutoff: wr.cutoff },
     scrape: { rate: 0.85 + 0.35 * x, gain: lip * (0.35 + 0.65 * x) * life, pan: LIP_PAN * Math.sign(clamp11(i.lipSide)) },
   }
 }
@@ -391,12 +394,14 @@ export const BEAT_ACCEL = 0.25
 /** How deep the beat is (0.82: between beats the swell is at 18%), and the share of the top speed from which it runs together. */
 export const BEAT_DEPTH = 0.82
 export const BEAT_MERGE_FROM = 0.6
+/** APSIS's airbrake woosh: turbine air, the lightest of the three (still low-passed well under a hiss). */
+export const APSIS_WOOSH: BrakeWooshDef = { rate: { low: 0.8, full: 1.25 }, cut: { low: 420, full: 2600 }, q: 3.5 }
 /** The swell has no note to raise: its pitch only leans up this much from rest to the top speed. */
 export const SWELL_LEAN = 0.12
 
 /** Every APSIS layer's pitch, gain and brightness for a frame of the craft, and the beat. Plain, for tests. */
 export function apsisMix(i: ChoirInput): HoverMix<ApsisLoop> & { beat: HoverBeatMix } {
-  const c = hoverCommonMix(i), x = c.x
+  const c = hoverCommonMix(i, APSIS_WOOSH), x = c.x
   const a = clamp01(i.accel), sq = clamp11(i.squeeze), sag = clamp01(i.sag), life = clamp01(i.life)
   const up = Math.max(0, sq), light = Math.max(0, -sq)
   // The beat: quicker with speed, a little quicker at once on ACCEL; a landing slows it as the swell sags.
@@ -424,16 +429,17 @@ export const APSIS_VOICE: HoverVoiceDef<ApsisLoop> = {
     // ACCEL is answered at once: the thrust never waits on the speed's own easing.
     thrust: { file: `${A}thrust-loop.mp3`, loopStart: 3, loopEnd: 9, level: 0.66, lowpass: [1.0, 0.707], beat: 0.55, tau: { gain: 0.04, rate: 0.08 } },
     rush: { file: `${A}rush-loop.mp3`, loopStart: 3, loopEnd: 9, level: 0.5, lowpass: [0.707], tau: { gain: 0.12, rate: 0.15 } },
-    // The right airbrake starts further round the same loop, so the two sides are never the same wind.
-    brakeL: { file: `${A}brake-buffet-loop.mp3`, loopStart: 3, loopEnd: 9, level: 0.6, pan: -BRAKE_PAN, tau: { gain: 0.05, rate: 0.15 } },
-    brakeR: { file: `${A}brake-buffet-loop.mp3`, loopStart: 3, loopEnd: 9, level: 0.6, offset: 2.7, pan: BRAKE_PAN, tau: { gain: 0.05, rate: 0.15 } },
+    // The right airbrake starts further round the same loop, so the two sides are never the same air. Each follows
+    // its own panel: pitch, low-pass and level together, eased.
+    brakeL: { file: `${A}brake-woosh-loop.mp3`, loopStart: 3, loopEnd: 9, level: 0.49, lowpass: [APSIS_WOOSH.q], pan: -BRAKE_PAN, tau: { gain: 0.05, rate: 0.08, cutoff: 0.06 } },
+    brakeR: { file: `${A}brake-woosh-loop.mp3`, loopStart: 3, loopEnd: 9, level: 0.49, offset: 2.7, lowpass: [APSIS_WOOSH.q], pan: BRAKE_PAN, tau: { gain: 0.05, rate: 0.08, cutoff: 0.06 } },
     scrape: { file: `${A}lip-scrape-loop.mp3`, loopStart: 2, loopEnd: 6, level: 0.45, pan: 'live', tau: { gain: 0.03, rate: 0.1 } },
   },
   shots: {
     start: { file: `${A}start.mp3`, level: 0.7 },
     land: { file: `${A}land.mp3`, level: 0.8 },
     jump: { file: `${A}jump.mp3`, level: 0.55 },
-    brakeOpen: { file: `${A}brake-open.mp3`, level: 0.5 },
+    brakeOpen: { file: `${A}brake-chunk.mp3`, level: 0.58 },
   },
   startRise: { from: 0.25, s: 0.9 },
   mix: apsisMix,

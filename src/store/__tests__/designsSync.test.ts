@@ -26,7 +26,7 @@ const B = () => useBlueprints.getState()
 /** Two blocks side by side: a Gridstone and a Glowcore. */
 const ARR: Arrangement = { size: [2, 1, 1], cells: Uint16Array.from([1, 42]) }
 
-let sk = new Uint8Array()
+let sk: Uint8Array = new Uint8Array()
 let me = ''
 let was = useCyberspace.getState().identity
 let clock = 1_000_000

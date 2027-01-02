@@ -92,8 +92,6 @@ for (const screen of SCREENS) {
   // Into the bag as a person: I on a wide screen; on a phone the menu (Show panels), then ITEMS' BLUEPRINTS button.
   const clicked = []
   if (name === '1440x900') {
-    await page.mouse.click(720, 450).catch(() => {})
-    await page.keyboard.press('Escape').catch(() => {})
     await page.keyboard.press('KeyI')
     clicked.push('I')
     await page.waitForTimeout(1200)
@@ -106,11 +104,17 @@ for (const screen of SCREENS) {
   let open = await page.evaluate(async () => (await import('/src/store/useTerrain.ts')).useTerrain.getState().sheet)
   check(name, `the bag opened by hand (${clicked.join(' > ')})`, open)
   if (!open) { await page.evaluate(async () => (await import('/src/terrain/openBag.ts')).openBagOn('blueprints')); await page.waitForTimeout(1200) }
+  // A desktop page may hold the mouse (its clicks go to the drawn cursor, hooks/virtualCursor.ts): freed as the browser's Esc does.
+  console.log(`[${name}] pointer lock: ${await page.evaluate(() => !!document.pointerLockElement)}`)
+  await page.evaluate(() => { try { document.exitPointerLock() } catch { /* none */ } })
+  await page.waitForTimeout(300)
   await shot('0-bag-open')
   const sheet = await page.evaluate(() => ({ sheets: document.querySelectorAll('.terrain-sheet').length, tabs: [...document.querySelectorAll('.terrain-sheet__tab')].map((b) => `${b.getAttribute('data-tab')}:${(b.textContent ?? '').trim()}:${b.getAttribute('aria-selected')}`) }))
   console.log(`[${name}] bag: ${JSON.stringify(sheet)}`)
   const tab = page.locator('.terrain-sheet__tab[data-tab=blueprints]').first()
   if (await tab.count()) {
+    const over = await tab.boundingBox().then((b) => (b ? page.evaluate(([x, y]) => { const e = document.elementFromPoint(x, y); return e ? `${e.tagName}.${String(e.className).slice(0, 50)}` : 'nothing' }, [b.x + b.width / 2, b.y + b.height / 2]) : 'no box'))
+    console.log(`[${name}] on top of the BLUEPRINTS tab: ${over}`)
     await tab.click({ timeout: 15_000 }).then(() => clicked.push('BLUEPRINTS tab'), (e) => console.log(`[${name}] BLUEPRINTS tab not clicked: ${e.message.split('\n').slice(0, 4).join(' | ')}`))
     await page.waitForTimeout(1000)
   }

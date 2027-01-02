@@ -29,6 +29,7 @@ import { useTutorial } from './useTutorial'
 import { useFoundGames } from '../lib/games/discovered'
 import { useNewcomer } from '../newcomer/useNewcomer'
 import { targetsKept } from './useCyberspace'
+import { showLockUprightFor, useLockUpright } from './lockUpright'
 
 const sameRelay = (a: string, b: string): boolean => a.trim().toLowerCase().replace(/\/+$/, '') === b.trim().toLowerCase().replace(/\/+$/, '')
 /** A person may be reading the signer's prompt. */
@@ -85,7 +86,7 @@ export function startPlayerSync(): void {
     if (fresh) void sync.sync(true)
   }
   useCyberspace.subscribe((s, prev) => {
-    if (s.identity.pubkey !== prev.identity.pubkey) sync.identityChanged()
+    if (s.identity.pubkey !== prev.identity.pubkey) { showLockUprightFor(s.identity.pubkey); sync.identityChanged() }
     else if (s.live && !prev.live) void sync.sync(true)
     // A tracked target's chain moving replaces `targets`: only who is tracked, and their names, count.
     if (s.targets !== prev.targets) { const now = targetKey(s.targets); if (now !== tracked) { tracked = now; listsRead(); changed() } }
@@ -110,6 +111,8 @@ export function startPlayerSync(): void {
   useStirColours.subscribe(changed)
   useCodexFinds.subscribe((s, p) => { if (s.finds !== p.finds && !s.reading) changed() })
   onCraftMarks(changed)
+  // LOCK UPRIGHT, the identity on screen's (store/lockUpright.ts); another identity's choice shown is no change.
+  useLockUpright.subscribe((s, p) => { if (s.on !== p.on && s.me === p.me) changed() })
 
   if (typeof document !== 'undefined') {
     document.addEventListener('visibilitychange', () => {
@@ -119,6 +122,7 @@ export function startPlayerSync(): void {
   }
   if (typeof window !== 'undefined') window.addEventListener('pagehide', () => sync.hide())
   setInterval(() => { if (typeof document === 'undefined' || document.visibilityState === 'visible') sync.read() }, READ_EVERY_MS)
+  showLockUprightFor(useCyberspace.getState().identity.pubkey)
   // Whatever this device already holds goes to the relay the first time (nothing found before is lost).
   sync.identityChanged()
 }

@@ -38,8 +38,12 @@ export function TrackBuilderScene(): JSX.Element | null {
   useEffect(() => () => { for (const m of [...Object.values(mats), ...Object.values(glass)]) m.dispose(); clear(group) }, [mats, glass, group])
   useFrame((state) => {
     const s = useTrackBuilder.getState()
-    // The kit being built first, then the next kit with pictures still to make (the kit sheet shows every kit's start).
-    if (s.open) { const own = s.build?.kit ?? 'hornet'; renderThumbs(gl, own); const next = KIT_IDS.find((k) => k !== own && thumbsLeft(k)); if (next) renderThumbs(gl, next) }
+    // Every kit's start piece first (the kit sheet's pictures), then the kit being built, then the next with pictures to make.
+    if (s.open) {
+      const starts = KIT_IDS.filter((k) => thumbsLeft(k, true))
+      if (starts.length) for (const k of starts) renderThumbs(gl, k, true)
+      else { const own = s.build?.kit ?? 'hornet'; renderThumbs(gl, own); const next = KIT_IDS.find((k) => k !== own && thumbsLeft(k)); if (next) renderThumbs(gl, next) }
+    }
     if (!s.open || !s.build || !placeCourse()) { group.visible = false; return }
     // What to draw, as a key: rebuilt only when it changes.
     const at = openSocket(s)

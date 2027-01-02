@@ -6957,7 +6957,13 @@ input.dcard__typed { box-sizing: content-box; height: 1em; background: rgba(6, 1
   transition: opacity 220ms ease, visibility 0s, var(--compass-ease);
 }
 .rightship__icon { flex: none; display: block; filter: drop-shadow(0 1px 1px rgba(0, 0, 0, 0.9)); }
-.rightship__word { display: block; padding-left: 0.1em; }
+/* LOCK UPRIGHT in RIGHT SHIP's slot (owner, 2027-01-01): both words in one cell, the one not shown kept for its width,
+ * so the button never changes size; locked, the line, the icon and the words go gold (the saved chunk's gold). */
+.rightship__words { display: grid; }
+.rightship__word { display: block; grid-area: 1 / 1; padding-left: 0.1em; text-align: left; }
+.rightship__word.is-spare { visibility: hidden; }
+.rightship.is-locked { --border-c: #ffcf4a; color: #ffcf4a; }
+.rightship.is-locked .rightship__key { color: #ffcf4a; border-color: rgba(255, 207, 74, 0.45); background: rgba(255, 207, 74, 0.08); }
 .rightship__key { display: none; font-size: 7px; line-height: 1; padding: 1px 3px; color: #fff; opacity: 0.75; }
 @media (hover: hover) and (pointer: fine) { .rightship__key { display: block; } }
 .rightship:active { --fill: var(--hudplate-press); }

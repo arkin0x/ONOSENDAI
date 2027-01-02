@@ -7,7 +7,7 @@ import { describe, expect, it } from 'vitest'
 import * as card from '../gameCard'
 import { gameGifts, AMMO_CAN_GIFT, MARKER_GIFT, SALVAGE_GIFTS, SHIP_GIFTS, VOIDSIREN_GIFT, QUARRY_PLUS_GIFT } from '../gameBlueprint'
 import { MATERIAL_GIFTS, WELL_CORE_GIFTS, WELL_GIFT } from '../../materials/materialGifts'
-import { SHIP_KINDS } from '../../ships/shipDef'
+import { SHIP_KINDS, shipByCard } from '../../ships/shipDef'
 
 /** Every game card this build knows, whatever is switched on here. */
 const everyCard = (): string[] => [...new Set([
@@ -40,6 +40,6 @@ describe("the game's blueprint descriptions", () => {
     expect(card.gameNoDeploy({ record: { id: card.MISSILE_CARD_ID } })).toBe('Fifty missiles for the Swarm Pod.')
     expect(card.gameNoDeploy({ record: { id: card.AURORA_CARD_ID } })).toBe('Place the Aurora and it colors the sky of the h12 region you are in.')
     expect(card.gameNoDeploy({ record: { id: card.MARKER_CARD_ID } })).toBe(card.MARKER_WHAT)
-    for (const k of SHIP_KINDS) expect(card.gameNoDeploy({ record: { id: k.cardId } }), k.id).toBe(k.about ?? card.SHIP_NO_DEPLOY)
+    for (const id of new Set(SHIP_KINDS.map((k) => k.cardId))) expect(card.gameNoDeploy({ record: { id } }), id).toBe(shipByCard(id)!.about ?? card.SHIP_NO_DEPLOY)
   })
 })

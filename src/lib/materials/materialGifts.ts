@@ -18,7 +18,7 @@ import { materialShape } from './materialShape'
  * the cards already held went on showing the old pieces (owner, 2027-01-01: "make sure they are all using the NEW
  * material icons").
  */
-export const MATERIAL_LOOK = { at: 1_798_700_000, pictures: 'PENDING' } as const
+export const MATERIAL_LOOK = { at: 1_798_700_000, pictures: '2b65def93256431b' } as const
 
 const giftOf = (m: MaterialRecipe, unlock: UnlockRule = obtainAny(m.recipe)): GameGift => {
   return {

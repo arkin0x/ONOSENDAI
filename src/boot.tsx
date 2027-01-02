@@ -18,6 +18,7 @@ import { hydrateHidden } from './store/hiddenStorage'
 import { wireLocalObjects } from './store/localObjects'
 import { diagWanted } from './lib/diagGate'
 import { markBoot } from './lib/bootMarks'
+import { firstDrawWait } from './lib/bootSequence'
 import { isWorkshopPath } from './lib/workshopRoute'
 import { hudFlags } from './lib/hudFlags'
 import { applyNewcomerFlag } from './newcomer/flag'
@@ -91,7 +92,10 @@ wireLocalObjects()
  *
  * A database that does not answer cannot hold the page: past HYDRATE_WAIT_MS
  * the app draws anyway, and each store fills in when its read lands, with any
- * change made meanwhile kept.
+ * change made meanwhile kept. That wait counts from the start of the page
+ * (lib/bootSequence.ts firstDrawWait), so it is never added on top of the kv
+ * step's own wait for the same database: it leaves at least
+ * CHAIN_DRAW_WAIT_MS for a store that answers.
  */
 const HYDRATE_WAIT_MS = 10_000
 /**
@@ -154,7 +158,7 @@ const DIAG_WAIT_MS = 3_000
 
 function boot(): void {
   markBoot('app')
-  setTimeout(draw, HYDRATE_WAIT_MS)
+  setTimeout(draw, firstDrawWait(performance.now(), HYDRATE_WAIT_MS, CHAIN_DRAW_WAIT_MS))
   void Promise.allSettled([
     hydrateHidden().finally(() => markBoot('hidden')),
     Promise.race([chainReadyToDraw().finally(() => markBoot('chain')), new Promise<void>((resolve) => setTimeout(resolve, CHAIN_DRAW_WAIT_MS))]),

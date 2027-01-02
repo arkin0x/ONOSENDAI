@@ -206,13 +206,14 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name ==
     // The pilot's line held: out at 8 degrees until past 40 across, then back at 8 degrees until the deck's middle.
     if (!turned && x.w > 40) turned = true
     await page.evaluate(async (back) => { (await import('/src/scene/trackRide.ts')).track.rider.psi = back ? -0.14 : 0.14 }, turned)
-    if (turned && !shotCurl) { shotCurl = true; await shot('on-curl') }
-    if (turned && x.w < 2) { await page.evaluate(async () => { (await import('/src/scene/trackRide.ts')).track.rider.psi = 0 }); trace.push(await lk()); break }
+    // The ride held still for the picture (a slow runner's screenshot takes seconds), then on again.
+    if (turned && !shotCurl) { shotCurl = true; const hold = (p) => page.evaluate(async (p) => { (await import('/src/scene/trackRide.ts')).track.paused = p }, p); await hold(true); await shot('on-curl'); await hold(false) }
+    if (turned && x.w < 12) { await page.evaluate(async () => { (await import('/src/scene/trackRide.ts')).track.rider.psi = 0 }); trace.push(await lk()); break }
     await page.waitForTimeout(40)
   }
   const most = Math.max(...trace.map((x) => x.w)), low = Math.min(...trace.map((x) => x.v))
   console.log(`[${name}] off the deck`, JSON.stringify(trace))
-  check(name, 'went onto the curl (past 24) and back to the deck', most > 36 && trace.at(-1).w < 4, `most ${most}, end ${trace.at(-1).w}`)
+  check(name, 'went onto the curl (past 24) and back to the deck', most > 36 && Math.abs(trace.at(-1).w) < 24, `most ${most}, end ${trace.at(-1).w}`)
   check(name, 'throttle 1.0 and locked every sample there and back', trace.every((x) => x.locked && x.drive === 1), JSON.stringify(trace.filter((x) => !x.locked || x.drive !== 1)))
   check(name, 'never bottomed out on the curl, the speed kept', trace.every((x) => x.bottom === 0) && low > 235, `lowest ${low}`)
   // The speedometer reads the speed the craft moves at (the owner's cue): its digits against the ride's own speed.

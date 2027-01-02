@@ -28,7 +28,7 @@
  * shading off) the light is full and they look as they always did. Every kind of drop alike.
  */
 
-import { BoxGeometry, BufferGeometry, DataTexture, DynamicDrawUsage, Group, InstancedBufferAttribute, InstancedMesh, Matrix4, NearestFilter, RGBAFormat, ShaderMaterial, Vector2, Vector3 } from 'three'
+import { BoxGeometry, BufferGeometry, DataTexture, DynamicDrawUsage, Group, InstancedBufferAttribute, InstancedBufferGeometry, InstancedMesh, Matrix4, Mesh, MeshBasicMaterial, NearestFilter, RGBAFormat, ShaderMaterial, Vector2, Vector3 } from 'three'
 import { DECK_TO_KIND, UNKNOWN_KIND, type BlockKind } from '../lib/terrain/blocks'
 import { makeTile } from '../lib/terrain/tiles'
 import { crafted } from '../lib/materials/craft/cells'
@@ -207,6 +207,10 @@ export function tileTexture(kind: BlockKind, face = 1): DataTexture {
   return t
 }
 
+/** A crafted kind's holder draws nothing of its own: no geometry, a material never drawn. */
+const EMPTY = new BufferGeometry()
+const HIDDEN = new MeshBasicMaterial({ visible: false })
+
 const dropPieces = new Map<number, { solid: BufferGeometry; glass: BufferGeometry | null } | null>()
 /**
  * A crafted material's drop (owner, 2027-01-01: "the block that pops out is the small version of the material block
@@ -231,8 +235,12 @@ function raw(hex: string): Vector3 {
 }
 
 /** One kind's drops on the GPU. */
-/** A crafted material's `mesh` is its piece's metal in the craft look, `glass` its glass (a child, so it shows with it), `material` null: the field's one craft pair. */
-export interface KindDrops { mesh: InstancedMesh; glass: InstancedMesh | null; drop: InstancedBufferAttribute; home: InstancedBufferAttribute; light: InstancedBufferAttribute; place: InstancedBufferAttribute; material: ShaderMaterial | null; texture: DataTexture | null; capacity: number }
+/**
+ * A crafted material's `mesh` holds its instances (their matrices and how many) and draws nothing; `piece` draws them, its
+ * metal and its glass, children of it in the craft look (an instanced geometry on a plain mesh: an InstancedMesh's shader
+ * would declare its matrix's four attributes beside the piece's many, past what a GPU takes). `material` null: the field's one craft pair.
+ */
+export interface KindDrops { mesh: InstancedMesh; piece: Mesh[]; drop: InstancedBufferAttribute; home: InstancedBufferAttribute; light: InstancedBufferAttribute; place: InstancedBufferAttribute; material: ShaderMaterial | null; texture: DataTexture | null; capacity: number }
 
 const UNIT_BOX = new BoxGeometry(1, 1, 1)
 const scratch = new Matrix4()
@@ -353,7 +361,7 @@ export class DropField {
     let material: ShaderMaterial | null = null, texture: DataTexture | null = null, geometry: BufferGeometry
     if (piece) {
       this.craft ??= dropCraft(uniforms, DROP_MOTION)
-      geometry = piece.solid.clone()
+      geometry = piece.solid
     } else {
       const kind = DECK_TO_KIND[id] ?? UNKNOWN_KIND
       texture = tileTexture(kind)
@@ -366,33 +374,33 @@ export class DropField {
     }
     const drop = new InstancedBufferAttribute(new Float32Array(capacity * 2), 2)
     drop.setUsage(DynamicDrawUsage)
-    geometry.setAttribute('aDrop', drop)
     const home = new InstancedBufferAttribute(new Float32Array(capacity * 4).fill(-1), 4)
     home.setUsage(DynamicDrawUsage)
-    geometry.setAttribute('aHome', home)
     const light = new InstancedBufferAttribute(new Float32Array(capacity * 3).fill(1), 3)
     light.setUsage(DynamicDrawUsage)
-    geometry.setAttribute('aLight', light)
     const place = new InstancedBufferAttribute(new Float32Array(capacity * 4), 4)
     place.setUsage(DynamicDrawUsage)
-    geometry.setAttribute('aPlace', place)
+    if (!piece) { geometry.setAttribute('aDrop', drop); geometry.setAttribute('aHome', home); geometry.setAttribute('aLight', light) }
     const craft = piece ? this.craft! : null
-    const mesh = new InstancedMesh(geometry, material ?? craft!.solid, capacity)
+    const mesh = new InstancedMesh(craft ? EMPTY : geometry, material ?? HIDDEN, capacity)
     mesh.instanceMatrix.setUsage(DynamicDrawUsage)
-    // The craft look's mirror is turned to the world before each draw (its sky stays level however the field turns).
-    if (craft) mesh.onBeforeRender = () => craft.turnTo(mesh)
-    let glass: InstancedMesh | null = null
-    if (craft && piece!.glass) {
-      const gg = piece!.glass.clone()
-      gg.setAttribute('aDrop', drop); gg.setAttribute('aHome', home); gg.setAttribute('aLight', light); gg.setAttribute('aPlace', place)
-      glass = new InstancedMesh(gg, craft.glass, capacity)
-      // The same instances as the metal's: its matrices, and how many, set before each draw.
-      glass.instanceMatrix = mesh.instanceMatrix
-      glass.frustumCulled = false
-      glass.renderOrder = 7
-      glass.raycast = () => {}
-      glass.onBeforeRender = () => { glass!.count = mesh.count; craft.turnTo(glass!) }
-      mesh.add(glass)
+    const drawn: Mesh[] = []
+    if (craft) {
+      for (const [g, m, order] of [[geometry, craft.solid, 6], [piece!.glass, craft.glass, 7]] as const) {
+        if (!g?.getIndex()?.count) continue
+        const ig = new InstancedBufferGeometry().copy(g as unknown as InstancedBufferGeometry)
+        ig.instanceCount = 0
+        ig.setAttribute('aDrop', drop); ig.setAttribute('aHome', home); ig.setAttribute('aLight', light); ig.setAttribute('aPlace', place)
+        const one = new Mesh(ig, m)
+        one.frustumCulled = false
+        one.renderOrder = order
+        one.raycast = () => {}
+        one.name = `quarry-drops-${id}-${order === 6 ? 'metal' : 'glass'}`
+        // As many as its kind holds; the mirror turned to the world (its sky stays level however the field turns).
+        one.onBeforeRender = () => { ig.instanceCount = mesh.count; craft.turnTo(one) }
+        drawn.push(one)
+        mesh.add(one)
+      }
     }
     // Its bounds are one box at the origin; where the drops float is the instances'.
     mesh.frustumCulled = false
@@ -402,15 +410,15 @@ export class DropField {
     mesh.count = 0
     mesh.visible = false
     this.group.add(mesh)
-    const k = { mesh, glass, drop, home, light, place, material, texture, capacity }
+    const k = { mesh, piece: drawn, drop, home, light, place, material, texture, capacity }
     this.kinds.set(id, k)
     return k
   }
 
   private free(k: KindDrops): void {
     k.mesh.removeFromParent()
-    k.mesh.geometry.dispose()
-    k.glass?.geometry.dispose()
+    if (k.mesh.geometry !== EMPTY) k.mesh.geometry.dispose()
+    for (const m of k.piece) m.geometry.dispose()
     k.material?.dispose()
     k.texture?.dispose()
   }

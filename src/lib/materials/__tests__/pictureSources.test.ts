@@ -33,7 +33,7 @@ import type { FinderView } from '../../blueprint/format'
 import { THUMB_PX } from '../../../hud/ui/Chamfer'
 import { DropField, dropPiece } from '../../../scene/quarryDrops'
 import { onePiece } from '../craft/one'
-import type { ShaderMaterial } from 'three'
+import type { InstancedBufferGeometry, ShaderMaterial } from 'three'
 import { makeDrop } from '../../terrain/quarry'
 
 const MADE = KINDS.filter((k) => crafted(k.id) && PIECE_PICTURES[k.id]).map((k) => k.id)
@@ -151,26 +151,33 @@ describe('a block taken, floating and flying to you', () => {
     expect(dropPiece(1)).toBeNull()
     const f = new DropField()
     const field = { world: { origin: { x: 1000n, y: 2000n, z: 3000n } }, plane: 0 }
-    f.update(field, [makeDrop(1000n, 2000n, 3000n, 0, 64, Date.now()), makeDrop(1001n, 2000n, 3000n, 0, 66, Date.now()), makeDrop(1002n, 2000n, 3000n, 0, 1, Date.now())], 1)
+    f.update(field, [makeDrop(1000n, 2000n, 3000n, 0, 64, Date.now()), makeDrop(1001n, 2000n, 3000n, 0, 66, Date.now()), makeDrop(1002n, 2000n, 3000n, 0, 1, Date.now()), makeDrop(1003n, 2000n, 3000n, 0, 65, Date.now())], 1)
     const hull = f.kinds.get(64)!, dark = f.kinds.get(66)!, rock = f.kinds.get(1)!
     // Hullplate in the field's metal (the craft look's fragment, moved as a drop); Darkglass's glass over it, on the same instances.
-    expect(hull.mesh.geometry.getIndex()!.count).toBe(onePiece(64)!.solid.indices.length)
-    const metal = hull.mesh.material as ShaderMaterial
+    expect(hull.piece[0].geometry.getIndex()!.count).toBe(onePiece(64)!.solid.indices.length)
+    const metal = hull.piece[0].material as ShaderMaterial
     expect(metal.defines.DROP).toBe('')
     expect(metal.vertexShader).toContain('dropPose()')
     expect(metal.fragmentShader).toContain('col *= vDropLight')
     expect(metal.uniforms.uTime).toBe(f.time)
-    // Within what every GPU takes (16 attributes, and some keep one back): the piece's own, the drop's, and its place
-    // (aPlace, not its instance's matrix of four).
-    const slots = [...metal.vertexShader.matchAll(/attribute\s+\w+\s+(\w+)/g)].map((m) => m[1]).concat(['position', 'normal'])
+    // Within what every GPU takes (16 attributes, counted as declared): three's own three, the piece's, the drop's and its
+    // place (aPlace), on a plain mesh so no instance matrix (four more) is declared.
+    const slots = [...metal.vertexShader.matchAll(/attribute\s+\w+\s+(\w+)/g)].map((m) => m[1]).concat(['position', 'normal', 'uv'])
     expect(slots).toContain('aPlace')
     expect(slots.length).toBeLessThanOrEqual(14)
-    expect(dark.glass).not.toBeNull()
-    expect(dark.glass!.instanceMatrix).toBe(dark.mesh.instanceMatrix)
-    expect((dark.glass!.material as ShaderMaterial).defines.GLASSY).toBe('')
-    expect(dark.glass!.geometry.getAttribute('aDrop')).toBe(dark.mesh.geometry.getAttribute('aDrop'))
+    for (const m of hull.piece) expect((m as { isInstancedMesh?: boolean }).isInstancedMesh).toBeFalsy()
+    const glass = dark.piece.find((m) => (m.material as ShaderMaterial).defines?.GLASSY === '')!
+    expect(glass).toBeTruthy()
+    for (const m of dark.piece) expect(m.geometry.getAttribute('aDrop')).toBe(dark.drop)
+    // Drawn as many as its kind holds (the holder itself draws nothing).
+    dark.mesh.count = 1
+    glass.onBeforeRender(null as never, null as never, null as never, null as never, null as never, null as never)
+    expect((glass.geometry as InstancedBufferGeometry).instanceCount).toBe(1)
+    expect((dark.mesh.material as { visible: boolean }).visible).toBe(false)
     // Every crafted kind shares the one pair; a rock keeps its tiled cube and its own shader.
-    expect(dark.mesh.material).toBe(metal)
+    for (const m of dark.piece) expect([metal, glass.material]).toContain(m.material)
+    expect(f.kinds.get(65)!.piece[0].material).toBe(metal)
+    expect(rock.piece).toEqual([])
     expect(rock.mesh.geometry.getAttribute('position').count).toBe(24)
     expect((rock.mesh.material as ShaderMaterial).vertexShader).toContain('dropPose()')
     expect((rock.mesh.material as ShaderMaterial).defines?.DROP).toBeUndefined()

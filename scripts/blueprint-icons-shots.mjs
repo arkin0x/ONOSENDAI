@@ -130,8 +130,8 @@ for (const name of (process.env.SIZES ?? '412x915,1440x900').split(',')) {
           const sel = p === 'parts' ? '.bp-ex__parts' : `.bp-ex__panel--${p}`
           const el = page.locator(sel).first()
           if (!(await el.count())) continue
-          // In the middle of the screen, as the owner scrolls to it; the materials list alone, the panels as the screen shows them.
-          await page.evaluate((sel) => document.querySelector(sel)?.scrollIntoView({ block: 'center', inline: 'center' }), sel)
+          // At the top of the screen, as the owner scrolls to it; the materials list alone, the panels as the screen shows them.
+          await page.evaluate((sel) => document.querySelector(sel)?.scrollIntoView({ block: 'start', inline: 'center' }), sel)
           await page.waitForTimeout(p === 'iso' || p === 'prize' ? 900 : 300)
           if (p === 'parts') await el.screenshot({ path: `${OUT}/${LABEL}-${name}-ex-${s}-${p}.png`, timeout: 90_000 })
           else await page.screenshot({ path: `${OUT}/${LABEL}-${name}-ex-${s}-${p}.png`, timeout: 90_000 })

@@ -19,7 +19,8 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { generateSecretKey, getPublicKey } from 'nostr-tools/pure'
-import { runBoot } from '../bootSequence'
+import { firstDrawWait, runBoot } from '../bootSequence'
+import { HYDRATE_WAIT_MS as KV_WAIT_MS } from '../kvStore'
 
 const ROOT = path.resolve(__dirname, '../../..')
 const SRC = path.join(ROOT, 'src')
@@ -62,8 +63,38 @@ describe('the first paint', () => {
     expect(gate![1]).toMatch(/chainReadyToDraw\(\)/)
     expect(gate![1]).not.toMatch(/hydrateWorkshop\(\)/)
     expect(gate![1]).toMatch(/isWorkshopPath\(location\.pathname\) \? \[readWorkshop\(\)\] : \[\]/)
-    // The cap on every wait stays.
-    expect(boot).toMatch(/setTimeout\(draw, HYDRATE_WAIT_MS\)/)
+    // The cap on every wait stays, counted from the start of the page (firstDrawWait).
+    expect(boot).toMatch(/setTimeout\(draw, firstDrawWait\(performance\.now\(\), HYDRATE_WAIT_MS, CHAIN_DRAW_WAIT_MS\)\)/)
+    expect(boot).not.toMatch(/setTimeout\(draw, HYDRATE_WAIT_MS\)/)
+  })
+})
+
+describe('the first draw\'s wait (arkinox, 2027-01-02: the logo "like 20 seconds", it used to be about 2)', () => {
+  beforeEach(() => { vi.useFakeTimers() })
+  afterEach(() => { vi.useRealTimers() })
+
+  it('counts from the start of the page, and always leaves the floor', () => {
+    expect(firstDrawWait(0, 10_000, 1_000)).toBe(10_000)
+    expect(firstDrawWait(2_500, 10_000, 1_000)).toBe(7_500)
+    expect(firstDrawWait(9_500, 10_000, 1_000)).toBe(1_000)
+    expect(firstDrawWait(25_000, 10_000, 1_000)).toBe(1_000)
+    expect(firstDrawWait(Number.NaN, 10_000, 1_000)).toBe(10_000)
+  })
+
+  it('a database that never answers holds the wordmark for one wait, not the kv step\'s and then the draw\'s', async () => {
+    const start = Date.now()
+    let drawnAt: number | null = null
+    void runBoot({
+      // kvStore gives up on a database that does not open after its own wait.
+      hydrate: () => new Promise<void>((resolve) => setTimeout(resolve, KV_WAIT_MS)),
+      repair: async () => undefined,
+      // boot.tsx: the hidden record's database never answers either, so only the timer draws.
+      loadApp: async () => { setTimeout(() => { drawnAt = Date.now() - start }, firstDrawWait(Date.now() - start, 10_000, 1_000)) },
+    })
+    await vi.advanceTimersByTimeAsync(30_000)
+    // Before: 8 s for the kv step, then 10 s more for the draw, 18 s of wordmark before any scene.
+    expect(drawnAt).toBe(Math.max(10_000, KV_WAIT_MS + 1_000))
+    expect(drawnAt!).toBeLessThan(KV_WAIT_MS + 10_000)
   })
 })
 

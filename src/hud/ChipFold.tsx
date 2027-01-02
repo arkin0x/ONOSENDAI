@@ -140,15 +140,21 @@ export function foldedPlaces(els: readonly HTMLElement[], stack: HTMLElement): {
   const across = cs ? parseFloat(cs.columnGap) || 0 : 0
   const down = cs ? parseFloat(cs.rowGap) || 0 : 0
   const room = (cs ? parseFloat(cs.maxWidth) : NaN) || stack.clientWidth || Infinity
+  // A row's chips stand centered on it where the stack says so (a vehicle's, styles.css .app--vehicle .instruments).
+  const centered = cs?.alignItems === 'center'
   const out: { left: number; top: number }[] = []
-  let x = 0, y = 0, line = 0
+  const rows: Array<{ at: number[]; hs: number[]; line: number }> = []
+  let x = 0, y = 0, row = { at: [] as number[], hs: [] as number[], line: 0 }
   for (const el of els) {
     const w = el.offsetWidth, h = el.offsetHeight
-    if (x > 0 && x + w > room) { y += line + down; x = 0; line = 0 }
+    if (x > 0 && x + w > room) { rows.push(row); y += row.line + down; x = 0; row = { at: [], hs: [], line: 0 } }
+    row.at.push(out.length); row.hs.push(h)
     out.push({ left: x, top: y })
     x += w + across
-    line = Math.max(line, h)
+    row.line = Math.max(row.line, h)
   }
+  rows.push(row)
+  if (centered) for (const r of rows) r.at.forEach((k, i) => { out[k].top += (r.line - r.hs[i]) / 2 })
   return out
 }
 

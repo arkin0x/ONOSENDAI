@@ -121,14 +121,17 @@ export interface RacerPadProps { finger?: boolean; rgb?: string }
 
 const SW = 150, SH = 104
 /**
- * STEER as wide as the lever's box (hud/ShipThrottle.tsx W) on a narrow screen, where a vehicle's EXIT stands between the
- * two at the bottom (hud/VehicleHud.tsx): the thumb's slide is the same (STEER_CURVE), only the drawn travel is shorter.
+ * STEER as wide as the lever's box (hud/ShipThrottle.tsx W) on an upright phone, the lever's mirror there, the speed and
+ * VIEW/GO between them at the bottom: the thumb's slide is the same (STEER_CURVE), only the drawn travel is shorter.
  */
 export const SW_NARROW = 122
-/** Under this window width STEER is drawn narrow, px. */
-export const NARROW_UNDER = 400
-const narrowNow = (): boolean => typeof window !== 'undefined' && window.innerWidth < NARROW_UNDER
-function useNarrow(): boolean {
+/**
+ * Upright and under this window width (a phone, not a tablet) STEER is drawn narrow, px: one width for every upright
+ * phone, never one at 390 and another at 412 (design review, 2027-01-02).
+ */
+export const NARROW_UNDER = 600
+const narrowNow = (): boolean => typeof window !== 'undefined' && window.innerWidth < NARROW_UNDER && window.innerHeight > window.innerWidth
+export function useNarrow(): boolean {
   return useSyncExternalStore((on) => { window.addEventListener('resize', on); return () => window.removeEventListener('resize', on) }, narrowNow, () => false)
 }
 /** The left pad: the steering, analog. With the keys (A and D) its handle shows the steer as it winds up. */

@@ -88,11 +88,18 @@ function roomUnderChips(el: HTMLElement): number {
   if (!vehicle) return me.bottom - lowest - CLEAR
   // In a vehicle the column keeps one gap (styles.css .app--vehicle --v-gap): LOOK's plate to the lever's plate as the
   // lever's plate to JUMP. That gap is read off the page: JUMP's top less the lever's plate foot (2px over its box foot).
+  // The lever drawn a size up where the HUD is (styles.css .app--vehicle --v-z on a desktop): its px on the page over
+  // its own px. What this returns is in its own px (leverFit's).
+  const z = el.offsetHeight > 0 ? me.height / el.offsetHeight : 1
   const jump = document.querySelector('.vslot-under')?.getBoundingClientRect()
   const look = document.querySelector('.vslot-look')?.getBoundingClientRect()
-  const gap = jump && jump.height > 0 ? jump.top - (me.bottom - 2) : VEHICLE_CLEAR
-  // Plate to plate: LOOK's plate is 2% of its box in from its foot, the lever's 2px in from its top.
-  return me.bottom - lowest - Math.max(0, gap - 2 - (look ? look.height * 0.02 : 0))
+  const gap = jump && jump.height > 0 ? jump.top - (me.bottom - 2 * z) : VEHICLE_CLEAR
+  // LOOK to the lever at least the edge inset (LOOK's plate from the screen's right, the column's line), never the two
+  // run together as one slab on a phone on its side (design review, 2027-01-02); else the column's one gap.
+  const inset = look && look.width > 0 ? innerWidth - (look.right - look.width * 0.02) : 0
+  const want = Math.max(gap, inset)
+  // Plate to plate: LOOK's plate is 2% of its box in from its foot, the lever's 2px (its own) in from its top.
+  return (me.bottom - lowest - Math.max(0, want - 2 * z - (look ? look.height * 0.02 : 0))) / z
 }
 
 /** The lever's classes: TERRAIN's colour, the afterburner, back thrust, an empty tank, an analog band in its tone. */

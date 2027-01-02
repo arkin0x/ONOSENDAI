@@ -153,13 +153,16 @@ for (const screen of SCREENS.filter((x) => !wanted.length || wanted.includes(x.n
     const was = await outside()
     if (was !== out) {
       const b = page.locator('.vehicle-view .terraindock__btn').first()
-      const word = (await b.count()) ? (await b.innerText()).trim().split(/\s+/)[0] : null
+      // What it reads: its word, or its title where it is its icon alone (under 400 wide).
+      const read = async () => ((await b.count()) ? ((await b.innerText()).trim() || (await b.getAttribute('title')) || '').split(/[\s.]+/)[0] || null : null)
+      const word = await read()
       if (touch && word) await b.tap(); else await page.keyboard.press('KeyV')
-      // The camera pulls out or in over a moment: up to 4 s for it to stand where the button says.
+      // The camera pulls out or in over a moment: up to 8 s for it to stand where the button says (a slow runner at
+      // 1920x1080 took over 4).
       let now = await outside()
-      for (let k = 0; k < 20 && now !== out; k++) { await page.waitForTimeout(200); now = await outside() }
+      for (let k = 0; k < 40 && now !== out; k++) { await page.waitForTimeout(200); now = await outside() }
       await page.waitForTimeout(600)
-      const after = (await b.count()) ? (await b.innerText()).trim().split(/\s+/)[0] : null
+      const after = await read()
       viewTaps.push({ how: touch && word ? `tapped ${word}` : 'V', from: was ? 'behind' : 'seat', to: now ? 'behind' : 'seat', reads: after })
       check(name, `${touch && word ? `VIEW button (read ${word}) tapped` : 'V pressed'} riding: ${was ? 'behind' : 'seat'} to ${out ? 'behind' : 'seat'}, now reads ${after}`, now === out)
     } else await page.waitForTimeout(1200)
@@ -241,7 +244,22 @@ for (const screen of SCREENS.filter((x) => !wanted.length || wanted.includes(x.n
         steer: rect(PARTS.steer), throttle: rect(PARTS.throttle), look: rect(PARTS.look), jump: rect(PARTS.jump), view: rect('.vehicle-view'), chain: rect('.instruments .explorer__toggle, .instruments .statusrow > *'),
         lap: rect('.track-lap'), speed: rect('.ship-speed--edge .ship-speed__digits, .ship-speed--edge'),
       }
-      return { boxes, gone, stackChips, plates, vw: innerWidth, vh: innerHeight }
+      // A finger's 44 to tap on EXIT, NEXT and the fold arrow: each one's plate and its tap area past it (its ::after,
+      // positioned absolute round it), and the middle of that area hits the chip.
+      const taps = ['.vehicle-exit', '.instruments .nextchip', '.instruments .chipfold'].map((q) => {
+        const e = [...document.querySelectorAll(q)].find((x) => seen(x) && x.getBoundingClientRect().width > 0)
+        if (!e) return null
+        const r = e.getBoundingClientRect(), a = getComputedStyle(e, '::after')
+        const px = (v) => parseFloat(v) || 0
+        const on = a.content !== 'none' && a.position === 'absolute'
+        const w = on ? r.width - px(a.left) - px(a.right) : r.width, h = on ? r.height - px(a.top) - px(a.bottom) : r.height
+        const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)
+        return { chip: q.replace(/^.* \./, '').replace(/^\./, ''), h: Math.round(r.height * 10) / 10, tap: `${Math.round(w)}x${Math.round(h)}`, ok: w >= 43.5 && h >= 43.5 && !!hit && (hit === e || e.contains(hit)) }
+      }).filter(Boolean)
+      // The chips' plates, for the timer's room on the top line.
+      const chipRects = [...document.querySelectorAll('.instruments .chamfered')].filter((e) => seen(e) && e.getBoundingClientRect().width > 0)
+        .map((e) => { const r = e.getBoundingClientRect(); return { l: r.left, t: r.top, r: r.right, b: r.bottom } })
+      return { boxes, gone, stackChips, plates, taps, chipRects, vw: innerWidth, vh: innerHeight }
     }, [foot ? FOOT_PARTS : PARTS, foot ? {} : GONE])
     const cross = (boxes) => {
       const hits = [], passing = []
@@ -289,7 +307,19 @@ for (const screen of SCREENS.filter((x) => !wanted.length || wanted.includes(x.n
       check(name, `${where}: one bottom line (JUMP, VIEW/GO)`, same([inset.jumpB, inset.viewB]))
       check(name, `${where}: STEER and the lever on one line, a mirrored pair`, same([inset.steerB, inset.throttleB]))
       check(name, `${where}: VIEW/GO a gap from JUMP, the lever a gap over JUMP`, same([inset.gapViewJump, inset.gapLeverJump]))
-      if (where === 'behind') check(name, 'behind: the speed in the middle of the bottom', inset.speedCenterOff !== null && Math.abs(inset.speedCenterOff) <= 12.5, String(inset.speedCenterOff))
+      if (where === 'behind') {
+        // The speed centered on the bottom line (design review, 2027-01-02: no stair step beside VIEW), a clear gap to VIEW.
+        const sp = P.speed, vwR = P.view
+        check(name, 'behind: the speed centered on the bottom line', !!sp && Math.abs(inset.speedCenterOff) <= 2 && Math.abs((vh - sp.b) - inset.jumpB) <= 2, JSON.stringify({ off: inset.speedCenterOff, bottom: sp && r1(vh - sp.b) }))
+        check(name, 'behind: a clear gap from the speed to VIEW/GO', !!sp && !!vwR && (vwR.l - sp.r >= Math.max(4, inset.gapViewJump - 0.5) || sp.l - vwR.r >= Math.max(4, inset.gapViewJump - 0.5)), String(sp && vwR && r1(vwR.l - sp.r)))
+      }
+      // An upright phone: the compact timer on the top line, touching neither the chips nor LOOK.
+      if (vw < 600 && vh > vw && P.lap) {
+        const L = P.lap, band = got.chipRects.filter((c) => c.t < L.b && c.b > L.t)
+        const room = Math.min(...band.map((c) => L.l >= c.r ? L.l - c.r : c.l >= L.r ? c.l - L.r : -1), P.look ? P.look.l - L.r : Infinity)
+        check(name, `${where}: the timer on the top line, clear of the chips and LOOK`, Math.abs(L.t - inset.chainT) <= 1 && room > 0, JSON.stringify({ top: r1(L.t), h: r1(L.b - L.t), w: r1(L.r - L.l), room: r1(room), left: r1(band.length ? L.l - Math.max(...band.filter((c) => c.r <= L.l).map((c) => c.r)) : null), right: r1(P.look && P.look.l - L.r) }))
+      }
+      for (const t of got.taps) check(name, `${where}: ${t.chip} a finger's 44 to tap (drawn ${t.h}, tap area ${t.tap})`, t.ok)
     }
     // The stack across: its rows as drawn, and each chip clear of the middle of the screen.
     const rows = [...new Set(got.stackChips.map((c) => c.y))].sort((a, b) => a - b).map((y) => got.stackChips.filter((c) => c.y === y).sort((a, b) => a.x - b.x).map((c) => c.chip).join(' | '))

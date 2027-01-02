@@ -28,6 +28,15 @@ describe('placeLap', () => {
     const at = placeLap(W, H, 390, 844, [{ l: 8, t: 12, r: 174, b: 142 }, map, { l: 60, t: 150, r: 236, b: 260 }])
     expect(at.left + W * at.scale).toBe(map.r)
   })
+  it('pinned (an upright phone, compact): on the top line in the middle of the room between the chips and LOOK', () => {
+    const chain = { l: 12, t: 12, r: 127, b: 56 }, look = { l: 250, t: 12, r: 348, b: 110 }
+    const at = placeLap(106, 32, 360, 640, [chain, look], 12, true)
+    expect(at.top).toBe(12)
+    expect(at.scale).toBe(1)
+    expect(at.left - chain.r).toBeGreaterThan(0)
+    expect(look.l - (at.left + 106)).toBeGreaterThan(0)
+    expect(Math.abs((at.left - chain.r) - (look.l - (at.left + 106)))).toBeLessThanOrEqual(0.5)
+  })
   it('as wide as it is drawn there (165 css), on his phone in either view: a little smaller between the throttle and LOOK, never in a notch', () => {
     const clear = [{ l: 8, t: 12, r: 174, b: 142 }, { l: 271, t: 12, r: 399, b: 140 }, { l: 12, t: 145, r: 134, b: 393 }, { l: 285, t: 143, r: 397, b: 255 }, { l: 275, t: 285, r: 397, b: 413 }, { l: 10, t: 427, r: 399, b: 469 }]
     const at = placeLap(165, 52, 411, 525, clear)

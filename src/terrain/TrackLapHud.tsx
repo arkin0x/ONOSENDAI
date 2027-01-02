@@ -38,7 +38,10 @@ const ROOM = 14
  * screen: his 1078 x 1376, between the throttle and LOOK); only then the first clear spot down the middle. Measured from
  * the page, so it holds at every size and in either view. `scale` is how much smaller it's drawn (1: as it is).
  */
-export function placeLap(w0: number, h0: number, vw: number, vh: number, clear: Box[], top = 12): { left: number; top: number; scale: number } {
+/** Where the timer is its compact self, pinned on the top line (trackLapHud.css, the same query): an upright phone. */
+const COMPACT = '(orientation: portrait) and (max-width: 599px)'
+
+export function placeLap(w0: number, h0: number, vw: number, vh: number, clear: Box[], top = 12, pin = false): { left: number; top: number; scale: number } {
   const map = clear.find((b) => b.r > vw * 0.6 && b.t < vh * 0.25)
   const chips = clear.filter((b) => b.r < vw * 0.6 && b.t < vh * 0.25)
   const free = (me: Box, gap: number): boolean => me.l >= 0 && me.r <= vw && !clear.some((b) => hits(me, b, gap))
@@ -48,6 +51,15 @@ export function placeLap(w0: number, h0: number, vw: number, vh: number, clear: 
     const L = Math.max(0, ...band.filter((b) => b.l < vw / 2).map((b) => b.r + gap))
     const R = Math.min(vw, ...band.filter((b) => b.r > vw / 2).map((b) => b.l - gap))
     return R > L ? (L + R - w) / 2 : (vw - w) / 2
+  }
+  // Pinned (the compact timer on an upright phone, trackLapHud.css): on the top line, in the middle of the room between
+  // what stands at the left (the chips) and at the right (LOOK), as it is, never touching either (design review,
+  // 2027-01-02); the usual places only if that room is too small.
+  if (pin) {
+    for (const gap of [GAP, 4]) {
+      const t = { left: mid(top, w0, h0, gap), top }
+      if (free({ l: t.left, t: t.top, r: t.left + w0, b: t.top + h0 }, gap)) return { ...t, scale: 1 }
+    }
   }
   // Top center first, a little smaller where that is what it takes (an upright phone between CHAIN and LOOK): the
   // middle of the top edge line is its place (owner, 2027-01-02: one layout, centered and symmetric).
@@ -105,7 +117,7 @@ export function TrackLapHud(): JSX.Element | null {
       // On the top edge line the chips and LOOK stand on (styles.css .app--vehicle --v-edge-t, the stack's top).
       const stack = document.querySelector('.app--vehicle .instruments')
       const top = stack ? stack.getBoundingClientRect().top : parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--sat') || '0') + 12
-      const at = placeLap(el.offsetWidth, el.offsetHeight, innerWidth, innerHeight, clear, top)
+      const at = placeLap(el.offsetWidth, el.offsetHeight, innerWidth, innerHeight, clear, top, matchMedia(COMPACT).matches)
       el.style.left = `${Math.round(at.left)}px`; el.style.top = `${Math.round(at.top)}px`
       el.style.right = 'auto'; el.style.translate = 'none'
       el.style.transformOrigin = '0 0'; el.style.scale = at.scale === 1 ? '' : String(at.scale)

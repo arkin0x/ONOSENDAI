@@ -39,3 +39,10 @@
   .track-lap__now { font-size: 24px; }
   .track-lap__row { font-size: 12px; }
 }
+/* An upright phone: the compact timer, this lap only, one size in every state (no second row coming and going), pinned
+   on the top line between the chips and LOOK (placeLap pin; design review, 2027-01-02). */
+@media (orientation: portrait) and (max-width: 599px) {
+  .track-lap { width: 106px; min-width: 0; height: 32px; padding: 0 8px; justify-content: center; gap: 0; }
+  .track-lap__row { display: none; }
+  .track-lap__now { font-size: 16px; gap: 5px; }
+}

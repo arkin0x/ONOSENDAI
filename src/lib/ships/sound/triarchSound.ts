@@ -102,8 +102,8 @@ export function triarchMix(v: VoiceInput): TriarchMix {
       cut: 500 + 3600 * s,
       gain: 0.42 * Math.pow(s, 1.4),
       // A thruster fires on the side the ship is pushed from.
-      side: 0.3 * Math.abs(strafe), sidePan: strafe > 0 ? -0.7 : 0.7,
-      belly: 0.3 * Math.abs(lift), bellyHz: lift >= 0 ? 760 : 560,
+      side: 1.3 * Math.abs(strafe), sidePan: strafe > 0 ? -0.7 : 0.7,
+      belly: 1.3 * Math.abs(lift), bellyHz: lift >= 0 ? 760 : 560,
     },
     boost: { rate: 0.86 + 0.24 * b, cut: 600 + 6400 * b, gain: 1.15 * Math.pow(b, 1.2) },
   }

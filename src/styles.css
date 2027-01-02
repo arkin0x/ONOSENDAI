@@ -17184,8 +17184,15 @@ body:has(.terrainview.is-bag) :is(.terrain-crosshair, .terrain-crosshair-ring) {
 .bp-lists > .bp-lists__tab { flex: 1 1 0; min-width: max-content; }
 .bp-lists > .bp-lists__tab:nth-child(n + 5) { order: 2; }
 .bagpick > .bp-lists__tab { flex: none; padding: 0 8px; }
+/* Each tab's icon (2027-01-01) sits left of its words; on a phone it and its gap shrink so the rows still fit, and
+   under 360px wide, where four tabs' words alone fill a row, the words stand alone. */
+@media (max-width: 419.98px) {
+  .bp-lists__tab { gap: 3px; }
+  .bp-lists__tab > svg { width: 10px; height: 10px; }
+}
 @media (max-width: 359.98px) {
   .bp-lists__tab { padding: 0 1px; font-size: 10px; letter-spacing: 0; }
+  .bp-lists__tab > svg { display: none; }
 }
 /* FEED (hud/StashModals.tsx BagFeed, the Shard Feed's body): the feed's own list is what scrolls, filling the room under
    the bar (its observer reads more as its end comes near), its REFRESH and EXPLAIN under it. */

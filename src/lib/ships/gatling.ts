@@ -18,6 +18,16 @@ import { B, hardness } from '../terrain/generate'
 
 /** How far a round reaches, gibsons (coordinator's call, 2026-12-28). */
 export const GATLING_RANGE = 64
+/**
+ * Where the rounds leave from, from the pilot's eye, gibsons: ahead along the aim, down, and to the right. The Brawler's
+ * own (the barrels under its nose: brawler/model.ts), and any kind's that names none (shipDef.ts ShipKind gunMuzzle).
+ */
+export const GATLING_MUZZLE: Readonly<{ ahead: number; down: number; right: number }> = { ahead: 2.6, down: 1.35, right: 0 }
+/** The muzzle of a kind's chain gun: its own (gunMuzzle), else the Brawler's. */
+export function muzzleOf(kind: { gunMuzzle?: { ahead: number; down: number; right?: number } } | null | undefined): { ahead: number; down: number; right: number } {
+  const m = kind?.gunMuzzle
+  return m ? { ahead: m.ahead, down: m.down, right: m.right ?? 0 } : GATLING_MUZZLE
+}
 /** Rounds a second at full speed. */
 export const GATLING_RATE = 20
 /**
@@ -76,10 +86,13 @@ export function spreadDir(look: readonly number[], rand: () => number, out: numb
 /** Rounds taken so far by each block being shot at, by its cell: what loosens it once enough. */
 export class HitTally {
   private readonly hits = new Map<string, { n: number; need: number }>()
-  /** One round into `key` needing `need` in all: whether this one loosens it (and then it is forgotten). */
-  hit(key: string, need: number): boolean {
+  /**
+   * One round into `key` needing `need` in all: whether this one loosens it (and then it is forgotten). `by`: what it
+   * counts for, a round's 1 unless given (a PRISM ray counts for its damage: lib/ships/triarch/prism.ts).
+   */
+  hit(key: string, need: number, by = 1): boolean {
     const h = this.hits.get(key) ?? { n: 0, need }
-    h.n++
+    h.n += by
     if (h.n >= h.need) { this.hits.delete(key); return true }
     this.hits.set(key, h)
     // Never more than a few hundred blocks remembered: the oldest go first.

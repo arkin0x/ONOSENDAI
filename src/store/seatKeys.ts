@@ -18,6 +18,7 @@ import { foldSeatMenus } from '../lib/ships/splitMenu'
 import { weaponsRest } from './followView'
 import { useShip } from './useShip'
 import { holdLaunch } from './useSwarm'
+import { holdPrism, releasePrism } from './seatPrism'
 import { closeWeaponMenu, holdFire, openWeaponMenu, releaseFire, seatHas, useWeaponMenu } from './useSeatWeapon'
 import { closeUtilityMenu, holdGather, holdUltra, holdWorkPad, openCardHere, openReportHere, openUtilityMenu, releaseGather, releaseUltra, releaseWorkPad, useUtilityMenu } from './useSeatUtility'
 
@@ -28,6 +29,8 @@ export const useSeatKeys = create<{ lit: readonly SeatHold[] }>(() => ({ lit: []
 const ACTS: Record<SeatHold, { press: () => void; release: (at?: number) => void }> = {
   fire: { press: () => holdFire(), release: () => releaseFire() },
   launch: { press: () => { if (seatHas('launch')) holdLaunch() }, release: (at) => cancelSmashHold(at) },
+  // TRIARCH's PRISM laser (store/seatPrism.ts): a tap a pulse of the wide fan, held it focuses.
+  laser: { press: () => holdPrism(), release: () => releasePrism() },
   gather: { press: () => holdGather(), release: () => releaseGather() },
   // Held, ULTRASURVEY charges; a tap (let go within ULTRA_TAP_MS) is the card of the chunk you are in, if it is surveyed
   // (owner, 2026-12-29: "Tapping G once while inside a surveyed chunk should bring up that chunks field survey card").

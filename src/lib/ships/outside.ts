@@ -21,6 +21,10 @@ import { buildSailfinOutside } from './sailfin/sailfinOutside'
 import { SKIFF_REACH } from './skiff/model'
 import { buildSkiffOutside } from './skiff/skiffOutside'
 import './looks'
+import { TRIARCH_ON } from './triarch/flag'
+import { TRIARCH } from './shipDef'
+import { buildTriarchOutside } from './triarch/triarchOutside'
+import { TRIARCH_EXHAUSTS, TRIARCH_GLOWS, TRIARCH_PIVOT, TRIARCH_REACH, TRIARCH_SCALE, TRIARCH_SPAN, TRIARCH_TILT, TRIARCH_TIPS } from './triarch/look'
 
 export interface ShipOutsideLook {
   /** `lite`: the light ship, as other people's are drawn, for a gravity well's reflection, where it is some ten pixels: made in tens of milliseconds, not hundreds. */
@@ -50,6 +54,12 @@ export interface ShipOutsideLook {
    * flight's own lean (shipFlight.lean). Left out: a ship, turned with the look, pitch and all.
    */
   rides?: boolean
+  /**
+   * How far down the camera behind it looks on top of where you look, degrees, in place of VIEW's own
+   * (lib/followSettings.ts FOLLOW_TILT_DEG): a tall ship's, seen from higher, so what is on its back stands under the
+   * way ahead and not in it (TRIARCH's top engine pod). Left out, VIEW's own.
+   */
+  tilt?: number
 }
 
 const LOOKS: Record<string, ShipOutsideLook> = {
@@ -98,10 +108,29 @@ const LOOKS: Record<string, ShipOutsideLook> = {
     glowLights: hornetGlows(hornetColourOf(k.paint)),
     rides: true,
   } satisfies ShipOutsideLook])),
+  // TRIARCH (triarch/triarchOutside.ts), only where its preview switch is on: 42 gibsons long at a gibson a unit, built
+  // about the pilot's place on its long axis. It carries its own exhausts and plumes, so the plain glow has no size.
+  ...(TRIARCH_ON ? {
+    [TRIARCH.id]: {
+      scale: TRIARCH_SCALE,
+      reach: TRIARCH_REACH,
+      engine: { at: [0, TRIARCH_EXHAUSTS[3].at[1] - TRIARCH_PIVOT[1], TRIARCH_EXHAUSTS[3].at[2] - TRIARCH_PIVOT[2]], size: 0 },
+      span: TRIARCH_SPAN,
+      tips: TRIARCH_TIPS,
+      build: (lite?: boolean) => buildTriarchOutside({ lite }),
+      glowLights: TRIARCH_GLOWS,
+      tilt: TRIARCH_TILT,
+    } satisfies ShipOutsideLook,
+  } : {}),
 }
 
 export function shipOutside(id: string): ShipOutsideLook | null {
   return LOOKS[id] ?? null
+}
+
+/** How far down the camera behind the ship `id` looks, degrees, when the ship has its own (ShipOutsideLook tilt). */
+export function shipTilt(id: string): number | undefined {
+  return LOOKS[id]?.tilt
 }
 
 /** How far the ship `id` is drawn from your eye, in cells: 0 for one with no outside. */

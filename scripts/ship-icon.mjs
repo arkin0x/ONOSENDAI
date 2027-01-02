@@ -35,6 +35,11 @@ const PAGE = '<!doctype html><html><head><meta charset="utf-8"><style>html,body{
 const browser = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] })
 /** The large picture's bay: its panels break the light up, so it takes more of it. */
 const LARGE = 'strip=3&wall=0.45&floor=0.2'
+/**
+ * A ship's own setting of the bay's light, for the small picture: bright gold chrome takes less of the bay than the
+ * black metal does, or it glows to a blur (TRIARCH: compared on the sheet with TRY, 2027-01-02).
+ */
+const OWN = { triarch: 'lit=0.2&glow=0.8' }
 let bad = 0
 const made = {}
 async function take(id, query, size) {
@@ -47,7 +52,8 @@ async function take(id, query, size) {
   page.on('console', (m) => { if (m.type() === 'error' && !/favicon|ReadPixels|\[vite\]|WebSocket/.test(m.text())) { bad++; console.log(`[${id}] console: ${m.text().slice(0, 300)}`) } })
   try {
     // ?skiff=full: the full metal whatever this machine's pace (lib/ships/skiff/quality.ts).
-    await page.goto(`${BASE}__ship-icon?ship=${encodeURIComponent(id)}&skiff=full&size=${size}&${query}${process.env.CAM ? `&${process.env.CAM}` : ''}`)
+    // &triarch=1: the bay holds the ship that is held back to previews too (lib/ships/triarch/flag.ts).
+    await page.goto(`${BASE}__ship-icon?ship=${encodeURIComponent(id)}&triarch=1&skiff=full&size=${size}&${query}${process.env.CAM ? `&${process.env.CAM}` : ''}`)
     await page.waitForFunction(() => window.__ready === true, null, { timeout: 240_000 })
     const got = await page.evaluate(() => ({ error: window.__error, stats: window.__stats, png: window.__png }))
     if (got.error) throw new Error(got.error)
@@ -62,7 +68,7 @@ if (ids.length === 1 && ids[0] === 'all') {
 }
 for (const id of ids) {
   try {
-    const { png, stats } = await take(id, 'ss=4', 192)
+    const { png, stats } = await take(id, `ss=4${OWN[id] ? `&${OWN[id]}` : ''}`, 192)
     const dir = process.env.INTO ? join(ROOT, process.env.INTO) : join(ROOT, 'src/lib/ships', id)
     if (process.env.INTO) mkdirSync(dir, { recursive: true })
     if (!existsSync(dir)) throw new Error(`no folder ${dir}`)

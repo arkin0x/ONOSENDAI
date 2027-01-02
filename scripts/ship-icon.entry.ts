@@ -158,6 +158,10 @@ function main(): void {
     // The bay's maps are as bright as the black metal's shader wants them: a plain material takes them at `lit` of its own
     // strength (&lit=0.375), so its sheen reads as the others' does.
     const lit = m as unknown as { isMeshStandardMaterial?: boolean; envMap: CubeTexture | null; envMapIntensity: number; needsUpdate: boolean; userData: Record<string, number> } | undefined
+    // A material that writes the world bloom's tag in place of its alpha (TRIARCH's chrome: lib/ships/triarch/body.ts
+    // tagged) is drawn whole here: the bay has no bloom after it, and the tag would leave a hole in the picture.
+    const tag = m as unknown as { userData?: Record<string, unknown>; onBeforeCompile: () => void; customProgramCacheKey: () => string; needsUpdate: boolean } | undefined
+    if (tag?.userData?.bloomTag) { tag.userData.bloomTag = false; tag.onBeforeCompile = () => undefined; tag.customProgramCacheKey = () => 'bay-whole'; tag.needsUpdate = true }
     if (lit && lit.isMeshStandardMaterial && lit.envMap !== maps[0]) {
       lit.userData.bayEnv ??= lit.envMapIntensity
       lit.envMap = maps[0]; lit.envMapIntensity = lit.userData.bayEnv * num('lit', 0.375); lit.needsUpdate = true

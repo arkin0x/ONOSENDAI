@@ -21189,6 +21189,11 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 .terrain-act--fire .terrain-act__bar::after { background: linear-gradient(90deg, #ffb400, #ffe27a, #fff); }
 .terrain-act--fire.is-holding { --terrain-line: #ffd65c; color: #fff; }
 .terrain-act--fire.is-holding .terrain-act__bar::after { animation: terrain-hold var(--hold-ms, 2s) linear forwards; }
+/* LASER (TRIARCH's dual PRISM): its three-second focus fills its bar through the spectrum to white. */
+.terrain-act--laser .terrain-act__bar { background: rgba(255, 255, 255, 0.16); }
+.terrain-act--laser .terrain-act__bar::after { background: linear-gradient(90deg, #ff2b2b, #ffd21f, #2dff7a, #2f7bff, #8a4dff, #fff); }
+.terrain-act--laser.is-holding { --terrain-line: #fff; color: #fff; }
+.terrain-act--laser.is-holding .terrain-act__bar::after { animation: terrain-hold var(--hold-ms, 3s) linear forwards; }
 /* A key only a keyboard uses (DEVELOP's Shift): shown on a desktop, never on a touch screen. */
 @media (hover: none), (pointer: coarse) {
   .terrainview .terrain-key--desktop { display: none; }

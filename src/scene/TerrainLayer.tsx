@@ -98,6 +98,8 @@ import { HammerPickup } from './HammerPickup'
 import { SwarmFx } from './SwarmFx'
 import { SeatMarks } from './SeatMarks'
 import { GatlingFx } from './GatlingFx'
+import { PrismFx } from './PrismFx'
+import { TRIARCH_ON } from '../lib/ships/triarch/flag'
 import { UtilityFx } from './UtilityFx'
 import { SmashKick } from './SmashKick'
 import { LaunchKick } from './LaunchKick'
@@ -1416,6 +1418,8 @@ export function TerrainLayer({ axes }: { axes: ViewAxes }): JSX.Element {
       <HammerPickup axes={axes} />
       <SwarmFx axes={axes} />
       <GatlingFx axes={axes} />
+      {/* TRIARCH's PRISM laser, only where the ship is (lib/ships/triarch/flag.ts). */}
+      {TRIARCH_ON && <PrismFx axes={axes} />}
       <UtilityFx axes={axes} />
       <ParkedShip axes={axes} />
       <PadBlocks axes={axes} />

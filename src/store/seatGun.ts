@@ -1,5 +1,6 @@
 /**
- * seatGun.ts - the Brawler's gatling firing (owner, 2026-12-28; the numbers are lib/ships/gatling.ts): while FIRE is
+ * seatGun.ts - the chain gun firing, the Brawler's gatling and any kind's whose WEAPON has FIRE (TRIARCH's CHAIN GUN
+ * is this very code, owner 2027-01-02) (owner, 2026-12-28; the numbers are lib/ships/gatling.ts): while FIRE is
  * held from a seat whose WEAPON has it (store/useSeatWeapon.ts), the barrels spin up over two seconds, then rounds
  * leave at GATLING_RATE along the aim (the flight line: scene/TerrainLayer.tsx keeps the eye and the look in such a
  * seat), each within a very tight spread, as far as GATLING_RANGE. A block struck takes rounds; once it has taken enough
@@ -18,7 +19,7 @@
  */
 
 import { padBlockAt, withPadBlocks } from '../lib/ships/workPad'
-import { GATLING_RANGE, GATLING_RATE, GATLING_TRACER_S, HitTally, coilDir, coilHalfAngle, roundsFor } from '../lib/ships/gatling'
+import { GATLING_RANGE, GATLING_RATE, GATLING_TRACER_S, HitTally, coilDir, coilHalfAngle, muzzleOf, roundsFor } from '../lib/ships/gatling'
 import { gunFx, noteTracer, seatGun, turnGun } from '../lib/ships/seatWeapon'
 import { GUN_LEVEL, GUN_RELOAD_S, RELOAD_LOAD_AT_S, blockBreak, gunDry, gunHit, gunHold, gunReload, gunRound, preloadGunSounds } from '../lib/ships/sound/gatlingSound'
 import { terrainCursor } from '../lib/terrain/terrainCursor'
@@ -38,8 +39,11 @@ import { canLoaded } from '../lib/ships/sound/ammoCanSound'
 
 /** How often the gun is looked at while held or still turning, ms. */
 const TICK_MS = 33
-/** Where the rounds leave from, from the eye: forward and down, cells (the barrels under the nose: brawler/model.ts). */
-const MUZZLE_AHEAD = 2.6, MUZZLE_DOWN = 1.35
+/**
+ * Where the rounds leave from, from the eye, cells: the seated kind's own chain gun (lib/ships/gatling.ts muzzleOf: the
+ * Brawler's barrels under its nose, TRIARCH's keel housing under its chin).
+ */
+const muzzle = (): { ahead: number; down: number; right: number } => muzzleOf(useShip.getState().seated)
 
 const tally = new HitTally()
 let owed = 0, last = 0, barrel = 0
@@ -99,7 +103,14 @@ function fireOne(s: TerrainSession, eye: readonly number[], look: readonly numbe
   const ux = -look[1] * look[0], uy = 1 - look[1] * look[1], uz = -look[1] * look[2]
   const ul = Math.hypot(ux, uy, uz) || 1
   up[0] = ux / ul; up[1] = uy / ul; up[2] = uz / ul
-  for (let a = 0; a < 3; a++) from[a] = eye[a] + 0.5 + look[a] * MUZZLE_AHEAD - up[a] * MUZZLE_DOWN
+  const m = muzzle()
+  for (let a = 0; a < 3; a++) from[a] = eye[a] + 0.5 + look[a] * m.ahead - up[a] * m.down
+  if (m.right !== 0) {
+    // To the right: the look across the up (a gun off the pilot's own line, TRIARCH's from the left seat).
+    from[0] += (look[1] * up[2] - look[2] * up[1]) * m.right
+    from[1] += (look[2] * up[0] - look[0] * up[2]) * m.right
+    from[2] += (look[0] * up[1] - look[1] * up[0]) * m.right
+  }
   // A ship's WORK PAD's blocks stop a round and resist it (lib/ships/workPad.ts): MINE takes them back, nothing else.
   const read = roundReader(s)
   const hit = raycast([eye[0], eye[1], eye[2]], [dir[0], dir[1], dir[2]], GATLING_RANGE, aimTest(read))

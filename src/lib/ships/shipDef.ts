@@ -31,6 +31,7 @@ import { HORNET_BUILD, HORNET_RECIPES, HORNET_SLOT_BLOCKS } from './hornetRecipe
 import type { ShipPower } from './fuel'
 import type { GroundRide } from './ground/ride'
 import { previewHost } from '../blueprint/devGrant'
+import { TRIARCH_ON } from './triarch/flag'
 
 export interface ShipKind {
   /** Its id: in the prize (`{ type: 'tool', tool: 'ship', ship: id }`), the inventory, the synced record (`ship_<id>`), the cockpit. Lowercase letters only. */
@@ -157,6 +158,15 @@ export interface ShipKind {
    * no desk panel (the pads print their keys with a mouse).
    */
   racerPads?: boolean
+  /**
+   * Where its chain gun's rounds leave from, from the pilot's eye, gibsons: ahead along the aim, down, and to the right
+   * (store/seatGun.ts). Left out, the Brawler's own (lib/ships/gatling.ts GATLING_MUZZLE).
+   */
+  gunMuzzle?: { ahead: number; down: number; right?: number }
+  /** What a hold's button reads where it is not the hold's usual word (TRIARCH's FIRE is CHAIN GUN). Capitals, as the buttons are. */
+  holdLabels?: Readonly<Partial<Record<SeatHold, string>>>
+  /** Its HARDPOINT holds print their keys only where there is a keyboard (TRIARCH; the Brawler's print them everywhere, as they always have). */
+  holdKeysDesktop?: boolean
 }
 
 /** A ship's key strip, where its kind names none. */
@@ -178,8 +188,8 @@ export type UtilityHold = 'gather' | 'ultrasurvey' | 'workpad' | 'report'
  */
 export interface AnalogThrottle { lockMs: number; tap: number; springMs: number; tone: 'orange' | 'yellow' }
 
-/** A hold under a seat's WEAPON (store/useSeatWeapon.ts). */
-export type WeaponHold = 'fire' | 'launch'
+/** A hold under a seat's WEAPON (store/useSeatWeapon.ts): the chain gun, the swarm's missiles, TRIARCH's PRISM laser (store/seatPrism.ts). */
+export type WeaponHold = 'fire' | 'launch' | 'laser'
 /** Any hold of a seat's menus. */
 export type SeatHold = WeaponHold | UtilityHold
 
@@ -422,8 +432,51 @@ export const HORNET_PAINTED: readonly ShipKind[] = HORNET_SLOT_BLOCKS.map((block
 /** Every Cyber Hornet: the yellow one, then a kind for each colorway. */
 export const HORNET_KINDS: readonly ShipKind[] = [HORNET, ...HORNET_PAINTED]
 
-/** Every kind of ship, in the order their blueprints are listed: the starter first. */
-export const SHIP_KINDS: readonly ShipKind[] = [SAILFIN, SKIFF, BRAWLER, ...HORNET_KINDS]
+/**
+ * TRIARCH, the fifth vehicle (owner, 2027-01-02: "lets get it flying and shooting. make sure you reuse the chain gun
+ * code from the brawler"; onosendai/ships/SHIP-CAPABILITIES.md ship 5, cruiser-design-2027-01-02/round-3): a golden
+ * chrome cruiser 42 gibsons long, three engine pods at 120 degrees and a tail engine, two Singularity cores.
+ *
+ * Its throttle holds 32, 64, 96 and 128; the afterburner is its OVERBOOST, 192 while held. Heavy: it takes over five
+ * seconds to reach 128 and three to stop, and a second to swell into the overboost. Its HARDPOINT holds the CHAIN GUN
+ * (the Brawler's gatling, store/seatGun.ts, from the keel housing under its chin) and the LASER (the dual PRISM,
+ * store/seatPrism.ts).
+ *
+ * Held back: it is a kind of ship only where the preview switch is on (triarch/flag.ts), it is not out (released.ts),
+ * and it has no blueprint (triarchRecipe.ts: its recipe is longer than a blueprint's box may be).
+ */
+export const TRIARCH: ShipKind = {
+  id: 'triarch',
+  name: 'TRIARCH',
+  itemId: 1120,
+  cardId: 'game:ship-triarch',
+  about: 'A golden cruiser on two Singularity cores. It holds 128 gibsons a second and overboosts to 192, with a chain gun under its chin and a dual prism laser.',
+  unlock: [],
+  steps: [0, 32, 64, 96, 128],
+  burn: 192,
+  accel: 24,
+  decel: 40,
+  thrust: 10,
+  burnEase: 1.2,
+  weapon: ['fire', 'laser'],
+  holdLabels: { fire: 'CHAIN GUN', laser: 'LASER' },
+  holdKeysDesktop: true,
+  // Its seat buttons in its display's sapphire, their holds in white gold, on a dark plate (triarch/hud.ts).
+  seatButtons: { main: '#59c2ff', sub: '#ffe9b8', bg: 'rgba(5, 6, 8, 0.88)' },
+  // R the CHAIN GUN, as the Brawler's; F the LASER.
+  seatKeys: { fire: 'KeyR', laser: 'KeyF' },
+  rounds: 9999,
+  // The keel housing under the chin, from the pilot's seat on the left of the bridge (triarch/look.ts TRIARCH_GUN less TRIARCH_EYE).
+  gunMuzzle: { ahead: 0.97, down: 2.51, right: 0.56 },
+  keys: [
+    { label: 'THROTTLE', keys: ['W', 'S'] },
+    { label: 'OVERBOOST', keys: ['SHIFT'] },
+    { label: 'STOP', keys: ['X'] },
+  ],
+}
+
+/** Every kind of ship, in the order their blueprints are listed: the starter first. TRIARCH only where its preview switch is on (triarch/flag.ts). */
+export const SHIP_KINDS: readonly ShipKind[] = [SAILFIN, SKIFF, BRAWLER, ...HORNET_KINDS, ...(TRIARCH_ON ? [TRIARCH] : [])]
 
 /** The exact builds of a kind's blueprint and the kind each makes: its `builds`, else its recipe making itself. */
 export const shipBuildsOf = (k: BlueprintShip): ReadonlyArray<{ arrangement: Arrangement; ship: string }> => k.builds ?? [{ arrangement: k.recipe, ship: k.id }]

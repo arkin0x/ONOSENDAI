@@ -66,8 +66,8 @@ export type SplitWay = 'left' | 'down' | 'up' | 'up-left' | 'up-up'
 /** Each hold of a menu and the way it comes out. */
 export interface SplitMenu<H extends string = string> { holds: ReadonlyArray<{ hold: H; way: SplitWay }> }
 
-/** HARDPOINT's (store/useSeatWeapon.ts): LAUNCH to the left, FIRE down (owner, 2026-12-29: "that makes more sense with the relative position of those things on the ship"). */
-export const HARDPOINT_MENU: SplitMenu<'fire' | 'launch'> = { holds: [{ hold: 'launch', way: 'left' }, { hold: 'fire', way: 'down' }] }
+/** HARDPOINT's (store/useSeatWeapon.ts; a kind has LAUNCH or the LASER in that place, never both): LAUNCH or the LASER to the left, FIRE down (owner, 2026-12-29: "that makes more sense with the relative position of those things on the ship"). */
+export const HARDPOINT_MENU: SplitMenu<'fire' | 'launch' | 'laser'> = { holds: [{ hold: 'launch', way: 'left' }, { hold: 'laser', way: 'left' }, { hold: 'fire', way: 'down' }] }
 
 /**
  * UTILITY's (store/useSeatUtility.ts; owner, 2026-12-29: "same with UTILITY: it becomes BACK and GATHER shoots out to the

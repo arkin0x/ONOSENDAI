@@ -6867,75 +6867,22 @@ input.dcard__typed { box-sizing: content-box; height: 1em; background: rgba(6, 1
   cursor: pointer;
   touch-action: none;
 }
-/* Back to the default view after a pan (hud/RecentreButton.tsx; arkinox, 2026-12-03):
- * right under the compass (the plane is a letter on it now), where the view menu opens; in the
- * corner itself while the compass is away (placing a shard). Fixed, so its
- * coming and going moves nothing.
- *
- * A plate like the view menu's plane button, so the column reads as one set (owner,
- * 2026-12-05: "this target button has weird edges and no explanation.
- * unacceptable"): the compass's width and edges, the chip's height, the same
- * 6px gap the dock keeps, the chip's type, the HUD plate's line and ground
- * (the compass's frame), the white crosshair over RECENTER and, with a
- * mouse, the key (0) under the word as the chip prints P. The button's own
- * outset border is off: the house chamfer's ring is the only line. */
-.recentre {
+/* The chips under the compass (hud/CompassChip.tsx): RIGHT SHIP / LOCK UPRIGHT / LOCKED (hud/RightShipButton.tsx; owner,
+ * 2026-12-31: "too large ... icon left of the text, all inline") and RECENTER after a pan (hud/RecentreButton.tsx).
+ * One face for both (owner, 2027-01-02: "lock upright and recenter buttons overlapping and different sizes"): one small
+ * row, the icon, the word and, with a mouse, the key, on the HUD plate's chamfered line and ground, at 9px as the chips
+ * at the top left. Every word any of them says sits in one cell and every key in another, the spares kept for their
+ * width, so the two are as wide and as tall as each other in every state. Right under the compass, the dock's 6px
+ * below it, the right edge on the compass's; fixed, so nothing moves as one comes and goes. The button's own outset
+ * border is off: the house chamfer's ring is the only line. */
+:root { --compasschip-h: 26px; }
+.compasschip {
   position: fixed;
   top: var(--viewmenu-top);
   right: var(--compass-right);
   z-index: 10;
   box-sizing: border-box;
-  width: var(--compass-size);
-  height: var(--planechip-h);
-  border: 0;
-  border-radius: 0;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 3px;
-  padding: 0;
-  margin: 0;
-  font: inherit;
-  font-family: var(--mono);
-  font-size: 7.5px;
-  line-height: 1;
-  letter-spacing: 0.1em;
-  white-space: nowrap;
-  color: #fff;
-  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.9);
-  /* The HUD plate's line and ground, as the compass's frame over it has them. */
-  --chamfer: var(--hudplate-chamfer);
-  --border-c: var(--hudplate-line);
-  --fill: var(--hudplate-fill);
-  background: var(--fill);
-  backdrop-filter: blur(6px);
-  cursor: pointer;
-  touch-action: none;
-  pointer-events: auto;
-  -webkit-touch-callout: none;
-  -webkit-user-select: none;
-  user-select: none;
-  -webkit-tap-highlight-color: transparent;
-}
-.recentre__icon { flex: none; display: block; filter: drop-shadow(0 1px 1px rgba(0, 0, 0, 0.9)); }
-.recentre__key { font-size: 7px; color: var(--dim); }
-/* A phone on its side too: right under the compass, in the box the plane chip held there (the pad's column starts under
- * it), so it stood left of the compass while the chip was there (owner, 2026-12-05: the chip went, the plane is a
- * letter on the compass now). */
-.recentre--high { top: 12px; right: var(--compass-right); }
-.recentre:active { --fill: var(--hudplate-press); }
-/* RIGHT SHIP (hud/RightShipButton.tsx; owner, 2026-12-31): one small row under the compass, its right edge on the
- * compass's ("too large ... icon left of the text, all inline"): the ship's wheel, the words and, with a mouse, its key
- * (CTRL), on RECENTER's plate (they never meet: RECENTER is VIEW's, RIGHT SHIP a ship's). There the whole flight and
- * faded in only while the ship is tipped off upright, so nothing moves as it comes and goes. */
-.rightship {
-  position: fixed;
-  top: var(--viewmenu-top);
-  right: var(--compass-right);
-  z-index: 10;
-  box-sizing: border-box;
-  height: 26px;
+  height: var(--compasschip-h);
   border: 0;
   border-radius: 0;
   display: inline-flex;
@@ -6959,10 +6906,34 @@ input.dcard__typed { box-sizing: content-box; height: 1em; background: rgba(6, 1
   backdrop-filter: blur(6px);
   cursor: pointer;
   touch-action: none;
+  pointer-events: auto;
   -webkit-touch-callout: none;
   -webkit-user-select: none;
   user-select: none;
   -webkit-tap-highlight-color: transparent;
+}
+.compasschip__icon { flex: none; display: block; filter: drop-shadow(0 1px 1px rgba(0, 0, 0, 0.9)); }
+.compasschip__words { display: grid; }
+/* In the middle by their ink (owner, 2027-01-01: "the text should be centered vertically"): each word and key trimmed
+ * to its capitals (text-box), so the row centres what the eye sees. */
+.compasschip__word { display: block; grid-area: 1 / 1; padding-left: 0.1em; text-align: left; text-box: trim-both cap alphabetic; }
+.compasschip__word.is-spare,
+.compasschip__key.is-spare { visibility: hidden; }
+/* A key is for a keyboard: printed with a mouse, never on a touch screen, on both chips alike. */
+.compasschip__keys { display: none; }
+@media (hover: hover) and (pointer: fine) { .compasschip__keys { display: grid; } }
+.compasschip__key { grid-area: 1 / 1; justify-self: end; font-size: 8px; line-height: 1; padding: 2px 3px; color: #fff; opacity: 0.75; text-box: trim-both cap alphabetic; }
+.compasschip:active { --fill: var(--hudplate-press); }
+.compasschip:focus-visible { outline: none; --border-w: 2px; --border-c: #fff; }
+/* RECENTER: in the corner itself while the compass is away (placing a shard). Should LOCK UPRIGHT ever be up too, it
+ * goes under it, the column's 6px apart, never on it (today a pan is a free VIEW's and LOCK UPRIGHT only at the controls,
+ * so they never meet). */
+.recentre { top: calc(var(--viewmenu-top) + var(--recentre-below, 0px)); }
+.app:has(.rightship.is-on) .recentre { --recentre-below: calc(var(--compasschip-h) + 6px); }
+.recentre--high { top: 12px; right: var(--compass-right); }
+/* RIGHT SHIP / LOCK UPRIGHT: there the whole flight, faded in only at the controls (hud/RightShipButton.tsx), so nothing
+ * moves as it comes and goes; locked, the line, the icon and the words go gold (the saved chunk's gold). */
+.rightship {
   opacity: 0;
   visibility: hidden;
   pointer-events: none;
@@ -6974,22 +6945,8 @@ input.dcard__typed { box-sizing: content-box; height: 1em; background: rgba(6, 1
   pointer-events: auto;
   transition: opacity 220ms ease, visibility 0s, var(--compass-ease);
 }
-.rightship__icon { flex: none; display: block; filter: drop-shadow(0 1px 1px rgba(0, 0, 0, 0.9)); }
-/* LOCK UPRIGHT in RIGHT SHIP's slot (owner, 2027-01-01): both words in one cell, the one not shown kept for its width,
- * so the button never changes size; locked, the line, the icon and the words go gold (the saved chunk's gold). */
-.rightship__words { display: grid; }
-/* A little bigger and in the middle by its ink (owner, 2027-01-01: "the text should be centered vertically, maybe a
- * little bit bigger"): 9px as the chips at the top left, and each word and the key trimmed to their capitals
- * (text-box), as RECENTER's are, so the row centres what the eye sees. */
-.rightship__word { display: block; grid-area: 1 / 1; padding-left: 0.1em; text-align: left; text-box: trim-both cap alphabetic; }
-.rightship__word.is-spare { visibility: hidden; }
 .rightship.is-locked { --border-c: #ffcf4a; color: #ffcf4a; }
-.rightship.is-locked .rightship__key { color: #ffcf4a; border-color: rgba(255, 207, 74, 0.45); background: rgba(255, 207, 74, 0.08); }
-.rightship__key { display: none; font-size: 8px; line-height: 1; padding: 2px 3px; color: #fff; opacity: 0.75; text-box: trim-both cap alphabetic; }
-@media (hover: hover) and (pointer: fine) { .rightship__key { display: block; } }
-.rightship:active { --fill: var(--hudplate-press); }
-.rightship:focus-visible { outline: none; --border-w: 2px; --border-c: #fff; }
-.recentre:focus-visible { outline: none; --border-w: 2px; --border-c: #fff; }
+.rightship.is-locked .compasschip__key { color: #ffcf4a; border-color: rgba(255, 207, 74, 0.45); background: rgba(255, 207, 74, 0.08); }
 .planechip--0 { --plane-c: var(--accent, #00e5ff); --plane-rgb: 0, 229, 255; }
 .planechip--1 { --plane-c: #c07dff; --plane-rgb: 192, 125, 255; }
 .planechip:active { --fill: linear-gradient(rgba(var(--plane-rgb), 0.4), rgba(var(--plane-rgb), 0.4)), rgba(6, 14, 22, 0.72); }
@@ -14032,7 +13989,7 @@ a.feed__act { text-decoration: none; }
 :root[style*="--demo-coach-c"] .viewmenu { top: calc(var(--viewmenu-top) + 8px + var(--demo-coach-c)); }
 /* RECENTER moves down with the compass, 6px under it as ever (hud/RecentreButton.tsx), at every size; in the corner
    itself while the compass is away. */
-:root[style*="--demo-coach-c"] :is(.recentre, .rightship) { top: calc(var(--viewmenu-top) + 8px + var(--demo-coach-c)); }
+:root[style*="--demo-coach-c"] :is(.recentre, .rightship) { top: calc(var(--viewmenu-top) + 8px + var(--demo-coach-c) + var(--recentre-below, 0px)); }
 :root[style*="--demo-coach-c"] .recentre--high { top: calc(20px + var(--demo-coach-c)); }
 .demo {
   position: fixed;
@@ -22277,23 +22234,19 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
  * the gap is then the space between the capitals themselves. The letter spacing trails the last letter: the same
  * width on the left keeps the word in the middle side to side. */
 .planechip__word,
-.planechip__key,
-.recentre__word,
-.recentre__key {
+.planechip__key {
   display: block;
   padding-left: 0.1em;
   text-box: trim-both cap alphabetic;
 }
 /* Trimmed, the gap is all the space between the lines: what the font's own spacing and the 3px gave before. */
 @supports (text-box: trim-both cap alphabetic) {
-  .planechip,
-  .recentre { gap: 6px; }
+  .planechip { gap: 6px; }
 }
 /* A key is for a keyboard: the chip's P and RECENTER's 0 printed with a mouse, never on a touch screen (after the line
    rule above, which would show them again). */
 @media (hover: none), (pointer: coarse) {
-  .planechip__key,
-  .recentre__key { display: none; }
+  .planechip__key { display: none; }
 }
 .viewmenu__plane { width: 100%; height: 44px; margin-bottom: 6px; }
 .hyper__btn--line {

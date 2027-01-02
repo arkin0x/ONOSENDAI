@@ -14,18 +14,18 @@
  * hidden (placing a shard). Fixed in place, so nothing moves when it comes
  * and goes.
  *
- * A plate like the view menu's plane button (owner, 2026-12-05: "this target
- * button has weird edges and no explanation. unacceptable"): the compass's
- * width and that button's 44px height, the house chamfer's line
- * (hud/ui/chamfer.css) and never a button's own bevelled border, the crosshair
- * over the word RECENTER, and with a mouse its key (0) printed under the word.
- * The plane is a letter on the compass in every mode (hud/PlaneChip.tsx), so
- * no chip stands between them.
+ * Owner, 2027-01-02: "lock upright and recenter buttons overlapping and different sizes". It wears the face of every
+ * chip under the compass (hud/CompassChip.tsx), LOCK UPRIGHT's: one small row on the HUD plate's chamfered line and
+ * ground, the crosshair left of RECENTER and, with a mouse, its key (0) printed as LOCK UPRIGHT prints CTRL, as wide
+ * and as tall as that chip, its right edge on the compass's. Should the two ever stand together it goes under LOCK
+ * UPRIGHT, the column's 6px apart (styles.css .recentre), never on it; today they never do, as a pan is a free VIEW's
+ * and LOCK UPRIGHT is only at the controls (hud/RightShipButton.tsx).
  */
 
 import { LocateFixed } from 'lucide-react'
 import { useViewPan } from '../lib/viewCamera'
 import { viewRig } from '../scene/ViewFly'
+import { CompassChipFace } from './CompassChip'
 
 /** Back to the default view: what the button and the 0 key do. */
 export function recentreView(): boolean {
@@ -38,7 +38,7 @@ export function RecentreButton({ high = false }: { high?: boolean }): JSX.Elemen
   return (
     <button
       type="button"
-      className={high ? 'recentre chamfered recentre--high' : 'recentre chamfered'}
+      className={high ? 'recentre compasschip chamfered recentre--high' : 'recentre compasschip chamfered'}
       title="Recenter: back to the default view on the cursor (0)"
       aria-label="Recenter: back to the default view on the cursor"
       aria-keyshortcuts="0"
@@ -47,9 +47,7 @@ export function RecentreButton({ high = false }: { high?: boolean }): JSX.Elemen
       // Enter or Space on the focused button (a press already went on pointerdown).
       onClick={(e) => { if (e.detail === 0) recentreView() }}
     >
-      <LocateFixed className="recentre__icon" size={14} strokeWidth={2} aria-hidden="true" />
-      <span className="recentre__word" aria-hidden>RECENTER</span>
-      <span className="recentre__key" aria-hidden>0</span>
+      <CompassChipFace icon={LocateFixed} word="RECENTER" keyName="0" />
     </button>
   )
 }

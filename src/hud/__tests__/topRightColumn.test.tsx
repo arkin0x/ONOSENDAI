@@ -8,13 +8,16 @@
  * and 1920x1080 with a mouse:
  *   - the plane is the letter inside the compass, never a plate under it (owner, 2026-12-05: the I-SPACE plate goes in
  *     VIEW too, "agree, yes");
- *   - RECENTER is the compass's width on its left and right edges, 6px under it, in the box the plate held, never
- *     meeting it (on a phone on its side too, where it stood left of the compass beside the plate);
- *   - RECENTER's words and crosshair, as one block, sit in its middle within 1px by their ink, top to bottom and side
- *     to side (centred by their font boxes the capitals read 1.5px high: the owner's report);
+ *   - RECENTER is a compass chip (hud/CompassChip.tsx; owner, 2027-01-02: "lock upright and recenter buttons overlapping
+ *     and different sizes"): its right edge on the compass's, 6px under it, the chip's 26px tall, never meeting it;
+ *   - RECENTER's words and crosshair, as one block, sit in its middle within 1px by their ink, top to bottom
+ *     (centred by their font boxes the capitals read 1.5px high: the owner's report of 2026-12-05);
  *   - nothing in the column has a border that is not solid: no button's own outset bevel under the chamfer's line;
- *   - RECENTER says RECENTER, and with a mouse prints its key (0) under the word; on a finger, no key;
- *   - under the /demo coach's (or the tutorial's) panel, RECENTER moves down with the compass.
+ *   - RECENTER says RECENTER, and with a mouse prints its key (0); on a finger, no key;
+ *   - under the /demo coach's (or the tutorial's) panel, RECENTER moves down with the compass;
+ *   - LOCK UPRIGHT and RECENTER, should both ever be up (hud/RightShipButton.tsx), never meet: LOCK UPRIGHT right under
+ *     the compass, RECENTER 6px under it, the two as wide and as tall as each other, both on the compass's right edge,
+ *     each printing its key with a mouse and neither on a finger, at 412x915, 915x412 and 1440x900 too.
  * scripts/plane-letter-layout.mjs checks the same in the whole app, in MAIN and in VIEW after a real pan.
  * Nothing is fetched: the page is set from a string.
  *
@@ -52,8 +55,11 @@ vi.mock('../../scene/ViewFly', () => ({ viewRig: { recentre: () => true } }))
 
 import { PlaneChip } from '../PlaneChip'
 import { RecentreButton } from '../RecentreButton'
+import { RightShipButton } from '../RightShipButton'
 import { useViewPan } from '../../lib/viewCamera'
 import { useCyberspace } from '../../store/useCyberspace'
+import { useShip } from '../../store/useShip'
+import { SAILFIN } from '../../lib/ships/shipDef'
 
 const CSS = readFileSync(fileURLToPath(new URL('../../styles.css', import.meta.url)), 'utf8')
 const CHAMFER = readFileSync(fileURLToPath(new URL('../ui/chamfer.css', import.meta.url)), 'utf8')
@@ -70,13 +76,22 @@ const SIZES = [
   { name: '1280x800 mouse', w: 1280, h: 800, touch: false },
   { name: '1920x1080 mouse', w: 1920, h: 1080, touch: false },
 ]
+/** The owner's sizes for the two chips together: a phone upright and on its side, and a desktop. */
+const BOTH_SIZES = [
+  { name: '412x915 touch', w: 412, h: 915, touch: true },
+  { name: '915x412 touch', w: 915, h: 412, touch: true },
+  { name: '1440x900 mouse', w: 1440, h: 900, touch: false },
+  { name: '1280x800 mouse', w: 1280, h: 800, touch: false },
+]
 
 type Box = { l: number; t: number; r: number; b: number }
 type Plate = { box: Box; ink: Box | null; shown: string[] }
-type Measured = { compass: Box; chip: Plate | null; letter: Box | null; letterText: string | null; recentre: Plate; borders: string[] }
+type Measured = { compass: Box; chip: Plate | null; letter: Box | null; letterText: string | null; recentre: Plate; rightship: Plate | null; borders: string[] }
 
 let browser: Browser | null = null
 let markup = ''
+/** LOCK UPRIGHT (a ship's seat, at the controls) and RECENTER both up: what the owner saw on top of each other. */
+let both = ''
 
 beforeAll(async () => {
   // VIEW (a cursor, not first person) after a pan: the chip and RECENTER both up.
@@ -85,18 +100,24 @@ beforeAll(async () => {
   // The compass's canvas stands in as its box (scene/Compass3D draws into a .compass-3d of the compass's size).
   markup = `<div class="compassdock"><div class="compass-3d"></div>${renderToString(createElement(PlaneChip))}</div>`
     + renderToString(createElement(RecentreButton))
+  // In App's order: the compass, RECENTER, then RIGHT SHIP's slot (App.tsx).
+  useShip.setState({ seated: SAILFIN })
+  useCyberspace.setState({ walking: true })
+  both = markup + renderToString(createElement(RightShipButton))
+  useCyberspace.setState({ walking: false })
+  useShip.setState({ seated: null })
   if (HAVE_CHROMIUM) browser = await chromium.launch()
 }, 60_000)
 afterAll(async () => { await browser?.close() })
 
 /** `coach`: the /demo coach's or the tutorial's panel over the top, as hud/DemoCoach.tsx sets its height on the root. */
-async function measure(w: number, h: number, touch: boolean, coach = 0): Promise<Measured> {
+async function measure(w: number, h: number, touch: boolean, coach = 0, page = markup): Promise<Measured> {
   const ctx = await browser!.newContext({ viewport: { width: w, height: h }, hasTouch: touch, isMobile: touch })
   const tab = await ctx.newPage()
   // A finger's screen as a phone reports it (hover: none, pointer: coarse): Chromium's mobile emulation alone keeps a mouse's.
   if (touch) await (await ctx.newCDPSession(tab)).send('Emulation.setEmulatedMedia', { features: [{ name: 'hover', value: 'none' }, { name: 'pointer', value: 'coarse' }] })
   await tab.route('**/*', (r) => r.abort())
-  await tab.setContent(`<!doctype html><html${coach ? ` style="--demo-coach-h: ${coach}px; --demo-coach-c: ${coach}px;"` : ''}><head><meta name="viewport" content="width=device-width, initial-scale=1"><style>${CHAMFER}\n${CSS}</style></head><body><div class="app">${markup}</div></body></html>`)
+  await tab.setContent(`<!doctype html><html${coach ? ` style="--demo-coach-h: ${coach}px; --demo-coach-c: ${coach}px;"` : ''}><head><meta name="viewport" content="width=device-width, initial-scale=1"><style>${CHAMFER}\n${CSS}</style></head><body><div class="app">${page}</div></body></html>`)
   const out = await tab.evaluate(() => {
     const box = (e: Element): Box => { const r = e.getBoundingClientRect(); return { l: r.left, t: r.top, r: r.right, b: r.bottom } }
     const cv = document.createElement('canvas').getContext('2d')!
@@ -128,11 +149,13 @@ async function measure(w: number, h: number, touch: boolean, coach = 0): Promise
     const plate = (sel: string): Plate | null => {
       const e = document.querySelector(sel)
       if (!e) return null
-      const shown = [...e.querySelectorAll('span')].filter((s) => getComputedStyle(s).display !== 'none' && s.getBoundingClientRect().width > 0).map((s) => (s.textContent ?? '').trim())
+      // What the eye gets: words and keys drawn, never a spare kept only for its width.
+      const drawn = (s: Element): boolean => { const cs = getComputedStyle(s); return cs.display !== 'none' && cs.visibility !== 'hidden' && s.getBoundingClientRect().width > 0 }
+      const shown = [...e.querySelectorAll('span, kbd')].filter((s) => !s.children.length && drawn(s)).map((s) => (s.textContent ?? '').trim())
       return { box: box(e), ink: ink(e), shown }
     }
     const borders: string[] = []
-    for (const e of document.querySelectorAll('.compassdock, .compassdock *, .recentre, .recentre *')) {
+    for (const e of document.querySelectorAll('.compassdock, .compassdock *, .compasschip, .compasschip *')) {
       const cs = getComputedStyle(e)
       for (const side of ['Top', 'Right', 'Bottom', 'Left'] as const) {
         const st = cs.getPropertyValue(`border-${side.toLowerCase()}-style`)
@@ -140,7 +163,7 @@ async function measure(w: number, h: number, touch: boolean, coach = 0): Promise
       }
     }
     const letter = document.querySelector('.planeletter')
-    return { compass: box(document.querySelector('.compass-3d')!), chip: plate('.planechip'), letter: letter ? box(letter) : null, letterText: letter?.textContent ?? null, recentre: plate('.recentre')!, borders }
+    return { compass: box(document.querySelector('.compass-3d')!), chip: plate('.planechip'), letter: letter ? box(letter) : null, letterText: letter?.textContent ?? null, recentre: plate('.recentre')!, rightship: plate('.rightship.is-on'), borders }
   })
   await ctx.close()
   return out
@@ -160,18 +183,16 @@ describe.skipIf(!HAVE_CHROMIUM)('the top right column in a real browser', () => 
       const l = m.letter!, c = m.compass
       expect(l.l >= c.l && l.r <= c.r && l.t >= c.t && l.b <= c.b, `letter ${JSON.stringify(l)} inside the compass ${JSON.stringify(c)}`).toBe(true)
       const p = m.recentre
-      // Where the plate stood, at every size: the compass's width, the dock's 6px under it.
-      expect(Math.abs(p.box.l - c.l), 'RECENTER\'s left edge on the compass\'s').toBeLessThanOrEqual(1)
+      // A compass chip at every size: on the compass's right edge, the dock's 6px under it, the chip's 26px tall.
       expect(Math.abs(p.box.r - c.r), 'RECENTER\'s right edge on the compass\'s').toBeLessThanOrEqual(1)
       expect(p.box.t - c.b, 'RECENTER 6px under the compass').toBeCloseTo(6, 0)
-      expect(p.box.b - p.box.t, 'RECENTER 44px tall').toBeCloseTo(44, 0)
+      expect(p.box.b - p.box.t, 'RECENTER 26px tall').toBeCloseTo(26, 0)
       expect(p.ink, 'RECENTER shows words').not.toBeNull()
-      const [bx, by] = mid(p.box); const [ix, iy] = mid(p.ink!)
+      const [, by] = mid(p.box); const [, iy] = mid(p.ink!)
       expect(Math.abs(iy - by), `RECENTER's words top to bottom (${(iy - by).toFixed(2)}px)`).toBeLessThanOrEqual(1)
-      expect(Math.abs(ix - bx), `RECENTER's words side to side (${(ix - bx).toFixed(2)}px)`).toBeLessThanOrEqual(1)
-      expect(m.recentre.shown).toContain('RECENTER')
-      if (touch) expect(m.recentre.shown).not.toContain('0')
-      else expect(m.recentre.shown).toContain('0')
+      expect(p.ink!.l >= p.box.l && p.ink!.r <= p.box.r, 'RECENTER\'s words inside it').toBe(true)
+      expect(m.recentre.shown).toEqual(touch ? ['RECENTER'] : ['RECENTER', '0'])
+      expect(m.rightship, 'no LOCK UPRIGHT out of a seat').toBeNull()
     }, 30_000)
   }
 
@@ -186,6 +207,33 @@ describe.skipIf(!HAVE_CHROMIUM)('the top right column in a real browser', () => 
       expect(m.recentre.box.t - plain.recentre.box.t, 'RECENTER moves down with it').toBeCloseTo(coach + 8, 0)
       expect(m.recentre.box.t - m.compass.b, 'RECENTER 6px under the compass').toBeCloseTo(6, 0)
       expect(Math.abs(m.recentre.box.r - m.compass.r), 'RECENTER on the compass\'s right edge').toBeLessThanOrEqual(1)
+    }, 30_000)
+  }
+
+  // Owner, 2027-01-02: "lock upright and recenter buttons overlapping and different sizes".
+  for (const { name, w, h, touch } of BOTH_SIZES) {
+    it(`${name}: LOCK UPRIGHT and RECENTER both up: stacked under the compass, never meeting, one width and height`, async () => {
+      const m = await measure(w, h, touch, 0, both)
+      expect(m.borders, 'borders that are not solid').toEqual([])
+      const c = m.compass, r = m.recentre, l = m.rightship
+      expect(l, 'LOCK UPRIGHT up').not.toBeNull()
+      const meet = (a: Box, b: Box): boolean => a.l < b.r && b.l < a.r && a.t < b.b && b.t < a.b
+      expect(meet(l!.box, r.box), `LOCK UPRIGHT ${JSON.stringify(l!.box)} meets RECENTER ${JSON.stringify(r.box)}`).toBe(false)
+      expect(meet(l!.box, c) || meet(r.box, c), 'a chip meets the compass').toBe(false)
+      expect(l!.box.t - c.b, 'LOCK UPRIGHT 6px under the compass').toBeCloseTo(6, 0)
+      expect(r.box.t - l!.box.b, 'RECENTER 6px under LOCK UPRIGHT').toBeCloseTo(6, 0)
+      expect((r.box.r - r.box.l) - (l!.box.r - l!.box.l), 'the same width').toBeCloseTo(0, 0)
+      expect((r.box.b - r.box.t) - (l!.box.b - l!.box.t), 'the same height').toBeCloseTo(0, 0)
+      expect(Math.abs(l!.box.r - c.r), 'LOCK UPRIGHT on the compass\'s right edge').toBeLessThanOrEqual(1)
+      expect(Math.abs(r.box.r - c.r), 'RECENTER on the compass\'s right edge').toBeLessThanOrEqual(1)
+      expect(l!.box.l >= 0 && r.box.l >= 0, 'both on the screen').toBe(true)
+      expect(l!.shown).toEqual(touch ? ['LOCK UPRIGHT'] : ['LOCK UPRIGHT', 'CTRL'])
+      expect(r.shown).toEqual(touch ? ['RECENTER'] : ['RECENTER', '0'])
+      for (const p of [l!, r]) {
+        expect(p.ink!.l >= p.box.l && p.ink!.r <= p.box.r, 'words inside the chip').toBe(true)
+        const [, by] = mid(p.box); const [, iy] = mid(p.ink!)
+        expect(Math.abs(iy - by), `words top to bottom (${(iy - by).toFixed(2)}px)`).toBeLessThanOrEqual(1)
+      }
     }, 30_000)
   }
 })

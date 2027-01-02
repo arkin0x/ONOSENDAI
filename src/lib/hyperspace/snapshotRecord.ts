@@ -101,3 +101,39 @@ export async function readSnapshotRecord(database: IDBDatabase): Promise<unknown
   SNAPSHOT_COLUMNS.forEach((name, i) => { snapshot[name] = columns[i] })
   return { snapshot, coveredAtSnapshot: h.coveredAtSnapshot }
 }
+
+function counted(os: IDBObjectStore, key: string): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const q = os.count(key)
+    q.onsuccess = () => resolve(q.result)
+    q.onerror = () => reject(q.error)
+  })
+}
+
+/**
+ * Whether the stored snapshot is the one just written: its header names the same
+ * version, rows and top height, and every column is there. Cheap: the header is a
+ * few bytes and the columns are counted, not read. The columns went in the header's
+ * transaction, so a header that matches cannot sit over another snapshot's rows.
+ * This is what lets the raw header files go (lineStore).
+ */
+export async function verifySnapshotRecord(database: IDBDatabase, expect: { version: number; count: number; maxHeight: number }): Promise<boolean> {
+  const os = database.transaction(META_STORE, 'readonly').objectStore(META_STORE)
+  const [head, ...present] = await Promise.all([got(os, SNAPSHOT_KEY), ...SNAPSHOT_COLUMNS.map((name) => counted(os, columnKey(name)))])
+  const h = head as { split?: unknown; version?: unknown; count?: unknown; maxHeight?: unknown } | undefined
+  if (h?.split !== 1 || h.version !== expect.version || h.count !== expect.count || h.maxHeight !== expect.maxHeight) return false
+  return present.every((n) => n === 1)
+}
+
+/** Remove the snapshot, header and columns, in one transaction: a preview host keeps none, and one a boot refused is only weight. */
+export function deleteSnapshotRecord(database: IDBDatabase): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const tx = database.transaction(META_STORE, 'readwrite')
+    tx.oncomplete = () => resolve()
+    tx.onabort = () => reject(tx.error ?? new Error('snapshot delete aborted'))
+    tx.onerror = () => reject(tx.error ?? new Error('snapshot delete failed'))
+    const os = tx.objectStore(META_STORE)
+    os.delete(SNAPSHOT_KEY)
+    for (const name of SNAPSHOT_COLUMNS) os.delete(columnKey(name))
+  })
+}

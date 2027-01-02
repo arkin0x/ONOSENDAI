@@ -135,7 +135,7 @@ const ROWS: Array<[string, string, string]> = [
   ['view-mute-all', 'Mute all', 'Sound effects and hidden audio, not TV.'],
   ['view-hides-sync', 'Sync hidden list', 'Your hidden things on every device signed in as you.'],
   ['view-mining-sync', 'Sync mining stats', 'Your MINING stats on every device signed in as you.'],
-  ['view-inventory-sync', 'Sync inventory', 'Your TERRAIN blocks, Compiler and Quarry Charges on every device signed in as you.'],
+  ['view-inventory-sync', 'Sync inventory', 'Your blocks, Compiler and Quarry Charges on every device signed in as you.'],
   ['view-starred-sync', 'Sync starred chunks', 'Your saved chunks on every device signed in as you.'],
 ]
 

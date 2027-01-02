@@ -25655,7 +25655,7 @@ body:has(.terrainview.is-behind) :is(.terrain-held, .terrain-compiler, .terrain-
    (hud/vehicleLayout.ts writes their places). As narrow as its digits. */
 .app.app--vehicle .ship-speed.ship-speed--edge { right: auto; bottom: auto; translate: none; width: max-content; }
 /* Upright, the unit under the number, narrow enough to stand over STEER. */
-@media (orientation: portrait) { .app.app--vehicle .ship-speed.ship-speed--edge { width: 60px; } }
+@media (orientation: portrait) { .app.app--vehicle .ship-speed.ship-speed--edge { width: 56px; } }
 /* A desktop: the number with the screen's height (6% of it, 43 to 72px). */
 @media (min-width: 1280px) and (min-height: 700px) {
   .app.app--vehicle .ship-speed--digits .ship-speed__n { font-size: clamp(43px, 6vh, 72px); }

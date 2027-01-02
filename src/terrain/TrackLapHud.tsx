@@ -41,7 +41,22 @@ const ROOM = 14
 /** Where the timer is its compact self, pinned on the top line (trackLapHud.css, the same query): an upright phone. */
 const COMPACT = '(orientation: portrait) and (max-width: 599px)'
 
-export function placeLap(w0: number, h0: number, vw: number, vh: number, clear: Box[], top = 12, pin = false): { left: number; top: number; scale: number } {
+/**
+ * The room on the top line between the chips (the top-left stack's plates in the timer's band) and LOOK's plate, px
+ * across; null without LOOK (not riding a vehicle's HUD).
+ */
+function pinRoom(top: number, h: number): { l: number; r: number } | null {
+  const look = document.querySelector('.vslot-look .vslot-plate, .vslot-look')?.getBoundingClientRect()
+  if (!look || !look.width) return null
+  let l = 0
+  for (const e of document.querySelectorAll('.instruments .chamfered')) {
+    const b = e.getBoundingClientRect()
+    if (b.width && b.height && b.top < top + h && b.bottom > top && b.left < look.left) l = Math.max(l, b.right)
+  }
+  return { l, r: look.left }
+}
+
+export function placeLap(w0: number, h0: number, vw: number, vh: number, clear: Box[], top = 12, pin: { l: number; r: number } | null = null): { left: number; top: number; scale: number } {
   const map = clear.find((b) => b.r > vw * 0.6 && b.t < vh * 0.25)
   const chips = clear.filter((b) => b.r < vw * 0.6 && b.t < vh * 0.25)
   const free = (me: Box, gap: number): boolean => me.l >= 0 && me.r <= vw && !clear.some((b) => hits(me, b, gap))
@@ -55,11 +70,10 @@ export function placeLap(w0: number, h0: number, vw: number, vh: number, clear: 
   // Pinned (the compact timer on an upright phone, trackLapHud.css): on the top line, in the middle of the room between
   // what stands at the left (the chips) and at the right (LOOK), as it is, never touching either (design review,
   // 2027-01-02); the usual places only if that room is too small.
-  if (pin) {
-    for (const gap of [GAP, 4]) {
-      const t = { left: mid(top, w0, h0, gap), top }
-      if (free({ l: t.left, t: t.top, r: t.left + w0, b: t.top + h0 }, gap)) return { ...t, scale: 1 }
-    }
+  // `pin` is that room across (the chips' right edge on the top line, LOOK's plate's left edge).
+  if (pin && pin.r - pin.l > w0) {
+    const t = { left: (pin.l + pin.r - w0) / 2, top }
+    if (free({ l: t.left, t: t.top, r: t.left + w0, b: t.top + h0 }, 0)) return { ...t, scale: 1 }
   }
   // Top center first, a little smaller where that is what it takes (an upright phone between CHAIN and LOOK): the
   // middle of the top edge line is its place (owner, 2027-01-02: one layout, centered and symmetric).
@@ -117,7 +131,7 @@ export function TrackLapHud(): JSX.Element | null {
       // On the top edge line the chips and LOOK stand on (styles.css .app--vehicle --v-edge-t, the stack's top).
       const stack = document.querySelector('.app--vehicle .instruments')
       const top = stack ? stack.getBoundingClientRect().top : parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--sat') || '0') + 12
-      const at = placeLap(el.offsetWidth, el.offsetHeight, innerWidth, innerHeight, clear, top, matchMedia(COMPACT).matches)
+      const at = placeLap(el.offsetWidth, el.offsetHeight, innerWidth, innerHeight, clear, top, matchMedia(COMPACT).matches ? pinRoom(top, el.offsetHeight) : null)
       el.style.left = `${Math.round(at.left)}px`; el.style.top = `${Math.round(at.top)}px`
       el.style.right = 'auto'; el.style.translate = 'none'
       el.style.transformOrigin = '0 0'; el.style.scale = at.scale === 1 ? '' : String(at.scale)

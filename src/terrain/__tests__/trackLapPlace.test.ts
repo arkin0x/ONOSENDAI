@@ -30,7 +30,7 @@ describe('placeLap', () => {
   })
   it('pinned (an upright phone, compact): on the top line in the middle of the room between the chips and LOOK', () => {
     const chain = { l: 12, t: 12, r: 127, b: 56 }, look = { l: 250, t: 12, r: 348, b: 110 }
-    const at = placeLap(106, 32, 360, 640, [chain, look], 12, true)
+    const at = placeLap(106, 32, 360, 640, [chain, look], 12, { l: chain.r, r: look.l })
     expect(at.top).toBe(12)
     expect(at.scale).toBe(1)
     expect(at.left - chain.r).toBeGreaterThan(0)

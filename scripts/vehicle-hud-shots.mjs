@@ -208,10 +208,11 @@ for (const screen of SCREENS.filter((x) => !wanted.length || wanted.includes(x.n
           }
           if (!(r.width > 0 && r.height > 0)) continue
           const label = part === 'chip' ? `chip ${(e.className?.baseVal ?? e.className ?? '').toString().split(/\s+/).filter(Boolean).slice(0, 2).join('.') || e.tagName}` : part === 'earth' ? `marker ${(e.querySelector('.target__label')?.textContent ?? '').trim()}` : part
-          // A marker standing on its target's own place on the screen (not on the edge, not behind you) goes where the
-          // world puts it: it passes under the HUD as you turn, so a crossing of it is told, not failed.
-          const onWorld = part === 'earth' && e.dataset.mode === 'on'
-          boxes.push({ part: label + (onWorld ? ' (on its place)' : ''), onWorld, x: Math.round(r.left * 10) / 10, y: Math.round(r.top * 10) / 10, w: Math.round(r.width * 10) / 10, h: Math.round(r.height * 10) / 10 })
+          // A marker in front of you (its ring on its place, or its chevron at its bearing: hud/Targets.tsx modes 'on' and
+          // 'off') goes where the world puts it and passes under the HUD as you turn: a crossing of it is told, not
+          // failed. One behind you stands on the screen's edge where the HUD leaves room ('back'): that one is checked.
+          const onWorld = part === 'earth' && e.dataset.mode !== 'back'
+          boxes.push({ part: label + (onWorld ? ` (in front, ${e.dataset.mode})` : ' (behind, on the edge)'), onWorld, x: Math.round(r.left * 10) / 10, y: Math.round(r.top * 10) / 10, w: Math.round(r.width * 10) / 10, h: Math.round(r.height * 10) / 10 })
         }
       }
       const gone = {}

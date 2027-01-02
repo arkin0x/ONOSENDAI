@@ -50,6 +50,8 @@ import '../../store/placeSession'
 import { useShards } from '../../store/useShards'
 import { useNewcomer } from '../../newcomer/useNewcomer'
 import { placeSpawn } from '../../store/fixtures/placeSpawn'
+import { useShip } from '../../store/useShip'
+import { APSIS, NOCTURNE, UNDERTOW } from '../../lib/ships/shipDef'
 
 let on: Mounted | null = null
 afterEach(async () => {
@@ -97,5 +99,24 @@ describe('the controls list in VIEW', () => {
     useCyberspace.getState().viewHere()
     await settled()
     expect(list()['NUDGE open']).toBeTruthy()
+  })
+})
+
+describe('the controls list in a hovercraft\'s seat', () => {
+  afterEach(() => { useShip.setState({ seated: null }) })
+
+  it('its own keys under its name, H the AUTO AIRBRAKE switch, on every racer', async () => {
+    for (const k of [UNDERTOW, APSIS, NOCTURNE]) {
+      useShip.setState({ seated: k })
+      on = await mount(createElement(Controls))
+      const l = list()
+      expect(on.all().filter((h) => h.type === 'h2').map(textOf)).toEqual([k.name])
+      expect(l.H).toBe('AUTO AIRBRAKE on / off')
+      expect(l['Q / E']).toBe('left / right airbrake')
+      expect(l['W / SHIFT']).toContain('locks at full')
+      if (k === APSIS) expect(l['SPACE / C']).toBe('float height up / down')
+      await on.unmount()
+      on = null
+    }
   })
 })

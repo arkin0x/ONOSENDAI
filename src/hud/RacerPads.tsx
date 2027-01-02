@@ -123,7 +123,7 @@ export const SW_NARROW = 122
 /** Under this window width STEER is drawn narrow, px. */
 export const NARROW_UNDER = 400
 const narrowNow = (): boolean => typeof window !== 'undefined' && window.innerWidth < NARROW_UNDER
-function useNarrow(): boolean {
+export function useNarrow(): boolean {
   return useSyncExternalStore((on) => { window.addEventListener('resize', on); return () => window.removeEventListener('resize', on) }, narrowNow, () => false)
 }
 /** The left pad: the steering, analog. With the keys (A and D) its handle shows the steer as it winds up. */

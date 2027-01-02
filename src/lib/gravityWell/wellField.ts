@@ -550,11 +550,12 @@ export class WellField {
   /**
    * A walker that stood on a core keeps to it as it walks (§8.12.7: the core holds it): a point within io[SNAP] above
    * the nearest standing core's surface is put back on it along the line from the centre, and `normal` is that line.
-   * The index of the core, or -1 when none is that near. The caller takes the speed off the surface.
+   * The index of the core, or -1 when none is that near. The caller takes the speed off the surface. `reach`, when
+   * farther than io[SNAP], is how far above it still counts (a ground vehicle's step: lib/gravityWell/wellWalk.ts).
    */
-  snapToCore(p: V3, plane: number, normal: V3): number {
+  snapToCore(p: V3, plane: number, normal: V3, reach = 0): number {
     let best = -1
-    let gap = this.io[SNAP]
+    let gap = reach > this.io[SNAP] ? reach : this.io[SNAP]
     for (let i = 0; i < this.n; i++) {
       if (this.near[i] === 0 || this.plane[i] !== plane || this.to[i] !== 1) continue
       const vx = p[0] - this.cx[i]

@@ -74,6 +74,10 @@ import { holdEnd, holdReleaseAll, holdStart, setRunKey } from '../store/walkHold
 import { addWalkInputCloser, setWalkMenuCovering, walkInputOpen, walkMenuCovering } from '../store/walkInput'
 import { allStop, gravityChoice, holdAccel, holdBurn, holdReverse, useShip, shipParked, shipKeysReleased, throttleDown, throttleHeld, throttleUp, throttleUpLet } from '../store/useShip'
 import { refuel, useFuelPlate } from '../store/shipFuel'
+import { hoverKeys } from '../lib/ships/undertow/hover'
+import { heightIn, hoverJumps } from '../lib/ships/hover/technique'
+import { HOVER } from '../lib/ships/hover/profile'
+import { AUTO_AIRBRAKE_CODE, toggleAutoAirbrake } from '../store/autoAirbrake'
 import { canFly, stopFlyHere, useViewFly, type FlyDir } from '../lib/viewFly'
 import { useRegion } from '../store/useRegion'
 import { buildToScan, currentPadMode, hotkeyMode, inRing, leaveWalk, MODE_HOTKEYS, viewToAvatar } from '../store/padMode'
@@ -224,8 +228,39 @@ export function walkKeyDown(event: Pick<KeyboardEvent, 'code' | 'ctrlKey' | 'shi
     // afterburner's and DOWN's places; Z is nothing, its GRAVITY being the seat's. A and D steer (WALK's side holds,
     // store/useShip.ts groundFrame), and Space is the walk's own jump.
     if (useShip.getState().seated?.ground) {
+      // APSIS (lib/ships/hover/technique.ts FLOAT HEIGHT): Space raises its float and C lowers it while held (owner,
+      // 2027-01-01), before C's ACCEL and Space's jump.
+      if (useShip.getState().seated?.ground?.hover && HOVER.height && (event.code === 'Space' || event.code === 'KeyC')) {
+        event.preventDefault()
+        if (walkInputOpen(true)) { if (event.code === 'Space') heightIn.up = true; else heightIn.down = true }
+        return true
+      }
       if (isShift(event.code) || event.code === 'KeyC') { event.preventDefault(); if (!event.repeat && walkInputOpen(true)) holdAccel(true); return true }
       if (event.code === 'KeyZ') { event.preventDefault(); return true }
+      // AUTO AIRBRAKE's switch (store/autoAirbrake.ts AUTO_AIRBRAKE_CODE): H flips it, as a click on it does, kept the same.
+      if (event.code === AUTO_AIRBRAKE_CODE && useShip.getState().seated?.ground?.hover) {
+        event.preventDefault()
+        if (!event.repeat && walkInputOpen(true)) toggleAutoAirbrake()
+        return true
+      }
+      // A hovercraft has no JUMP (its profile's jump, lib/ships/hover/technique.ts hoverJumps): Space does nothing in its seat, never the walk's own jump.
+      if (event.code === 'Space' && useShip.getState().seated?.ground?.hover && !hoverJumps()) { event.preventDefault(); return true }
+      // A hovercraft (UNDERTOW, lib/ships/undertow/hover.ts): Q and E are its left and right airbrakes while held, both the
+      // full brake; S (or the down arrow) is both at once, the full brake, as DRIVE pulled down on a phone (owner,
+      // 2027-01-01: "S on WASD does not deploy double air brake"). Never back thrust here.
+      // W (or the up arrow) is its drive, held: as DRIVE pushed all the way up, no stages; let go, it coasts (owner,
+      // 2027-01-01: "I guess the undertow does have stages on desktop... maybe it shouldn't though").
+      const hoverKey = event.code === 'KeyQ' || event.code === 'KeyE' || event.code === 'KeyS' || event.code === 'ArrowDown' || event.code === 'KeyW' || event.code === 'ArrowUp'
+      if (useShip.getState().seated?.ground?.hover && hoverKey) {
+        event.preventDefault()
+        if (walkInputOpen(true)) {
+          if (event.code === 'KeyQ') hoverKeys.left = true
+          else if (event.code === 'KeyE') hoverKeys.right = true
+          else if (event.code === 'KeyW' || event.code === 'ArrowUp') hoverKeys.up = true
+          else hoverKeys.both = true
+        }
+        return true
+      }
     }
     if (isShift(event.code)) { event.preventDefault(); if (!event.repeat && walkInputOpen(true)) holdBurn(true); return true }
     const up = event.code === 'KeyW' || event.code === 'ArrowUp', down = event.code === 'KeyS' || event.code === 'ArrowDown'
@@ -292,6 +327,12 @@ export function walkKeyDown(event: Pick<KeyboardEvent, 'code' | 'ctrlKey' | 'shi
  * ends the run.
  */
 export function walkKeyUp(code: string, shiftKey = false): void {
+  if (code === 'KeyQ') hoverKeys.left = false
+  if (code === 'KeyE') hoverKeys.right = false
+  if (code === 'KeyS' || code === 'ArrowDown') hoverKeys.both = false
+  if (code === 'KeyW' || code === 'ArrowUp') hoverKeys.up = false
+  if (code === 'Space') heightIn.up = false
+  if (code === 'KeyC') heightIn.down = false
   if (useShip.getState().seated) {
     if (isShift(code)) holdBurn(false)
     if (isShift(code) || code === 'KeyC') holdAccel(false)

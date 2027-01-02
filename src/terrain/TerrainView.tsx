@@ -361,8 +361,8 @@ export function ShipKeysChip(): JSX.Element | null {
   const padOut = useWorkPad((s) => !!kind && s.placed?.kind === kind.id)
   // W or S pressed meanwhile: a short pulse, as on the plate in the throttle's place (hud/ShipThrottle.tsx).
   const pulse = useStowPulse(padOut)
-  // A racer prints its keys on its own pads (hud/RacerPads.tsx; owner, 2027-01-01): no strip.
-  if (!kind || kind.racerPads) return null
+  // A racer prints its keys on its own pads (hud/RacerPads.tsx, hud/HoverPads.tsx; owner, 2027-01-01): no strip.
+  if (!kind || kind.racerPads || kind.ground?.hover) return null
   const keys = kind.keys ?? SHIP_KEYS
   // Four controls or more (the Cyber Hornet's THROTTLE, STEER, ACCEL and JUMP) do not fit a row beside the hotbar in the
   // room a ship's three take: each name then stands over its keys, so the chip is no wider than a ship's (styles.css).
@@ -1544,6 +1544,8 @@ export function terrainKeys(on: EventTarget): () => void {
       // A card or the report up: ULTRASURVEY's key closes it, as G closes the card on foot, and charges nothing.
       if (surveyCardUp() && seatHoldOfKey(seated, e.code) === 'ultrasurvey') { take(); if (!e.repeat) closeAndRecapture(closeSurveyCard); return }
       if (pressSeatKey(e.code, e.repeat)) { take(); return }
+      // A hovercraft's airbrakes are Q and E, and APSIS's float sinks on F (hooks/useKeyboard.ts walkKeyDown): left to it.
+      if (seated.ground?.hover && (e.code === 'KeyQ' || e.code === 'KeyE' || e.code === 'KeyF')) return
       if (e.code === 'KeyF' || e.code === 'KeyQ' || e.code === 'KeyG' || e.code === 'KeyE') { take(); return }
     }
     // Behind you in VIEW the tools' keys rest; the arrows and Q are VIEW's own, on a cursor and a zoom that leave you.

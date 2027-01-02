@@ -20,6 +20,8 @@
 import { Matrix4 } from 'three'
 import { GAUNTLET, GLASSWORKS, GLASSWORKS_IN, MERIDIAN, layCourse, shiftPlaced, type Course, type Placed } from './course'
 import { sectionOf, sectionPoint, edgeL, edgeR, type Section } from './pieces'
+import { TIDEWAY } from './hoverKit'
+import { undertowOn } from '../ships/undertow/flag'
 
 /** The least clear space between two levels, gibsons (owner: room to hop or fly between them). */
 export const CLEAR_G = 128
@@ -80,6 +82,14 @@ let stackIn: Stack | null = null
 export function trackStack(insideBraid = false): Stack {
   const got = insideBraid ? stackIn : stack
   if (got) return got
+  // UNDERTOW's preview (lib/ships/undertow/flag.ts): its own course alone, THE TIDEWAY (lib/track/hoverKit.ts).
+  if (undertowOn()) {
+    const tw = layCourse(TIDEWAY)
+    const out: Stack = { courses: [tw], placed: [...tw.placed], offset: { [tw.def.id]: 0 }, minY: tw.minY, maxY: tw.maxY }
+    if (insideBraid) stackIn = out
+    else stack = out
+    return out
+  }
   const mer = layCourse(MERIDIAN)
   const mb = courseBox(mer)
   const gwDef = insideBraid ? GLASSWORKS_IN : GLASSWORKS

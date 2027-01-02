@@ -11,23 +11,27 @@ import { useCyberspace } from '../store/useCyberspace'
 import { useFollowView } from '../store/followView'
 import { useShip } from '../store/useShip'
 import { seatHudRoll } from '../lib/ships/rideLook'
+import { speedSpan } from '../lib/ships/undertow/hud'
+import { undertowLive } from '../lib/ships/undertow/state'
 import { useCover } from '../hooks/useCover'
 
 /** How often it is drawn, ms. */
 const EVERY_MS = 50
 
 /**
- * The highest top of a racer's pad standing under the speed's digits (hud/RacerPads.tsx; a narrow phone's JUMP over
- * LOOK), px: only one the digits' own width crosses, so the lever and STEER beside them never lift them.
+ * The highest top of a racer's pad standing under the speed's digits (hud/RacerPads.tsx, hud/HoverPads.tsx; a narrow
+ * phone's JUMP over LOOK), px: only one the digits' own width crosses (a hovercraft's dash number where its HUD draws it:
+ * lib/ships/undertow/hud.ts speedSpan), so the lever, DRIVE and STEER beside them never lift them.
  */
-function middleControlTop(w: number): number | undefined {
+function middleControlTop(w: number, h: number): number | undefined {
   const half = Math.min(110, w * 0.2)
+  const [left, right] = useShip.getState().seated?.ground?.hover ? speedSpan(w, h) : [w / 2 - half, w / 2 + half]
   let top: number | undefined
   // A vehicle's lever and EXIT too (hud/VehicleHud.tsx): the lever on a narrow phone reaches under the digits.
-  for (const el of document.querySelectorAll('.racerpad, .walkside--racer .touchpad__key, .racer-speed .ship-throttle, .vehicle-view')) {
+  for (const el of document.querySelectorAll('.racerpad, .hoverpad, .racer-middle, .walkside--racer .touchpad__key, .racer-speed .ship-throttle, .vehicle-view')) {
     const r = el.getBoundingClientRect()
     // Only one in the lower part of the screen: LOOK at the top right of a vehicle's HUD is over nothing of it.
-    if (r.width > 0 && r.top > window.innerHeight * 0.4 && r.left < w / 2 + half && r.right > w / 2 - half) top = Math.min(top ?? Infinity, r.top)
+    if (r.width > 0 && r.top > window.innerHeight * 0.4 && r.left < right && r.right > left) top = Math.min(top ?? Infinity, r.top)
   }
   return top
 }
@@ -60,12 +64,15 @@ export function ShipScreenHud(): JSX.Element | null {
       if (!el) return
       const w = window.innerWidth, h = window.innerHeight
       const speed = Math.round(Math.abs(shipFlight.speed) * 2) / 2
-      const keepAbove = middleControlTop(w)
-      const key = `${w}x${h}:${speed}:${shipFlight.top}:${keepAbove ?? ''}`
+      const keepAbove = middleControlTop(w, h)
+      // A hovercraft's airbrakes, each side's share out (lib/ships/undertow/state.ts; 0 on any other ship), in tenths.
+      const hover = !!useShip.getState().seated?.ground?.hover
+      const airL = hover ? Math.round(undertowLive.brakeL * 10) / 10 : 0, airR = hover ? Math.round(undertowLive.brakeR * 10) / 10 : 0
+      const key = `${w}x${h}:${speed}:${shipFlight.top}:${keepAbove ?? ''}:${airL}:${airR}`
       if (key === was) return
       was = key
       el.setAttribute('viewBox', `0 0 ${w} ${h}`)
-      el.innerHTML = draw({ w, h, speed, top: shipFlight.top, clearBottom: bottomShare(), keepAbove })
+      el.innerHTML = draw({ w, h, speed, top: shipFlight.top, clearBottom: bottomShare(), keepAbove, airL, airR })
       // It turns about its own middle (what it draws), as if mounted there.
       try {
         const b = el.getBBox()

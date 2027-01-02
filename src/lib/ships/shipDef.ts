@@ -31,6 +31,14 @@ import { HORNET_BUILD, HORNET_RECIPES, HORNET_SLOT_BLOCKS } from './hornetRecipe
 import type { ShipPower } from './fuel'
 import type { GroundRide } from './ground/ride'
 import { previewHost } from '../blueprint/devGrant'
+import { undertowOn } from './undertow/flag'
+import { UNDERTOW_TUNE as UT } from './undertow/tune'
+import { UNDERTOW_EYE_G } from './undertow/look'
+import { hoverKind } from './hover/kind'
+import { APSIS_TUNE } from './apsis/tune'
+import { APSIS_EYE_G } from './apsis/look'
+import { NOCTURNE_TUNE } from './nocturne/tune'
+import { NOCTURNE_EYE_G } from './nocturne/look'
 
 export interface ShipKind {
   /** Its id: in the prize (`{ type: 'tool', tool: 'ship', ship: id }`), the inventory, the synced record (`ship_<id>`), the cockpit. Lowercase letters only. */
@@ -422,8 +430,105 @@ export const HORNET_PAINTED: readonly ShipKind[] = HORNET_SLOT_BLOCKS.map((block
 /** Every Cyber Hornet: the yellow one, then a kind for each colorway. */
 export const HORNET_KINDS: readonly ShipKind[] = [HORNET, ...HORNET_PAINTED]
 
-/** Every kind of ship, in the order their blueprints are listed: the starter first. */
-export const SHIP_KINDS: readonly ShipKind[] = [SAILFIN, SKIFF, BRAWLER, ...HORNET_KINDS]
+/**
+ * UNDERTOW (owner, 2026-12-31: SLED 05 named UNDERTOW), the 256 class anti-gravity hovercraft: a PREVIEW, only on a
+ * page with `?undertow=1` (undertow/flag.ts), granted by `?ship=1` as every kind is. No recipe here: the proposal
+ * (hovercraft-2026-12-31/RECIPE.md, a Well Core 4 at its heart) waits for the owner's ruling. Every number of its ride
+ * is a knob in undertow/tune.ts.
+ */
+export const UNDERTOW: ShipKind = {
+  id: 'undertow',
+  name: 'UNDERTOW',
+  itemId: 1112,
+  cardId: 'game:ship-undertow',
+  about: 'An anti-gravity racer that hangs on a caged Well Core. It floats over the track at up to 256 gibsons a second, rides the walls and turns on its airbrakes.',
+  unlock: [],
+  steps: [...UT.steps],
+  burn: UT.top,
+  accel: UT.stageAccel,
+  decel: UT.coast.decel,
+  thrust: 0,
+  burnEase: 0.6,
+  analog: { lockMs: 1500, tap: 0.3, springMs: 350, tone: 'orange' },
+  seatButtons: { main: '#b48cff', sub: '#9e4dff', bg: 'rgba(5, 6, 8, 0.88)' },
+  padKeys: () => padKeysFrom('#9e4dff'),
+  ground: {
+    accel: { from: UT.climb.from, to: UT.climb.to, rampS: UT.climb.rampS },
+    ease: UT.coast.ease,
+    steer: { degS: UT.steer.degS, halfAt: UT.steer.halfAt, floor: UT.steer.floor, power: 1, thumb: { take: 6, dead: 1.5, full: 45, power: 1, expo: 0.3 }, keys: { ...UT.keys } },
+    lean: { maxDeg: UT.bank.maxDeg, g: 66.7, tau: UT.bank.tau },
+    camRoll: UT.bank.camShare,
+    seat: { back: UT.seat.back, down: UT.seat.down, roll: UT.bank.camShare, rollTau: 0.1, buzz: { deg: 0.05, hz: 31 }, land: { degPerS: 2, most: 1.4, tau: 0.1 }, accelDeg: 0.8, brakeDeg: 1.2, pitchTau: 0.3 },
+    fansFrom: 64,
+    fansFull: UT.top,
+    grip: 'solid',
+    wrapDepth: 2,
+    // The Hornet's guard rail at every lip (a wall's top, the curb), wider and firmer for a craft this fast and heavy:
+    // steered over a lip anyway, it flies off (it never wraps an edge) and is set back on the last line it crossed.
+    lane: { strength: 1, rail: { band: 3, push: 40, turnDeg: 8, scrub: 1.2, outMin: 1 } },
+    airRight: { afterS: 0.2, degS: 150, tauS: 0.3 },
+    view: { horizon: UT.seat.horizon, crown: UT.seat.crown },
+    // Farther back and higher than the Hornet (a craft twice as long), pulling away with speed.
+    chase: { rise: 0.5, riseOpen: 0.6, level: 0, near: 1, nearest: 4, far: 0.2, fov: 18, surge: 0.1, ease: 0.45, glide: { ms: 450, arc: 0.8, cross: 1.2 } },
+    fansEase: { hz: 1.2, zeta: 0.75 },
+    ahead: { seconds: 2, margin: 8 },
+    eye: UNDERTOW_EYE_G,
+    hover: true,
+  },
+  // Its pads stand on a desktop too, moved by the keys and printing them (hud/HoverPads.tsx): no desk lever, no strip.
+  deskThrottle: false,
+  keys: [
+    { label: 'THROTTLE', keys: ['W', 'SHIFT'] },
+    { label: 'STEER', keys: ['A', 'D'] },
+    { label: 'AIRBRAKE', keys: ['Q', 'E'] },
+    { label: 'BRAKE', keys: ['S'] },
+    // AUTO AIRBRAKE's switch (store/autoAirbrake.ts AUTO_AIRBRAKE_CODE).
+    { label: 'AUTO AIRBRAKE', keys: ['H'] },
+  ],
+}
+
+/**
+ * APSIS (owner, 2027-01-01: PERIGEE picked with THE PASS tail lights, then renamed APSIS), the 256 class's light racer
+ * in Gibsonite magenta: UNDERTOW's ride on its own profile (apsis/tune.ts), the same preview page (`?undertow=1`).
+ */
+export const APSIS: ShipKind = hoverKind(UNDERTOW, {
+  id: 'apsis',
+  name: 'APSIS',
+  itemId: 1113,
+  cardId: 'game:ship-apsis',
+  about: 'A light anti-gravity racer in Gibsonite magenta. It floats low over the track at up to 256 gibsons a second and turns quickest of its class.',
+  tune: APSIS_TUNE,
+  eye: APSIS_EYE_G,
+  colors: { main: '#f08cff', sub: '#e23bff' },
+  padKeys: () => padKeysFrom('#e23bff'),
+  chaseScale: 0.95,
+  // UNDERTOW's keys, and FLOAT, its height, on Space (up) and C (down); on a phone STEER slid up or down (hud/HoverPads.tsx).
+  keys: [...(UNDERTOW.keys ?? []), { label: 'FLOAT', keys: ['SPACE', 'C'] }],
+})
+
+/**
+ * NOCTURNE (owner, 2027-01-01: picked with THE STAVE tail lights), the 256 class's heavy racer in black and chrome:
+ * UNDERTOW's ride on its own profile (nocturne/tune.ts), the same preview page (`?undertow=1`).
+ */
+export const NOCTURNE: ShipKind = hoverKind(UNDERTOW, {
+  id: 'nocturne',
+  name: 'NOCTURNE',
+  itemId: 1114,
+  cardId: 'game:ship-nocturne',
+  about: 'A heavy anti-gravity racer in black and chrome on a Well Core 8. It rides high and steady at up to 256 gibsons a second and turns hardest on its airbrakes.',
+  tune: NOCTURNE_TUNE,
+  eye: NOCTURNE_EYE_G,
+  colors: { main: '#e6ebf2', sub: '#a9b1c0' },
+  // The pads in THE STAVE's cool chrome (nocturne/model.ts LAMP: its tail lights burn a blue-white).
+  padKeys: () => padKeysFrom('#c9d2ea'),
+  chaseScale: 1.08,
+})
+
+/** The 256 class hovercraft, in their hotbar order: UNDERTOW, APSIS, NOCTURNE (only on the preview page). */
+export const HOVER_KINDS: readonly ShipKind[] = [UNDERTOW, APSIS, NOCTURNE]
+
+/** Every kind of ship, in the order their blueprints are listed: the starter first (the hovercraft only on their preview page). */
+export const SHIP_KINDS: readonly ShipKind[] = [SAILFIN, SKIFF, BRAWLER, ...HORNET_KINDS, ...(undertowOn() ? HOVER_KINDS : [])]
 
 /** The exact builds of a kind's blueprint and the kind each makes: its `builds`, else its recipe making itself. */
 export const shipBuildsOf = (k: BlueprintShip): ReadonlyArray<{ arrangement: Arrangement; ship: string }> => k.builds ?? [{ arrangement: k.recipe, ship: k.id }]

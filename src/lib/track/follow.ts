@@ -86,6 +86,11 @@ export interface RideInput {
   /** The turn asked, radians a second, positive to the right (lib/ships/ground/ride.ts steerRate), and the push it came from (-1 to 1). */
   yawRate: number
   push: number
+  /**
+   * In the air, the turn the path still takes, radians a second, positive to the right: a hovercraft's airbrakes only
+   * (owner, 2027-01-02: the grip turn never turns you airborne; the airbrakes still do). Left out: none, as ever.
+   */
+  airYaw?: number
   /** LANE: whether the vehicle reads lanes (and the player has it on), and the vehicle's strength. */
   laneOn: boolean
   laneStrength: number
@@ -97,12 +102,45 @@ export interface RideInput {
   jump: number
   /** Air righting (lib/ships/ground/ride.ts GroundRide airRight): after `afterS` in the air, roll toward the surface below at most `degS` a second, settling over about `tauS`. None: the bike keeps the up it left with. */
   airRight?: { afterS: number; degS: number; tauS: number }
+  /**
+   * An anti-gravity hovercraft (UNDERTOW, lib/ships/undertow/hover.ts): it follows the surface through smooth curvature
+   * (banks, dips, crests, the corkscrew, a floor curling up into a wall) but never wraps over an edge (owner, 2026-12-31:
+   * "riding over the edge [is] a property unique to cyber bikes"): past one it flies off and falls. On a curled wall
+   * gravity pulls it back down (`wallGravity`, a share of the walk's, only where the road's line is upright within
+   * about 45 degrees), so a corner's speed climbs the wall and the straight after lets it down; `lipBand` short of a
+   * wall's top the cushion skims the lip and is set back inside, costing `lipCost` of the speed a second (hoverHit).
+   */
+  hover?: {
+    wallGravity: number; lipBand: number; lipCost: number
+    /**
+     * In the air (owner, 2027-01-01: "punish air time"): no thrust and no grip, and the air's drag takes `drag` of the
+     * level speed a second and `decel` g/s more.
+     */
+    air?: { drag: number; decel: number }
+    /**
+     * A landing is an impact: it costs `perS` of the speed for each second in the air, and `perDeg` more for each degree
+     * the flight came down into the surface past `freeDeg`, `most` at the most. A short flat hop off a crest costs next
+     * to nothing; a long, crooked fall costs a lot. The cost is the landing event's `impact`.
+     */
+    land?: { perS: number; freeDeg: number; perDeg: number; most: number }
+    /**
+     * A piece's EDGE scrapes, never its walls (owner, 2027-01-01: "I only want punishment for touching the edge of the
+     * track piece, not going off the main course. Riding on walls is a very effective strategy, and it should be
+     * encouraged in an antigravity context"): a floor, a bank, a curled wall and a half-pipe ride free; the hull within
+     * `touch` gibsons of the surface's edge (a wall's rim, a slab's side, a declared lip) costs `base` of the speed a
+     * second and `decel` g/s, `angle` more at a heading straight into it (by the sine of the heading into the edge).
+     */
+    scrape?: { touch: number; base: number; decel: number; angle: number }
+  }
 }
+
+/** What the hover hold met last (lib/track/follow.ts hover): the ride's clock at the last lip scrape, and its side (-1 left, 1 right). */
+export const hoverHit = { lipAt: -Infinity, side: 0, scrape: 0, scrapeSide: 0 }
 
 /** What a step met: a lap line crossed (forward or back), a landing, a launch, a fall with nothing under it. */
 export type RideEvent =
   | { kind: 'line'; piece: number; line: 'start' | 'check'; forward: boolean; at: number }
-  | { kind: 'land'; piece: number; at: number }
+  | { kind: 'land'; piece: number; at: number; impact?: number }
   | { kind: 'air'; at: number }
   | { kind: 'lost'; at: number }
 
@@ -163,15 +201,28 @@ function takeOff(r: Rider, launch: number): void {
 /**
  * Over an edge or along the section: the face you are on after a move across, or 'air' at a blade. Mutates r.face, r.w.
  */
-function settleFace(pl: Placed, r: Rider): 'ok' | 'air' {
+let tipDw = 0
+function settleFace(pl: Placed, r: Rider, ds = 0, dw = 0, noWrap = false): 'ok' | 'air' {
+  tipDw = 0
   for (let guard = 0; guard < 4; guard++) {
     surfAt(pl, 'top', Math.max(0, Math.min(pl.L, r.s)), 0, S4)
     const sec = S4.sec, eL = edgeL(sec), eR = edgeR(sec), rad = sec.th / 2
     if (r.face === 'top' || r.face === 'under') {
       const over = r.w > eR ? r.w - eR : r.w < eL ? eL - r.w : 0
       if (over <= 0) return 'ok'
+      // A tube piece (its curls rise into a glass tube: the Barrel, its Bend, the Bore, the Braids, the Drop) is one
+      // surface: across its weld you go on round on the face you are on; where its curls have not met, off a tip you
+      // leave the surface, never round the edge onto the other face (inside the Bore, that was the outside of the pipe).
+      const tube = !!pl.def.open || !!pl.def.glassAll
       if (edgesMeet(pl, r.s)) { r.w = r.w > eR ? eL + over : eR - over; continue }
-      if (sec.th < BLADE_TH) return 'air'
+      // Where a tube opens out under you (its tip drawing back across faster than you are going out across), you ride
+      // the tip as it unwinds; steered off it, you leave.
+      if (tube) {
+        surfAt(pl, 'top', Math.max(0, Math.min(pl.L, r.s - ds)), 0, S5)
+        const back = r.w > eR ? edgeR(S5.sec) - eR : eL - edgeL(S5.sec)
+        if (back > 0 && back >= (r.w > eR ? dw : -dw)) { tipDw = r.w > eR ? -back : back; r.w = r.w > eR ? eR : eL; return 'ok' }
+      }
+      if (tube || sec.th < BLADE_TH || noWrap) return 'air'
       const right = r.w > eR
       r.w = r.face === 'top' ? over / rad : Math.PI - over / rad
       r.face = right ? 'capR' : 'capL'
@@ -194,6 +245,7 @@ export function stepRider(course: Ridden, index: CourseIndex, r: Rider, dt: numb
   const events: RideEvent[] = []
   const d = Math.max(0, Math.min(0.25, Number.isFinite(dt) ? dt : 0))
   if (d <= 0) { pose(course, r); return events }
+  hoverHit.scrape = 0
   // The speed first, once a frame, at the vehicle's rates.
   const want = Math.max(0, input.target)
   r.v += Math.max(-input.decel * d, Math.min(input.accel * d, want - r.v))
@@ -250,8 +302,10 @@ function roadStep(course: Ridden, r: Rider, h: number, input: RideInput, at: num
     r.w = to.w
     pl = prev
   }
-  if (settleFace(pl, r) === 'air') {
-    r.w = Math.max(-40, Math.min(40, r.w))
+  if (settleFace(pl, r, ds, dw, !!input.hover) === 'air') {
+    // Off from the tip you went over, not from somewhere back across the face.
+    surfAt(pl, 'top', Math.max(0, Math.min(pl.L, r.s)), 0, S4)
+    r.w = Math.max(edgeL(S4.sec), Math.min(edgeR(S4.sec), r.w))
     basis(pl, r)
     takeOff(r, 0)
     events.push({ kind: 'air', at })
@@ -263,6 +317,8 @@ function roadStep(course: Ridden, r: Rider, h: number, input: RideInput, at: num
   for (let k = 0; k < 3; k++) tmp[k] -= r.up[k] * nUp
   unit(tmp)
   r.psi = Math.atan2(dot(tmp, rs), dot(tmp, ts))
+  // Carried on a tube's tip as it opens: it turns you along with it, as a wall would (what was out past it is lost).
+  if (tipDw !== 0) r.psi = Math.atan2(tipDw, ds)
   // Steering, then the lane (the top face only, near its line down the deck's middle).
   r.psi += input.yawRate * h
   r.lane = 0
@@ -281,8 +337,83 @@ function roadStep(course: Ridden, r: Rider, h: number, input: RideInput, at: num
     // A sheet with two faces (the Pane): the rider's up picks the face's own lane (DECK-0003 §1.22).
     guardRail(pl, r, h, input, pl.laneUnder, -1)
   }
+  if (input.hover && r.face === 'top') hoverWall(pl, r, h, input.hover, at)
   if (r.psi > Math.PI) r.psi -= 2 * Math.PI
   else if (r.psi < -Math.PI) r.psi += 2 * Math.PI
+}
+
+/** The share of the speed a hovercraft's landing costs: `airS` seconds in the air, coming down `deg` degrees into the surface. */
+export function landingCost(airS: number, deg: number, land: NonNullable<NonNullable<RideInput['hover']>['land']>): number {
+  const t = Math.max(0, Number.isFinite(airS) ? airS : 0), a = Math.max(0, Number.isFinite(deg) ? deg : 0)
+  return Math.min(land.most, land.perS * t + land.perDeg * Math.max(0, a - land.freeDeg))
+}
+
+/**
+ * The share of the speed a second an edge's scrape costs, and the g/s a second besides: `into` the sine of the heading
+ * into the edge (0 along it, 1 straight in; negative, away from it, counts as along).
+ */
+export function scrapeCost(into: number, sc: NonNullable<NonNullable<RideInput['hover']>['scrape']>): { share: number; decel: number; strength: number } {
+  const i = Math.max(0, Math.min(1, Number.isFinite(into) ? into : 0))
+  const share = sc.base + sc.angle * i
+  // How hard it scrapes, 0 to 1, for the sparks and the sound: light along it, full angled in hard.
+  const strength = Math.min(1, 0.4 + 0.6 * Math.sqrt(i))
+  return { share, decel: sc.decel, strength }
+}
+
+/**
+ * How far the rider is from the surface's edge on its nearer side here, gibsons, and which side (1 right, -1 left): the
+ * section's own edge (a wall's rim, a slab's side) or the lane's declared lip, whichever is nearer; Infinity where the
+ * edges meet (a tube) and no lip is declared.
+ */
+export function edgeGap(pl: Placed, s: number, w: number): { gap: number; side: 1 | -1 } {
+  surfAt(pl, 'top', Math.max(0, Math.min(pl.L, s)), 0, S4)
+  const closed = edgesMeet(pl, s)
+  let eL = closed ? -Infinity : edgeL(S4.sec), eR = closed ? Infinity : edgeR(S4.sec)
+  const x = Math.max(0, Math.min(pl.n - 1, s / pl.step)), i = Math.min(pl.n - 2, Math.floor(x))
+  laneEdges(pl.lane, i, x - i, railEdges)
+  if (railEdges[0] !== null) eL = Math.max(eL, railEdges[0])
+  if (railEdges[1] !== null) eR = Math.min(eR, railEdges[1])
+  const toR = eR - w, toL = w - eL
+  return toR <= toL ? { gap: toR, side: 1 } : { gap: toL, side: -1 }
+}
+
+/** A hovercraft touching a piece's edge (RideInput hover.scrape): the scrape's cost, its strength and side for the sparks. */
+function hoverEdge(pl: Placed, r: Rider, h: number, sc: NonNullable<NonNullable<RideInput['hover']>['scrape']>): void {
+  const e = edgeGap(pl, r.s, r.w)
+  if (!(e.gap < sc.touch)) return
+  const c = scrapeCost(Math.sin(r.psi) * e.side, sc)
+  r.v = Math.max(0, r.v * (1 - c.share * h) - c.decel * h)
+  if (c.strength >= hoverHit.scrape) { hoverHit.scrape = c.strength; hoverHit.scrapeSide = e.side }
+}
+
+/** The hover hold on a curled wall (RideInput hover): gravity down the curl, and the lip at its top; riding it is free. After basis(). */
+function hoverWall(pl: Placed, r: Rider, h: number, hv: NonNullable<RideInput['hover']>, at: number): void {
+  // The edge's scrape first, wherever the rider is across (a flat slab's side as much as a wall's rim).
+  if (hv.scrape) hoverEdge(pl, r, h, hv.scrape)
+  surfAt(pl, 'top', Math.max(0, Math.min(pl.L, r.s)), 0, S4)
+  const sec = S4.sec
+  const onCurl = r.w > sec.aR || r.w < -sec.aL
+  if (!onCurl) return
+  // Gravity across the curl, only where the road's line is upright (not in the corkscrew's roll or a loop).
+  const i = Math.max(0, Math.min(pl.n - 1, Math.round(r.s / pl.step)))
+  if (pl.U[i * 3 + 1] > Math.SQRT1_2 && hv.wallGravity > 0) {
+    const ga = -TRACK_GRAVITY * hv.wallGravity * rs[1]
+    const lat = Math.sin(r.psi) * r.v + ga * h, al = Math.cos(r.psi) * r.v
+    if (Math.abs(lat) + Math.abs(al) > 1e-6) r.psi = Math.atan2(lat, al)
+  }
+  // The lip: a band short of a wall's top (only a side that curls up: lL or lR), the cushion skims and is set back.
+  const eR = edgeR(sec), eL = edgeL(sec)
+  const right = r.w > 0
+  const lim = right ? eR - hv.lipBand : eL + hv.lipBand
+  if (hv.lipBand > 0 && (right ? sec.lR : sec.lL) > 0 && (right ? r.w > lim : r.w < lim)) {
+    r.w = lim
+    const out = Math.sin(r.psi) * (right ? 1 : -1)
+    // Heading on over the lip: turned back along the wall, a little down it.
+    if (out > 0) r.psi = Math.atan2(-(right ? 1 : -1) * 0.25 * out, Math.cos(r.psi))
+    r.v *= Math.max(0, 1 - hv.lipCost * h)
+    hoverHit.lipAt = at
+    hoverHit.side = right ? 1 : -1
+  }
 }
 
 /**
@@ -369,6 +500,22 @@ function rightInAir(index: CourseIndex, r: Rider, h: number, ar: NonNullable<Rid
 function airStep(course: Ridden, index: CourseIndex, r: Rider, h: number, at: number, events: RideEvent[], input: RideInput): void {
   for (let k = 0; k < 3; k++) p0[k] = r.pos[k]
   r.vel[1] -= TRACK_GRAVITY * h
+  // A hovercraft in the air: no thrust, no grip, the air's drag on the level speed (RideInput hover.air).
+  const drag = input.hover?.air
+  if (drag) {
+    const lv = Math.hypot(r.vel[0], r.vel[2])
+    if (lv > 1e-6) {
+      const k = Math.max(0, lv * (1 - drag.drag * h) - drag.decel * h) / lv
+      r.vel[0] *= k; r.vel[2] *= k
+    }
+  }
+  // The airbrakes' turn in the air: the level speed turned about the course's up (RideInput airYaw).
+  const ay = input.airYaw ? input.airYaw * h : 0
+  if (ay !== 0 && Number.isFinite(ay)) {
+    const c = Math.cos(ay), s = Math.sin(ay), x = r.vel[0], z = r.vel[2]
+    r.vel[0] = x * c - z * s
+    r.vel[2] = x * s + z * c
+  }
   for (let k = 0; k < 3; k++) r.pos[k] += r.vel[k] * h
   r.airS += h
   if (input.airRight) rightInAir(index, r, h, input.airRight)
@@ -404,7 +551,15 @@ function airStep(course: Ridden, index: CourseIndex, r: Rider, h: number, at: nu
         r.v = Math.hypot(tmp[0], tmp[1], tmp[2])
         unit(tmp)
         r.psi = Math.atan2(dot(tmp, rs), dot(tmp, ts))
-        events.push({ kind: 'land', piece: pl.index, at })
+        // A hovercraft hits the course (RideInput hover.land): the time in the air and the angle it came down at cost speed.
+        const land = input.hover?.land
+        let impact: number | undefined
+        if (land) {
+          const deg = (Math.atan2(Math.abs(intoUp), Math.max(1e-6, r.v)) * 180) / Math.PI
+          impact = landingCost(r.airS, deg, land)
+          r.v *= 1 - impact
+        }
+        events.push({ kind: 'land', piece: pl.index, at, impact })
         return
       }
     }
@@ -412,6 +567,8 @@ function airStep(course: Ridden, index: CourseIndex, r: Rider, h: number, at: nu
   if (r.pos[1] < course.minY - FALL_LIMIT || r.airS > AIR_LIMIT_S) events.push({ kind: 'lost', at })
 }
 
+/** In the air: the share of the flight's climb or fall the nose follows at speed, and the speed across (g/s) it takes all of. */
+const AIR_PITCH = 0.5, AIR_PITCH_FULL_AT = 32
 
 /** Where you are drawn: on the road, the contact point, its up and your heading; in the air, along your flight. */
 function pose(course: Ridden, r: Rider): void {
@@ -426,8 +583,12 @@ function pose(course: Ridden, r: Rider): void {
   // down), the way it had.
   const vUp = dot(r.vel, r.camUp)
   for (let k = 0; k < 3; k++) tmp[k] = r.vel[k] - r.camUp[k] * vUp
-  if (Math.hypot(tmp[0], tmp[1], tmp[2]) > 0.5) { unit(tmp); for (let k = 0; k < 3; k++) r.camFwd[k] = tmp[k] }
-  for (let k = 0; k < 3; k++) { r.at[k] = r.pos[k]; r.fwd[k] = r.vel[k] }
+  const across = Math.hypot(tmp[0], tmp[1], tmp[2])
+  if (across > 0.5) { unit(tmp); for (let k = 0; k < 3; k++) r.camFwd[k] = tmp[k] }
+  // The nose keeps its heading, upright, never along the flight (owner, 2026-12-31: a jump at 0 g/s turned the bike to
+  // face straight up, then straight down): a little pitch with the arc at speed, fading to none as the speed across goes.
+  const arc = AIR_PITCH * Math.min(1, across / AIR_PITCH_FULL_AT)
+  for (let k = 0; k < 3; k++) { r.at[k] = r.pos[k]; r.fwd[k] = r.camFwd[k] * Math.max(across, 1e-6) + r.camUp[k] * vUp * arc }
   unit(r.fwd)
   // The up you left with, square to the way you fly; flying straight along it (a jump with no speed across), the
   // camera's up laid square instead, so the bike never flips about a nose that has no way across.

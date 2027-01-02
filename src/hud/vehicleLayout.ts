@@ -59,9 +59,9 @@ const setAt = (el: HTMLElement, left: number, top: number): void => {
   el.classList.add('is-placed')
 }
 
-/** The pads a vehicle's bottom keeps clear of, as drawn now. */
+/** The pads a vehicle's bottom keeps clear of, as drawn now (a hovercraft's STEER, DRIVE and AUTO AIRBRAKE: .hoverpad). */
 function padBoxes(): Box[] {
-  return [...document.querySelectorAll('.racerpad, .racer-speed .ship-throttle, .walkside--racer .touchpad__key, .racer-middle')]
+  return [...document.querySelectorAll('.racerpad, .racer-speed .ship-throttle, .walkside--racer .touchpad__key, .racer-middle, .hoverpad')]
     .map((e) => e.getBoundingClientRect()).filter((r) => r.width > 0 && r.height > 0).map(boxOf)
 }
 

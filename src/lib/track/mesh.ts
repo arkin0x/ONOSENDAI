@@ -330,8 +330,11 @@ function gates(b: Build, pl: Placed): void {
     const inner = pts.map((pp) => { const o = [pp[0] - c[0], pp[1] - c[1], pp[2] - c[2]], l = Math.hypot(o[0], o[1], o[2]) || 1; return [pp[0] - (o[0] / l) * 0.9, pp[1] - (o[1] / l) * 0.9, pp[2] - (o[2] / l) * 0.9] })
     blade(b, inner, 0.28, 0.5, c, KIND.glowCyan, true)
   }
-  if (pl.def.gate === 'start') { arch(pl.rev ? pl.L - 58 : 58, 15.5, 22, KIND.glowWhite); arch(pl.rev ? pl.L - 66 : 66, 17, 25, KIND.glowYellow) }
-  if (pl.def.gate === 'check') ring(pl.L / 2, 17.5, 4)
+  // Sized to the road: the Hornet kit's 24 wide road as drawn; a wider one with deep walls (the hovercraft kit,
+  // lib/track/hoverKit.ts) gets arches standing over its walls and a ring round its whole channel.
+  const k = pl.sec[0] > 12 ? 2.6 : 1
+  if (pl.def.gate === 'start') { arch(pl.rev ? pl.L - 58 : 58, 15.5 * k, 22 * k, KIND.glowWhite); arch(pl.rev ? pl.L - 66 : 66, 17 * k, 25 * k, KIND.glowYellow) }
+  if (pl.def.gate === 'check') ring(pl.L / 2, k > 1 ? 44 : 17.5, k > 1 ? 20 : 4)
 }
 
 /** One laid piece's road (not its glass) at a level, from `s0` to `s1` along it. */

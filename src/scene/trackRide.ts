@@ -18,11 +18,23 @@
  * behind you is: this is a picture of the frame, never a change to where the rig thinks you are.
  */
 
+import { camArmClear, camArmStep } from '../lib/track/camClear'
 import { Matrix4, Quaternion, Vector3, type Camera, type Object3D } from 'three'
 import { MERIDIAN } from '../lib/track/course'
 import { courseOf, stackChecks, trackStack, type Stack } from '../lib/track/stack'
 import { CourseIndex, freshNear } from '../lib/track/surface'
-import { freshRider, placeRider, stepRider } from '../lib/track/follow'
+import { freshRider, hoverHit, placeRider, stepRider } from '../lib/track/follow'
+import { floatFrame, hover, hoverAuto, hoverFrame, hoverReset } from '../lib/ships/undertow/hover'
+import { hoverPad, padBrake } from '../lib/ships/undertow/pad'
+import { autoAirbrakeOn } from '../store/autoAirbrake'
+import { undertowLive } from '../lib/ships/undertow/state'
+// The seated hovercraft's knobs (UNDERTOW's, APSIS's or NOCTURNE's: lib/ships/hover/profile.ts, set by hover/sync.ts), read live.
+import { HOVER } from '../lib/ships/hover/profile'
+import '../lib/ships/hover/sync'
+import { hoverAccelShare, hoverAfter, hoverJumps, hoverLaunch } from '../lib/ships/hover/technique'
+import { UNDERTOW_SCALE, UNDERTOW_SPAN } from '../lib/ships/undertow/look'
+import { edgeL, edgeR } from '../lib/track/pieces'
+import { surfAt, freshSurf } from '../lib/track/surface'
 import { courseTris, courseWallItems, toCourse, toWorld, type LaidAxes } from '../lib/track/walls'
 import { frameAt, freshFrame, type Over } from '../lib/track/surface'
 import { crossCheck, crossStart, dropLap, freshLaps, loadBest, saveBest, type LapState } from '../lib/track/lap'
@@ -56,6 +68,9 @@ export const COURSE_RISE = -0.5
 interface Laid extends LaidAxes { fwd: { axis: AxisName; dir: 1 | -1 }; plane: number }
 
 const AXES: readonly AxisName[] = ['x', 'y', 'z']
+
+/** The rider's eye over the surface, gibsons: the vehicle's own (UNDERTOW's cab is high), else a walker's (the Hornet's). */
+const eyeG = (): number => useShip.getState().seated?.ground?.eye ?? MARKER_EYE
 
 export const track = {
   /** Every course at once, stacked (lib/track/stack.ts): The Glassworks above, The Meridian, The Gauntlet below. */
@@ -92,7 +107,7 @@ function course(): Stack {
     track.course = trackStack(trackBraidInside())
     track.index = new CourseIndex(track.course.placed)
     for (const c of track.course.courses) track.lapsBy[c.def.id] = freshLaps(loadBest(c.def.id))
-    track.on = MERIDIAN.id
+    track.on = (track.course.courses.find((c) => c.def.id === MERIDIAN.id) ?? track.course.courses[0]).def.id
     track.laps = track.lapsBy[track.on]
   }
   return track.course
@@ -128,7 +143,7 @@ function lay(): boolean {
   // (`&course=`, lib/track/switch.ts) at your feet, the others above and below it.
   // (The Glassworks with the inside Braid swapped in is its own course, glassworks-in: its own laps and best.)
   const want = trackStartCourse()
-  const on = c.courses.find((k) => k.def.id === want || k.def.id.startsWith(`${want}-`)) ?? c.courses.find((k) => k.def.id === MERIDIAN.id)!
+  const on = c.courses.find((k) => k.def.id === want || k.def.id.startsWith(`${want}-`)) ?? c.courses.find((k) => k.def.id === MERIDIAN.id) ?? c.courses[0]
   const origin: Position = { ...cs.anchor }
   origin[fwd.axis] -= BigInt(Math.round(on.def.startS) * fwd.dir)
   origin[up.axis] -= BigInt(Math.round(on.placed[on.gate].p[1]) * up.dir)
@@ -182,6 +197,9 @@ function startRide(o: Over): void {
     const along = lc[0] * f.T[0] + lc[1] * f.T[1] + lc[2] * f.T[2], across = lc[0] * f.R[0] + lc[1] * f.R[1] + lc[2] * f.R[2]
     if (Math.hypot(along, across) > 1e-3) r.psi = Math.atan2(across, along)
   }
+  // A hovercraft is a racer: taken on facing the wrong way, it is turned to the road's own way (UNDERTOW's first frames,
+  // 2026-12-31: it sat in facing back along the start straight and drove the lap backwards).
+  if (useShip.getState().seated?.ground?.hover && Math.abs(r.psi) > Math.PI / 2) r.psi = 0
   r.v = Math.max(0, shipFlight.speed)
   track.rider.lane = 0
   lapsFor(o.piece)
@@ -189,6 +207,7 @@ function startRide(o: Over): void {
   track.riding = true
   trackHold.on = true
   trackHold.speed = r.v
+  trackHold.jump = false
   cam.fresh = true
   // A JUMP pressed before the ride began is never a leap in it.
   jumpSeen = jumpAsk.n
@@ -203,7 +222,10 @@ function endRide(): void {
   airCarrier.on = false
   trackHold.on = false
   trackHold.speed = 0
+  trackHold.jump = false
   dropLap(track.laps)
+  hoverReset()
+  lastLine.piece = -1
 }
 
 const fr = freshFrame()
@@ -287,27 +309,40 @@ function stepRide(dt: number): void {
   // (lib/ships/ground/jumpAsk.ts), whatever the walker did with it (owner, 2027-01-01: "JUMP stops working after a
   // while": the bike leapt only when the walker's own jump began, so a walker still in the air from the last one, or
   // left behind the bike, made every press nothing). A walker that merely fell is never taken for JUMP.
-  const asked = jumpAsk.n !== jumpSeen
+  const jumped = jumpAsk.n !== jumpSeen
   jumpSeen = jumpAsk.n
-  const jumped = asked
   if (walkFall.active && !fellBefore) fallSince = track.clock
   if (!walkFall.active) fallSince = null
   fellBefore = walkFall.active
   const roadBefore = track.rider.mode === 'road'
+  // A hovercraft (UNDERTOW, lib/ships/undertow/hover.ts): its airbrakes and the path lagging the nose; the full brake.
+  const steerYaw = steerRate(shipFlight.strafe, speed, g)
+  // AUTO AIRBRAKE as this device has it (store/autoAirbrake.ts).
+  hoverAuto.on = autoAirbrakeOn()
+  const hv = g.hover ? hoverFrame(dt, shipFlight.strafe, steerYaw, open, padBrake(), hoverPad.steering ? hoverPad.over : 0, track.rider.mode !== 'road') : null
+  const fullBrake = hv ? hv.full * HOVER.fullBrake : 0
+  const asked = open ? Math.max(0, Math.min(shipDrive.cruise, shipDrive.cap)) : 0
   const events = stepRider(c, track.index, track.rider, dt, {
-    target: open ? Math.max(0, Math.min(shipDrive.cruise, shipDrive.cap)) : 0,
-    accel: Math.max(1, shipDrive.accel),
-    decel: Math.max(1, shipDrive.decel),
-    yawRate: steerRate(shipFlight.strafe, speed, g),
+    target: hv && hv.full > 0.5 ? 0 : asked,
+    // APSIS's FLOAT HEIGHT: less acceleration high (hover/technique.ts heightAccel), out of a corner as off the line.
+    accel: Math.max(1, shipDrive.accel * (g.hover ? hoverAccelShare() : 1)),
+    decel: Math.max(1, shipDrive.decel, fullBrake),
+    yawRate: hv ? hv.yaw : steerYaw,
+    // A hovercraft in the air turns on its airbrakes alone (lib/ships/undertow/hover.ts yawAdd).
+    airYaw: hv ? hover.yawAdd : undefined,
+    hover: g.hover ? { wallGravity: HOVER.wallRide.gravity, lipBand: HOVER.wallRide.lipBand, lipCost: HOVER.wallRide.lipCost, air: HOVER.air, land: HOVER.land, scrape: HOVER.scrape } : undefined,
     push: shipFlight.strafe,
     laneOn: !!g.lane,
     laneStrength: g.lane?.strength ?? 1,
     top: k?.burn,
     rail: g.lane?.rail,
-    jump: jumped && open ? JUMP_SPEED : 0,
+    // No JUMP on a hovercraft whose profile has none (all three since 2027-01-01): its air comes only from kickers, ramps
+    // and crests, and APSIS's crest launch (lib/ships/hover/technique.ts).
+    jump: (jumped && open && (!g.hover || hoverJumps()) ? JUMP_SPEED : 0) + (g.hover ? hoverLaunch.next : 0),
     airRight: g.airRight,
   }, track.clock)
   track.clock += Math.max(0, Math.min(0.25, dt))
+  if (hv && hv.scrub > 0) track.rider.v *= 1 - hv.scrub
   // The bike's own air carries its sounds (lib/ships/flight.ts airCarrier; owner, 2026-12-31): one takeoff, one jump
   // sound and one landing, whatever the walker under it does while it flies (a held JUMP hops it again).
   const inAir = track.rider.mode !== 'road'
@@ -325,8 +360,14 @@ function stepRide(dt: number): void {
         const done = crossStart(track.laps, e.at, own.checks.length, e.forward)
         if (done !== null && track.laps.best === done) saveBest(own.def.id, done)
       } else crossCheck(track.laps, stackChecks(c, own).indexOf(e.piece), e.forward)
+      if (e.forward) lastLine.piece = e.piece
     }
-    if (e.kind === 'land') lapsFor(e.piece)
+    if (e.kind === 'land') { lapsFor(e.piece); undertowLive.landedAt = track.clock; undertowLive.impact = landImpact(e.impact) }
+    if (e.kind === 'lost' && g.hover) {
+      // A hovercraft that flew off and fell too far (owner, 2026-12-31): back on the last line it crossed, still.
+      respawn()
+      break
+    }
     if (e.kind === 'lost') {
       // Nothing caught you: the standard failsafe takes you out of the bike, where you sat down.
       endRide()
@@ -334,8 +375,71 @@ function stepRide(dt: number): void {
       return
     }
   }
+  if (g.hover) { undertowLive.scrape = track.rider.mode === 'road' ? hoverHit.scrape : 0; undertowLive.scrapeSide = hoverHit.scrapeSide }
+  if (g.hover) hoverLook()
+  // The seated craft's technique after the step (lib/ships/hover/technique.ts): the curve, bottoming out, a crest's launch, the soft float, the air's cost.
+  if (g.hover) {
+    const after = hoverAfter(dt, track.rider)
+    track.rider.v *= after.keep
+    hoverLaunch.next = after.launch
+  }
+  // The speed as the craft keeps it this frame, after everything that cost it (the speedometer's and the sound's): read
+  // before the technique's cost it showed the speed the throttle had just given back (owner, 2027-01-02: "I don't think
+  // the APSIS speedometer reflects the speed cap").
   trackHold.speed = track.rider.v
   followWalker()
+}
+
+/** How hard a landing hit, 0 to 1, from the share of the speed it cost (the seated craft's land.hardAt is a full hit). */
+export function landImpact(cost: number | undefined): number {
+  return cost === undefined || !Number.isFinite(cost) ? 0 : Math.max(0, Math.min(1, cost / HOVER.land.hardAt))
+}
+
+/**
+ * The camera's jolt as a hovercraft hits the course, gibsons down its up (never a roll): a quick drop and a damped
+ * rebound over about a fifth of a second, by how hard it hit (the seated craft's land.joltG at a full hit).
+ */
+export function landJolt(since: number, impact: number): number {
+  if (!(since >= 0) || since > 0.4 || !(impact > 0)) return 0
+  // Down to its deepest in 40 ms, a smaller rebound over its eighth of a second after, settled by 0.4 s.
+  return HOVER.land.joltG * Math.min(1, impact) * Math.exp(-since / 0.1) * Math.sin((2 * Math.PI * since) / 0.16)
+}
+
+/** The last lap line a hovercraft crossed going forward (its respawn point), or -1: the course's start gate. */
+const lastLine = { piece: -1 }
+const hs = freshSurf()
+
+/** A hovercraft that fell: on the last line crossed (else the start gate), on the middle of the deck, still. */
+function respawn(): void {
+  const c = course()
+  const own = courseOf(c, track.rider.piece)
+  const piece = lastLine.piece >= 0 ? lastLine.piece : own.gate + c.offset[own.def.id]
+  const pl = c.placed[piece]
+  placeRider(c, track.rider, piece, Math.min(pl.L, (pl.line?.s ?? 0) + 4))
+  dropLap(track.laps)
+  airCarrier.air = false
+  hoverReset()
+  cam.fresh = true
+  walkerAt.at = null
+  walkerAt.t = -Infinity
+}
+
+/** UNDERTOW's float and cushion this frame, for its look and voice (lib/ships/undertow/hover.ts floatFrame). */
+function hoverLook(): void {
+  const r = track.rider
+  let wall = 0
+  if (r.mode === 'road' && r.face === 'top') {
+    const pl = course().placed[r.piece]
+    surfAt(pl, 'top', Math.max(0, Math.min(pl.L, r.s)), 0, hs)
+    const sec = hs.sec
+    if (r.w > sec.aR && sec.lR > 0) wall = (r.w - sec.aR) / Math.max(1, edgeR(sec) - sec.aR)
+    else if (r.w < -sec.aL && sec.lL > 0) wall = (-sec.aL - r.w) / Math.max(1, -sec.aL - edgeL(sec))
+  }
+  const since = track.clock - hoverHit.lipAt
+  const lip = since >= 0 && since < 0.25 ? 1 - since / 0.25 : 0
+  undertowLive.lipSide = hoverHit.side
+  undertowLive.accel = shipFlight.accel ?? 0
+  floatFrame(track.clock, r.v, useShip.getState().seated?.burn ?? 256, wall, lip, r.mode !== 'road', track.clock - undertowLive.landedAt)
 }
 
 /** How often the walker is set down where the bike is, seconds at the most. */
@@ -390,7 +494,8 @@ function followWalker(): void {
 }
 
 // The camera behind you on the course, eased in time.
-const cam = { fresh: true, up: new Vector3(0, 1, 0), fwd: new Vector3(0, 0, -1), q: new Quaternion(), savedPos: new Vector3(), savedQuat: new Quaternion(), saved: false }
+const armEye = [0, 0, 0], armCam = [0, 0, 0]
+const cam = { arm: 1, fresh: true, up: new Vector3(0, 1, 0), fwd: new Vector3(0, 0, -1), q: new Quaternion(), savedPos: new Vector3(), savedQuat: new Quaternion(), saved: false }
 const camWant = new Quaternion(), camM = new Matrix4(), camF = new Vector3(), camU = new Vector3(), camR = new Vector3()
 const cEye = new Vector3(), cPos = new Vector3(), cLook = new Vector3(), cRight = new Vector3(), cUp = new Vector3(), basisM = new Matrix4(), rollQ = new Quaternion(), courseQ = new Quaternion(), localQ = new Quaternion()
 const Z = new Vector3(0, 0, 1)
@@ -430,6 +535,7 @@ export function trackFrame(camera: Camera, dt: number): void {
   if (!track.paused) stepRide(dt)
   if (!track.riding) return
   const r = track.rider
+  const fresh = cam.fresh
   const k = cam.fresh ? 1 : 1 - Math.exp(-Math.max(0, dt) / FRAME_TAU)
   cam.fresh = false
   // The ride's camera frame (lib/track/follow.ts camUp, camFwd): the bike's surface frame on the road, in the air the up
@@ -438,7 +544,7 @@ export function trackFrame(camera: Camera, dt: number): void {
   cam.fwd.set(0, 0, -1).applyQuaternion(cam.q)
   cam.up.set(0, 1, 0).applyQuaternion(cam.q)
   const behind = followCam.applied ? followCam.distance * 2 ** cs.scaleExp : 0
-  cEye.set(r.at[0], r.at[1], r.at[2]).addScaledVector(vAt.set(r.camUp[0], r.camUp[1], r.camUp[2]), MARKER_EYE)
+  cEye.set(r.at[0], r.at[1], r.at[2]).addScaledVector(vAt.set(r.camUp[0], r.camUp[1], r.camUp[2]), eyeG())
   // Square the camera's frame: its way, then its up.
   cRight.crossVectors(cam.fwd, cam.up).normalize()
   cUp.crossVectors(cRight, cam.fwd).normalize()
@@ -462,6 +568,16 @@ export function trackFrame(camera: Camera, dt: number): void {
     cPos.copy(cEye)
     cLook.copy(cam.fwd)
   }
+  // Kept out of the course's own geometry (lib/track/camClear.ts; owner, 2027-01-01: "the camera gets eaten by the
+  // corkscrew"): the arm from the eye is cut short where it first meets a deck, pulled in at once, let out smoothly.
+  if (behind > 0.5 && track.index && !track.shot) {
+    armEye[0] = cEye.x; armEye[1] = cEye.y; armEye[2] = cEye.z
+    armCam[0] = cPos.x; armCam[1] = cPos.y; armCam[2] = cPos.z
+    cam.arm = camArmStep(cam.arm, camArmClear(track.index, armEye, armCam), dt, fresh)
+    if (cam.arm < 1) cPos.sub(cEye).multiplyScalar(cam.arm).add(cEye)
+  } else cam.arm = 1
+  // A hard landing jolts the view down and back (landJolt), in the seat and behind, never rolled.
+  if (chase?.hover) cPos.addScaledVector(cUp, -landJolt(track.clock - undertowLive.landedAt, undertowLive.impact))
   if (track.shot) {
     cPos.set(...track.shot.at)
     cLook.set(...track.shot.look).sub(cPos).normalize()
@@ -489,6 +605,9 @@ export function trackFrame(camera: Camera, dt: number): void {
   rideLookAbout.up.set(r.camUp[0], r.camUp[1], r.camUp[2]).applyQuaternion(courseQ).normalize()
 }
 
+/** The share of the chase arm the camera keeps now (lib/track/camClear.ts), for a picture run's log. */
+export const trackCamArm = (): number => cam.arm
+
 /** The camera as the rig left it, before the rig's next frame (scene/Scene.tsx, first thing). */
 export function trackRestore(camera: Camera): void {
   if (!cam.saved) return
@@ -500,7 +619,10 @@ export function trackRestore(camera: Camera): void {
 
 // ---------------------------------------------------------------- the bike on the course
 
-const bP = new Vector3(), bUp = new Vector3(), bFwd = new Vector3(), bRight = new Vector3(), bBack = new Vector3(), bQ = new Quaternion(), bLean = new Quaternion()
+const bP = new Vector3(), bUp = new Vector3(), bFwd = new Vector3(), bRight = new Vector3(), bBack = new Vector3(), bQ = new Quaternion(), bLean = new Quaternion(), bYaw = new Quaternion()
+const Y = new Vector3(0, 1, 0)
+/** How far a hovercraft is lifted at a right-angle bank, gibsons: about its half span as drawn (lib/ships/undertow/look.ts). */
+const UNDERTOW_BANK_LIFT = (UNDERTOW_SPAN / 2) * UNDERTOW_SCALE * 0.85
 const pw = new Matrix4(), pwInv = new Matrix4(), want = new Matrix4(), pScale = new Vector3(), pPos = new Vector3(), pQuat = new Quaternion()
 let moved = false
 
@@ -529,13 +651,17 @@ export function placeTrackBike(pivot: Object3D, bike: Object3D, roll: number): b
   bRight.crossVectors(bFwd, bUp).normalize()
   bFwd.crossVectors(bUp, bRight).normalize()
   bBack.copy(bFwd).negate()
-  bQ.setFromRotationMatrix(basisM.makeBasis(bRight, bUp, bBack)).multiply(bLean.setFromAxisAngle(Z, roll))
+  // A hovercraft's nose drawn ahead of its path (ARC LAG, lib/ships/undertow/hover.ts), turned about its up before the bank.
+  const nose = useShip.getState().seated?.ground?.hover ? undertowLive.noseYaw : 0
+  bQ.setFromRotationMatrix(basisM.makeBasis(bRight, bUp, bBack)).multiply(bYaw.setFromAxisAngle(Y, -nose)).multiply(bLean.setFromAxisAngle(Z, roll))
   const parent = pivot.parent
   if (!parent) return false
   parent.updateWorldMatrix(true, false)
   pw.copy(parent.matrixWorld)
   pw.decompose(pPos, pQuat, pScale)
-  bP.addScaledVector(bUp, MARKER_EYE * pScale.x)
+  // A hovercraft banked about its eye would sink its low pad into the deck: lifted by the bank, so the pad stays over it.
+  const bankLift = useShip.getState().seated?.ground?.hover ? Math.abs(Math.sin(roll)) * UNDERTOW_BANK_LIFT : 0
+  bP.addScaledVector(bUp, (eyeG() + bankLift) * pScale.x)
   want.compose(bP, bQ, pScale)
   pwInv.copy(pw).invert()
   want.premultiply(pwInv)

@@ -54,6 +54,7 @@
 import { useCyberspace } from './useCyberspace'
 import { useWalk } from './useWalk'
 import { wellHold } from './wellHold'
+import { trackHold } from '../lib/track/hold'
 import { walkInputOpen } from './walkInput'
 import { fluidNudge, fluidOn, noteNudge, useFluidWalk } from './fluidSwitch'
 import { FLUID_NUDGE_MS } from '../lib/fluidWalk'
@@ -267,8 +268,8 @@ export function holdStart(source: string, dir: HeldDir): void {
   held.set(source, dir)
   const now = heldNow()
   // JUMP freshly pressed in the air: the double jump, Down held or not; held by gravity wells, along the walker's up
-  // (store/wellHold.ts doubleJump; there is no fall then: the wells move the walker).
-  const doubled = dir.vert > 0 && ((useWalk.getState().falling && useWalk.getState().doubleJump()) || (wellHold.active && wellHold.doubleJump?.() === true))
+  // (store/wellHold.ts doubleJump; there is no fall then: the wells move the walker). On a course JUMP is the course's.
+  const doubled = dir.vert > 0 && ((useWalk.getState().falling && useWalk.getState().doubleJump()) || (wellHold.active && !trackHold.on && wellHold.doubleJump?.() === true))
   if (fluidOn()) {
     // Fluid WALK: a press pushes for at least FLUID_NUDGE_MS (a tap is a
     // short nudge) and a hold accelerates; under GRAVITY Up and Down are

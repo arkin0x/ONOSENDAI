@@ -51,8 +51,8 @@ const PAD_GAP_PX = 6
 function liftPad(box: HTMLDivElement): void {
   const root = document.documentElement
   const was = parseFloat(root.style.getPropertyValue('--speed-lift')) || 0
-  // A racer's throttle lever and LOOK (hud/RacerPads.tsx) stand there in JUMP's and ACCEL's place, and step up the same.
-  const keys = [...document.querySelectorAll('.walkside > .touchpad__key, .racer-speed .ship-throttle, .racerlook')].map((k) => k.getBoundingClientRect()).filter((r) => r.width > 0)
+  // A racer's throttle lever (a hovercraft's DRIVE) and LOOK (hud/RacerPads.tsx) stand there in JUMP's and ACCEL's place, and step up the same.
+  const keys = [...document.querySelectorAll('.walkside > .touchpad__key, .racer-speed .ship-throttle, .racerlook, .hoverdrive')].map((k) => k.getBoundingClientRect()).filter((r) => r.width > 0)
   let lift = 0
   if (keys.length) {
     const p = { left: Math.min(...keys.map((r) => r.left)), right: Math.max(...keys.map((r) => r.right)), bottom: Math.max(...keys.map((r) => r.bottom)) }

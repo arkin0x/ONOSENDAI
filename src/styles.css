@@ -25597,6 +25597,12 @@ body:has(.terrainview.is-behind) :is(.terrain-held, .terrain-compiler, .terrain-
 .app.app--vehicle .ship-speed.ship-speed--edge { right: auto; bottom: auto; translate: none; width: max-content; }
 /* Upright, the unit under the number, narrow enough to stand over STEER. */
 @media (orientation: portrait) { .app.app--vehicle .ship-speed.ship-speed--edge { width: 80px; } }
+/* On a phone on its side the stack's NEXT and arrow row steps right of the walking stick's ring; a vehicle has no ring
+   there (STEER stands low), so the row keeps the stack's line under EXIT and HYPERSPACE (owner: EXIT "top left with the
+   other chips"). */
+@media (max-height: 520px) {
+  .app.app--vehicle:has(.terrainview) .instruments > :is(.chipfold, .foldrow:has(> .chipfold)) { margin-left: 0; }
+}
 /* EXIT: a chip of the HUD chips' family (CHAIN, NEXT: .hudplate) in the top-left stack, in its RETURN-or-EXIT group
    (App.tsx; owner: "I said to make exit a chip, top left with the other chips"), NEXT's height: lucide's log-out and the
    word, its slot's key printed for a keyboard; a finger's 44 round it, as NEXT's. */

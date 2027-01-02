@@ -33,7 +33,7 @@ import { useCyberspace } from './useCyberspace'
 import { onSite, type TakenFrom } from './onSite'
 import {
   claimToyRow, deleteToy, openBlueprintDb, TAKEN_FOR_MS, hasCardRow, readCards, readRecords, readTombstones, readToys, writeCards, writeRecords, writeTombstones, writeToys, addToysNew,
-  type BlueprintCard, type CardTombstone, type RecordRow, type ToyRow,
+  isOwnDesign, type BlueprintCard, type CardTombstone, type OwnSecret, type RecordRow, type ToyRow,
 } from '../lib/blueprint/blueprintDb'
 import { readRecord, recordLookup } from '../lib/blueprint/format'
 import { holdName, letGoOf } from '../lib/claimRow'
@@ -63,6 +63,13 @@ interface BlueprintsState {
   /** Card row keys the player has not looked at yet (the NEW mark). */
   fresh: ReadonlySet<string>
   load: (owner?: string) => Promise<void>
+  /**
+   * Your own designs from your other devices (store/designsSync.ts): `records` you signed, read from the relays, each
+   * kept in MY DESIGNS unless a design with its lookup is held already (no second row) or this identity deleted it here;
+   * and `secrets`, by lookup, the whole arrangement and key your private designs record carries, given to a design of
+   * yours held without them, which then reads as one made here. Nothing is published. How many cards changed.
+   */
+  adoptOwn: (owner: string, records: readonly NostrEvent[], secrets: ReadonlyMap<string, OwnSecret>) => number
   /** Keep a blueprint this identity made (MINE). */
   addMade: (card: Omit<BlueprintCard, 'rowKey' | 'owner' | 'source' | 'at'>) => BlueprintCard
   /** The game's own blueprint (lib/blueprint/gameBlueprint.ts), kept like any card, marked NEW. */
@@ -346,6 +353,49 @@ export const useBlueprints = create<BlueprintsState>((set, get) => ({
     void persist((d) => writeCards(d, [card]))
     noteMining({ type: 'blueprint', what: 'made' }, owner)
     return card
+  },
+
+  adoptOwn: (owner, records, secrets) => {
+    const s = get()
+    // Only onto this identity's cards as read from the device: an empty list before the load would take every design for new.
+    if (!owner || s.owner !== owner || s.loadedFor !== owner) return 0
+    const cards = [...s.cards]
+    const changed: BlueprintCard[] = []
+    const held = new Set<string>()
+    cards.forEach((c, i) => {
+      if (!isOwnDesign(c)) return
+      held.add(c.lookup)
+      const k = secrets.get(c.lookup)
+      if (!k || c.secret) return
+      // Its arrangement and key, from the device it was made on: it reads as made here (every block, no second row).
+      const n: BlueprintCard = { ...c, source: 'made', secret: k.secret, ...(k.published !== undefined && c.published === undefined ? { published: k.published } : {}), ...(k.prizeKind && !c.prizeKind ? { prizeKind: k.prizeKind } : {}) }
+      cards[i] = n
+      changed.push(n)
+    })
+    // The newest record of each design: the relays keep one per lookup, a cache may hand over an older one too.
+    const newest = new Map<string, NostrEvent>()
+    for (const r of records) {
+      const lookup = r.pubkey === owner ? recordLookup(r) : null
+      if (!lookup) continue
+      const had = newest.get(lookup)
+      if (!had || r.created_at > had.created_at || (r.created_at === had.created_at && r.id < had.id)) newest.set(lookup, r)
+    }
+    const added: BlueprintCard[] = []
+    const ids = new Set(cards.map((c) => c.record.id))
+    for (const [lookup, record] of newest) {
+      const rowKey = `${owner}/${record.id}`
+      if (held.has(lookup) || ids.has(record.id) || s.gone.has(rowKey) || !readRecord(record)) continue
+      const k = secrets.get(lookup)
+      added.push({
+        rowKey, owner, lookup, record, source: 'made', at: record.created_at, published: true,
+        ...(k ? { secret: k.secret, ...(k.prizeKind ? { prizeKind: k.prizeKind } : {}) } : {}),
+      })
+    }
+    if (changed.length === 0 && added.length === 0) return 0
+    set({ cards: [...cards, ...added].sort((a, b) => b.at - a.at) })
+    if (added.length) get().remember(added.map((c) => c.record))
+    void persist((d) => writeCards(d, [...changed, ...added]))
+    return changed.length + added.length
   },
 
   addFound: (record, leftBy, from) => {

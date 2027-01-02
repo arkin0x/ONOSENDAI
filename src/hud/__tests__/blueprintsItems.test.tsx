@@ -236,6 +236,26 @@ describe('the bag\'s BLUEPRINTS', () => {
     await m.unmount()
   })
 
+  it('a design signed by you but made on another device (no arrangement here) is in MY DESIGNS, by you, once; one found signed by you too; someone else\'s stays in ALL', async () => {
+    // From the relays: yours, made elsewhere, so only what a finder sees (store/designsSync.ts).
+    const elsewhere = { ...made('Snowman', SEEN_SINCE + 5), secret: undefined, published: true }
+    // Your own design, taken in the world on this device: it was found, but it is yours.
+    const taken = found('Santa Hat', SEEN_SINCE + 6, sk)
+    const cipher = found('Pocket Cipher', SEEN_SINCE + 9, generateSecretKey())
+    holdBlueprints([elsewhere, taken, cipher])
+    const m = await mountItemsAndBag()
+    await m.press(/^BLUEPRINTS · 3$/)
+    expect(m.buttons(/^(TOOLS|MATERIALS|SHARDS|ALL|MY DESIGNS|BUILT|ARCHIVED) \d+$/).map(textOf)).toEqual(['TOOLS 0', 'MATERIALS 0', 'SHARDS 1', 'ALL 1', 'MY DESIGNS 2', 'BUILT 0'])
+    await m.press(/^MY DESIGNS 2$/)
+    expect(rows(m).map((r) => r.props['data-blueprint'])).toEqual([taken.rowKey, elsewhere.rowKey])
+    for (const key of [taken.rowKey, elsewhere.rowKey]) expect(textOf(rowOf(m, key))).toContain('by you')
+    // No arrangement on this device: the picture is what a finder sees, the Glowcore alone.
+    expect(under(rowOf(m, elsewhere.rowKey), (n) => n.type === 'i')[0]!.props['data-shown']).toBe(1)
+    await m.press(/^ALL 1$/)
+    expect(rows(m).map((r) => r.props['data-blueprint'])).toEqual([cipher.rowKey])
+    await m.unmount()
+  })
+
   it('one not looked at yet puts a dot on the bag\'s BLUEPRINTS, opens its list and stands first there; looked at, all is as before', async () => {
     const old = { ...found('Old One', SEEN_SINCE + 5, generateSecretKey()), rowKey: 'x/game:compiler' }, cipher = found('Pocket Cipher', SEEN_SINCE + 9, generateSecretKey())
     holdBlueprints([made('Sky Shrine', SEEN_SINCE + 5), old])

@@ -284,7 +284,7 @@ describe('the confirmation names the blueprint and says what is lost', () => {
     expect(String(c.props.className)).toContain('confirm--danger')
     expect(textOf(under(c, (n) => n.type === 'h3')[0]!)).toBe('Delete “Watchtower”?')
     const body = textOf(under(c, (n) => n.type === 'p')[0]!)
-    expect(body).toBe(blueprintDeleteWarning({ source: 'made', published: false }))
+    expect(body).toBe(blueprintDeleteWarning({ source: 'made', published: false, secret: filed.secret }))
     expect(body).toBe('It leaves your blueprints on this device, with its whole arrangement and its key. Copies you placed in the world stay where they are, and everyone who took one keeps theirs. It was never published, so this is the only copy. You can only place it again if you find a copy of it in the world.')
     expect(buttonsIn(c)).toEqual(['CANCEL', 'DELETE FOREVER'])
     expect(body).not.toContain('—')
@@ -296,9 +296,12 @@ describe('the confirmation names the blueprint and says what is lost', () => {
   })
 
   it('your own, published: its record stays on the relays; sealed before this was kept: says so only if it was published', () => {
-    expect(blueprintDeleteWarning({ source: 'made', published: true })).toBe('It leaves your blueprints on this device, with its whole arrangement and its key. Copies you placed in the world stay where they are, and everyone who took one keeps theirs. Its record stays on the relays, so it can still be built. You can only place it again if you find a copy of it in the world.')
-    expect(blueprintDeleteWarning({ source: 'made' })).toContain('If its record was published, it stays on the relays, so it can still be built.')
+    const SECRET = makerSecret(ARR, new Uint8Array(32))
+    expect(blueprintDeleteWarning({ source: 'made', published: true, secret: SECRET })).toBe('It leaves your blueprints on this device, with its whole arrangement and its key. Copies you placed in the world stay where they are, and everyone who took one keeps theirs. Its record stays on the relays, so it can still be built. You can only place it again if you find a copy of it in the world.')
+    expect(blueprintDeleteWarning({ source: 'made', secret: SECRET })).toContain('If its record was published, it stays on the relays, so it can still be built.')
     expect(blueprintDeleteWarning({ source: 'found', published: true })).not.toContain('relays')
+    // Yours, made on another device, its arrangement not on this one: that device keeps it.
+    expect(blueprintDeleteWarning({ source: 'made', published: true })).toBe('It leaves your blueprints on this device. Its whole arrangement and its key stay on the device you made it on. Its record stays on the relays, so it can still be built.')
   })
 
   it('SEAL keeps on the card whether its record went to the relays', () => {

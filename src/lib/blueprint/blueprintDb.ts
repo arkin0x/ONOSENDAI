@@ -77,6 +77,27 @@ export interface BlueprintCard {
 }
 
 /**
+ * Whether a card is one of your own designs, the ones MY DESIGNS lists: made on this device, or signed by you and held
+ * here some other way (your design made on another device, read from the relays or found in the world). Never the
+ * game's own.
+ */
+export function isOwnDesign(card: Pick<BlueprintCard, 'source' | 'owner'> & { record: Pick<NostrEvent, 'pubkey'> }): boolean {
+  if (card.source === 'game') return false
+  return card.source === 'made' || (!!card.owner && card.record.pubkey === card.owner)
+}
+
+/**
+ * The maker's own part of one of your designs, as your private designs record carries it to your other devices
+ * (store/designsSync.ts): the whole arrangement and its key, whether its record went to the relays, and what its prize
+ * is. By lookup.
+ */
+export interface OwnSecret {
+  secret: NonNullable<BlueprintCard['secret']>
+  published?: boolean
+  prizeKind?: BlueprintCard['prizeKind']
+}
+
+/**
  * A card deleted: the row left in the card's place, under its key, so the
  * delete is kept for this identity alone. It has no record and no lookup, so
  * readCards (and every build before this one) never reads it as a card.

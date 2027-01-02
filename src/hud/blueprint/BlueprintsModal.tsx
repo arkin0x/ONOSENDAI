@@ -11,7 +11,8 @@
  *   to be thus: Tools, materials, shards, obtained, my designs (created), built"; 2026-12-29: "In blueprints, same
  *   order. Tools, vehicles, materials, shards"). VEHICLES has every ship's, the Skiff's found card among them.
  * - ALL (was OBTAINED): all of them, the game's own and those you found, in the world, a chest or behind a door; not your own designs, not the archived.
- * - MY DESIGNS: the blueprints you made. The picture shows the whole arrangement;
+ * - MY DESIGNS: the blueprints you made, on this device or another (any card signed by you: store/designsSync.ts
+ *   brings the ones made elsewhere, and their whole arrangement where that device has sent it). The picture shows the whole arrangement;
  *   EXAMINE opens on what a finder gets, with a switch to every block.
  *   (The ids stay 'held' and 'mine'.)
  * - BUILT: prizes from your smashes still waiting to be taken, each with
@@ -60,7 +61,7 @@ import { useProfile } from '../../hooks/useProfile'
 import { keepOwnTable } from '../../lib/carried'
 import { formatAgo, formatStamp } from '../../lib/time'
 import { blueprintSeenAs, isNewBlueprint } from '../../lib/itemsSeen'
-import type { BlueprintCard, ToyRow } from '../../lib/blueprint/blueprintDb'
+import { isOwnDesign, type BlueprintCard, type ToyRow } from '../../lib/blueprint/blueprintDb'
 import { takeToy } from '../../lib/blueprint/smashRun'
 import { GAME_MAKER, gameNoDeploy, gamePrizeName, gameRequires, gameSizes, isGameCard, makesOf, isAmmoCanPrize, isAuroraPrize, isMarkerPrize, isBlockPrize, isFlarePrize, isMissilePrize, isPodPrize, isQuarryPlusPrize, isQuarryPrize, isSalvagePrize, isVoidsirenPrize, toolWhat, toolsFirst } from '../../lib/blueprint/gameCard'
 import { flareModel } from '../../lib/flare/flareModel'
@@ -135,9 +136,10 @@ export function settingsLine(v: Pick<CardViews, 'record' | 'finder'>, game = fal
 }
 
 /** Which tab a card is looked for under: an obtained one by what it makes, or ALL, which has them all, where that is not known. */
-export function tabOf(card: Pick<BlueprintCard, 'source' | 'archived' | 'rowKey' | 'record' | 'lookup'>): BlueprintsTab {
+export function tabOf(card: Pick<BlueprintCard, 'source' | 'archived' | 'rowKey' | 'record' | 'lookup' | 'owner'>): BlueprintsTab {
   if (card.archived) return 'archived'
-  return card.source === 'made' ? 'mine' : makesOf(card) ?? 'held'
+  // Yours wherever it was made: signed by you is MY DESIGNS, as its "by you" says (owner, 2027-01-01).
+  return isOwnDesign(card) ? 'mine' : makesOf(card) ?? 'held'
 }
 
 /**
@@ -213,7 +215,11 @@ export function recordWhere(published: boolean | undefined): string {
  * copy; a found one can be found again. Nothing in the world moves and no
  * record is taken back.
  */
-export function blueprintDeleteWarning(card: Pick<BlueprintCard, 'source' | 'published'>): string {
+export function blueprintDeleteWarning(card: Pick<BlueprintCard, 'source' | 'published' | 'secret'>): string {
+  // Yours, made on another device, its arrangement not here (store/designsSync.ts): that device keeps it.
+  if (card.source === 'made' && !card.secret) {
+    return `It leaves your blueprints on this device. Its whole arrangement and its key stay on the device you made it on. ${recordWhere(card.published)}`
+  }
   if (card.source === 'made') {
     return `It leaves your blueprints on this device, with its whole arrangement and its key. Copies you placed in the world stay where they are, and everyone who took one keeps theirs. ${recordWhere(card.published)} You can only place it again if you find a copy of it in the world.`
   }
@@ -227,7 +233,7 @@ export function blueprintDeleteWarning(card: Pick<BlueprintCard, 'source' | 'pub
  * DELETE FOREVER; CANCEL, Escape, the ✕ or a tap outside keeps it.
  * `onDeleted` is told what went, so the list can offer UNDO.
  */
-export function BlueprintDelete({ card, name, onDeleted }: { card: Pick<BlueprintCard, 'rowKey' | 'source' | 'published'>; name: string; onDeleted?: (removed: Removed) => void }): JSX.Element {
+export function BlueprintDelete({ card, name, onDeleted }: { card: Pick<BlueprintCard, 'rowKey' | 'source' | 'published' | 'secret'>; name: string; onDeleted?: (removed: Removed) => void }): JSX.Element {
   const filedAway = (): boolean => !!useBlueprints.getState().cards.find((c) => c.rowKey === card.rowKey)?.archived
   const [confirming, setConfirming] = useState(false)
   const [refusal, setRefusal] = useState<string | null>(null)

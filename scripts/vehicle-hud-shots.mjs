@@ -74,7 +74,7 @@ const FOOT_PARTS = {
   chat: '.chatdock__chip', stick: '.walkside', 'look pad': '.orbsquare.walklook', tools: '.terrain-tools',
 }
 /** What must be gone while riding. */
-const GONE = { hotbar: '.terrain-hotbar', 'bottom row': '.terraindock', menu: '.hamburger-menu', chat: '.chatdock, .chatdock__chip', compass: '.compassdock .compass-3d' }
+const GONE = { hotbar: '.terrain-hotbar', 'bottom row': '.terraindock', menu: '.hamburger-menu', chat: '.chatdock, .chatdock__chip', compass: '.compassdock .compass-3d', 'compass chips (RECENTER, LOCK UPRIGHT)': '.compasschip' }
 
 for (const screen of SCREENS.filter((x) => !wanted.length || wanted.includes(x.name))) {
   const { name, ...opts } = screen
@@ -273,7 +273,11 @@ for (const screen of SCREENS.filter((x) => !wanted.length || wanted.includes(x.n
       }
       return { hits, passing }
     }
+    // A pan held on the view (RECENTER's cue, lib/viewCamera.ts) while riding: the compass chips stay gone, never over LOOK.
+    if (!foot) await page.evaluate(async () => (await import('/src/lib/viewCamera.ts')).setViewPanned(true)).catch(() => undefined)
+    await frames(4)
     let got = await measure()
+    if (!foot) await page.evaluate(async () => (await import('/src/lib/viewCamera.ts')).setViewPanned(false)).catch(() => undefined)
     let { hits, passing } = cross(got.boxes)
     // A marker on the edge slides to its place clear of the HUD a moment after it arrives there (hud/Targets.tsx reads
     // the HUD's boxes only while one stands on the edge): a crossing with one is measured again, once, 0.8 s on.

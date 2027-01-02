@@ -7,11 +7,13 @@
  * (ShipKind seatButtons), with no plate.
  */
 
-import { useEffect, useRef, type CSSProperties } from 'react'
+import { useCallback, useEffect, useRef, type CSSProperties } from 'react'
 import { shipFlight } from '../lib/ships/flight'
 import { useFollowView } from '../store/followView'
 import { useShip } from '../store/useShip'
 import { speedDigits } from '../lib/ships/speedDigits'
+import { useCover } from '../hooks/useCover'
+import { placeVehicleBottom } from '../hud/vehicleLayout'
 
 /** How often the number is written, ms. */
 const EVERY_MS = 100
@@ -23,8 +25,16 @@ const EVERY_MS = 100
  */
 function alignRight(box: HTMLDivElement): void {
   const bar = document.querySelector('.terrain-hotbar')
-  if (!bar) return
-  const right = Math.round(window.innerWidth - bar.getBoundingClientRect().right)
+  const at = bar?.getBoundingClientRect()
+  // Riding a vehicle the hotbar is gone (hud/VehicleHud.tsx): it stands at the bike's bottom left, placed with EXIT and
+  // VIEW (hud/vehicleLayout.ts), and nothing steps up for it.
+  if (!at || at.width === 0) {
+    document.documentElement.style.removeProperty('--speed-lift')
+    placeVehicleBottom()
+    box.classList.add('is-placed')
+    return
+  }
+  const right = Math.round(window.innerWidth - at.right)
   const was = box.style.getPropertyValue('--speed-right')
   if (was !== `${right}px`) box.style.setProperty('--speed-right', `${right}px`)
   box.classList.add('is-placed')
@@ -36,12 +46,13 @@ const PAD_GAP_PX = 6
 
 /**
  * On a touch layout JUMP and ACCEL stand over the hotbar's right end, where the readout goes (owner, 2026-12-31): the
- * pad steps up just enough to clear it (--speed-lift on the page, read by .walkside), and the readout keeps its place.
+ * pad steps up just enough to clear it (--speed-lift on the page, read by .walkside and a racer's cluster), and the readout keeps its place.
  */
 function liftPad(box: HTMLDivElement): void {
   const root = document.documentElement
   const was = parseFloat(root.style.getPropertyValue('--speed-lift')) || 0
-  const keys = [...document.querySelectorAll('.walkside > .touchpad__key')].map((k) => k.getBoundingClientRect()).filter((r) => r.width > 0)
+  // A racer's throttle lever and LOOK (hud/RacerPads.tsx) stand there in JUMP's and ACCEL's place, and step up the same.
+  const keys = [...document.querySelectorAll('.walkside > .touchpad__key, .racer-speed .ship-throttle, .racerlook')].map((k) => k.getBoundingClientRect()).filter((r) => r.width > 0)
   let lift = 0
   if (keys.length) {
     const p = { left: Math.min(...keys.map((r) => r.left)), right: Math.max(...keys.map((r) => r.right)), bottom: Math.max(...keys.map((r) => r.bottom)) }
@@ -61,7 +72,11 @@ export function ShipSpeed(): JSX.Element | null {
   const edge = useShip((s) => !!s.seated?.ground)
   const behind = useFollowView((s) => s.on && s.outside)
   const n = useRef<HTMLSpanElement>(null)
-  const box = useRef<HTMLDivElement>(null)
+  const box = useRef<HTMLDivElement | null>(null)
+  // A vehicle's digits: a target marker stops short of them and a scene label gives way (hooks/useCover.ts), as for the
+  // pads round them (hud/VehicleHud.tsx).
+  const cover = useCover('bottom', edge, { guard: true })
+  const hold = useCallback((el: HTMLDivElement | null) => { box.current = el; cover(el) }, [cover])
   const pips = useRef<HTMLSpanElement>(null)
   const tone = useShip((s) => s.seated?.seatButtons?.main)
   useEffect(() => {
@@ -91,7 +106,7 @@ export function ShipSpeed(): JSX.Element | null {
   if (!shown || !behind) return null
   if (edge) {
     return (
-      <div ref={box} className="ship-speed ship-speed--edge ship-speed--digits" style={tone ? ({ '--speed-tone': tone } as CSSProperties) : undefined} role="status" aria-label="Speed, gibsons a second" aria-live="off">
+      <div ref={hold} className="ship-speed ship-speed--edge ship-speed--digits" style={tone ? ({ '--speed-tone': tone } as CSSProperties) : undefined} role="status" aria-label="Speed, gibsons a second" aria-live="off">
         <span ref={n} className="ship-speed__n"><span className="ship-speed__dim">00</span><span>0</span></span><span className="ship-speed__u">G/S</span>
         <span ref={pips} className="ship-speed__pips" aria-hidden><i /><i /><i /><i /></span>
       </div>

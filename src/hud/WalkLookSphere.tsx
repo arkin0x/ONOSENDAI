@@ -81,13 +81,15 @@ export function WalkLookSphere(): JSX.Element | null {
   const under = useTerrain((s) => s.active)
   // On a ground vehicle (owner, 2026-12-31: "The look sphere does not work and I think it should when I'm on the bike").
   const riding = useShip((s) => !!s.seated?.ground)
+  // A racer's seat has its own LOOK, a plate of its pads' cluster (hud/RacerPads.tsx RacerLook).
+  const racer = useShip((s) => !!s.seated?.racerPads)
   const tag = under ? ' is-under' : ''
   if (resting && (on || (rideBehind && finger)) && padOpen) {
     const ball = <OrbitSphere className={`walklook is-riding${tag}`} square onTurn={() => {}} label="LOOK" title="" ariaLabel="Look around" />
     return under ? <>{ball}<LookBallPicture riding /></> : ball
   }
   // Riding, on a touch screen, LOOK is always there, in the saddle as behind (owner, 2026-12-31).
-  if (!walking || !(on || ((behind || riding) && finger)) || !padOpen) return null
+  if (!walking || (racer && !mainBack) || !(on || ((behind || riding) && finger)) || !padOpen) return null
   const ball = (
     <OrbitSphere
       className={`walklook${tag}`}

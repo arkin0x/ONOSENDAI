@@ -53,6 +53,28 @@ describe('the Chevron', () => {
     // No words but G/S.
     expect(fast.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim()).toBe('128 G/S')
   })
+  it('on a phone stands the whole unit above a pad under the digits (keepAbove: JUMP over LOOK)', () => {
+    const digitsY = (svg: string): number => Number(/<text x="[\d.]+" y="([\d.]+)"/.exec(svg)![1])
+    const free = chevronSvg({ w: 390, h: 844, speed: 0, top: 128, colour: HORNET_YELLOW, clearBottom: 0.14 })
+    const kept = chevronSvg({ w: 390, h: 844, speed: 0, top: 128, colour: HORNET_YELLOW, clearBottom: 0.14, keepAbove: 553 })
+    // The pips' foot (0.385 of the digits' size under their baseline, 46 px at this size) clears the pad's top.
+    expect(digitsY(kept) + 46 * 0.385).toBeLessThanOrEqual(553)
+    expect(digitsY(kept)).toBeLessThan(digitsY(free))
+    // A pad well under the unit changes nothing.
+    expect(chevronSvg({ w: 390, h: 844, speed: 0, top: 128, colour: HORNET_YELLOW, clearBottom: 0.14, keepAbove: 800 })).toBe(free)
+  })
+  it('wide, lifts the whole unit just clear of a control under the digits (a vehicle\'s EXIT), and only then', () => {
+    const digitsY = (svg: string): number => Number(/<text x="[\d.]+" y="([\d.]+)"/.exec(svg)![1])
+    const free = chevronSvg({ w: 780, h: 360, speed: 0, top: 128, colour: HORNET_YELLOW })
+    const s = Math.min(780 / 1440, 360 / 900), size = 46 * s
+    const kept = chevronSvg({ w: 780, h: 360, speed: 0, top: 128, colour: HORNET_YELLOW, keepAbove: 310 })
+    expect(digitsY(kept) + size * 0.385).toBeLessThanOrEqual(310 - 8 * s + 0.1)
+    expect(digitsY(kept)).toBeLessThan(digitsY(free))
+    expect(chevronSvg({ w: 780, h: 360, speed: 0, top: 128, colour: HORNET_YELLOW, keepAbove: 359 })).toBe(free)
+    // One group round it all, for the page to measure.
+    expect(free.startsWith('<defs>')).toBe(true)
+    expect(free).toContain('<g class="hud-readout">')
+  })
 })
 
 describe('the Turbine engine', () => {

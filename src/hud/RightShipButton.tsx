@@ -16,26 +16,40 @@
  * RIGHT SHIP while tipped and unlocked, exactly as before; LOCK UPRIGHT otherwise, white with LockOpen; once locked,
  * LOCKED in gold with Lock (owner, 2027-01-01: "when it's locked and golden, change the text to 'LOCKED'";
  * store/lockUpright.ts). Every word sits in one cell, so the button is as wide in every state.
+ *
+ * Only at the controls (owner, 2027-01-02: "in cursor mode we probably dont need the lock upright button to show at
+ * all"): in GO and in VIEW behind the ship. Once the camera lets go of you (a free VIEW: the cursor's mode, the ship
+ * parked, store/useShip.ts), or you look back along your chain, it fades out in place, and Ctrl tapped does nothing.
+ * It wears the face of every chip under the compass (hud/CompassChip.tsx), RECENTER's too, so the two are one set.
  */
 
 import { useEffect } from 'react'
 import { Lock, LockOpen, ShipWheel } from 'lucide-react'
 import { upOf } from '../lib/walkDown'
+import { CompassChipFace } from './CompassChip'
 import { ctrlTap, rightShipPress, RIGHT_SHIP_KEY, useRightShip } from '../store/rightShip'
 import { useLockUpright } from '../store/lockUpright'
 import { useShip } from '../store/useShip'
 import { walkDown } from '../store/useWalk'
+import { useCyberspace } from '../store/useCyberspace'
 
 function press(): void { rightShipPress(upOf(walkDown())) }
 
-/** Every word the slot shows, all in one cell: the widest sets the button's width in every state. */
-const WORDS = ['RIGHT SHIP', 'LOCK UPRIGHT', 'LOCKED'] as const
+/**
+ * Whether you are at the controls: walking at your own head, first person or VIEW behind you (store/followView.ts).
+ * Anything else is the cursor's: a free VIEW, BUILD, SCAN, a look along your chain. useShip's canSit, less TERRAIN,
+ * which a seat never stands without.
+ */
+export function atControls(s: { walking: boolean; atHead: () => boolean }): boolean {
+  return s.walking && s.atHead()
+}
 
 export function RightShipButton({ hidden = false }: { hidden?: boolean }): JSX.Element | null {
   const flying = useShip((s) => !!s.seated && !s.seated.ground)
   const right = useRightShip((s) => s.shows)
   const locked = useLockUpright((s) => s.on)
-  const shows = !hidden
+  const controls = useCyberspace(atControls)
+  const shows = !hidden && controls
   // Ctrl tapped alone, while it shows (store/rightShip.ts ctrlTap).
   useEffect(() => {
     if (!flying || !shows) return
@@ -60,7 +74,7 @@ export function RightShipButton({ hidden = false }: { hidden?: boolean }): JSX.E
     : locked ? 'Lock upright: on, the ship held upright' : 'Lock upright: off, the ship turns freely'
   const Icon = right ? ShipWheel : locked ? Lock : LockOpen
   const word = right ? 'RIGHT SHIP' : locked ? 'LOCKED' : 'LOCK UPRIGHT'
-  const cls = ['rightship', 'chamfered', shows ? 'is-on' : '', right ? 'is-right' : 'is-lock', !right && locked ? 'is-locked' : ''].filter(Boolean).join(' ')
+  const cls = ['rightship', 'compasschip', 'chamfered', shows ? 'is-on' : '', right ? 'is-right' : 'is-lock', !right && locked ? 'is-locked' : ''].filter(Boolean).join(' ')
   return (
     <button
       type="button"
@@ -76,11 +90,7 @@ export function RightShipButton({ hidden = false }: { hidden?: boolean }): JSX.E
       // Enter or Space on the focused button (a press already went on pointerdown).
       onClick={(e) => { if (e.detail === 0 && shows) press() }}
     >
-      <Icon className="rightship__icon" size={12} strokeWidth={2} aria-hidden="true" />
-      <span className="rightship__words" aria-hidden>
-        {WORDS.map((w) => <span key={w} className={w === word ? 'rightship__word' : 'rightship__word is-spare'}>{w}</span>)}
-      </span>
-      <kbd className="rightship__key" aria-hidden>{RIGHT_SHIP_KEY}</kbd>
+      <CompassChipFace icon={Icon} word={word} keyName={RIGHT_SHIP_KEY} />
     </button>
   )
 }

@@ -809,7 +809,8 @@ export default function App(): JSX.Element {
       </div>
       {/* Back to the default view while a pan holds it off the cursor: under the compass, in the view menu's place (hud/RecentreButton). */}
       {!crowded && !offerUp && !modalUp && !viewMenuOpen && <RecentreButton high={compassHidden} />}
-      {/* RIGHT SHIP: in a ship tipped off upright, under the compass, faded in and out in place (hud/RightShipButton). */}
+      {/* RIGHT SHIP / LOCK UPRIGHT: in a ship, at the controls only (never the cursor's free VIEW), under the compass, faded in and
+          out in place; RECENTER above goes under it should both ever be up (hud/RightShipButton, hud/CompassChip). */}
       <RightShipButton hidden={crowded || offerUp || modalUp || viewMenuOpen || compassHidden || noHudHides} />
       {/* Not while spectating: the spectate bar owns the bottom of the screen,
           and on a foldable's wide screen the folded CHAT chip sat on top of

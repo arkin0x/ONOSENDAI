@@ -185,6 +185,8 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name ==
     await page.keyboard.up('ShiftLeft')
   }
   check(name, 'DRIVE locked at full', (await lk()).locked, JSON.stringify(await lk()))
+  // Up to speed first (the speed asked climbs at CLIMB's rate once locked), so the run starts flat out.
+  await until((s) => s.v >= 240, 45000)
   await page.evaluate(async () => {
     const te = await import('/src/lib/ships/hover/technique.ts')
     te.heightIn.to = null; te.hoverExtra.height = 0
@@ -196,13 +198,15 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name ==
   })
   const trace = []
   let turned = false, shotCurl = false
-  for (const t0 = Date.now(); Date.now() - t0 < 9000; ) {
+  for (const t0 = Date.now(); Date.now() - t0 < 15000; ) {
     const x = await lk()
     trace.push(x)
-    if (!turned && x.w > 40) { turned = true; await page.evaluate(async () => { (await import('/src/scene/trackRide.ts')).track.rider.psi = -0.14 }) }
+    // The pilot's line held: out at 8 degrees until past 40 across, then back at 8 degrees until the deck's middle.
+    if (!turned && x.w > 40) turned = true
+    await page.evaluate(async (back) => { (await import('/src/scene/trackRide.ts')).track.rider.psi = back ? -0.14 : 0.14 }, turned)
     if (turned && !shotCurl) { shotCurl = true; await shot('on-curl') }
     if (turned && x.w < 2) { await page.evaluate(async () => { (await import('/src/scene/trackRide.ts')).track.rider.psi = 0 }); trace.push(await lk()); break }
-    await page.waitForTimeout(80)
+    await page.waitForTimeout(40)
   }
   const most = Math.max(...trace.map((x) => x.w)), low = Math.min(...trace.map((x) => x.v))
   console.log(`[${name}] off the deck`, JSON.stringify(trace))

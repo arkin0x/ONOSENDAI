@@ -6,13 +6,13 @@
  * | Part | While you ride |
  * |---|---|
  * | the hotbar, MAIN's bottom row (menu, chat, the star, the bag, GO) and the 3D compass | gone (App's .app--vehicle, styles.css). The slots' number keys still work with a keyboard (terrain/TerrainView.tsx) |
- * | EXIT | a chip at the bottom's middle, the HUD chips' plate (CHAIN, NEXT): out of the vehicle, as a press on its hotbar slot is (VehicleExit) |
+ * | EXIT | a chip in the top-left stack with CHAIN, the notices and NEXT, in its RETURN-or-EXIT group (App.tsx; hud/InstrumentStack.tsx; owner: "I said to make exit a chip, top left with the other chips"): out of the vehicle, as a press on its hotbar slot is (VehicleExit) |
  * | VIEW | GO's row's mode button, the same face and press (GO in the seat, VIEW lit from behind): at the bike's bottom right, so a finger can switch views (owner, 2027-01-02: "without the normal menu and hotbar there is no way to switch between first and third person") |
  * | the speed from behind | at the bike's bottom left (terrain/ShipSpeed.tsx) |
  * | LOOK | where the compass stands, at the top right (hud/RacerPads.tsx RacerLook; styles.css) |
  * | STEER, THROTTLE and JUMP | STEER at the bottom left; the lever at the right with JUMP right under it, one column |
  *
- * EXIT, VIEW and the speed are placed round the bike by measuring the pads (hud/vehicleLayout.ts).
+ * VIEW and the speed are placed round the bike by measuring the pads (hud/vehicleLayout.ts).
  * Everything else keeps clear of these by measuring them: the lap timer (terrain/TrackLapHud.tsx), the seat's speed
  * (terrain/ShipScreenHud.tsx), the speed from behind (terrain/ShipSpeed.tsx), the target markers (hooks/useCover.ts).
  */
@@ -60,7 +60,7 @@ export function exitVehicle(): void {
 /** How often the bottom of a vehicle's HUD is placed again, ms: the pads move as the view or the screen changes. */
 const PLACE_MS = 250
 
-/** The bottom of a vehicle's HUD: EXIT and VIEW, placed round the bike with the speed from behind (hud/vehicleLayout.ts). */
+/** The bottom of a vehicle's HUD: VIEW, placed round the bike with the speed from behind (hud/vehicleLayout.ts). */
 export function VehicleRow(): JSX.Element {
   useEffect(() => {
     placeVehicleBottom()
@@ -68,7 +68,7 @@ export function VehicleRow(): JSX.Element {
     window.addEventListener('resize', placeVehicleBottom)
     return () => { clearInterval(id); window.removeEventListener('resize', placeVehicleBottom) }
   }, [])
-  return <><VehicleExit /><VehicleView /></>
+  return <VehicleView />
 }
 
 /** VIEW: GO's row's mode button as it is there (terrain/TerrainDock.tsx ModeButton), its V printed for a keyboard only. */
@@ -83,7 +83,7 @@ function VehicleView(): JSX.Element {
   )
 }
 
-/** EXIT: a chip at the bottom's middle, the HUD chips' plate, its slot's number printed for a keyboard and mouse. */
+/** EXIT: a chip in the top-left stack, the HUD chips' plate, its slot's number printed for a keyboard and mouse. */
 export function VehicleExit(): JSX.Element | null {
   const slot = useTerrain((s) => {
     const item = useShip.getState().seated?.itemId
@@ -91,11 +91,8 @@ export function VehicleExit(): JSX.Element | null {
   })
   // Its key printed only for a keyboard and mouse; a finger has no keys (hooks/useFingerInput.ts).
   const finger = useFingerInput()
-  // A target marker stops short of it, and a scene label gives way to it (hooks/useCover.ts).
-  const cover = useCover('bottom', true, { guard: true })
   return (
     <button
-      ref={cover}
       type="button"
       className="vehicle-exit hudplate chamfered"
       aria-label="Exit"

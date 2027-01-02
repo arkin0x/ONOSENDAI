@@ -1,22 +1,15 @@
 import { describe, expect, it } from 'vitest'
-import { clearSpot, placeBeside } from '../vehicleLayout'
+import { clearSpot } from '../vehicleLayout'
 
 const screen = { left: 8, top: 8, right: 404, bottom: 915 }
 
 describe('the bottom of a vehicle HUD (hud/vehicleLayout.ts)', () => {
-  it('puts EXIT in the middle with VIEW on its right where the room allows', () => {
-    expect(placeBeside(60, 96, 457, 170, 809)).toEqual({ exit: 427, beside: true })
-  })
-
-  it('slides the pair toward the room when VIEW would touch the right thumb', () => {
-    const at = placeBeside(60, 62, 206, 170, 301)
-    expect(at.beside).toBe(true)
-    expect(at.exit + 60 + 8 + 62).toBeLessThanOrEqual(301)
-    expect(at.exit).toBeGreaterThanOrEqual(170)
-  })
-
-  it('leaves VIEW to stand elsewhere when the two do not fit on the line', () => {
-    expect(placeBeside(60, 72, 180, 142, 249)).toEqual({ exit: 150, beside: false })
+  it('slides VIEW left off the right thumb on the bottom line, right of the middle where it can', () => {
+    const steer = { left: 12, top: 664, right: 134, bottom: 768 }
+    const jump = { left: 257, top: 708, right: 317, bottom: 768 }
+    const phone = { left: 8, top: 8, right: 352, bottom: 780 }
+    const at = clearSpot(72, 40, 184, 768, [steer, jump], phone, 8, 122)
+    expect(at).toEqual({ left: 176, top: 728 })
   })
 
   it('finds the lowest spot clear of the pads within its reach across, nearest first', () => {

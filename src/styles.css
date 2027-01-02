@@ -25585,17 +25585,15 @@ body:has(.terrainview.is-behind) :is(.terrain-held, .terrain-compiler, .terrain-
 .app.app--vehicle .ship-speed.ship-speed--edge { right: auto; bottom: auto; translate: none; width: max-content; }
 /* Upright, the unit under the number, narrow enough to stand over STEER. */
 @media (orientation: portrait) { .app.app--vehicle .ship-speed.ship-speed--edge { width: 80px; } }
-/* EXIT: a chip of the HUD chips' family (CHAIN, NEXT: .hudplate), lucide's log-out and the word, its slot's key printed
-   for a keyboard; a finger's 44 round it, as NEXT's. Its feet on the bottom line; its left written (hud/vehicleLayout.ts),
-   the middle until then. */
+/* EXIT: a chip of the HUD chips' family (CHAIN, NEXT: .hudplate) in the top-left stack, in its RETURN-or-EXIT group
+   (App.tsx; owner: "I said to make exit a chip, top left with the other chips"), NEXT's height: lucide's log-out and the
+   word, its slot's key printed for a keyboard; a finger's 44 round it, as NEXT's. */
 .vehicle-exit {
   --chamfer: 6px;
-  position: fixed;
-  left: 50%;
-  translate: -50% 0;
-  bottom: var(--v-bottom, 12px);
-  z-index: 103;
+  position: relative;
+  flex: none;
   height: 26px;
+  margin: 0;
   padding: 0 10px;
   box-sizing: border-box;
   display: flex;
@@ -25614,8 +25612,7 @@ body:has(.terrainview.is-behind) :is(.terrain-held, .terrain-compiler, .terrain-
   -webkit-touch-callout: none;
   -webkit-tap-highlight-color: transparent;
 }
-.vehicle-exit.is-placed { translate: none; }
-.vehicle-exit::after { content: ''; position: absolute; inset: -9px -2px -9px; }
+.vehicle-exit::after { content: ''; position: absolute; inset: -7px -2px -11px; }
 .vehicle-exit svg { flex: none; color: var(--accent, #00e5ff); }
 .vehicle-exit .terrain-key { margin: 0 0 0 2px; font-size: 8px; padding: 0 3px; }
 .vehicle-exit:active { --fill: var(--hudplate-press); }

@@ -140,7 +140,7 @@ import { CursorReadout } from './hud/CursorReadout'
 import { ViewMenu } from './hud/ViewMenu'
 import { MenuButton } from './hud/MenuButton'
 import { Compass3D } from './scene/Compass3D'
-import { useInVehicle } from './hud/VehicleHud'
+import { useInVehicle, VehicleExit } from './hud/VehicleHud'
 import { RightShipButton } from './hud/RightShipButton'
 import { RecentreButton } from './hud/RecentreButton'
 import { PlaneChip } from './hud/PlaneChip'
@@ -692,6 +692,8 @@ export default function App(): JSX.Element {
                 <NoticeLine />
               </>,
             return: <>
+              {/* Out of the vehicle you ride: a chip with the others (hud/VehicleHud.tsx; owner, 2027-01-02). */}
+              {vehicleOn && <VehicleExit />}
               <HyperspaceViewBar />
               <FocusBar />
               {/* Back to the CODEX from what one of its rows showed (hud/CodexBackButton.tsx). */}

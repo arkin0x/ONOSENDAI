@@ -54,7 +54,7 @@ const PARTS = {
   'speed (behind)': '.ship-speed',
   lap: '.track-lap',
   // The chips at the top left: each outermost plate drawn (CHAIN, a notice, NEXT and back, a card).
-  chip: '.instruments .chamfered',
+  chip: '.instruments .chamfered:not(.vehicle-exit)',
   // Shown only outside a vehicle's HUD (the check says so below): measured too where they show.
   hotbar: '.terrain-hotbar', 'bottom row': '.terraindock', compass: '.compassdock .compass-3d',
   earth: '.target',

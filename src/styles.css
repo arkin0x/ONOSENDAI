@@ -25569,51 +25569,71 @@ body:has(.terrainview.is-behind) :is(.terrain-held, .terrain-compiler, .terrain-
 
 /* ===== A vehicle's HUD (hud/VehicleHud.tsx; owner, 2027-01-02, after his phone test in every orientation) =====
    While you ride a vehicle (the Cyber Hornet, a hovercraft racer; not a ship) the hotbar, MAIN's bottom row (menu, chat,
-   the star, the bag, GO) and the 3D compass are gone; their number keys still work with a keyboard. EXIT stands small at
-   the bottom's middle; LOOK in the compass's place at the top right; STEER at the bottom left; the lever on the right
+   the star, the bag, GO) and the 3D compass are gone; their number keys still work with a keyboard. EXIT is a chip in
+   the top-left stack; LOOK in the compass's place at the top right; STEER at the bottom left; the lever on the right
    with JUMP right under it, one column (owner: "jump goes below the throttle"). On a short screen on its side LOOK,
    JUMP and the lever are smaller (owner: "you might have to scale down the LOOK sphere and maybe THROTTLE too"): the
    lever only looks shorter, its thumb's travel a stage is the same (hud/ShipThrottle.tsx leverFit). What is placed by
    measuring (the lap timer, the seat's speed, the target markers) keeps clear of all of it. */
 .app.app--vehicle {
-  --v-edge-l: max(12px, env(safe-area-inset-left, 0px));
-  --v-edge-r: max(12px, env(safe-area-inset-right, 0px));
-  --v-top: calc(env(safe-area-inset-top, 0px) + 12px);
-  --v-bottom: max(12px, env(safe-area-inset-bottom, 0px));
-  --v-look: 96px;
+  /* ONE SPACING SYSTEM (owner, 2027-01-02: "get it right. check every size"): one edge inset and one gap, both the
+     breakpoint's scale `--v-s` times a base, and every panel snaps to them by what it draws (its plate), not by its box:
+     the top-left chips and LOOK stand `--v-edge` from the top; the chips and STEER's plate that far from the left; LOOK's,
+     THROTTLE's plate that far from the right (one column, LOOK as wide as the lever's plate); STEER, JUMP and VIEW/GO
+     stand on one bottom line that far from the bottom, JUMP under the lever `--v-gap` down; VIEW/GO `--v-gap` left of
+     JUMP; the speed from behind in the middle of that line (hud/vehicleLayout.ts measures the gap off the page). Safe
+     areas (a notch, the home bar) only ever add to an inset. */
+  --v-s: 1;
+  --v-edge: calc(12px * var(--v-s));
+  --v-gap: calc(8px * var(--v-s));
+  --v-edge-l: max(var(--v-edge), env(safe-area-inset-left, 0px));
+  --v-edge-r: max(var(--v-edge), env(safe-area-inset-right, 0px));
+  --v-edge-t: calc(env(safe-area-inset-top, 0px) + var(--v-edge));
+  --v-edge-b: max(var(--v-edge), env(safe-area-inset-bottom, 0px));
+  /* The plates' own insets in their boxes: STEER's and the lever's (hud/RacerPads.tsx plate, hud/ShipThrottle.tsx) 14px
+     across and 2px down; LOOK's 2% of its size each way (platePx on a 100 box). */
+  --v-plate-x: 14px;
+  --v-plate-y: 2px;
+  /* LOOK as wide as the lever's plate (122 less 2 x 14 = 94): its box 94 / 0.96. */
+  --v-look: 98px;
   --v-jump: 60px;
-  --v-exit-h: 36px;
-  --v-gap: 8px;
   /* The lever's box (hud/ShipThrottle.tsx W). */
   --v-lever-w: 122px;
+  /* The top-left chips on the same edge lines (App.tsx .instruments). */
+  --instruments-x: var(--v-edge-l);
 }
+/* A phone on its side, short: everything a size down (owner: "you might have to scale down the LOOK sphere and maybe
+   THROTTLE too"); JUMP stays over a finger's 44. LOOK stays in the lever's column, its right edge on the same line. */
 @media (max-height: 480px) {
-  .app.app--vehicle { --v-top: calc(env(safe-area-inset-top, 0px) + 8px); --v-bottom: max(8px, env(safe-area-inset-bottom, 0px)); --v-look: 64px; --v-jump: 50px; --v-exit-h: 32px; --v-gap: 6px; }
+  .app.app--vehicle { --v-s: 0.7; --v-look: 64px; --v-jump: 50px; }
 }
+/* A big desktop screen: the same, a size up in room, not in control size. */
 @media (min-width: 1101px) and (min-height: 700px) {
-  .app.app--vehicle { --v-look: 112px; --v-jump: 64px; }
+  .app.app--vehicle { --v-s: 1.34; --v-jump: 64px; }
 }
 /* Gone while you ride: kept on the page (their keys, and the rules that ask whether they are there), drawn nowhere. */
 .app.app--vehicle :is(.terrain-hotbar, .terraindock, .hamburger-menu, .chatdock, .chatdock__chip) { display: none !important; }
-/* STEER at the bottom left. */
-.app.app--vehicle .touchpad--mode-walk:has(.racersteer) { left: var(--v-edge-l); right: auto; bottom: var(--v-bottom); translate: none; transform: none; }
-/* The lever on the right, over JUMP. */
-.app.app--vehicle .racer-speed { right: var(--v-edge-r); bottom: calc(var(--v-bottom) + var(--v-jump) + var(--v-gap)); translate: none; }
-/* JUMP right under the lever, in the middle of its column. */
+/* The chips at the top left on the edge lines, the system's gap between them. */
+.app.app--vehicle .instruments { top: var(--v-edge-t); gap: var(--v-gap); }
+/* STEER at the bottom left: its plate on the left and bottom edge lines. */
+.app.app--vehicle .touchpad--mode-walk:has(.racersteer) { left: calc(var(--v-edge-l) - var(--v-plate-x)); right: auto; bottom: calc(var(--v-edge-b) - var(--v-plate-y)); translate: none; transform: none; }
+/* The lever on the right, its plate on the right edge line (STEER's mirror), JUMP's gap over JUMP. */
+.app.app--vehicle .racer-speed { right: calc(var(--v-edge-r) - var(--v-plate-x)); bottom: calc(var(--v-edge-b) + var(--v-jump) + var(--v-gap) - var(--v-plate-y)); translate: none; }
+/* JUMP right under the lever, in the middle of its column, on the bottom line. */
 .app.app--vehicle .walkside.walkside--racer {
-  right: calc(var(--v-edge-r) + (var(--v-lever-w) - var(--v-jump)) / 2);
-  bottom: var(--v-bottom);
+  right: calc(var(--v-edge-r) - var(--v-plate-x) + (var(--v-lever-w) - var(--v-jump)) / 2);
+  bottom: var(--v-edge-b);
   width: var(--v-jump);
   height: var(--v-jump);
   translate: none;
 }
 .app.app--vehicle .walkside.walkside--racer .touchpad__key--jump { width: var(--v-jump); height: var(--v-jump); }
-/* LOOK where the compass stands. */
-.app.app--vehicle .racerpad.racerlook { top: var(--v-top); right: var(--v-edge-r); bottom: auto; width: var(--v-look); height: var(--v-look); translate: none; }
+/* LOOK where the compass stands: its plate on the top and right edge lines, in the lever's column. */
+.app.app--vehicle .racerpad.racerlook { top: calc(var(--v-edge-t) - var(--v-look) * 0.02); right: calc(var(--v-edge-r) - var(--v-look) * 0.02); bottom: auto; width: var(--v-look); height: var(--v-look); translate: none; }
 /* A craft's own middle control (RACER_MIDDLE) under LOOK, as wide. */
-.app.app--vehicle .racer-middle { top: calc(var(--v-top) + var(--v-look) + var(--v-gap)); right: var(--v-edge-r); bottom: auto; width: var(--v-look); translate: none; }
-/* The speed from behind (terrain/ShipSpeed.tsx) at the bike's bottom left, EXIT in the middle and VIEW at its bottom
-   right (hud/vehicleLayout.ts writes their places). As narrow as its digits. */
+.app.app--vehicle .racer-middle { top: calc(var(--v-edge-t) + var(--v-look) * 0.98 + var(--v-gap)); right: calc(var(--v-edge-r) - var(--v-look) * 0.02); bottom: auto; width: var(--v-look); translate: none; }
+/* The speed from behind (terrain/ShipSpeed.tsx) in the middle of the bottom line, VIEW/GO beside JUMP
+   (hud/vehicleLayout.ts writes their places). As narrow as its digits. */
 .app.app--vehicle .ship-speed.ship-speed--edge { right: auto; bottom: auto; translate: none; width: max-content; }
 /* Upright, the unit under the number, narrow enough to stand over STEER. */
 @media (orientation: portrait) { .app.app--vehicle .ship-speed.ship-speed--edge { width: 80px; } }
@@ -25664,7 +25684,8 @@ body:has(.terrainview.is-behind) :is(.terrain-held, .terrain-compiler, .terrain-
   top: 0;
   z-index: 103;
   width: 96px;
-  height: 40px;
+  /* A finger's 44 tall, on JUMP's bottom line. */
+  height: 44px;
   visibility: hidden;
   pointer-events: none;
 }
@@ -25672,4 +25693,3 @@ body:has(.terrainview.is-behind) :is(.terrain-held, .terrain-compiler, .terrain-
 .vehicle-view .terraindock__btn { width: 100%; height: 100%; pointer-events: auto; }
 .vehicle-view.is-finger .terrain-key { display: none; }
 @media (orientation: portrait) { .vehicle-view { width: 72px; } }
-@media (max-height: 480px) { .vehicle-view { height: 36px; } }

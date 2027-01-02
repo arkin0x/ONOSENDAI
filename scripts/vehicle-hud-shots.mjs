@@ -26,11 +26,15 @@ const check = (screen, what, ok, extra = '') => { if (!ok) bad++; console.log(`[
 const table = []
 
 const phone = (w, h) => ({ name: `${w}x${h}`, viewport: { width: w, height: h }, hasTouch: true, isMobile: true, deviceScaleFactor: 1 })
+const desk = (w, h) => ({ name: `${w}x${h}`, viewport: { width: w, height: h }, hasTouch: false, isMobile: false, deviceScaleFactor: 1 })
 const SCREENS = [
   phone(412, 915), phone(360, 780), phone(915, 412), phone(780, 360),
   // A foldable opened (upright, then on its side) and a tablet on its side.
   phone(832, 1000), phone(1000, 832), phone(1280, 800),
-  { name: '1440x900', viewport: { width: 1440, height: 900 }, hasTouch: false, isMobile: false, deviceScaleFactor: 1 },
+  desk(1440, 900),
+  // The owner's list (2027-01-02): upright phones, phones on their side, tablets both ways, desktops.
+  phone(360, 640), phone(390, 844), phone(430, 932), phone(640, 360), phone(844, 390), phone(768, 1024), phone(1024, 768),
+  desk(1280, 720), desk(1920, 1080),
 ]
 const only = (env) => (process.env[env] ?? '').split(',').filter(Boolean)
 const wanted = only('SHOT_SCREEN')
@@ -229,7 +233,14 @@ for (const screen of SCREENS.filter((x) => !wanted.length || wanted.includes(x.n
       // each row of them starts: the stack runs across, side by side.
       const stackChips = [...document.querySelectorAll('.instruments .chamfered')].filter((e) => seen(e) && !e.parentElement?.closest('.instruments .chamfered') && !e.closest('.statusrow') && e.getBoundingClientRect().width > 0)
         .map((e) => { const r = e.getBoundingClientRect(); return { chip: (e.textContent ?? '').trim().slice(0, 24) || e.className.toString().split(/\s+/)[0], x: Math.round(r.left), y: Math.round(r.top), r: Math.round(r.right) } })
-      return { boxes, gone, stackChips, vw: innerWidth, vh: innerHeight }
+      // The edge lines as drawn: each panel by its plate (what shows), for the one spacing system (styles.css .app--vehicle).
+      const rect = (q) => { const e = [...document.querySelectorAll(q)].find((x) => seen(x) && x.getBoundingClientRect().width > 0); if (!e) return null; const r = e.getBoundingClientRect(); return { l: r.left, t: r.top, r: r.right, b: r.bottom } }
+      const plates = {
+        steer: rect('.racerpad.racersteer .racerpad__plate'), throttle: rect('.racer-speed .ship-throttle__plate'), look: rect('.racerpad.racerlook .racerpad__plate'),
+        jump: rect('.walkside--racer .touchpad__key--jump'), view: rect('.vehicle-view'), chain: rect('.instruments .explorer__toggle, .instruments .statusrow > *'),
+        lap: rect('.track-lap'), speed: rect('.ship-speed--edge .ship-speed__digits, .ship-speed--edge'),
+      }
+      return { boxes, gone, stackChips, plates, vw: innerWidth, vh: innerHeight }
     }, [foot ? FOOT_PARTS : PARTS, foot ? {} : GONE])
     const cross = (boxes) => {
       const hits = [], passing = []
@@ -262,13 +273,29 @@ for (const screen of SCREENS.filter((x) => !wanted.length || wanted.includes(x.n
     check(name, `${where}: nothing off screen`, off.length === 0, off.join(', '))
     if (!foot) check(name, `${where}: hotbar, bottom row, menu, chat and compass gone`, shown.length === 0, shown.join(', '))
     if (!foot) check(name, `${where}: STEER, THROTTLE, JUMP, LOOK, EXIT, VIEW and the lap timer all shown`, need.length === 0, need.join(', '))
+    // The one spacing system, from the plates as drawn: one edge inset on every side, one bottom line.
+    const P = got.plates, r1 = (n) => (n === null || n === undefined ? null : Math.round(n * 10) / 10)
+    const inset = {
+      steerL: r1(P.steer?.l), steerB: r1(P.steer && vh - P.steer.b), throttleR: r1(P.throttle && vw - P.throttle.r), throttleB: r1(P.throttle && vh - P.throttle.b),
+      lookR: r1(P.look && vw - P.look.r), lookT: r1(P.look?.t), chainL: r1(P.chain?.l), chainT: r1(P.chain?.t), jumpB: r1(P.jump && vh - P.jump.b), viewB: r1(P.view && vh - P.view.b),
+      gapLookLever: r1(P.look && P.throttle && P.throttle.t - P.look.b), gapLeverJump: r1(P.throttle && P.jump && P.jump.t - P.throttle.b), gapViewJump: r1(P.view && P.jump && P.jump.l - P.view.r),
+      lapCenterOff: r1(P.lap && (P.lap.l + P.lap.r) / 2 - vw / 2), lapT: r1(P.lap?.t), speedCenterOff: r1(where === 'behind' && P.speed ? (P.speed.l + P.speed.r) / 2 - vw / 2 : null),
+    }
+    if (!foot) {
+      const same = (xs) => { const v = xs.filter((x) => x !== null); return v.length < 2 || Math.max(...v) - Math.min(...v) <= 1.5 }
+      check(name, `${where}: one side inset (STEER left, THROTTLE right, LOOK right, CHAIN left)`, same([inset.steerL, inset.throttleR, inset.lookR, inset.chainL]), JSON.stringify(inset))
+      check(name, `${where}: one top line (LOOK, CHAIN)`, same([inset.lookT, inset.chainT]))
+      check(name, `${where}: one bottom line (STEER, JUMP, VIEW/GO)`, same([inset.steerB, inset.jumpB, inset.viewB]))
+      check(name, `${where}: VIEW/GO a gap from JUMP, the lever a gap over JUMP`, same([inset.gapViewJump, inset.gapLeverJump]))
+      if (where === 'behind') check(name, 'behind: the speed in the middle of the bottom', inset.speedCenterOff !== null && Math.abs(inset.speedCenterOff) <= 12.5, String(inset.speedCenterOff))
+    }
     // The stack across: its rows as drawn, and each chip clear of the middle of the screen.
     const rows = [...new Set(got.stackChips.map((c) => c.y))].sort((a, b) => a - b).map((y) => got.stackChips.filter((c) => c.y === y).sort((a, b) => a.x - b.x).map((c) => c.chip).join(' | '))
     console.log(`[${name}]   ${where}: top-left rows: ${rows.map((r, i) => `${i + 1}) ${r}`).join('  ')}`)
     const middle = got.stackChips.filter((c) => c.r > vw / 2 + 0.5).map((c) => c.chip)
     check(name, `${where}: the top-left chips clear of the middle of the screen`, middle.length === 0, middle.join(', '))
     if (middle.length) need.push(...middle.map((c) => `${c} past the middle`))
-    table.push({ size: name, view: where, boxes: boxes.length, crossings: hits, markerPassing: passing, offScreen: off, stillShown: foot ? [] : shown, missing: need, rows })
+    table.push({ size: name, view: where, boxes: boxes.length, crossings: hits, markerPassing: passing, offScreen: off, stillShown: foot ? [] : shown, missing: need, rows, inset })
     writeFileSync(`${OUT}/boxes-${where}-${name}.json`, JSON.stringify(got, null, 1))
   }
 

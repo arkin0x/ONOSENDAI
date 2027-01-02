@@ -7,8 +7,8 @@
  * |---|---|
  * | the hotbar, MAIN's bottom row (menu, chat, the star, the bag, GO) and the 3D compass | gone (App's .app--vehicle, styles.css). The slots' number keys still work with a keyboard (terrain/TerrainView.tsx) |
  * | EXIT | a chip in the top-left stack with CHAIN, the notices and NEXT, in its RETURN-or-EXIT group (App.tsx; hud/InstrumentStack.tsx; owner: "I said to make exit a chip, top left with the other chips"): out of the vehicle, as a press on its hotbar slot is (VehicleExit) |
- * | VIEW | GO's row's mode button, the same face and press (GO in the seat, VIEW lit from behind): at the bike's bottom right, so a finger can switch views (owner, 2027-01-02: "without the normal menu and hotbar there is no way to switch between first and third person") |
- * | the speed from behind | at the bike's bottom left (terrain/ShipSpeed.tsx) |
+ * | VIEW | GO's row's mode button, the same face and press (GO in the seat, VIEW lit from behind): at the bottom right beside JUMP (hud/vehicleLayout.ts), so a finger can switch views (owner, 2027-01-02: "without the normal menu and hotbar there is no way to switch between first and third person") |
+ * | the speed from behind | in the middle at the bottom (terrain/ShipSpeed.tsx, hud/vehicleLayout.ts) |
  * | LOOK | where the compass stands, at the top right (hud/RacerPads.tsx RacerLook; styles.css) |
  * | STEER, THROTTLE and JUMP | STEER at the bottom left; the lever at the right with JUMP right under it, one column |
  *

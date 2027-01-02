@@ -1,8 +1,7 @@
 /**
  * vehicleLayout.ts - where the bottom of a vehicle's HUD stands round the bike (owner, 2027-01-02, after riding the
  * vehicle HUD on his phone: "without the normal menu and hotbar there is no way to switch between first and third
- * person"): VIEW (GO in the seat) at the bike's bottom right, the speed from behind at its bottom left, either side of
- * the bottom's middle. EXIT is a chip in the top-left stack (hud/VehicleHud.tsx; owner: "I said to make exit a chip, top
+ * person"): VIEW (GO in the seat) at the bottom right beside JUMP, the speed from behind in the middle at the bottom. EXIT is a chip in the top-left stack (hud/VehicleHud.tsx; owner: "I said to make exit a chip, top
  * left with the other chips").
  *
  * Read off the page each time: the pads (STEER, the lever, JUMP, LOOK) stand where styles.css puts them on each screen,
@@ -11,8 +10,8 @@
  *
  * | Part | Where |
  * |---|---|
- * | VIEW | its feet on the pads' bottom line, just right of the middle; slid left as far as the right thumb asks; higher only where the line has no room |
- * | the speed from behind | on the same line just left of the middle; where STEER leaves no room there (an upright phone), over STEER |
+ * | VIEW | at the bottom right, just left of JUMP on its line (owner, 2027-01-02: "cozy up to the jump button"); higher only where that line has no room |
+ * | the speed from behind | in the middle at the bottom (owner: "center the speedometer at the bottom of 3rd person"); up the middle till clear of VIEW and the pads, only then to a side |
  *
  * Pure measuring and writing of `left` and `top`; the search (pure) is `clearSpot`, asserted in tests.
  */
@@ -23,6 +22,8 @@ import type { Box } from '../lib/coverBand'
 export const ROW_GAP = 8
 /** How far from its first place a part may be looked for across, as a share of the screen's width. */
 const REACH = 0.34
+/** How far the speed from behind may stand off the middle before it climbs, px. */
+const CENTER_SLACK = 12
 /** The step the search moves in, px. */
 const STEP = 4
 
@@ -59,9 +60,9 @@ const setAt = (el: HTMLElement, left: number, top: number): void => {
   el.classList.add('is-placed')
 }
 
-/** The pads a vehicle's bottom keeps clear of, as drawn now. */
+/** The pads a vehicle's bottom keeps clear of, as drawn now: each by its plate (what shows), not its box's clear margin. */
 function padBoxes(): Box[] {
-  return [...document.querySelectorAll('.racerpad, .racer-speed .ship-throttle, .walkside--racer .touchpad__key, .racer-middle')]
+  return [...document.querySelectorAll('.racerpad .racerpad__plate, .racer-speed .ship-throttle__plate, .walkside--racer .touchpad__key, .racer-middle')]
     .map((e) => e.getBoundingClientRect()).filter((r) => r.width > 0 && r.height > 0).map(boxOf)
 }
 
@@ -76,19 +77,31 @@ export function placeVehicleBottom(): void {
   // The bottom line: the pads' feet (STEER and JUMP stand on the safe area's bottom, or 12px up: styles.css).
   const low = pads.filter((p) => p.top > H / 2)
   if (!low.length) return
-  const base = Math.max(...low.map((p) => p.bottom))
-  const g = ROW_GAP, mid = W / 2
+  const jumpKey = document.querySelector('.walkside--racer .touchpad__key--jump')?.getBoundingClientRect()
+  const lever = document.querySelector('.racer-speed .ship-throttle__plate')?.getBoundingClientRect()
+  // The bottom line JUMP and STEER's plate stand on, and the system's gap (styles.css .app--vehicle --v-gap): JUMP's top
+  // less the lever's plate foot, as styles.css stands them.
+  const base = jumpKey && jumpKey.height > 0 ? jumpKey.bottom : Math.max(...low.map((p) => p.bottom))
+  const g = jumpKey && lever && lever.height > 0 ? Math.max(4, Math.round(jumpKey.top - lever.bottom)) : ROW_GAP
+  const mid = W / 2
   const taken: Box[] = [...pads]
   const screen = { left: g, top: g, right: W - g, bottom: H }
   const reach = W * REACH
   if (view) {
+    // Beside JUMP, on its left, on its line (owner, 2027-01-02: "the view/go button needs to cozy up to the jump button on
+    // the right so it doesnt fight the speedometer for space"); higher only where that line has no room.
     const vw = view.offsetWidth, vh = view.offsetHeight
-    const at = clearSpot(vw, vh, mid + g / 2, base, taken, screen, g, reach)
+    const at = jumpKey && jumpKey.width > 0
+      ? clearSpot(vw, vh, jumpKey.left - g - vw, jumpKey.bottom, taken, screen, g, reach)
+      : clearSpot(vw, vh, mid + g / 2, base, taken, screen, g, reach)
     if (at) { setAt(view, at.left, at.top); taken.push({ left: at.left, top: at.top, right: at.left + vw, bottom: at.top + vh }) }
   }
   if (speed) {
+    // From behind, in the middle at the bottom (owner: "center the speedometer at the bottom of 3rd person"): up the
+    // middle till it is clear (over VIEW's line on an upright phone), a step or so aside at most; only then further.
     const sw = speed.offsetWidth, sh = speed.offsetHeight
-    const at = clearSpot(sw, sh, mid - g / 2 - sw, base, taken, screen, g, reach)
+    const x = (W - sw) / 2
+    const at = clearSpot(sw, sh, x, base, taken, screen, g, CENTER_SLACK) ?? clearSpot(sw, sh, x, base, taken, screen, g, reach)
     if (at) setAt(speed, at.left, at.top)
   }
 }

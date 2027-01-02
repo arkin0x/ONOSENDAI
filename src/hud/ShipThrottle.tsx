@@ -70,7 +70,7 @@ export function leverFit(n: number, room: number): LeverFit {
 const CHIPS = '.statusrow, .hudnotices__first'
 /** Riding a vehicle (hud/VehicleHud.tsx), at every height: LOOK at the top right over the lever's column, and what stands under it. */
 const VEHICLE_OVER = '.racerpad.racerlook, .racer-middle'
-/** Kept clear under LOOK in a vehicle's column, px (styles.css --v-gap's size). */
+/** Kept clear under LOOK in a vehicle's column where nothing says the system's gap, px. */
 const VEHICLE_CLEAR = 8
 
 /** How much height the lever has under the lowest chip over it, or Infinity when no chip is over it or the window is tall. */
@@ -84,7 +84,15 @@ function roomUnderChips(el: HTMLElement): number {
     if (r.width === 0 || r.height === 0 || r.right <= me.left + 14 || r.left >= me.right - 14 || r.top >= me.bottom) continue
     lowest = Math.max(lowest, r.bottom)
   }
-  return lowest === -Infinity ? Infinity : me.bottom - lowest - (vehicle ? VEHICLE_CLEAR : CLEAR)
+  if (lowest === -Infinity) return Infinity
+  if (!vehicle) return me.bottom - lowest - CLEAR
+  // In a vehicle the column keeps one gap (styles.css .app--vehicle --v-gap): LOOK's plate to the lever's plate as the
+  // lever's plate to JUMP. That gap is read off the page: JUMP's top less the lever's plate foot (2px over its box foot).
+  const jump = document.querySelector('.walkside--racer .touchpad__key--jump')?.getBoundingClientRect()
+  const look = document.querySelector('.racerpad.racerlook')?.getBoundingClientRect()
+  const gap = jump && jump.height > 0 ? jump.top - (me.bottom - 2) : VEHICLE_CLEAR
+  // Plate to plate: LOOK's plate is 2% of its box in from its foot, the lever's 2px in from its top.
+  return me.bottom - lowest - Math.max(0, gap - 2 - (look ? look.height * 0.02 : 0))
 }
 
 /** The lever's classes: TERRAIN's colour, the afterburner, back thrust, an empty tank, an analog band in its tone. */

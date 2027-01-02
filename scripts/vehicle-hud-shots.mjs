@@ -167,7 +167,7 @@ for (const screen of SCREENS.filter((x) => !wanted.length || wanted.includes(x.n
 
   /** Every part's boxes and the check: none crosses another, none leaves the screen, the gone parts gone. */
   const overlapCheck = async (where) => {
-    const got = await page.evaluate(([PARTS, GONE]) => {
+    const measure = () => page.evaluate(([PARTS, GONE]) => {
       const seen = (e) => {
         const cs = getComputedStyle(e)
         if (cs.display === 'none' || cs.visibility === 'hidden') return false
@@ -201,12 +201,25 @@ for (const screen of SCREENS.filter((x) => !wanted.length || wanted.includes(x.n
       for (const [part, sel] of Object.entries(GONE)) gone[part] = [...document.querySelectorAll(sel)].some((e) => seen(e) && e.getBoundingClientRect().width > 0)
       return { boxes, gone, vw: innerWidth, vh: innerHeight }
     }, [PARTS, GONE])
-    const { boxes, gone, vw, vh } = got
-    const hits = [], passing = []
-    for (let i = 0; i < boxes.length; i++) for (let j = i + 1; j < boxes.length; j++) {
-      const a = boxes[i], b = boxes[j]
-      if (a.x < b.x + b.w - 0.5 && b.x < a.x + a.w - 0.5 && a.y < b.y + b.h - 0.5 && b.y < a.y + a.h - 0.5) (a.onWorld || b.onWorld ? passing : hits).push(`${a.part} x ${b.part}`)
+    const cross = (boxes) => {
+      const hits = [], passing = []
+      for (let i = 0; i < boxes.length; i++) for (let j = i + 1; j < boxes.length; j++) {
+        const a = boxes[i], b = boxes[j]
+        if (a.x < b.x + b.w - 0.5 && b.x < a.x + a.w - 0.5 && a.y < b.y + b.h - 0.5 && b.y < a.y + a.h - 0.5) (a.onWorld || b.onWorld ? passing : hits).push(`${a.part} x ${b.part}`)
+      }
+      return { hits, passing }
     }
+    let got = await measure()
+    let { hits, passing } = cross(got.boxes)
+    // A marker on the edge slides to its place clear of the HUD a moment after it arrives there (hud/Targets.tsx reads
+    // the HUD's boxes only while one stands on the edge): a crossing with one is measured again, once, 0.8 s on.
+    if (hits.some((h) => h.includes('marker '))) {
+      console.log(`[${name}]   ${where}: a marker crossed on arriving, measured again: ${hits.join(', ')}`)
+      await page.waitForTimeout(800)
+      got = await measure()
+      ;({ hits, passing } = cross(got.boxes))
+    }
+    const { boxes, gone, vw, vh } = got
     if (passing.length) console.log(`[${name}]   ${where}: a marker on its place passes under: ${passing.join(', ')}`)
     const off = boxes.filter((b) => b.x < -0.5 || b.y < -0.5 || b.x + b.w > vw + 0.5 || b.y + b.h > vh + 0.5).map((b) => b.part)
     const shown = Object.entries(gone).filter(([, v]) => v).map(([k]) => k)
@@ -220,11 +233,12 @@ for (const screen of SCREENS.filter((x) => !wanted.length || wanted.includes(x.n
   }
 
   await view(false)
-  await shot('seat')
+  // Measured, then pictured: the picture shows what was measured last.
   await overlapCheck('seat')
+  await shot('seat')
   await view(true)
-  await shot('behind')
   await overlapCheck('behind')
+  await shot('behind')
   await view(false)
 
   if (EXIT_AT.includes(name)) {

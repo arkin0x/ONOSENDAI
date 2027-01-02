@@ -16,6 +16,7 @@
  * throwaway key; every socket is answered here, nothing reaches a relay.
  *
  * Usage: start the dev server, then LABEL=after SIZES=412x915,1440x900 PARTS=cards,tabs,drops node scripts/blueprint-icons-shots.mjs [address] [out dir]
+ * ONLY=compiler,ship- takes only the cards whose id holds one of those (a run on GitHub has 25 minutes: about a dozen cards).
  */
 import { chromium } from 'playwright'
 import { mkdirSync } from 'node:fs'
@@ -123,13 +124,13 @@ for (const name of (process.env.SIZES ?? '412x915,1440x900').split(',')) {
         await page.waitForTimeout(700)
         await row.screenshot({ path: `${OUT}/${LABEL}-${name}-row-${s}.png`, timeout: 90_000 })
         await row.locator('button', { hasText: /^\s*EXAMINE\s*$/ }).first().click()
-        await page.waitForTimeout(2500)
+        await page.waitForTimeout(1500)
         const panels = []
         for (const p of PANELS) {
           const el = page.locator(p === 'parts' ? '.bp-ex__parts' : `.bp-ex__panel--${p}`).first()
           if (!(await el.count())) continue
           await el.scrollIntoViewIfNeeded()
-          await page.waitForTimeout(p === 'iso' || p === 'prize' ? 1500 : 600)
+          await page.waitForTimeout(p === 'iso' || p === 'prize' ? 900 : 300)
           await el.screenshot({ path: `${OUT}/${LABEL}-${name}-ex-${s}-${p}.png`, timeout: 90_000 })
           panels.push(p)
         }

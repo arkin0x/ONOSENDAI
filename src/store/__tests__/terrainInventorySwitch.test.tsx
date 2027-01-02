@@ -95,7 +95,7 @@ describe('the inventory in memory across an identity switch', () => {
     // MINING, mounted on the real store: the empty line, no tile.
     const m = await mount(createElement(ResourcesSection))
     expect(m.all().some((h) => h.props['data-res'] !== undefined)).toBe(false)
-    expect(m.says('No blocks yet. Mine in TERRAIN.')).toBe(true)
+    expect(m.says('No blocks yet. Blocks you mine show up here.')).toBe(true)
     await m.unmount()
 
     // Back to A with storage: A's own, read from the device.

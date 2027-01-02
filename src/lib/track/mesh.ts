@@ -776,6 +776,27 @@ export function ghostMaterial(shared: TrackUniforms, tint: string): ShaderMateri
   })
 }
 
+/**
+ * The ghost of a piece's glass (a tube, the Pane, the Drop): the glass's own marks, lit in `tint` and breathing with
+ * `uGhost` as the road's ghost is, with a floor of tint so a clear sheet still shows before it is laid. One draw,
+ * premultiplied, as the glass is.
+ */
+export function ghostGlassMaterial(shared: TrackUniforms, tint: string): ShaderMaterial {
+  const frag = GLASS_FRAG.replace('  float nv = abs(dot(n, V));', '  float nv = clamp(abs(dot(n, V)), 0.0, 1.0);').replace(
+    '  gl_FragColor = vec4(add, clamp(a, 0.0, 0.95));\n  #include <colorspace_fragment>',
+    `  float ga = clamp(uGhost, 0.0, 1.0);
+  float ea = clamp(a, 0.0, 0.95);
+  float ta = 0.16 + 0.14 * ga;
+  vec3 gc = clamp(add * (0.8 + 0.5 * ga) + uTint * ta * (0.45 + 0.55 * (1.0 - nv)), 0.0, 64.0);
+  gl_FragColor = vec4(gc, clamp(max(ea, ta), 0.0, 0.95));
+  #include <colorspace_fragment>`,
+  ).replace('uniform vec3 uCam;', 'uniform vec3 uCam;\nuniform vec3 uTint;\nuniform float uGhost;')
+  return new ShaderMaterial({
+    vertexShader: VERT, fragmentShader: frag, uniforms: { ...colourUniforms(), uCam: shared.uCam, uTint: { value: lin(tint) }, uGhost: { value: 0.5 } }, side: DoubleSide, toneMapped: false,
+    transparent: true, depthWrite: false, blending: CustomBlending, blendSrc: OneFactor, blendDst: OneMinusSrcAlphaFactor,
+  })
+}
+
 /** Each stretch's level for a camera at `cam` (course space): near, mid or far by its distance (TRACK-KIT section 8). */
 export function setLevels(pieces: readonly PieceView[], cam: Vector3, nearG: number = NEAR_G): void {
   for (const v of pieces) {

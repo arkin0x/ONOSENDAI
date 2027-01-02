@@ -1,7 +1,7 @@
 /**
  * TrackBuilderScene.tsx - what the track builder draws in the scene (store/trackBuilder.ts), on a preview's
- * `?trackbuilder=1` only: the ghost of the next piece snapped on the open socket (the kit's own road, see-through and
- * breathing), a close lit green, and a picked piece lit yellow. It also renders the palette's thumbnails from the real
+ * `?trackbuilder=1` only: the ghost of the next piece snapped on the open socket (the kit's own road and its glass,
+ * see-through and breathing), a close lit green, and a picked piece lit yellow. It also renders the palette's thumbnails from the real
  * pieces, once per kit, a few a frame (scene/trackBuilderThumbs.ts). Display only: nothing is published.
  */
 
@@ -10,7 +10,8 @@ import { useFrame, useThree } from '@react-three/fiber'
 import { Group, Mesh, type Matrix4 } from 'three'
 import { layCourse, type CourseStep } from '../lib/track/course'
 import { stepCourseSteps, type BuildStep } from '../lib/track/builder/build'
-import { ghostMaterial, pieceGeometry, trackUniforms } from '../lib/track/mesh'
+import { ghostGlassMaterial, ghostMaterial, trackUniforms } from '../lib/track/mesh'
+import { ghostPiece } from './trackBuilderGhost'
 import { ghostSteps, openSocket, useTrackBuilder } from '../store/trackBuilder'
 import { placeCourse, track } from './trackRide'
 import { builderCamAt } from './trackBuilderCam'
@@ -29,9 +30,11 @@ export function TrackBuilderScene(): JSX.Element | null {
   const { gl } = useThree()
   const shared = useMemo(() => trackUniforms(), [])
   const mats = useMemo(() => ({ next: ghostMaterial(shared, TINT.next), close: ghostMaterial(shared, TINT.close), picked: ghostMaterial(shared, TINT.picked) }), [shared])
+  // A piece's glass (a tube, the Pane, the Drop) is drawn apart from its road, in glass: its ghost too.
+  const glass = useMemo(() => ({ next: ghostGlassMaterial(shared, TINT.next), close: ghostGlassMaterial(shared, TINT.close), picked: ghostGlassMaterial(shared, TINT.picked) }), [shared])
   const group = useMemo(() => { const g = new Group(); g.name = 'track-builder-ghost'; g.matrixAutoUpdate = false; g.renderOrder = 4; return g }, [])
   const shown = useRef('')
-  useEffect(() => () => { for (const m of Object.values(mats)) m.dispose(); clear(group) }, [mats, group])
+  useEffect(() => () => { for (const m of [...Object.values(mats), ...Object.values(glass)]) m.dispose(); clear(group) }, [mats, glass, group])
   useFrame((state) => {
     const s = useTrackBuilder.getState()
     // The palette's pictures: the kit being built first; before a track, both kits' start pieces (the kit sheet's).
@@ -45,15 +48,12 @@ export function TrackBuilderScene(): JSX.Element | null {
     if (key !== shown.current) {
       shown.current = key
       clear(group)
-      if (at && ghost.length) add(group, s.build.kit, ghost, at, s.group === 'close' ? mats.close : mats.next)
+      if (at && ghost.length) { const k = s.group === 'close' ? 'close' : 'next'; add(group, s.build.kit, ghost, at, mats[k], glass[k]) }
       if (s.cursor !== null && s.laid) {
         // The picked piece, lit where it lies.
         for (let i = 0; i < s.laid.course.placed.length; i++) {
           if (s.laid.stepOf[i] !== s.cursor) continue
-          const pl = s.laid.course.placed[i]
-          const m = new Mesh(pieceGeometry(pl, pl.L > 1100 ? 'mid' : 'near'), mats.picked)
-          m.matrixAutoUpdate = false; m.renderOrder = 4; m.raycast = () => undefined
-          group.add(m)
+          ghostPiece(group, s.laid.course.placed[i], mats.picked, glass.picked)
         }
       }
     }
@@ -67,17 +67,14 @@ export function TrackBuilderScene(): JSX.Element | null {
     mats.next.uniforms.uGhost.value = 0.5 + 0.5 * Math.sin(t * 3.2)
     mats.close.uniforms.uGhost.value = 0.55 + 0.45 * Math.sin(t * 3.2)
     mats.picked.uniforms.uGhost.value = 0.6 + 0.4 * Math.sin(t * 4)
+    for (const k of ['next', 'close', 'picked'] as const) glass[k].uniforms.uGhost.value = mats[k].uniforms.uGhost.value
   })
   return <primitive object={group} />
 }
 
-function add(group: Group, kit: Parameters<typeof stepCourseSteps>[0], list: readonly BuildStep[], at: Matrix4, mat: Mesh['material']): void {
+function add(group: Group, kit: Parameters<typeof stepCourseSteps>[0], list: readonly BuildStep[], at: Matrix4, mat: Mesh['material'], glassMat: Mesh['material']): void {
   const c = layCourse({ id: 'ghost', name: 'ghost', startS: 0, steps: steps(kit, list) }, at)
-  for (const pl of c.placed) {
-    const m = new Mesh(pieceGeometry(pl, pl.L > 1100 ? 'mid' : 'near'), mat)
-    m.matrixAutoUpdate = false; m.renderOrder = 4; m.raycast = () => undefined
-    group.add(m)
-  }
+  for (const pl of c.placed) ghostPiece(group, pl, mat, glassMat)
 }
 
 function clear(group: Group): void {

@@ -9,6 +9,8 @@
  *   c-low       dragged up: tilted down to just under the deck's level (never under the ground)
  *   d-top       dragged down: from nearly straight above
  *   e-home      RECENTER (a tap on a phone, C on a desk): back to the default view
+ *   f-glass-ghost  WALLS, BARREL: the glass tube's ghost before it is placed (f-glass-ghost-before: its road alone, as drawn until now)
+ *   g-glass-ghost-turned  the same ghost turned and tilted by the drag; h-glass-placed once placed
  * Also checked: the angle stays after the drag ends, a pinch (phone) or the wheel (desk) still zooms, a one-finger or
  * left-button drag still turns and tilts, a right-click over the scene opens no menu and picks nothing.
  * PROBE=1 only logs what each gesture did to the camera (for a build from before this).
@@ -236,6 +238,35 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name ==
   const se2 = await state()
   check(name, `RECENTER (${touch ? 'a tap' : 'C'}): back to the default view, the plate gone`, se.yaw === 0 && se.pitch === 0.8 && se.zoom === 1 && !se2.recenter, JSON.stringify(se2))
   await shot('e-home')
+
+  // ---- the glass tube's ghost (owner, 2027-01-02: "glass track tube pieces are invisible until placed")
+  await tap(says('tb-group', 'WALLS'))
+  await tap(['tb-thumb', null, 'THE BARREL'])
+  await page.waitForTimeout(2500)
+  const glassOf = () => page.evaluate(() => {
+    let g = null
+    window.__scene.traverse((o) => { if (!g && o.name === 'track-builder-ghost') g = o })
+    const sheets = g ? g.children.filter((m) => m.name === 'ghost-glass') : []
+    return { ghost: !!g && g.visible, sheets: sheets.length, verts: sheets.reduce((n, m) => n + (m.geometry.getAttribute('position')?.count ?? 0), 0), shown: sheets.every((m) => m.visible) }
+  })
+  const sg = await state(), gg = await glassOf()
+  check(name, 'BARREL picked: its glass tube ghosted on the open end before it is placed', sg.item === 'BARREL' && sg.steps === 1 && gg.ghost && gg.sheets > 0 && gg.verts > 0 && gg.shown, JSON.stringify({ item: sg.item, steps: sg.steps, ...gg }))
+  // Before, for the comparison: the ghost as it was drawn until now, its road alone (the glass sheets hidden here only).
+  await page.evaluate(() => { window.__scene.traverse((o) => { if (o.name === 'ghost-glass') o.visible = false }) })
+  await page.waitForTimeout(600)
+  await shot('f-glass-ghost-before')
+  await page.evaluate(() => { window.__scene.traverse((o) => { if (o.name === 'ghost-glass') o.visible = true }) })
+  await page.waitForTimeout(600)
+  await shot('f-glass-ghost')
+  // Turned and tilted round it with the new drag: the tube read from the side.
+  await tiltDrag(touch ? 90 : 200, touch ? -110 : -160)
+  await page.waitForTimeout(1500)
+  await shot('g-glass-ghost-turned')
+  // Placed, for comparison: the laid tube as the course draws it.
+  await tap(['tb-act', null, 'PLACE'])
+  await until((s) => s.steps === 2, 3000)
+  await page.waitForTimeout(1500)
+  await shot('h-glass-placed')
   console.log(`[${name}] events answered at the socket here (none reached a relay): ${sent}`)
   await ctx.close()
 }

@@ -154,28 +154,39 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name ==
   check(name, 'switched back', (await swOn()) === defOn)
   const live = () => page.evaluate(async () => { const u = (await import('/src/lib/ships/undertow/state.ts')).undertowLive; const f = (await import('/src/lib/ships/flight.ts')).shipFlight; const tr = (await import('/src/scene/trackRide.ts')).track; return { bl: u.brakeL, br: u.brakeR, steer: f.strafe, v: tr.rider.v, mode: tr.rider.mode } })
   // Driven, then the turn held at full lock on the main straight's long run.
+  // Back on the main straight's start at 200, riding (never paused): each held turn starts the same.
+  const place = () => page.evaluate(async () => {
+    const tr = await import('/src/scene/trackRide.ts')
+    const t = tr.track, c = t.course, r = t.rider
+    const pl = c.placed.find((q) => q.def.id === 'HV-ST-1024')
+    r.mode = 'road'; r.face = 'top'; r.piece = pl.index; r.s = 60; r.w = -30; r.psi = 0; r.v = 200
+    t.paused = false
+  })
+  // Samples every 100 ms until `done` or `ms`: [seconds, steer, right airbrake].
+  const watch = async (done, ms) => { const out = [], t0 = Date.now(); while (Date.now() - t0 < ms) { const x = await live(); out.push([(Date.now() - t0) / 1000, x.steer, x.br, x.mode]); if (done(x)) break; await page.waitForTimeout(100) } return out }
+  const fmt = (seq) => JSON.stringify(seq.map(([t, st, br, m]) => [t.toFixed(1), st.toFixed(2), br.toFixed(2), m]))
   if (!isPhone) {
     await accel(true)
     await until((s) => s.v >= 150, 30000)
+    await place()
     await page.keyboard.down('KeyD')
-    const early = []
-    for (let i = 0; i < 6; i++) { await page.waitForTimeout(250); early.push(await live()) }
-    check(name, 'D held at full lock with AUTO AIRBRAKE off: no airbrake', early.every((x) => x.br < 0.02) && early.at(-1).steer > 0.99, JSON.stringify(early.map((x) => [x.steer.toFixed(2), x.br.toFixed(2)])))
+    const off = await watch(() => false, 2500)
+    check(name, 'D held at full lock with AUTO AIRBRAKE off: no airbrake', off.every((x) => x[2] < 0.02) && off.at(-1)[1] > 0.99, fmt(off))
     await page.keyboard.down('KeyE')
-    await page.waitForTimeout(700)
-    const e = await live()
-    check(name, 'E held opens the right airbrake by hand', e.br > 0.6, JSON.stringify(e))
+    const e = await watch((x) => x.br > 0.6, 3000)
+    check(name, 'E held opens the right airbrake by hand', e.at(-1)[2] > 0.6, fmt(e))
     await shot('held-e')
     await page.keyboard.up('KeyE')
     await page.keyboard.up('KeyD')
     await page.waitForTimeout(800)
     await sw.click()
     await page.waitForTimeout(200)
+    check(name, 'the switch gave the focus back (Space and Enter stay the ride\'s)', await page.evaluate(() => !document.activeElement?.closest?.('.autobrake')))
+    await place()
     await page.keyboard.down('KeyD')
-    const seq = []
-    for (let i = 0; i < 10; i++) { await page.waitForTimeout(150); seq.push(await live()) }
-    const firstOpen = seq.findIndex((x) => x.br > 0.05)
-    check(name, 'AUTO AIRBRAKE on, D held: shut at first, then eased in', seq[0].br < 0.02 && seq[1].br < 0.05 && firstOpen > 1 && seq.at(-1).br > 0.3, JSON.stringify(seq.map((x) => [x.steer.toFixed(2), x.br.toFixed(2)])))
+    const seq = await watch((x) => x.br > 0.5, 8000)
+    const sat = seq.findIndex((x) => x[1] >= 0.995), open = seq.findIndex((x) => x[2] > 0.05)
+    check(name, 'AUTO AIRBRAKE on, D held: shut up to full lock and a moment past it, then eased in', sat >= 0 && open > sat && seq[sat][2] < 0.02 && seq.at(-1)[2] > 0.5, fmt(seq))
     await shot('held-auto')
     await page.keyboard.up('KeyD')
     await sw.click()

@@ -83,12 +83,12 @@ export interface HoverOut {
  */
 export function hoverFrame(dt: number, push: number, steerYaw: number, open: boolean, brake = 0, over = 0, air = false): HoverOut {
   // In the air the grip turn turns nothing (owner, 2027-01-02): the airbrakes' bite alone (hover.yawAdd, the ride's
-  // RideInput airYaw); for AUTO AIRBRAKE full lock held is then the turn at its most.
+  // RideInput airYaw); for AUTO AIRBRAKE the steering at full lock is then the turn at its most (coordinator, 2027-01-02).
   const fullLock = steerYaw / Math.max(1e-6, Math.abs(push))
   if (air) steerYaw = 0
   // AUTO AIRBRAKE (tune.ts autoAirbrake): the steering held at full lock, the turn at its most, past a moment, opens
   // that side's, on a phone and a keyboard alike; switched off (a desktop's default), only Q and E do.
-  const fromSteer = open && hoverAuto.on ? autoAirbrake(dt, push, air ? fullLock : hover.gripYaw, fullLock, over) : { l: 0, r: 0 }
+  const fromSteer = open && hoverAuto.on ? (air ? autoAirbrake(dt, push, Math.sign(push), 1, over) : autoAirbrake(dt, push, hover.gripYaw, fullLock, over)) : { l: 0, r: 0 }
   if (!(open && hoverAuto.on)) { hoverAuto.heldS = 0; hoverAuto.onS = 0; hoverAuto.side = 0 }
   // The drive pad pulled down (pad.ts), or S held: both airbrakes out together, the full brake (the pad's by how far).
   const both = open ? Math.max(clamp(brake, 0, 1), hoverKeys.both && !hoverKeys.release ? 1 : 0) : 0

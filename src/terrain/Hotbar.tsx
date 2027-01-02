@@ -409,7 +409,9 @@ export function ViewHotbar(): JSX.Element | null {
       // E places a typed slot at the cursor; with a block or nothing in hand it is left to VIEW's zoom, as before.
       // With cards up, E is VIEW's zoom again (owner, 2026-12-20). With NUDGE open E only zooms, never
       // places (owner, 2026-12-15: "if the nudge panel is open, E should only reduce zoom, not activate PLACE").
-      if (ev.code === 'KeyE' && !useNudge.getState().open && !useHotbarReturn.getState().on && useShards.getState().pending === null && heldAt(useTerrain.getState().inventory, useTerrain.getState().inventory.slot)) {
+      // In a hovercraft's seat E is its right airbrake (hooks/useKeyboard.ts), never PLACE (owner, 2027-01-02: Q and E by
+      // hand, AUTO AIRBRAKE off on a desk; E was eaten here, the racer's own slot being the one in hand).
+      if (ev.code === 'KeyE' && !useShip.getState().seated?.ground?.hover && !useNudge.getState().open && !useHotbarReturn.getState().on && useShards.getState().pending === null && heldAt(useTerrain.getState().inventory, useTerrain.getState().inventory.slot)) {
         ev.preventDefault(); ev.stopImmediatePropagation()
         if (!ev.repeat) placeHeldFromView(sayInView)
       }

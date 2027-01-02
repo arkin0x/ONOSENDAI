@@ -248,7 +248,8 @@ function AutoAirbrakeSwitch(): JSX.Element {
   const on = useAutoAirbrake()
   return (
     <button type="button" className={`hoverpad autobrake${on ? ' is-on' : ''}`} role="switch" aria-checked={on} aria-label="Auto airbrake"
-      onClick={() => setAutoAirbrake(!on)} onPointerDown={(e) => e.stopPropagation()}>
+      /* Never keeps the focus (a focused button takes Space and Enter: APSIS's float up would switch it instead). */
+      onClick={(e) => { setAutoAirbrake(!on); e.currentTarget.blur() }} onPointerDown={(e) => e.stopPropagation()} onMouseDown={(e) => e.preventDefault()}>
       <svg className="hoverpad__face" viewBox="0 0 104 36" preserveAspectRatio="none" aria-hidden>
         <polygon className="hoverpad__plate autobrake__plate" points="8,1.5 96,1.5 102.5,8 102.5,28 96,34.5 8,34.5 1.5,28 1.5,8" />
       </svg>

@@ -2,7 +2,7 @@
  * spriteSoundBank.ts - the sprites near you, heard (owner, 2026-12-25; lib/sprites/spriteSound.ts holds the rules,
  * lib/sprites/spriteLoops.ts the recorded loops).
  *
- * scene/Sprites.tsx hands `update` the sprites near your avatar a few times a second. The nearest MAX_VOICES in range
+ * scene/Sprites.tsx hands `update` the sprites near your avatar a few times a second. The loudest MAX_VOICES in range
  * sound, each its kind's own loop, as loud as hearGain says for how near it is, panned to where it is as you face.
  * Each comes in smoothly (FADE_S) once its file has come (fetched the first time its kind is chosen). One a nearer one
  * takes the place of goes out in FADE_S. One that leaves range, goes out of view or is gone (it vanished, or the
@@ -19,7 +19,8 @@
  * voice off when the updates stop for STALE_MS, as they do under the workshop bench or a game). While the browser
  * holds sound back nothing is made, and sound is asked for (lib/audioContext wantSound: the next tap lets it out, so
  * a sprite can be the first sound) and the context asked to run at most once a WAKE_MS. Every loop is at LOOP_GAIN
- * touching it, so none peaks past SPRITE_PEAK, and those sounding together are turned down alike past TOGETHER_MOST.
+ * touching it, so none peaks past SPRITE_PEAK, and those sounding together are turned down alike once their summed
+ * power passes TOGETHER_MOST.
  */
 
 import { audioContext, wantSound } from '../audioContext'
@@ -50,8 +51,10 @@ export const WAKE_MS = 1000
 /** How often the watchdog looks, ms. */
 export const WATCH_MS = 250
 /**
- * The most the sprites sounding together add up to, in voices touching you (hearGain 1 each): past it all are turned
- * down alike, so three near you are never much louder than one beside you.
+ * The most the sprites sounding together add up to, in voices touching you (hearGain 1 each), summed by power (the
+ * square root of the sum of their squares, as separate sounds add up to the ear): past it all are turned down alike,
+ * so several near you are never much louder than one beside you, and a crowd of far ones is not turned down for
+ * nothing.
  */
 export const TOGETHER_MOST = 1.2
 /** Changes of level smaller than this share are not sent. */
@@ -177,8 +180,9 @@ export class SpriteSoundBank {
       }
       const keep = new Set(pick.map((p) => p.id))
       for (const [id, l] of this.live) if (l.tailUntil === undefined && !keep.has(id)) this.fadeOut(id, l, now)
-      let together = 0
-      for (const p of pick) together += p.gain
+      let power = 0
+      for (const p of pick) power += p.gain * p.gain
+      const together = Math.sqrt(power)
       const share = together > TOGETHER_MOST ? TOGETHER_MOST / together : 1
       for (const p of pick) {
         const gain = p.gain * share * LOOP_GAIN

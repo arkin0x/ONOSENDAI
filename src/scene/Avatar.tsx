@@ -99,6 +99,7 @@ import { anchorCentre, GRID_RADIUS, placeCentre, renderDirection, type AxisDirec
 import { REST_FLOOR } from '../store/walkWalls'
 import { upOf } from '../lib/walkDown'
 import { groundWellUpRender } from '../store/groundWell'
+import { walkerUpTurned } from './wellRoll'
 import { walkDown } from '../store/useWalk'
 import { AvatarRest, easeRest, restShift, upOfAxis, useRestDrop } from './useRestDrop'
 import { useLiveOf } from '../store/liveState'
@@ -352,6 +353,8 @@ export function Avatar(): JSX.Element | null {
       // A ground vehicle on a gravity well (store/groundWell.ts): along the well's up where it rides. Along the walk's
       // six-way down it was the world's up there, and the bike sank into the core as it rode round to the underside.
       if (groundWellUpRender(useCyberspace.getState().axes(), upVec)) g.position.copy(walkEye).addScaledVector(upVec, lift)
+      // On foot on a gravity well: along the up the picture is turned to (scene/wellRoll.ts), as the eye is lifted.
+      else if (walkerUpTurned(upVec)) g.position.copy(walkEye).addScaledVector(upVec, lift)
       else {
         const wu = upOf(walkDown())
         const r = renderDirection(useCyberspace.getState().axes(), wu.axis)

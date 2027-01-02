@@ -99,6 +99,18 @@ export function walkerUp(out: Vector3): Vector3 {
   return turning ? out.copy(lastUp) : out.set(0, 1, 0)
 }
 
+/**
+ * The walker's up as gravity wells turn the picture this frame (render axes), into `out`: true while a well holds the
+ * walker and turns it, false (and `out` untouched) otherwise. What the avatar is lifted along (scene/Avatar.tsx), so
+ * its middle is under the eye, which the same turn carries (walkEyeRig.ts): lifted along the walk's six-way down it was
+ * beside the eye anywhere off a face's middle (owner, 2027-01-02: "as if the eyes are on the left side of the avatar").
+ */
+export function walkerUpTurned(out: Vector3): boolean {
+  if (!turning || !wellHold.active) return false
+  out.copy(lastUp)
+  return true
+}
+
 function axisIndex(a: 'x' | 'y' | 'z'): 0 | 1 | 2 {
   return a === 'x' ? 0 : a === 'y' ? 1 : 2
 }

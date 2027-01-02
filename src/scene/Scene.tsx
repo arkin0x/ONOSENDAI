@@ -83,6 +83,8 @@ import { shipAtt, shipAttAim, shipAttRotate, shipTurn } from '../store/shipAttit
 import { steerCamera, turnCamera, unturnCamera } from './mossTurn'
 import { GravityWells } from './GravityWells'
 import { WildWells } from './WildWells'
+import { WellBuilds } from './WellBuilds'
+import { wellBuildOn } from '../lib/wellGrid/switch'
 import { MirrorOut } from './MirrorOut'
 import { WildLens } from './WildLens'
 import { WildOrbit } from './WildOrbit'
@@ -432,6 +434,8 @@ export function World(): JSX.Element {
       {/* The parking tube round a gravity well, on unless the orbit switch says off (OrbitTube.tsx; store/shipOrbit.ts). */}
       {orbitsOn() && <OrbitTube axes={axes} />}
       {wildWellsOn() && <WildLens />}
+      {/* ?wellbuild=1 on a preview: a sandbox well to build on, its curved surface, kept on this device (WellBuilds.tsx). */}
+      {wellBuildOn() && <WellBuilds axes={axes} />}
       {/* A watched wild well's whole path, while its ORBIT is open (store/wildOrbit.ts). */}
       {wildWellsOn() && <WildOrbit axes={axes} />}
       {/* ?wellprobe=1: the wells' frame times with the mirror and the lens on and off, in the console only (WellProbe.tsx). */}
@@ -1780,7 +1784,7 @@ export function Rig(): JSX.Element {
         // the near plane's room, and kept out of the step in front. The
         // camera and what it looks at move together (the target, below), so
         // the way you look is unchanged.
-        rise: walkRise.offset < 0 ? { offset: walkRise.offset, axis: walkRise.up.axis, dir: walkRise.up.dir } : undefined,
+        rise: walkRise.offset < 0 ? { offset: walkRise.offset, axis: walkRise.up.axis, dir: walkRise.up.dir, lean: walkRise.well.on ? walkRise.well.up : undefined } : undefined,
         now: performance.now(),
       }, eyeVec)
       eyeShift.current.copy(eyeVec).multiplyScalar(eyeMix.current)

@@ -181,6 +181,7 @@ import { asShown, hintPrefsOf, loadHintPrefs, saveHintPrefs, withHintPrefs } fro
 import { CONSTRAIN_DEFAULT, authoredConstrain, authoredConstrainOf, withAuthoredConstrain, withConstrain, type Constrain } from '../lib/walkConstrain'
 import { hideWholeRefusal } from '../lib/shardFullness'
 import { kvGet, kvSet } from '../lib/kvStore'
+import { useWellSpot } from './wellTakes'
 
 /** A workshop model's WALK setting as it publishes, by id; the default for one that never chose or is not there (DECK-0003 §1.12). */
 function constrainOfId(shardId: string): Constrain {
@@ -376,6 +377,17 @@ let deployHeld: (() => boolean) | null = null
 /** Set the refusal deploy() asks first (deployHeld). */
 export function holdDeployWhen(held: (() => boolean) | null): void {
   deployHeld = held
+}
+
+/**
+ * A placement deploy() hands to somewhere else first, set from outside this store (store/wellShardTurn.ts: a shard
+ * lined up while the cross is on a gravity well's surface, `?wellbuild=1`, goes into the well's cell, kept on this
+ * device). True when it took the press, so nothing is signed or sent.
+ */
+let deployTaken: (() => boolean) | null = null
+/** Set where deploy() hands a placement first (deployTaken). */
+export function takeDeployWhen(take: (() => boolean) | null): void {
+  deployTaken = take
 }
 
 export function worldItemHidden(w: Pick<WorldItem, 'mine' | 'author' | 'event' | 'target' | 'key' | 'lineage'>, muted: Muted, me: string): boolean {
@@ -1260,6 +1272,9 @@ export function pendingCorner(s: Pick<ShardsState, 'pending' | 'pendingShard'>):
 /** A copy lined up on the very spot, and with the very settings, the last one went out at: placing it is refused. */
 export function atLastSpot(s: Pick<ShardsState, 'pending' | 'placedLast' | 'deployHeight' | 'deployUnit' | 'deployUp' | 'deploySpin' | 'deployTurn' | 'deployLink'>, cs: ReturnType<typeof useCyberspace.getState>): boolean {
   if (s.pending === null || s.placedLast?.pending !== s.pending) return false
+  // A gravity well taking the placement (`?wellbuild=1`, store/wellTakes.ts): its cell is the spot.
+  const well = useWellSpot.getState().spot
+  if (well !== null) return s.placedLast.spot === well
   const { position, plane } = buildCursorOf(cs)
   const corner = pendingCorner(useShards.getState())
   return s.placedLast.spot === spotOf(shardDeployPoint(position, buildStepOf(cs), s.deployHeight, corner), plane, s)
@@ -2255,6 +2270,12 @@ interface ShardsState {
    * copy no longer says where it came from).
    */
   cancelDeploy: (asked?: boolean, workshop?: string) => void
+  /**
+   * What is lined up went somewhere other than the world (`spot` names where: a gravity well's cell in the
+   * `?wellbuild=1` sandbox, store/wellShardTurn.ts), nothing signed or sent: the cards go on exactly as after a
+   * placement (lined up again, the count, DONE).
+   */
+  placedElsewhere: (spot: string) => void
   /** Hide the pending thing at the cursor. `confirmed` is the yes to a HOSAKA ask: the price it was for, when it had one. */
   deploy: (confirmed?: boolean | number) => Promise<void>
   /**
@@ -5801,6 +5822,20 @@ export const useShards = create<ShardsState>((set, get) => {
       const cs = cyber()
       return deployCeiling({ localMax: localKeyCeiling(), cloudMode: cs.cloudPrefs.mode, cloudCap: cs.cloud.limits?.max_hop_height ?? null })
     },
+    placedElsewhere: (spot) => {
+      const s = get()
+      const pending = s.pending
+      if (pending === null || s.deployStatus === 'working') return
+      const again = repeatable(pending) ? againOf(pending) : null
+      const placedLast: PlacedLast | null = again
+        ? {
+          pending: again,
+          settings: { deployHeight: s.deployHeight, deployHeightAuto: s.deployHeightAuto, deployUnit: s.deployUnit, deployUp: s.deployUp, deploySpin: s.deploySpin, deployTurn: [...s.deployTurn] as Turns, deployFollow: s.deployFollow, deployLink: s.deployLink },
+          step: cyber().buildStep, spot, count: s.placedLast?.pending === pending ? s.placedLast.count + 1 : 1,
+        }
+        : null
+      set({ deployStatus: 'done', pending: again, deployNote: null, deployAsk: null, placedLast })
+    },
     cancelDeploy: (asked = false, workshop) => {
       // Working, it is not stopped, except while it waits on the bag lock having signed nothing (review of #599).
       // Or while it mines a seed's work, which has signed nothing yet either (DECK-0008 §7).
@@ -5823,6 +5858,8 @@ export const useShards = create<ShardsState>((set, get) => {
     deploy: async (confirmed = false) => {
       // Held from outside (deployHeld): MAIN's history comes back to the latest, and nothing is signed or sent.
       if (deployHeld?.()) return
+      // Taken elsewhere (deployTaken): a shard into a gravity well's cell in the sandbox.
+      if (deployTaken?.()) return
       // The tour builds nothing (store/tourBuilds.ts): nothing is signed or sent while it runs.
       if (tourBuildsNothing()) { if (get().pending) get().cancelDeploy(); return }
       // The room under the placement, joined now, whatever the subscriptions saw last.

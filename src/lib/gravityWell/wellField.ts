@@ -131,6 +131,8 @@ export class WellField {
   /** The placed wells as last set, and the wild wells as last setWild: the field holds both. */
   private placedList: readonly AppliedWell[] = []
   private wildList: readonly AppliedWell[] = []
+  /** The `?wellbuild=1` sandbox's own wells (store/wellBuilds.ts): this device's alone, never read from or sent to a relay. */
+  private sandboxList: readonly AppliedWell[] = []
   private anchor: Position | null = null
   private ax = 0n
   private ay = 0n
@@ -158,13 +160,24 @@ export class WellField {
    */
   set(wells: readonly AppliedWell[], now: number, instant = false): void {
     this.placedList = wells
-    this.applyAll(this.wildList.length > 0 ? wells.concat(this.wildList) : wells, now, instant)
+    this.applyAll(this.others(wells, this.wildList, this.sandboxList), now, instant)
   }
 
   /** The wild wells applied now (lib/wildWells): ramped in and out as set's are, the placed wells kept as they are. */
   setWild(wells: readonly AppliedWell[], now: number): void {
     this.wildList = wells
-    this.applyAll(wells.length > 0 ? this.placedList.concat(wells) : this.placedList, now, false)
+    this.applyAll(this.others(this.placedList, wells, this.sandboxList), now, false)
+  }
+
+  /** The `?wellbuild=1` sandbox's wells (store/wellBuilds.ts): applied as the others are, at once. */
+  setSandbox(wells: readonly AppliedWell[], now: number): void {
+    this.sandboxList = wells
+    this.applyAll(this.others(this.placedList, this.wildList, wells), now, false)
+  }
+
+  private others(placed: readonly AppliedWell[], wild: readonly AppliedWell[], sandbox: readonly AppliedWell[]): readonly AppliedWell[] {
+    if (wild.length === 0 && sandbox.length === 0) return placed
+    return placed.concat(wild, sandbox)
   }
 
   private applyAll(wells: readonly AppliedWell[], now: number, instant: boolean): void {
@@ -254,6 +267,7 @@ export class WellField {
     this.moving = 0
     this.placedList = []
     this.wildList = []
+    this.sandboxList = []
     this.tickAt = NaN
     this.tickGap = Infinity
     this.anchor = null
@@ -352,6 +366,21 @@ export class WellField {
     if (this.moving === 0) return
     for (let i = 0; i < this.n; i++) if (this.mv[i] !== null) this.place(i, t, true)
   }
+
+  /**
+   * Slot `i`'s centre less the middle of the anchor gibson, gibsons, into `out` (as gravityAt measures it): false, and
+   * nothing written, when it is not near the anchor (another room, or a wild well's region too far). For the builds on
+   * a well's surface (store/wellBuilds.ts), measured in the well's own frame.
+   */
+  centreOf(i: number, out: V3): boolean {
+    if (i < 0 || i >= this.n || this.near[i] === 0) return false
+    out[0] = this.cx[i]; out[1] = this.cy[i]; out[2] = this.cz[i]
+    return true
+  }
+
+  /** Slot `i`'s plane and its core's radius, gibsons (NaN for no such slot). */
+  planeOf(i: number): number { return i >= 0 && i < this.n ? this.plane[i] : -1 }
+  coreOf(i: number): number { return i >= 0 && i < this.n ? this.rc[i] : NaN }
 
   /** Whether slot `i` is a wild well, whose centre moves. */
   isMoving(i: number): boolean {

@@ -14,6 +14,7 @@
 
 import { previewHost } from '../blueprint/devGrant'
 import { shipAsked } from '../ships/shipGrant'
+import { wellBuildOn } from '../wellGrid/switch'
 
 /**
  * "becalm": false takes wild wells away from everyone (the live site and previews alike); a preview opened with
@@ -74,7 +75,8 @@ export function readWildSwitch(): void {
   on = switched || live
   let stored = false
   try { stored = localStorage.getItem(SANDBOX_KEY) === '1' } catch { /* no storage */ }
-  sandboxed = switched || stored || cookieSays()
+  // The well building sandbox (`?wellbuild=1`, lib/wellGrid/switch.ts) makes the origin a sandbox too: nothing sent.
+  sandboxed = switched || stored || cookieSays() || wellBuildOn()
   if (!sandboxed) return
   // Each copy put back from the other.
   try { if (!stored) localStorage.setItem(SANDBOX_KEY, '1') } catch { /* no storage: the cookie holds it */ }

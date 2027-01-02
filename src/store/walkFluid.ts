@@ -223,7 +223,9 @@ export function resetFluid(): void {
   wellHold.stand = null
   wellSettle.axis = -1
   wildCarry.key = ''
+  carryFrom.key = ''
   walkRise.offset = 0
+  walkRise.well.on = false
   st.v = zero()
   st.run = 0
   st.moss = 0
@@ -541,7 +543,7 @@ export function groundFluid(now: number = walkNow()): void {
     if (d) {
       if (foot.h === null) footLands(cs, d, now)
       groundWalker(now, d)
-    } else { footLetGo(); resetFoot(); walkRise.offset = 0 }
+    } else { footLetGo(); resetFoot(); if (!walkRise.well.on) walkRise.offset = 0 }
     handOver(cs, false)
     return
   }
@@ -747,6 +749,7 @@ function groundWalker(now: number, face: Readonly<AxisDirection> | null = null):
   if (walkRise.offset > -1e-4 * stepG) walkRise.offset = 0
   walkRise.up.axis = ui
   walkRise.up.dir = up.dir
+  walkRise.well.on = false
   foot.h = h
   foot.extra = h - base
   foot.upAxis = ui
@@ -868,6 +871,7 @@ export function stepFloor(lead: readonly [number, number, number], now: number =
     walkRise.offset -= jump
     walkRise.up.axis = up.axis
     walkRise.up.dir = up.dir
+    walkRise.well.on = false
   }
   stepKeep.lift = lift
   return lift
@@ -1589,6 +1593,8 @@ function wellFrame(gravity: boolean, idle: boolean, g: AxisDirection, plane: num
     // Letting go: the walk's own gravity again; in the air, a fall, at the speed it had up (store/useWalk.ts wellsLetGo).
     wellHold.active = false
     wildCarry.key = ''
+    carryFrom.key = ''
+    walkRise.well.on = false
     noPull()
     // Its landings start again from nothing the next time the wells take it: nothing heard while they did not.
     forgetCore()
@@ -1670,6 +1676,9 @@ function wellWalk(dt: number, now: number, length: bigint, plane: number): void 
   const b = wellWalker
   const env = wellEnv
   env.plane = plane
+  // The builds on wells' surfaces (`?wellbuild=1`, store/wellBuilds.ts), when there are any.
+  env.builds = wellHold.builds
+  env.carrier = wildCarry.key
   const factor = walkSpeedFactor(eventsAhead())
   if (b.grounded) st.run = easeRun(st.run, runHeld(), dt)
   // A ground vehicle's seat: its own speed and brakes, gibsons a second (lib/ships/drive.ts).
@@ -1688,6 +1697,9 @@ function wellWalk(dt: number, now: number, length: bigint, plane: number): void 
   // Its speed down along its up coming in: whether coming to stand on a core is a landing, and how hard (store/wellSounds.ts).
   const down = -(b.v[0] * b.up[0] + b.v[1] * b.up[1] + b.v[2] * b.up[2])
   carryOn(dt)
+  // Standing on a well (its core or a build's top): how high over its centre, for a step up's trail (wellRise).
+  const riseCore = b.grounded ? b.core : -1
+  const riseFrom = riseCore >= 0 ? radiusOn(riseCore) : NaN
   for (subIo[SUB_LEFT] = dt; subIo[SUB_LEFT] > 1e-9 && fluidOn() && wellHold.active; subIo[SUB_LEFT] -= SUB_DT) {
     subIo[SUB_DT_I] = Math.min(SUB_DT, subIo[SUB_LEFT])
     wellSubstep(length, plane)
@@ -1699,6 +1711,7 @@ function wellWalk(dt: number, now: number, length: bigint, plane: number): void 
   // in or out of the surface and its up tipped by as much (the UNDERTOW builder's browser probe, 2027-01-01: 0.9 in to
   // 1.1 out, up 7 degrees off, where the ride itself held the surface to a hair). The next substep anchors here anyway.
   if (st.anchor) wellField.setAnchor(st.anchor)
+  wellRise(riseCore, riseFrom, dt, k)
   carryNext()
   // Standing again: the double jump is back.
   if (b.grounded) wellAir.spent = false
@@ -1713,6 +1726,43 @@ function wellWalk(dt: number, now: number, length: bigint, plane: number): void 
   wellView.turned = true
   tellPull(dt)
   hearCore(b.onCore, b.onCore && b.core >= 0 && wellField.isMoving(b.core), down, now, b.grounded)
+}
+
+/** Where the well's centre is, for radiusOn. */
+const riseC = vec3()
+
+/** The walker's distance from the centre of the well in slot `core`, gibsons, or NaN when it is not known. */
+function radiusOn(core: number): number {
+  if (st.anchor) wellField.setAnchor(st.anchor)
+  if (!wellField.centreOf(core, riseC)) return NaN
+  const p = wellWalker.p
+  return Math.hypot(p[0] - riseC[0], p[1] - riseC[1], p[2] - riseC[2])
+}
+
+/**
+ * A step up on a well's curved surface (a build's layer, `?wellbuild=1`; owner, 2027-01-01: "should feel like anywhere
+ * else in cyberspace: a smooth step-up"), as fluid WALK's riser (groundWalker, RISE_FOLLOW_SPEED): the feet are on the
+ * step at once, and whatever they rose faster than RISE_FOLLOW_SPEED the camera trails, fading over GLIDE_TAU_S, along
+ * the step's own up (lib/walkEye.ts walkRise.well). `core` is the slot of the well the walker stood on as the frame's
+ * steps began (-1: none) and `from` its distance from that centre then. Standing on a world face under the wells,
+ * groundWalker trails it as everywhere.
+ */
+function wellRise(core: number, from: number, dt: number, k: number): void {
+  const b = wellWalker
+  if (wellHold.stand) return
+  let off = walkRise.well.on ? walkRise.offset * Math.exp(-dt / GLIDE_TAU_S) : 0
+  if (core >= 0 && b.grounded && b.core === core) {
+    const to = radiusOn(core)
+    const jump = to - from - RISE_FOLLOW_SPEED * k * dt
+    if (jump > 0) off -= jump
+    if (to > 1e-9) {
+      const u = walkRise.well.up
+      u[0] = (b.p[0] - riseC[0]) / to; u[1] = (b.p[1] - riseC[1]) / to; u[2] = (b.p[2] - riseC[2]) / to
+    }
+  }
+  if (off > -1e-4 * k) off = 0
+  walkRise.offset = off
+  walkRise.well.on = off < 0
 }
 
 // ---------------------------------------------------------------------------
@@ -1734,15 +1784,42 @@ const wildCarry = { key: '' }
 /** The carry's move this frame, gibsons. */
 const carryBy = vec3()
 
+/**
+ * Where the carrying core's centre was when the walker was last carried (the end of the last frame's steps): its key,
+ * the anchor gibson it was measured from, and the centre from that anchor's middle. The next frame carries the walker
+ * by exactly how far the centre went since, however the frames and the field's ticks fell in between (owner's sandbox,
+ * 2026-12-30: a slow drift across the surface while carried). The field's own last move (movedBy) is only the last
+ * tick's, and another caller ticking between frames (useWildWells lookAround, the sandbox's planting), or a hitch past
+ * WILD_GAP_MS answered by the speed times the walk's own frame, each left a little of the move behind.
+ */
+const carryFrom = { key: '', ax: 0n, ay: 0n, az: 0n, c: vec3() }
+/** The centre now, for the carry. */
+const carryAt = vec3()
+/** A carry longer than this many seconds of the core's own speed (and a gibson) is a gap (a hidden tab): not followed whole. */
+const CARRY_GAP_S = 2
+
 /** The carrying core's move this frame onto the walker's point (gibsons), before its steps. */
 function carryOn(dt: number): void {
   if (wildCarry.key === '') return
   const i = wellField.slotOf(wildCarry.key)
   // Gone from the field, or going (ramping out: its core no longer solid), it carries nothing.
-  if (i < 0 || !wellField.isMoving(i) || !wellField.standing(i)) { wildCarry.key = ''; return }
-  // A frame's move, exactly as the centre moved; after a gap (a hidden tab), as far as this frame's own length.
-  if (wellField.tickGap <= WILD_GAP_MS) wellField.movedBy(i, carryBy)
-  else { wellField.velocityOf(i, carryBy); carryBy[0] *= dt; carryBy[1] *= dt; carryBy[2] *= dt }
+  if (i < 0 || !wellField.isMoving(i) || !wellField.standing(i)) { wildCarry.key = ''; carryFrom.key = ''; return }
+  wellField.velocityOf(i, carryBy)
+  const speed = Math.sqrt(carryBy[0] * carryBy[0] + carryBy[1] * carryBy[1] + carryBy[2] * carryBy[2])
+  const a = st.anchor
+  if (a) wellField.setAnchor(a)
+  let exact = false
+  if (carryFrom.key === wildCarry.key && a && a.x === carryFrom.ax && a.y === carryFrom.ay && a.z === carryFrom.az && wellField.centreOf(i, carryAt)) {
+    // Exactly as far as the centre went since the walker was last carried.
+    const x = carryAt[0] - carryFrom.c[0], y = carryAt[1] - carryFrom.c[1], z = carryAt[2] - carryFrom.c[2]
+    if (Math.sqrt(x * x + y * y + z * z) <= speed * CARRY_GAP_S + 1) { carryBy[0] = x; carryBy[1] = y; carryBy[2] = z; exact = true }
+  }
+  // Not known since the last frame (the carry just began, or the anchor moved under it): the last tick's move; after a
+  // gap (a hidden tab), as far as this frame's own length.
+  if (!exact) {
+    if (wellField.tickGap <= WILD_GAP_MS) wellField.movedBy(i, carryBy)
+    else { carryBy[0] *= dt; carryBy[1] *= dt; carryBy[2] *= dt }
+  }
   const p = wellWalker.p
   p[0] += carryBy[0]; p[1] += carryBy[1]; p[2] += carryBy[2]
 }
@@ -1753,6 +1830,13 @@ function carryNext(): void {
   if (!wildWellsOn()) wildCarry.key = ''
   else if (b.onCore && b.core >= 0) wildCarry.key = wellField.isMoving(b.core) ? wellField.keyOf(b.core) : ''
   else if (b.grounded) wildCarry.key = ''
+  // Where its centre is now, against the anchor the steps left: the next frame's carry is measured from here.
+  const i = wildCarry.key === '' ? -1 : wellField.slotOf(wildCarry.key)
+  const a = st.anchor
+  // The field measured from that anchor: the steps' last crossing may have moved it after their last setAnchor.
+  if (a) wellField.setAnchor(a)
+  if (i >= 0 && a && wellField.centreOf(i, carryFrom.c)) { carryFrom.key = wildCarry.key; carryFrom.ax = a.x; carryFrom.ay = a.y; carryFrom.az = a.z }
+  else carryFrom.key = ''
 }
 
 /** The wild well carrying the walker now ('' for none): for tests and the look. */

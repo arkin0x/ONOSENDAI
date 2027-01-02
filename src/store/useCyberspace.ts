@@ -1,4 +1,5 @@
 import { signerWaiting } from '../lib/authOpen'
+import { wellNudgeHook } from './wellNudgeHook'
 import { frameBudget, hopLanding, yieldTask } from '../lib/hopStage'
 import { statusMap, statusReader, withStatus, withStatuses } from '../lib/publishMap'
 import { countingLanes, laneNow, laneProofDone, laneRecord, laneSidestepDone, laneSince } from '../lib/walkLaneStats'
@@ -8061,6 +8062,9 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
     const cursor = flyLanding() ?? get().cursor
     // WALK's cursor is its predicted head, moved only by a step (useWalk).
     if (get().walking) return
+    // A shard lined up on a gravity well (`?wellbuild=1`): the step is the well face's own (store/wellNudgeHook.ts).
+    const well = wellNudgeHook.step?.(dir, cursor) ?? false
+    if (well !== false) { if (well !== true) { set({ cursor: well }); rideView(well) } return }
     // One cell of the zoom, or one build STEP while a deploy is lined up in
     // BUILD mode. Never a STEP at your head, where the cursor is a move's.
     const step = stepFor(get().atHead() ? scaleExp : moveStepOf(get())) * BigInt(dir.dir)

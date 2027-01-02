@@ -169,6 +169,7 @@ import { PayTerms } from './ui/PayTerms'
 import { CardControls, CardFoot, CardValue, Choice, DeployCards, type DeployCardSpec } from './deploy/DeployCards'
 import { stripFor, type Strip, type StripIcon } from './deploy/strip'
 import { useAskArmed } from './deploy/askGuard'
+import { useWellSpot } from '../store/wellTakes'
 
 /**
  * Where a placement left OUTSIDE goes from `h` when `h` is a room's own height
@@ -387,7 +388,9 @@ export function fitNoteLine(cause: 'size' | 'edge' | 'contents', autoMax: number
 export function useAtLastSpot(): boolean {
   const a = useShards((s) => atLastSpot(s, useCyberspace.getState()))
   const b = useCyberspace((c) => atLastSpot(useShards.getState(), c))
-  return a && b
+  // A gravity well's cell taking the placement (`?wellbuild=1`) changes it too.
+  const c = useWellSpot((w) => w.spot !== null && atLastSpot(useShards.getState(), useCyberspace.getState()))
+  return useWellSpot.getState().spot !== null ? c : a && b
 }
 
 /**

@@ -40,6 +40,7 @@ import { solid as isSolid } from '../lib/terrain/blocks'
 import { freeMouse, mouseLocked, recapture, recaptureSoon } from '../hooks/useMouseLock'
 import { aimFrom, holdAimAt, releaseAim, setStepGuard } from './cursorStep'
 import { backToLatest, inMainHistory } from './mainHistory'
+import { wellTakes } from './wellTakes'
 
 /** Whether the cards are up over MAIN now (or SEED's composer, opened from MAIN's PLACE, before them). */
 export function mainPlacing(s: { placeAim: Position | null } = useCyberspace.getState()): boolean {
@@ -105,7 +106,7 @@ export function mainRefusal(): string | null {
   if (backToLatest()) return BACK_AT_LATEST
   if (!customModesApply() || currentPadMode() !== 'terrain' || useCyberspace.getState().placeAim !== null) return null
   const at = mainAim()
-  return 'refused' in at ? at.refused : null
+  return 'refused' in at && !wellTakes.aim ? at.refused : null
 }
 
 /** Whether the mouse was captured when the cards came up, so closing them takes it back. */
@@ -125,9 +126,9 @@ export function beginMainPlacing(): string | null {
   // this runs again for every edit of what is lined up (store/placeSession.ts), which is not another thing.
   if (useCyberspace.getState().placeAim === null) {
     const at = mainAim()
-    if ('refused' in at) return at.refused
+    if ('refused' in at && !wellTakes.aim) return at.refused
     releaseAim()
-    useCyberspace.setState({ placeAim: at })
+    useCyberspace.setState({ placeAim: 'refused' in at ? { ...headNow() } : at })
   }
   releaseMouse()
   return null

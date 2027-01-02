@@ -330,6 +330,11 @@ export interface TerrainState {
    * lib/terrain/airPlace.ts). True when it was placed.
    */
   place: (hit: RayHit | null, air?: AirAim | null) => boolean
+  /**
+   * One block of `id` taken from the bag and kept, as PLACE takes it: for a block set on a well's surface in the
+   * `?wellbuild=1` sandbox (store/wellBuilds.ts), whose origin sends nothing. False with none left.
+   */
+  spend: (id: number) => boolean
   selectSlot: (slot: number) => void
   /** Put a block kind, or a tool you own (COMPILER_ID, QUARRY_ID), in a hotbar slot (the chosen one when absent): any slot. */
   assignSlot: (id: number, slot?: number) => void
@@ -1242,6 +1247,17 @@ export const useTerrain = create<TerrainState>((set, get) => ({
     noteMining({ type: 'place', air: target.kind === 'air' }, s.owner)
     // Your own block set in: its sound (lib/sfx.ts gates it). A charge armed has its fuse instead (store/useQuarry.ts).
     sfx.play(isMade(id) ? 'madePlace' : 'place')
+    return true
+  },
+
+  spend: (id) => {
+    const inv = get().inventory
+    const left = (inv.counts[id] ?? 0) - 1
+    if (!(id > 0) || left < 0) return false
+    const counts = { ...inv.counts }
+    if (left > 0) counts[id] = left
+    else delete counts[id]
+    saveInventory({ ...inv, counts }, false, true)
     return true
   },
 

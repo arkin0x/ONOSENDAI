@@ -84,6 +84,7 @@ import { ahead, beside, chunkMode, chunkRank, drawnFull, fullEnd, meshWanted, no
 import { dropFaces, faceTo, keepFaces, type Faces } from './chunkFaces'
 import { headlampUniforms } from './headlamp'
 import { NO_BLOOM_BLEND } from './shardFaces'
+import { mineOnWell, placeOnWell, resetWellNudge, wellAim, wellCellAt, wellCursor, wellLook, wellPending, wellShardAim, wellAirRefusal, wellPlaceAim, type WellAim } from '../store/wellBuilds'
 import { alignedOrigin } from '../store/useCyberspace'
 import type { Position, ViewAxes } from '../lib/space'
 import { committedAnchor, committedScale } from '../lib/renderFrame'
@@ -129,6 +130,10 @@ import { ChunkOutlines } from './ChunkOutlines'
 import { shipDrive } from '../lib/ships/drive'
 import { useShip } from '../store/useShip'
 import { keepOutOfMirror } from './wellMirror'
+import { lineUpOnWell, placePendingOnWell, wellQuarters, wellSpot, wellTakesPlacing } from '../store/wellShardTurn'
+import { setWellSpot, wellTakes } from '../store/wellTakes'
+import { buildAt } from '../lib/buildCursor'
+import { wellBuildOn } from '../lib/wellGrid/switch'
 
 /** Chunks meshing at once. */
 const meshInFlight = (): number => Math.max(2, workersNow())
@@ -1089,6 +1094,18 @@ const GHOST_FILL = 0.32
 const GHOST_BAD_FILL = 0.12
 const GHOST_LINE_COLOUR = new Color(GHOST_LINE)
 const GHOST_BAD_COLOUR = new Color(OUTLINE_FAR)
+
+/**
+ * The air ghost's colours: the block in hand's (a quarry's orange), see through, or dim red where it cannot go; `shaped`,
+ * a crafted block's own ghost drawn instead, leaves the fill clear. Also the ghost at arm's length on a gravity well's
+ * grid (scene/WellBuilds.tsx), so both look the same.
+ */
+export function paintAirGhost(fill: { color: Color; opacity: number }, line: { color: Color }, id: number, bad: boolean, shaped = false): void {
+  if (bad) fill.color.copy(GHOST_BAD_COLOUR)
+  else fill.color.set(isQuarry(id) ? ITEM_ORANGE : blockKind(id)?.color ?? GHOST_LINE)
+  fill.opacity = bad ? GHOST_BAD_FILL : shaped ? 0 : GHOST_FILL
+  line.color.copy(bad ? GHOST_BAD_COLOUR : GHOST_LINE_COLOUR)
+}
 /** How often a ghost that stays in one cell asks again whether a block can go there (a chunk surveyed meanwhile), in milliseconds. */
 const GHOST_RECHECK_MS = 250
 /** What PLACE would put down from the hand, or null (an empty slot, none left, the Compiler): a block, or the charges (terrainDb.ts placeable). */
@@ -1113,6 +1130,26 @@ const followCell: Cell = [0, 0, 0]
  * casts them), written into `out`: none when a block was hit, none is in
  * hand, or air placing is switched off (store/airSwitch.ts; lib/terrain/airPlace.ts).
  */
+/**
+ * What the cross points at on a gravity well (`?wellbuild=1`, store/wellBuilds.ts), for the ray `aim` just cast (`from`,
+ * `toward`): a well's cell or core it meets, when nearer than the block `hit`; else, with nothing met at all and a block
+ * in hand with air placing on, the well's cell at arm's length when that is in its shell. Null: the world's, as ever.
+ */
+/** Scratch for the build cursor's well cell (wellCursor): the cursor in the field's frame, the camera there, the inverse frame. */
+const cursorAt = { x: 0, y: 0, z: 0 }
+const camAt = new Vector3()
+const cursorM = new Matrix4()
+const lookV = new Vector3()
+/** The camera's own axis (x, y, z) in the field's frame (cursorM, the field matrix inverted), a unit vector into `out`. */
+function lookInto(out: [number, number, number], x: number, y: number, z: number, camera: Matrix4): void {
+  lookV.set(x, y, z).transformDirection(camera).transformDirection(cursorM)
+  out[0] = lookV.x; out[1] = lookV.y; out[2] = lookV.z
+}
+
+function wellTarget(s: TerrainSession, hit: RayHit | null, airDistance: number): WellAim | null {
+  return wellPlaceAim(s.world.origin, s.plane, from, toward, hit ? hit.distance : null, airDistance, airPlacing())
+}
+
 function airAimInto(out: AirScratch, hit: RayHit | null, origin: Vector3, dir: Vector3, distance: number): AirAim | null {
   if (hit || heldPlaceable() === null || !airPlacing()) return null
   out.eye[0] = origin.x - 0.5; out.eye[1] = origin.y - 0.5; out.eye[2] = origin.z - 0.5
@@ -1188,6 +1225,24 @@ export function Marks({ axes }: { axes: ViewAxes }): JSX.Element {
     if (!f || !o || !sv || !rg || !gg) return
     const st = useTerrain.getState()
     const cs = useCyberspace.getState()
+    // A shard lined up with the build cursor inside a sandbox well's height (`?wellbuild=1`): VIEW's cursor in third person,
+    // MAIN's aim when the cross meets no cell. The well takes it there (store/wellShardTurn.ts), seen from the camera.
+    // VIEW and BUILD too, where the terrain is not the active mode but the field and the wells stand.
+    if (s && s.plane === cs.plane && wellBuildOn() && wellPending.shard()) {
+      const at = buildAt(cs)
+      const o = s.world.origin
+      cursorAt.x = Number(at.x - o.x) + 0.5; cursorAt.y = Number(at.y - o.y) + 0.5; cursorAt.z = Number(at.z - o.z) + 0.5
+      fieldMatrix(s, axes, drawnScale(), cursorM).invert()
+      camAt.copy(state.camera.position).applyMatrix4(cursorM)
+      const dx = cursorAt.x - camAt.x, dy = cursorAt.y - camAt.y, dz = cursorAt.z - camAt.z
+      const dl = Math.hypot(dx, dy, dz) || 1
+      // The camera's way in the wells' axes: what the placing cursor's arrows step by on a well (lib/wellGrid/wellStep.ts).
+      lookInto(wellLook.forward, 0, 0, -1, state.camera.matrixWorld)
+      lookInto(wellLook.right, 1, 0, 0, state.camera.matrixWorld)
+      lookInto(wellLook.up, 0, 1, 0, state.camera.matrixWorld)
+      // Over the well's height or in its core, near it: held to the layer under or over, on the well's own up.
+      wellCursor.now = wellCellAt(o, s.plane, cursorAt, [dx / dl, dy / dl, dz / dl], true)
+    } else { wellCursor.now = null; if (!wellPending.shard()) resetWellNudge() }
     // Looking back along your chain from MAIN (store/mainHistory.ts), the eye is out of your head: no outline, no ghost,
     // and a press that reached here is dropped, never made from the past position or later at your head.
     // VIEW behind you (store/followView.ts) the same: the tools are first person's, so nothing is outlined or aimed at, until the camera is back in your eye.
@@ -1211,7 +1266,7 @@ export function Marks({ axes }: { axes: ViewAxes }): JSX.Element {
     shipDrive.outsideAim = seatAims && seatAim === 'ship'
     f.visible = on
     // The eye and the look go too: nothing (crossToy, SMASH over a toy) is aimed by the last frame's ray.
-    if (!s || (!on && !seatAims)) { terrainCursor.hit = null; terrainCursor.air = null; terrainCursor.eye = null; terrainCursor.look = null; useAirPlace.getState().setGhost('off'); return }
+    if (!s || (!on && !seatAims)) { terrainCursor.hit = null; terrainCursor.air = null; terrainCursor.eye = null; terrainCursor.look = null; useAirPlace.getState().setGhost('off'); wellAim.now = null; wellTakes.now = wellTakesPlacing(); wellTakes.aim = false; setWellSpot(wellTakes.now ? wellSpot(wellShardAim()!) : null); return }
     fieldMatrix(s, axes, drawnScale(), f.matrix)
     f.matrixWorldNeedsUpdate = true
     // The cross, the mouse or a tap, cast into the blocks: in the field's frame, where a cell d is centred on d + 0.5.
@@ -1234,6 +1289,7 @@ export function Marks({ axes }: { axes: ViewAxes }): JSX.Element {
       const len = Math.hypot(toward.x, toward.y, toward.z) || 1
       lookNow[0] = toward.x / len; lookNow[1] = toward.y / len; lookNow[2] = toward.z / len
       terrainCursor.look = lookNow
+      wellAim.now = null; wellTakes.now = wellTakesPlacing(); wellTakes.aim = false; setWellSpot(wellTakes.now ? wellSpot(wellShardAim()!) : null)
       return
     }
     const aim = (p: { x: number; y: number } | null): RayHit | null => {
@@ -1252,6 +1308,14 @@ export function Marks({ axes }: { axes: ViewAxes }): JSX.Element {
     const airDistance = useAirPlace.getState().distance
     terrainCursor.hit = aim(terrainInput.hover)
     terrainCursor.air = airAimInto(hoverAir, terrainCursor.hit, from, toward, airDistance)
+    // Building on a gravity well's curved surface (`?wellbuild=1`, store/wellBuilds.ts): the well's own aim, exact in its
+    // frame, takes the cross when it is nearer than a block; with nothing met at all, the ghost at arm's length is the
+    // well's cell there when that is in its shell (wellAirAt), else world air place's as anywhere.
+    wellAim.now = wellTarget(s, terrainCursor.hit, airDistance)
+    if (wellAim.now) { terrainCursor.hit = null; terrainCursor.air = null }
+    wellTakes.now = wellTakesPlacing()
+    wellTakes.aim = !!wellAim.now?.target
+    setWellSpot(wellTakes.now ? wellSpot(wellShardAim()!) : null)
     // Where a placement from MAIN lands with no block met and no ghost (a shard in hand): as far along as the ghost would stand.
     terrainCursor.ahead = airCellInto(aheadCell, from.x - 0.5, from.y - 0.5, from.z - 0.5, toward.x, toward.y, toward.z, airDistance) ? aheadCell : null
     eyeNow[0] = from.x - 0.5; eyeNow[1] = from.y - 0.5; eyeNow[2] = from.z - 0.5
@@ -1266,6 +1330,18 @@ export function Marks({ axes }: { axes: ViewAxes }): JSX.Element {
       terrainInput.action = null
       let hit = act.at ? aim(act.at) : terrainCursor.hit
       let air = act.at ? airAimInto(pressAir, hit, from, toward, airDistance) : terrainCursor.air
+      // On a well's surface (`?wellbuild=1`): the well takes the press, kept on this device (store/wellBuilds.ts).
+      // A shard lined up goes where its ghost stands (the arrows' steps on the well included); MINE takes what the cross meets.
+      const pressWell = act.at ? wellTarget(s, hit, airDistance) : act.kind !== 'mine' && wellPending.shard() ? wellShardAim() ?? wellAim.now : wellAim.now
+      if (pressWell) {
+        if (act.kind === 'mine') mineOnWell(pressWell)
+        // A shard lined up (from the hand, the bag, the workshop or the shard feed) goes in; else one in hand is lined up first, as anywhere (store/wellShardTurn.ts).
+        else if (placePendingOnWell(pressWell)) { /* placed */ }
+        else if (lineUpOnWell()) { /* lined up */ }
+        else placeOnWell(pressWell, wellQuarters())
+        hidden.current = false
+        return
+      }
       // One ray for the press: a shard in front takes the tap (R3F's click) and the block behind stays, or the ghost's cell stays open.
       if (hit && shardInFront(hit.distance)) hit = null
       if (air && shardInFront(airDistance)) air = null
@@ -1316,13 +1392,13 @@ export function Marks({ axes }: { axes: ViewAxes }): JSX.Element {
       const id = heldPlaceable() ?? 0
       if (id !== g.drawnId || bad !== g.drawnBad) {
         g.drawnId = id; g.drawnBad = bad
-        if (bad) ghost.fill.color.copy(GHOST_BAD_COLOUR)
-        else ghost.fill.color.set(isQuarry(id) ? ITEM_ORANGE : blockKind(id)?.color ?? GHOST_LINE)
-        ghost.fill.opacity = bad ? GHOST_BAD_FILL : shaped ? 0 : GHOST_FILL
-        ghost.line.color.copy(bad ? GHOST_BAD_COLOUR : GHOST_LINE_COLOUR)
+        paintAirGhost(ghost.fill, ghost.line, id, bad, !!shaped)
       }
       sizeOutline(ghost.line, state.size)
       useAirPlace.getState().setGhost(bad ? 'bad' : 'ok')
+    } else if (wellAim.now?.air) {
+      // The well's ghost at arm's length (scene/WellBuilds.tsx draws it): the stepper as world air place's.
+      useAirPlace.getState().setGhost(wellAirRefusal(wellAim.now) ? 'bad' : 'ok')
     } else {
       // Switched off where a ghost would stand (no block at the cross, one in hand): none drawn, and the stepper shows
       // its off state there, so a tap on it turns air placing back on (store/airSwitch.ts).

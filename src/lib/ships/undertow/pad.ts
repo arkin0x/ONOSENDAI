@@ -88,16 +88,18 @@ export function hoverLockFrame(dt: number, accel = false): void {
  * The speed asked after `dt` seconds of the drive pad at `drive`, from `asked` (null: none yet, start from `speed`),
  * with the top speed `top`. Up: toward `drive` of the top, climbing from CLIMB's `from` to its `to` rate the further
  * up; back down toward a lower ask at the coast's ease. Let go: coasting down at the coast's rate. Down: no more than
- * the speed now, and falling at the full brake's rate by how far (the ride brakes the craft itself: hover.ts).
+ * the speed now, and falling at the full brake's rate by how far (the ride brakes the craft itself: hover.ts). `climb`: the
+ * share of the climb's rate the craft has now (1 all of it).
  */
-export function padAsk(asked: number | null, drive: number, dt: number, speed: number, top: number): number {
+export function padAsk(asked: number | null, drive: number, dt: number, speed: number, top: number, climb = 1): number {
   const d = Math.max(0, Math.min(0.25, Number.isFinite(dt) ? dt : 0))
   const v = Math.max(0, Number.isFinite(speed) ? speed : 0)
   let a = asked === null || !Number.isFinite(asked) ? v : asked
   const k = clamp(drive, -1, 1)
   if (k > 0) {
     const want = top * k
-    const rate = T.climb.from + (T.climb.to - T.climb.from) * k
+    // `climb`: the share of CLIMB's rate the craft has now (APSIS's FLOAT HEIGHT: hover/technique.ts heightAccel).
+    const rate = (T.climb.from + (T.climb.to - T.climb.from) * k) * clamp(climb, 0, 1)
     a = a < want ? Math.min(want, a + rate * d) : Math.max(want, a - T.coast.ease * d)
   } else {
     a = Math.max(0, a - T.coast.decel * d)

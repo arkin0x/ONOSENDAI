@@ -138,10 +138,12 @@ describe('APSIS: FLOAT HEIGHT', () => {
     expect(ride(256, -dip1024).launch).toBe(0)
   })
 
-  it('keeps its full top speed only low', () => {
+  // No top speed by height since 2027-01-02 (owner: "instead of a speed cap though, high float should reduce
+  // acceleration"): the height costs acceleration (floatAccel.test.ts), never the speed on the flat.
+  it('keeps its full top speed at every height', () => {
     pickHoverTune('apsis'); techniqueReset()
     hoverExtra.height = 1
-    expect(ride(256, 0).keep).toBeLessThan(1)
+    expect(ride(256, 0).keep).toBe(1)
     techniqueReset(); hoverExtra.height = 0
     expect(ride(256, 0).keep).toBe(1)
   })

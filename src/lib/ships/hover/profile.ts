@@ -29,8 +29,10 @@ export interface HoverExtras {
   readonly drift?: { readonly grip: number; readonly brakeGrip: number; readonly pivotDeg: number; readonly maxSlipDeg: number; readonly slipCost: number; readonly movingAt: number }
   /**
    * FLOAT HEIGHT, set in flight between floatControl's min and max (0 to 1 of the way): `rateS` seconds bottom to top,
-   * `start` where it begins. The steering is `steerLow` of its own at the lowest, `steerHigh` at the highest; the top
-   * speed all of it at the lowest, `topHigh` at the highest. A dip's squeeze (gibsons a second per second) sinks the
+   * `start` where it begins. The steering is `steerLow` of its own at the lowest, `steerHigh` at the highest; the
+   * acceleration all of it at the lowest, `accelHigh` of it at the highest, falling with the square of the height (none
+   * lost low, a clear loss high); the top speed the same at every height (owner, 2027-01-02: "instead of a speed cap
+   * though, high float should reduce acceleration"; `topHigh` 0.9 was, a cap that fought the throttle). A dip's squeeze (gibsons a second per second) sinks the
    * cushion by itself over `stiff`: past the float it bottoms out, costing `bottomCost` of the speed a second. A crest's
    * lift past the hold (`holdLow` at the lowest, `holdHigh` at the highest) launches it at `launchK` of the excess, at
    * most `launchMost` gibsons a second. With `holdKnee`, the hold stays at `holdLow` to `holdKnee - holdWidth` and falls
@@ -39,7 +41,7 @@ export interface HoverExtras {
    * the crest takes, by the height), so a higher float follows the bumps less tightly before it lets go.
    */
   readonly height?: {
-    readonly rateS: number; readonly start: number; readonly steerLow: number; readonly steerHigh: number; readonly topHigh: number
+    readonly rateS: number; readonly start: number; readonly steerLow: number; readonly steerHigh: number; readonly accelHigh: number
     readonly stiff: number; readonly bottomCost: number; readonly holdLow: number; readonly holdHigh: number; readonly launchK: number; readonly launchMost: number
     readonly holdKnee?: number; readonly holdWidth?: number; readonly crestRise?: number
   }

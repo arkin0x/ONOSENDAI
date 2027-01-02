@@ -8,6 +8,8 @@
  *   controls   a desk: the menu's Controls panel, the seat's keys under the craft's name, H among them
  *   on-curl    DRIVE locked at full (Shift held on a desk, the lever pushed past full on a phone), then off the deck onto
  *              the curl at 250 and back, APSIS at its lowest float: throttle 1.0 and locked every sample, no bottoming out
+ *   speed      the speedometer's digits against the ride's own speed, flat out on the straight; APSIS at its highest
+ *              float still reaches 256 (high-float-256), slower
  *   seat       the seat view parked
  * In LOCAL with a throwaway key; every socket is answered here, so nothing reaches a relay.
  * Usage: node scripts/racer-r6-shots.mjs [http://localhost:5311/] [out dir]; SHOT_SCREEN=412x915 (or 1440x900);
@@ -185,6 +187,8 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name ==
     await page.keyboard.up('ShiftLeft')
   }
   check(name, 'DRIVE locked at full', (await lk()).locked, JSON.stringify(await lk()))
+  // Up to speed first (the speed asked climbs at CLIMB's rate once locked), so the run starts flat out.
+  await until((s) => s.v >= 240, 45000)
   await page.evaluate(async () => {
     const te = await import('/src/lib/ships/hover/technique.ts')
     te.heightIn.to = null; te.hoverExtra.height = 0
@@ -196,19 +200,39 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name ==
   })
   const trace = []
   let turned = false, shotCurl = false
-  for (const t0 = Date.now(); Date.now() - t0 < 9000; ) {
+  for (const t0 = Date.now(); Date.now() - t0 < 15000; ) {
     const x = await lk()
     trace.push(x)
-    if (!turned && x.w > 40) { turned = true; await page.evaluate(async () => { (await import('/src/scene/trackRide.ts')).track.rider.psi = -0.14 }) }
+    // The pilot's line held: out at 8 degrees until past 40 across, then back at 8 degrees until the deck's middle.
+    if (!turned && x.w > 40) turned = true
+    await page.evaluate(async (back) => { (await import('/src/scene/trackRide.ts')).track.rider.psi = back ? -0.14 : 0.14 }, turned)
     if (turned && !shotCurl) { shotCurl = true; await shot('on-curl') }
     if (turned && x.w < 2) { await page.evaluate(async () => { (await import('/src/scene/trackRide.ts')).track.rider.psi = 0 }); trace.push(await lk()); break }
-    await page.waitForTimeout(80)
+    await page.waitForTimeout(40)
   }
   const most = Math.max(...trace.map((x) => x.w)), low = Math.min(...trace.map((x) => x.v))
   console.log(`[${name}] off the deck`, JSON.stringify(trace))
   check(name, 'went onto the curl (past 24) and back to the deck', most > 36 && trace.at(-1).w < 4, `most ${most}, end ${trace.at(-1).w}`)
   check(name, 'throttle 1.0 and locked every sample there and back', trace.every((x) => x.locked && x.drive === 1), JSON.stringify(trace.filter((x) => !x.locked || x.drive !== 1)))
   check(name, 'never bottomed out on the curl, the speed kept', trace.every((x) => x.bottom === 0) && low > 235, `lowest ${low}`)
+  // The speedometer reads the speed the craft moves at (the owner's cue): its digits against the ride's own speed.
+  const readout = () => page.evaluate(async () => { const n = document.querySelector('.ship-speed__n'); const tr = (await import('/src/scene/trackRide.ts')).track; return { shown: n ? parseInt(n.textContent.replace(/[^0-9]/g, ''), 10) : NaN, v: tr.rider.v } })
+  const straight = (v) => page.evaluate(async (v) => { const tr = await import('/src/scene/trackRide.ts'); const t = tr.track, c = t.course, r = t.rider; const pl = c.placed.find((q) => q.def.id === 'HV-ST-1024'); r.mode = 'road'; r.face = 'top'; r.piece = pl.index; r.s = 40; r.w = 0; r.psi = 0; if (v !== null) r.v = v; t.paused = false }, v)
+  await straight(null)
+  await page.waitForTimeout(600)
+  const reads = []
+  for (let k = 0; k < 10; k++) { reads.push(await readout()); await page.waitForTimeout(150) }
+  check(name, 'the speedometer reads the speed it moves at (within 3 g/s)', reads.filter((x) => Math.abs(x.shown - x.v) <= 3).length >= 8, JSON.stringify(reads.map((x) => [x.shown, +x.v.toFixed(1)])))
+  if (craft === 'apsis') {
+    // FLOAT HEIGHT at its highest: slower to climb, never capped: 256 on the readout and in fact.
+    await page.evaluate(async () => { const te = await import('/src/lib/ships/hover/technique.ts'); te.heightIn.to = null; te.hoverExtra.height = 1 })
+    await straight(190)
+    let top = { shown: 0, v: 0 }
+    for (const t0 = Date.now(); Date.now() - t0 < 6000; ) { top = await readout(); if (top.v >= 255 && top.shown >= 255) break; await page.waitForTimeout(100) }
+    check(name, 'at the highest float it still reaches 256, and reads it', top.v >= 255 && top.shown >= 254, JSON.stringify(top))
+    await shot('high-float-256')
+    await page.evaluate(async () => { (await import('/src/lib/ships/hover/technique.ts')).hoverExtra.height = 0.4 })
+  }
   await view(false)
   await page.waitForTimeout(2000)
   await shot('seat')

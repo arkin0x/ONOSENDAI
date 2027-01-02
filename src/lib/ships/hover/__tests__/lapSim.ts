@@ -14,7 +14,8 @@ import { steerRate } from '../../ground/ride'
 import { hoverAuto, hoverFrame, hoverKeys, hoverReset } from '../../undertow/hover'
 import { undertowLive } from '../../undertow/state'
 import { hoverTuneOf, setHoverTuneForTest, type HoverTune } from '../profile'
-import { hoverAfter, hoverExtra, hoverLaunch, techniqueReset } from '../technique'
+import { padAsk } from '../../undertow/pad'
+import { heightAccel, hoverAfter, hoverExtra, hoverLaunch, techniqueReset } from '../technique'
 import { seatSteer, SIM_DT, holdTurn } from './turnSim'
 
 const chan = pieceDef('HV-ST-256').sec
@@ -148,7 +149,7 @@ export function lapSim(id: string, def: CourseDef, opts: { top?: number; most?: 
     const hv = hoverFrame(SIM_DT, steer, steerRate(steer, v, ride), true, brake, Math.abs(steer) >= 0.995 ? over : 0)
     mostYaw = Math.max(mostYaw, Math.abs(hv.yaw))
     const ev = stepRider(c, index, r, SIM_DT, {
-      target: hv.full > 0.5 ? 0 : Math.min(top, need), accel: 40, decel: Math.max(22, hv.full * t.fullBrake), yawRate: hv.yaw,
+      target: hv.full > 0.5 ? 0 : Math.min(top, need), accel: 40 * (opts.technique ? heightAccel(hoverExtra.height, t) : 1), decel: Math.max(22, hv.full * t.fullBrake), yawRate: hv.yaw,
       push: steer, laneOn: false, laneStrength: 1, jump: opts.technique ? hoverLaunch.next : 0, top, hover,
     }, time)
     if (hv.scrub > 0) r.v *= 1 - hv.scrub
@@ -187,3 +188,18 @@ export function lapSim(id: string, def: CourseDef, opts: { top?: number; most?: 
 
 export const TIDEWAY_DEF = TIDEWAY
 export { HV_HALF }
+
+/** Seconds from rest to `to` g/s at height share `x`, the drive locked at full. */
+export function restTo(x: number, to = 255.5): number {
+  const t = hoverTuneOf('apsis')!
+  setHoverTuneForTest(t)
+  const share = heightAccel(x, t), dt = 1 / 60
+  let asked: number | null = null, v = 0, time = 0
+  while (v < to && time < 60) {
+    asked = padAsk(asked, 1, dt, v, 256, share)
+    v += Math.max(-t.coast.decel * dt, Math.min(Math.max(t.stageAccel, t.climb.to) * share * dt, asked - v))
+    time += dt
+  }
+  setHoverTuneForTest(null)
+  return time
+}

@@ -31,7 +31,7 @@ import { undertowLive } from '../lib/ships/undertow/state'
 // The seated hovercraft's knobs (UNDERTOW's, APSIS's or NOCTURNE's: lib/ships/hover/profile.ts, set by hover/sync.ts), read live.
 import { HOVER } from '../lib/ships/hover/profile'
 import '../lib/ships/hover/sync'
-import { hoverAfter, hoverJumps, hoverLaunch } from '../lib/ships/hover/technique'
+import { hoverAccelShare, hoverAfter, hoverJumps, hoverLaunch } from '../lib/ships/hover/technique'
 import { UNDERTOW_SCALE, UNDERTOW_SPAN } from '../lib/ships/undertow/look'
 import { edgeL, edgeR } from '../lib/track/pieces'
 import { surfAt, freshSurf } from '../lib/track/surface'
@@ -312,7 +312,8 @@ function stepRide(dt: number): void {
   const asked = open ? Math.max(0, Math.min(shipDrive.cruise, shipDrive.cap)) : 0
   const events = stepRider(c, track.index, track.rider, dt, {
     target: hv && hv.full > 0.5 ? 0 : asked,
-    accel: Math.max(1, shipDrive.accel),
+    // APSIS's FLOAT HEIGHT: less acceleration high (hover/technique.ts heightAccel), out of a corner as off the line.
+    accel: Math.max(1, shipDrive.accel * (g.hover ? hoverAccelShare() : 1)),
     decel: Math.max(1, shipDrive.decel, fullBrake),
     yawRate: hv ? hv.yaw : steerYaw,
     // A hovercraft in the air turns on its airbrakes alone (lib/ships/undertow/hover.ts yawAdd).
@@ -362,7 +363,6 @@ function stepRide(dt: number): void {
       return
     }
   }
-  trackHold.speed = track.rider.v
   if (g.hover) { undertowLive.scrape = track.rider.mode === 'road' ? hoverHit.scrape : 0; undertowLive.scrapeSide = hoverHit.scrapeSide }
   if (g.hover) hoverLook()
   // The seated craft's technique after the step (lib/ships/hover/technique.ts): the curve, bottoming out, a crest's launch, the soft float, the air's cost.
@@ -371,6 +371,10 @@ function stepRide(dt: number): void {
     track.rider.v *= after.keep
     hoverLaunch.next = after.launch
   }
+  // The speed as the craft keeps it this frame, after everything that cost it (the speedometer's and the sound's): read
+  // before the technique's cost it showed the speed the throttle had just given back (owner, 2027-01-02: "I don't think
+  // the APSIS speedometer reflects the speed cap").
+  trackHold.speed = track.rider.v
   followWalker()
 }
 

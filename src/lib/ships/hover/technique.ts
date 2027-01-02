@@ -70,11 +70,19 @@ export function heightFloat(x: number, t: HoverTune = HOVER): number {
   return c.min + (c.max - c.min) * clamp(x, 0, 1)
 }
 
-/** FLOAT HEIGHT's share of the top speed at height share `x`: all of it at the lowest. */
-export function heightTop(x: number, t: HoverTune = HOVER): number {
+/**
+ * FLOAT HEIGHT's share of the acceleration at height share `x`: all of it at the lowest, `accelHigh` at the highest,
+ * by the square of the height (so the low half loses little). 1 for a craft with no FLOAT HEIGHT.
+ */
+export function heightAccel(x: number, t: HoverTune = HOVER): number {
   const h = t.height
-  return h ? 1 - (1 - h.topHigh) * clamp(x, 0, 1) : 1
+  if (!h) return 1
+  const k = clamp(x, 0, 1)
+  return 1 - (1 - h.accelHigh) * k * k
 }
+
+/** The seated craft's acceleration share now (its FLOAT HEIGHT where it stands; 1 with none). */
+export const hoverAccelShare = (): number => heightAccel(hoverExtra.height)
 
 /** FLOAT HEIGHT's share of the steering at height share `x`. */
 export function heightSteer(x: number, t: HoverTune = HOVER): number {
@@ -222,9 +230,6 @@ export function hoverAfter(dt: number, r: RiderNow): { keep: number; launch: num
     // low, I fall through the underside of the corkscrew").
     const upright = Number.isFinite(r.up[1]) && r.up[1] > UPRIGHT && !(live.wall > 0)
     if (road && upright && press < 0 && -press > hold) launch = Math.min(h.launchMost, (-press - hold) * h.launchK)
-    // The top speed the height allows: anything over it eases down.
-    const cap = t.top * heightTop(x, t)
-    if (v > cap) keep *= 1 - clamp(((v - cap) / Math.max(1, v)) * 2 * d, 0, 1)
     hoverExtra.float = travel
     // Drawn never under the lowest float there is (a dip's squat and the speed's sink show as the sparks and the scrape,
     // never as the hull in the track), and lifted on a wall's curl, where the hull's wide rear would cut into the curve.

@@ -62,7 +62,7 @@ import { engineRunning, ignite } from '../lib/ships/ignition'
 import { EMPTY_CRAWL, EMPTY_DECEL } from '../lib/ships/fuel'
 import { askedSpeed, bandEase, bandLocks, springEase, axisFrame, newAxis } from '../lib/ships/analogThrottle'
 import { hover, hoverKeys } from '../lib/ships/undertow/hover'
-import { heightIn } from '../lib/ships/hover/technique'
+import { heightIn, hoverAccelShare } from '../lib/ships/hover/technique'
 import { hoverDrive, hoverLockFrame, hoverPad, padAsk, padDrives } from '../lib/ships/undertow/pad'
 import { undertowLive } from '../lib/ships/undertow/state'
 import { accelFrame, chaseStep, fanOpen, fansStep, freshAccel, freshChase, leanStep, leanTarget, ridePitch, steerRate, tanHalfFor, wellSteerRate } from '../lib/ships/ground/ride'
@@ -564,7 +564,8 @@ function groundFrame(dt: number): void {
     // The top detent (lib/ships/undertow/pad.ts hoverLock): W or Shift held at full long enough locks; S lets go.
     if (open) hoverLockFrame(dt, useShipAccel.getState().on)
     const d = hoverDriveNow()
-    accel.asked = padAsk(accel.asked, open && engineRunning() ? d : Math.min(0, d), dt, speed, k.burn)
+    // APSIS's FLOAT HEIGHT climbs slower high (hover/technique.ts heightAccel); 1 on the others.
+    accel.asked = padAsk(accel.asked, open && engineRunning() ? d : Math.min(0, d), dt, speed, k.burn, hoverAccelShare())
   }
   const stage = padded ? null : accelFrame(accel, open && useShipAccel.getState().on && engineRunning(), dt, speed, askedSpeed(k.steps, s.step, s.ease, !!k.analog), k.steps, g)
   if (stage !== null) {

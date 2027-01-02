@@ -250,7 +250,7 @@ export const trackBuilder = {
     const r = importTrack(text)
     if (!r.ok) return r.error
     const s = useTrackBuilder.getState()
-    commit(r.build, { open: true, sheet: null, cursor: null, group: 'road', item: builderKit(r.build.kit).items[0]?.id ?? null, relay: s.relay + 1, history: [] }, false)
+    commit(r.build, { open: true, sheet: null, cursor: null, group: 'road', item: builderKit(r.build.kit).items[0]?.id ?? null, flip: false, mirror: false, roll: 0, relay: s.relay + 1, history: [] }, false)
     return null
   },
   text(): string {

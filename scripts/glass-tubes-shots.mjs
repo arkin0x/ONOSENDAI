@@ -13,7 +13,8 @@
  *   v-lap            ACCEL held from the gate: a whole lap, timed at the gate
  * In LOCAL with a throwaway key; every socket is answered here, so nothing reaches a relay.
  * Usage: node scripts/glass-tubes-shots.mjs [http://localhost:5311/] [out dir]; SHOT_SCREEN=412x915 (or 1440x900);
- * SHOT_PIECES=0 skips the piece by piece frames.
+ * SHOT_PIECES=0 skips the piece by piece frames, SHOT_PIECES=0-18 takes only those (by their place in the palette);
+ * SHOT_RIDE=0 skips ROLL, REFRACTOR and the ride.
  */
 import { chromium } from 'playwright'
 import { mkdirSync } from 'node:fs'
@@ -134,11 +135,14 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name ==
   await shot('01-palette')
 
   // ---- every piece: its ghost, then placed
+  const range = /^(\d+)-(\d+)$/.exec(process.env.SHOT_PIECES ?? '')
+  const from = range ? +range[1] : 0, to = range ? +range[2] : items.length - 1
   if (process.env.SHOT_PIECES !== '0') {
     let group = null
-    for (const it of items) {
+    for (const it of items.slice(from, to + 1)) {
       if (group !== it.group) { await tap(says('tb-group', it.group)); group = it.group; await page.waitForTimeout(300) }
-      await tap(['tb-thumb', null, it.name])
+      // A group opens on its first piece already picked: tapped again it would be placed.
+      if ((await state()).item !== it.id) await tap(['tb-thumb', null, it.name])
       await page.waitForTimeout(1600)
       const g = await ghostGlass(), sg = await state()
       check(name, `${it.id}: picked, its glass ghosted before it is placed`, sg.item === it.id && g.ghost && g.sheets > 0 && g.verts > 0 && g.shown, JSON.stringify({ item: sg.item, ...g }))
@@ -153,6 +157,7 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name ==
     }
   }
 
+  if (process.env.SHOT_RIDE === '0') { console.log(`[${name}] events answered at the socket here (none reached a relay): ${sent}`); await ctx.close(); continue }
   // ---- ROLL: a turn rolled a quarter round the ring
   await tap(says('tb-group', 'TURNS'))
   await page.waitForTimeout(300)

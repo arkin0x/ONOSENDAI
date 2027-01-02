@@ -39,6 +39,9 @@ function todo(kit: KitId): Array<{ id: string; steps: ReturnType<typeof itemStep
   return out
 }
 
+/** Whether a kit has thumbnails still to make. */
+export const thumbsLeft = (kit: KitId): boolean => todo(kit).length > 0
+
 /** A few more of a kit's thumbnails, this frame (none once all are made). */
 export function renderThumbs(gl: WebGLRenderer, kit: KitId): void {
   const list = todo(kit)

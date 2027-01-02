@@ -433,11 +433,12 @@ export function Targets({ targets }: Props): JSX.Element {
         }
       }
 
-      // The HUD target on screen (a saved chunk, place or well) keeps its name readable: left of its circle when the right
-      // would touch another marker or the screen's side, and back only once the right is well clear.
+      // A target on screen keeps its name readable: left of its circle when the right would touch another marker or the
+      // screen's side, and back only once the right is well clear. Every target, not only the HUD's own (a saved chunk,
+      // place or well): the Earth's ran off a narrow phone's side (owner, 2027-01-02, a vehicle's HUD).
       for (let i = 0; i < n; i++) {
-        const plan = list[i], { m, s } = plan
-        if (!plan.shown || plan.under || !hudChosen(s.chosen) || !Number.isFinite(plan.px) || !Number.isFinite(plan.py)) { m.left = false; continue }
+        const plan = list[i], { m } = plan
+        if (!plan.shown || plan.under || !Number.isFinite(plan.px) || !Number.isFinite(plan.py)) { m.left = false; continue }
         const near: Box[] = []
         for (let j = 0; j < n; j++) {
           const o = list[j]

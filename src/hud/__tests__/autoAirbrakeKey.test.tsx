@@ -24,7 +24,7 @@ vi.hoisted(() => {
 vi.mock('../../terrain/HeldCompiler', () => ({ HeldCompiler: () => null }))
 
 import { renderToStaticMarkup } from 'react-dom/server'
-import { RacerMiddle } from '../HoverPads'
+import { HoverUnder } from '../HoverPads'
 import { autoAirbrakeOn, resetAutoAirbrakeForTest } from '../../store/autoAirbrake'
 import { setFingerInput } from '../../hooks/useFingerInput'
 import { walkKeyDown, walkKeyUp } from '../../hooks/useKeyboard'
@@ -37,7 +37,7 @@ const press = (code: string, repeat = false): boolean => {
   walkKeyUp(code)
   return handled
 }
-const switchHtml = (kind: string): string => renderToStaticMarkup(<RacerMiddle kind={kind} />)
+const switchHtml = (kind: string): string => renderToStaticMarkup(<HoverUnder kind={kind} />)
 
 beforeEach(() => {
   resetAutoAirbrakeForTest()

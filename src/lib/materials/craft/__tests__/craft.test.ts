@@ -152,7 +152,7 @@ describe('its shaders', () => {
   const shaders = [...text.matchAll(/\/\* glsl \*\/ `([\s\S]*?)\n`/g)].map((m) => m[1])
 
   it('leave with numbers only', () => {
-    expect(shaders).toHaveLength(4)
+    expect(shaders).toHaveLength(5)
     const all = shaders.join('\n')
     expect(all.match(/gl_FragColor = .*/g)).toEqual(['gl_FragColor = vec4(sound(col), sound(alpha));', 'gl_FragColor = vec4(sound(col), sound(a));', 'gl_FragColor = vec4(0.0, 0.0, 0.0, sound(a));', 'gl_FragColor = vec4(sound(col), sound(a));'])
     expect(all).not.toMatch(/\bnormalize\(/)

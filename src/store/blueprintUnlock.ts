@@ -5,7 +5,7 @@
  *
  * Every blueprint obtained raises one here (owner, 2026-12-16): the game's own the moment they are granted
  * (lib/blueprint/gameBlueprint.ts), and a card found in a chest, behind a door, in a bag or a feed the moment it is
- * taken into OBTAINED (store/useBlueprints.ts addFound). Once each: a card already held is never granted or taken
+ * taken into ALL (store/useBlueprints.ts addFound). Once each: a card already held is never granted or taken
  * again, so nothing is raised on a reload, and a row key raised once on this
  * page is never raised twice. Those earned at the same moment (one `batch`: the game's gifts due together, a TAKE ALL)
  * are one notice for all of them (inOneNotice), opened or put away together; the catch-up's keep a chip each, as the
@@ -176,7 +176,7 @@ export function batchBlueprintUnlocks(): () => void {
 /**
  * THE CATCH-UP (owner, 2026-12-16: "let's give existing users with existing blueprints the juice for found blueprints,
  * don't want them to miss out"). The first time an identity is in normal play on this device with this version, each
- * blueprint it already holds in OBTAINED, and each of the game's own it was already given, has its moment once: the
+ * blueprint it already holds in ALL, and each of the game's own it was already given, has its moment once: the
  * tools first, then the most recent of the rest, oldest first, CATCH_UP_MAX in all. Then a marker is kept for that identity on this device
  * (CATCH_UP_KEY), so it never runs again, here or after a reload. A card whose moment was raised live before the
  * catch-up ran (earned during the tour, say) is remembered beside it and left out.

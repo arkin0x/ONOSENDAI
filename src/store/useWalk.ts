@@ -157,6 +157,7 @@
  * open segment with the queue.
  */
 
+import { askJump } from '../lib/ships/ground/jumpAsk'
 import { rideUnderWay } from './rideRun'
 import { create } from 'zustand'
 import { estimateHopCost } from 'cyberspace-core'
@@ -608,6 +609,9 @@ export const useWalk = create<WalkState>((set, get) => ({
     const cs = useCyberspace.getState()
     if (!cs.walking || !cs.atHead()) return
     walkPressed()
+    // JUMP, heard by a ground vehicle's ride before anything here can refuse it (lib/ships/ground/jumpAsk.ts): the bike
+    // leaps for the press even while the walker is still in the air or waits for walls.
+    if (name === 'up' && get().gravity) askJump()
     // A press waiting for walls on their way (waitedForWalls) goes first; a
     // held key's repeats meanwhile are not stacked behind it.
     if (againWhenBuilt) return

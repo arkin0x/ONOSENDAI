@@ -55,6 +55,7 @@ import { walkInputOpen } from '../store/walkInput'
 import { extraWallsChanged, setExtraWalls, type WallItem } from '../store/walkWalls'
 import { fluidMotion } from '../store/walkFluid'
 import { JUMP_SPEED } from '../store/walkGravity'
+import { jumpAsk } from '../lib/ships/ground/jumpAsk'
 import { followCam } from './followCam'
 
 /**
@@ -208,6 +209,9 @@ function startRide(o: Over): void {
   trackHold.speed = r.v
   trackHold.jump = false
   cam.fresh = true
+  // A JUMP pressed before the ride began is never a leap in it.
+  jumpSeen = jumpAsk.n
+  fallSince = null
 }
 
 function endRide(): void {
@@ -285,6 +289,12 @@ export function trackLapNow(): { riding: boolean; now: number | null; last: numb
 // ---------------------------------------------------------------- each frame
 
 let fellBefore = false
+/** The bike's leaps off the deck for JUMP so far, for a picture run's log. */
+export const rideLeaps = { n: 0 }
+/** The JUMP presses the ride has answered (lib/ships/ground/jumpAsk.ts). */
+let jumpSeen = 0
+/** When the walker's present fall began, on the ride's clock; null on its feet. */
+let fallSince: number | null = null
 /** Whether the bike's time in the air began with JUMP (not off a lip). */
 let leaptOff = false
 
@@ -295,12 +305,14 @@ function stepRide(dt: number): void {
   if (!g || !track.index) return
   const open = walkInputOpen()
   const speed = track.rider.v
-  // JUMP is the walk's own: the walker, held where it sat, leaps in place, and the bike leaps off the course.
-  // Only a jump (the walk's fall that began rising): a walker that merely fell is never taken for JUMP. With gravity
-  // wells holding the walker there is no fall: JUMP's press is kept for the course (lib/track/hold.ts jump).
-  const wellJump = trackHold.jump
-  trackHold.jump = false
-  const jumped = wellJump || (walkFall.active && !fellBefore && !!fallState()?.rose)
+  // JUMP is the walk's own press: the walker leaps in place as it can, and the bike leaps off the course for every press
+  // (lib/ships/ground/jumpAsk.ts), whatever the walker did with it (owner, 2027-01-01: "JUMP stops working after a
+  // while": the bike leapt only when the walker's own jump began, so a walker still in the air from the last one, or
+  // left behind the bike, made every press nothing). A walker that merely fell is never taken for JUMP.
+  const jumped = jumpAsk.n !== jumpSeen
+  jumpSeen = jumpAsk.n
+  if (walkFall.active && !fellBefore) fallSince = track.clock
+  if (!walkFall.active) fallSince = null
   fellBefore = walkFall.active
   const roadBefore = track.rider.mode === 'road'
   // A hovercraft (UNDERTOW, lib/ships/undertow/hover.ts): its airbrakes and the path lagging the nose; the full brake.
@@ -334,7 +346,7 @@ function stepRide(dt: number): void {
   // The bike's own air carries its sounds (lib/ships/flight.ts airCarrier; owner, 2026-12-31): one takeoff, one jump
   // sound and one landing, whatever the walker under it does while it flies (a held JUMP hops it again).
   const inAir = track.rider.mode !== 'road'
-  if (inAir && roadBefore) leaptOff = jumped && open
+  if (inAir && roadBefore) { leaptOff = jumped && open; if (leaptOff) rideLeaps.n++ }
   if (!inAir) leaptOff = false
   airCarrier.on = true
   airCarrier.air = inAir
@@ -432,6 +444,8 @@ function hoverLook(): void {
 
 /** How often the walker is set down where the bike is, seconds at the most. */
 export const WALKER_EVERY_S = 0.1
+/** The longest a walker's jump may stay in the air, seconds, the bike on the deck, before it is set down under the bike. */
+export const WALKER_FALL_MAX_S = 1.5
 /** The least the deck's up may share with the course's up for the walker to be set down on it (cos 45 degrees). */
 export const WALKER_UP_MIN = Math.SQRT1_2
 /** The walker's settings down on the course, for a picture run's log: taken and refused. */
@@ -450,7 +464,11 @@ const wOff = [0, 0, 0]
  */
 function followWalker(): void {
   const r = track.rider, l = track.laid
-  if (!l || r.mode !== 'road' || walkFall.active) return
+  if (!l || r.mode !== 'road') return
+  // A walker's jump still in the air WALKER_FALL_MAX_S after it began, the bike long back on the deck: set down under
+  // the bike again (placeWalker ends the fall), never left ever farther behind (the JUMP probe, 2027-01-01: a walker
+  // 40 gibsons back, still falling nine seconds on). Any other fall waits for its landing, as ever.
+  if (walkFall.active && !(fallState()?.rose && fallSince !== null && track.clock - fallSince > WALKER_FALL_MAX_S)) return
   // Only on a deck the walker can stand on under its own down (within about 45 degrees of the course's up): set down
   // on a loop's side or its top, the walker fell, and the fall was taken for JUMP (owner, 2026-12-31: "the bike does
   // an odd spin while I'm going around the loop"). Round a loop it waits for the far side.

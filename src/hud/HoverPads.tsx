@@ -9,25 +9,25 @@
  *
  * | Pad | Where | What a thumb does |
  * |---|---|---|
- * | STEER | the left, where the throttle lever stands | lands anywhere on it and slides left or right: the steering, analog, as far as it slides (store/useShip.ts pushSide). Past 90% of the slide the airbrake on that side eases open (lib/ships/undertow/hover.ts) |
- * | DRIVE | the right, where ACCEL stood | lands anywhere and slides up: the speed asked, that share of the top; let go, it coasts; slides down: both airbrakes, the brake, the harder the further (lib/ships/undertow/pad.ts) |
+ * | STEER | the bottom left, where the Cyber Hornet's STEER stands | lands anywhere on it and slides left or right: the steering, analog, as far as it slides (store/useShip.ts pushSide). Past 90% of the slide the airbrake on that side eases open (lib/ships/undertow/hover.ts) |
+ * | DRIVE | the right, where the Hornet's lever stands | lands anywhere and slides up: the speed asked, that share of the top; let go, it coasts; slides down: both airbrakes, the brake, the harder the further (lib/ships/undertow/pad.ts) |
+ * | AUTO AIRBRAKE | right under DRIVE, in the Hornet's JUMP's place (HOVER_UNDER) | a tap turns it on or off (store/autoAirbrake.ts) |
+ * | LOOK | the shared racer LOOK in the 3D compass's place at the top right (hud/RacerPads.tsx RacerLook; hud/VehicleHud.tsx) | a drag turns the head, never the craft (lib/ships/rideLook.ts) |
  *
- * | LOOK | inboard of DRIVE, its foot on DRIVE's foot | a drag turns the head, never the craft (lib/ships/rideLook.ts) |
- *
- * One cluster on the right, LOOK and DRIVE, the same chamfered violet plates, the same gap between them (owner,
- * 2027-01-01: "look sphere and jump button are in awkward places. they look like accidents"; "look sphere should be
- * styled with the ship"). No JUMP in a hovercraft (lib/ships/undertow/tune.ts jump). The brake in the airbrakes' amber.
+ * A vehicle's HUD as the Hornet has it (owner, 2027-01-02: "LOOK sphere replaces 3D compass in cyberbike and
+ * hovercrafts. size it down if needed. auto airbrake can go under throttle. size down throttle if needed"): the hotbar,
+ * MAIN's bottom row and the compass gone, EXIT a chip at the top left, VIEW and the speed from behind round the bike
+ * (hud/vehicleLayout.ts). DRIVE is drawn shorter where the column has no room for it under LOOK (driveHeight), its
+ * thumb's travel the same. No JUMP in a hovercraft (lib/ships/undertow/tune.ts jump). The brake in the airbrakes' amber.
  * No hint text.
  */
 
-import { useEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from 'react'
+import { useCallback, useEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from 'react'
 import { pushSide, shipThumb } from '../store/useShip'
 import { hoverDrive, hoverPad, hoverPadLet, padDriveMove, padShare } from '../lib/ships/undertow/pad'
 import { shipFlight } from '../lib/ships/flight'
-import { sphereRadPerPx } from '../lib/walkLook'
-import { rideLookBy, rideLookLet } from '../lib/ships/rideLook'
 import { Key } from '../terrain/TerrainKey'
-import { OrbitSphere } from './ui/OrbitSphere'
+import { SW_NARROW, useNarrow } from './RacerPads'
 import { heightIn, hoverExtra } from '../lib/ships/hover/technique'
 // The seated craft's knobs (UNDERTOW's, APSIS's or NOCTURNE's: lib/ships/hover/profile.ts), read live.
 import { HOVER as T } from '../lib/ships/hover/profile'
@@ -37,8 +37,6 @@ import { useFingerInput } from '../hooks/useFingerInput'
 import { useCover } from '../hooks/useCover'
 
 const plate = (w: number, h: number): string => `26,2 ${w - 26},2 ${w - 14},14 ${w - 14},${h - 14} ${w - 26},${h - 2} 26,${h - 2} 14,${h - 14} 14,14`
-/** A plate filling its box to 2 px of every edge (LOOK), chamfered as the others are. */
-const platePx = (w: number, h: number): string => `14,2 ${w - 14},2 ${w - 2},14 ${w - 2},${h - 14} ${w - 14},${h - 2} 14,${h - 2} 2,${h - 14} 2,14`
 
 /** A value read every frame while `on` (the keys' steer, the throttle set), as state only when it moves. */
 function useFrameValue(read: () => number, on: boolean): number {
@@ -148,7 +146,9 @@ export function HoverSteerPad({ finger = true, rgb }: RacerPadProps): JSX.Elemen
   // The float as it is (the thumb's, or Space and C's), 0 lowest to 1 highest.
   const level = useFrameValue(() => hoverExtra.height, floats)
   const H = floats ? FH : SH
-  const mid = SW / 2, reach = mid - 34
+  // As narrow as the Cyber Hornet's STEER on a narrow phone (hud/RacerPads.tsx SW_NARROW), VIEW standing between.
+  const sw = useNarrow() ? SW_NARROW : SW
+  const mid = sw / 2, reach = mid - 34
   // The float's way down the pad: the handle's line from the low mark to the high one.
   const hiY = 46, loY = H - 66
   const y = floats ? loY + (hiY - loY) * Math.max(0, Math.min(1, level)) : SH / 2 - 6
@@ -161,13 +161,13 @@ export function HoverSteerPad({ finger = true, rgb }: RacerPadProps): JSX.Elemen
     return <line key={i} className={`hoversteer__rung${level >= k - 0.02 ? ' is-lit' : ''}`} x1={x - 3 - 2 * k} y1={yy} x2={x + 3 + 2 * k} y2={yy} />
   })
   return (
-    <div ref={cover} className={`hoverpad hoversteer${floats ? ' hoversteer--float' : ''}${t.held ? ' is-held' : ''}`} style={{ width: SW, height: H, ...tone(rgb) }} role="slider" aria-orientation="horizontal" aria-label={floats ? 'Steer, and the float up and down' : 'Steer'}
+    <div ref={cover} className={`hoverpad hoversteer${floats ? ' hoversteer--float' : ''}${t.held ? ' is-held' : ''}`} style={{ width: sw, height: H, ...tone(rgb) }} role="slider" aria-orientation="horizontal" aria-label={floats ? 'Steer, and the float up and down' : 'Steer'}
       aria-valuemin={-100} aria-valuemax={100} aria-valuenow={Math.round(steer * 100)} {...(floats ? { 'aria-valuetext': `steer ${Math.round(steer * 100)}, float ${Math.round(level * 100)}%` } : {})} {...noCallout} onPointerDown={t.down} onPointerMove={t.move}>
-      <svg className="hoverpad__face" viewBox={`0 0 ${SW} ${H}`} aria-hidden>
-        <polygon className="hoverpad__plate" points={plate(SW, H)} />
+      <svg className="hoverpad__face" viewBox={`0 0 ${sw} ${H}`} aria-hidden>
+        <polygon className="hoverpad__plate" points={plate(sw, H)} />
         {floats && <>
           <line className="hoverpad__track hoversteer__float" x1={mid} y1={hiY} x2={mid} y2={loY} />
-          <g className="hoversteer__ladder">{ladder(24)}{ladder(SW - 24)}</g>
+          <g className="hoversteer__ladder">{ladder(24)}{ladder(sw - 24)}</g>
         </>}
         <line className="hoverpad__track" x1={mid - reach} y1={y} x2={mid + reach} y2={y} />
         <line className="hoverpad__zero" x1={mid} y1={y - 9} x2={mid} y2={y + 9} />
@@ -188,6 +188,38 @@ export function HoverSteerPad({ finger = true, rgb }: RacerPadProps): JSX.Elemen
 }
 
 const DW = 122, DH = 236
+/** DRIVE never drawn shorter than this, px (its detent, the wedge and the brake bars still read). */
+export const DH_LEAST = 150
+/** Kept clear between DRIVE's top and LOOK's foot over it, px (styles.css --v-gap's size). */
+const UNDER_LOOK = 8
+/**
+ * DRIVE's height for a column whose foot is at `bottom` with LOOK's foot at `lookBottom` over it (both px from the
+ * window's top): DH where it fits, else just the room there is, never under DH_LEAST. Pure, asserted in tests.
+ */
+export function driveHeight(bottom: number, lookBottom: number | null): number {
+  if (lookBottom === null || !Number.isFinite(bottom) || !Number.isFinite(lookBottom)) return DH
+  return Math.max(DH_LEAST, Math.min(DH, Math.floor(bottom - lookBottom - UNDER_LOOK)))
+}
+/** How often DRIVE measures its room again, ms: LOOK and the column move as the screen turns. */
+const FIT_MS = 250
+/** DRIVE's height now, measured off the page: its own foot and LOOK's over it (only while riding a vehicle). */
+function useDriveHeight(el: { current: HTMLDivElement | null }): number {
+  const [h, setH] = useState(DH)
+  useEffect(() => {
+    const fit = (): void => {
+      const me = el.current
+      if (!me || !me.closest('.app--vehicle')) { setH(DH); return }
+      const look = document.querySelector('.racerpad.racerlook')?.getBoundingClientRect()
+      const r = me.getBoundingClientRect()
+      setH(driveHeight(r.bottom, look && look.width > 0 ? look.bottom : null))
+    }
+    fit()
+    const id = setInterval(fit, FIT_MS)
+    window.addEventListener('resize', fit)
+    return () => { clearInterval(id); window.removeEventListener('resize', fit) }
+  }, [el])
+  return h
+}
 /**
  * The right pad: the drive up, the brake down, and THE TOP DETENT over full (lib/ships/undertow/pad.ts hoverLock): pushed
  * on past full the handle drops into it and the drive stays at full with the thumb gone; a slide down lets it go.
@@ -195,6 +227,9 @@ const DW = 122, DH = 236
 export function HoverDrivePad({ finger = true, rgb }: RacerPadProps): JSX.Element {
   const [thumb, setDrive] = useState(0)
   const cover = useCover('right', true)
+  const me = useRef<HTMLDivElement | null>(null)
+  const dh = useDriveHeight(me)
+  const refs = useCallback((e: HTMLDivElement | null): void => { me.current = e; cover(e) }, [cover])
   useEffect(() => () => { hoverPad.drive = 0; hoverPad.driving = false }, [])
   const t = useThumb(
     (_dx, dy) => { const d = padDriveMove(-dy); shipThumb.on = true; setDrive(d) },
@@ -205,15 +240,15 @@ export function HoverDrivePad({ finger = true, rgb }: RacerPadProps): JSX.Elemen
   // full, the handle in the detent.
   const keyed = useFrameValue(hoverDrive, !t.held && !finger)
   const drive = t.held ? (locked && thumb >= 0 ? 1 : thumb) : locked ? 1 : finger ? 0 : keyed
-  const mid = DW / 2, zero = DH * 0.62, upReach = zero - 46, downReach = DH - 34 - zero, detentY = 24
+  const mid = DW / 2, zero = dh * 0.62, upReach = zero - 46, downReach = dh - 34 - zero, detentY = 24
   const hy = locked && drive >= 1 ? detentY : drive >= 0 ? zero - drive * upReach : zero - drive * downReach
   // The drive's wedge widening toward the top, filled to the thumb; the brake's bars under the line.
   const wedge = (to: number): string => { const w = (yy: number): number => 4 + ((zero - yy) / Math.max(1, upReach)) * 14; return `${mid - w(to)},${to} ${mid + w(to)},${to} ${mid + 4},${zero} ${mid - 4},${zero}` }
   return (
-    <div ref={cover} className={`hoverpad hoverdrive${t.held ? ' is-held' : ''}${drive < 0 ? ' is-brake' : ''}${locked ? ' is-locked' : ''}`} style={{ width: DW, height: DH, ...tone(rgb) }} role="slider" aria-orientation="vertical" aria-label="Drive and brake"
+    <div ref={refs} className={`hoverpad hoverdrive${t.held ? ' is-held' : ''}${drive < 0 ? ' is-brake' : ''}${locked ? ' is-locked' : ''}`} style={{ width: DW, height: dh, ...tone(rgb) }} role="slider" aria-orientation="vertical" aria-label="Drive and brake"
       aria-valuemin={-100} aria-valuemax={100} aria-valuenow={Math.round(drive * 100)} aria-valuetext={locked ? 'locked at full' : undefined} {...noCallout} onPointerDown={t.down} onPointerMove={t.move}>
-      <svg className="hoverpad__face" viewBox={`0 0 ${DW} ${DH}`} aria-hidden>
-        <polygon className="hoverpad__plate" points={plate(DW, DH)} />
+      <svg className="hoverpad__face" viewBox={`0 0 ${DW} ${dh}`} aria-hidden>
+        <polygon className="hoverpad__plate" points={plate(DW, dh)} />
         <polygon className="hoverpad__wedge" points={wedge(zero - upReach)} />
         {drive > 0 && <polygon className="hoverpad__wedge is-lit" points={wedge(hy)} />}
         <line className="hoverpad__zero" x1={mid - 14} y1={zero} x2={mid + 14} y2={zero} />
@@ -234,12 +269,6 @@ export function HoverDrivePad({ finger = true, rgb }: RacerPadProps): JSX.Elemen
   )
 }
 
-/**
- * LOOK in the seat, one of the cluster's plates (owner, 2027-01-01: "look sphere should be styled with the ship"): the
- * workshop's orbit ball drawn in UNDERTOW's violet inside a chamfered plate, the same family as STEER and DRIVE. A drag
- * anywhere on the plate turns the head round the craft, never the craft (lib/ships/rideLook.ts), as the ball did
- * (hud/WalkLookSphere.tsx rideTurn).
- */
 /**
  * AUTO AIRBRAKE, the racer's cockpit switch (store/autoAirbrake.ts; owner, 2027-01-02): a chamfered plate in the
  * cluster over LOOK, lit in the craft's color when on. On by default on a touch screen, off on a desktop, kept per
@@ -266,40 +295,16 @@ function AutoAirbrakeSwitch(): JSX.Element {
 }
 
 /**
- * A racer's own control in the cluster's middle, standing over LOOK: keyed by the seat's kind (shipDef.ts), one line
- * each; a kind with none has nothing there. It takes the seat's colours as the pads do. None now: APSIS's float moved
- * onto STEER (owner, 2027-01-01: "the current arrangement is impossible because you need to hold the throttle").
+ * A racer's own control right under DRIVE, in JUMP's place on the Cyber Hornet's column (owner, 2027-01-02: "auto
+ * airbrake can go under throttle"; styles.css .hover-under): keyed by the seat's kind (shipDef.ts), one line each; a kind
+ * with none has nothing there. It takes the seat's colors as the pads do.
  */
-export const RACER_MIDDLE: Partial<Record<string, () => JSX.Element>> = { undertow: AutoAirbrakeSwitch, apsis: AutoAirbrakeSwitch, nocturne: AutoAirbrakeSwitch }
+export const HOVER_UNDER: Partial<Record<string, () => JSX.Element>> = { undertow: AutoAirbrakeSwitch, apsis: AutoAirbrakeSwitch, nocturne: AutoAirbrakeSwitch }
 
-/** The seat's middle control, if its kind has one (RACER_MIDDLE), in the cluster's slot over LOOK. */
-export function RacerMiddle({ kind, rgb }: { kind: string | null; rgb?: string }): JSX.Element | null {
-  const Middle = kind ? RACER_MIDDLE[kind] : undefined
-  if (!Middle) return null
-  return <div className="racer-middle" style={tone(rgb)}><Middle /></div>
+/** The seat's control under DRIVE, if its kind has one (HOVER_UNDER). */
+export function HoverUnder({ kind, rgb }: { kind: string | null; rgb?: string }): JSX.Element | null {
+  const Under = kind ? HOVER_UNDER[kind] : undefined
+  if (!Under) return null
+  return <div className="hover-under" style={tone(rgb)}><Under /></div>
 }
 
-export function HoverLook({ rgb }: Pick<RacerPadProps, 'rgb'> = {}): JSX.Element {
-  const [held, setHeld] = useState(false)
-  const turn = (dx: number, dy: number, size: number): void => {
-    if (!held) setHeld(true)
-    const k = sphereRadPerPx(size)
-    rideLookBy(dx * k, -dy * k)
-  }
-  const end = (): void => { setHeld(false); rideLookLet() }
-  const L = 100, c = L / 2, r = 27, cy = c - 7
-  return (
-    <span className="hoverlook-slot" style={tone(rgb)}>
-    <OrbitSphere className={`hoverpad hoverlook${held ? ' is-held' : ''}`} onTurn={turn} onEnd={end} label="LOOK" title="" ariaLabel="Look around. Drag to turn your view.">
-      <svg className="hoverpad__face" viewBox={`0 0 ${L} ${L}`} aria-hidden>
-        <polygon className="hoverpad__plate" points={platePx(L, L)} />
-        <circle className="hoverlook__globe" cx={c} cy={cy} r={r} />
-        <ellipse className="hoverlook__line" cx={c} cy={cy} rx={r} ry={r * 0.34} />
-        <ellipse className="hoverlook__line" cx={c} cy={cy} rx={r * 0.4} ry={r} />
-        <circle className="hoverlook__rim" cx={c} cy={cy} r={r} />
-      </svg>
-      <span className="hoverpad__word" aria-hidden>LOOK</span>
-    </OrbitSphere>
-    </span>
-  )
-}

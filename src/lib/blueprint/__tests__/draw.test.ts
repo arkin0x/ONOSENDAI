@@ -131,7 +131,7 @@ describe('isometric painter order', () => {
     }
   })
 
-  it('under 14 points a cell the piece is left out and the tint carries the material; so too with no pieces, or before the picture has loaded', () => {
+  it('the piece is drawn at every size, a list thumbnail too (owner, 2027-01-01: the new material pictures everywhere); none with no pieces, or before the picture has loaded', () => {
     const count = (v: FinderView, size: number, pieces: false | { get(): CanvasImageSource | null }): [number, number] => {
       const { ctx, calls } = fakeCtx()
       drawIso(ctx, v, { x: 0, y: 0, size, tiles: { get: tile }, pieces })
@@ -141,7 +141,7 @@ describe('isometric painter order', () => {
     const wall = solid([8, 5, 1], 64)
     // 5 by 8 Hullplate: 8 tops, 40 fronts, 5 sides show.
     expect(count(wall, 400, { get: () => piece })).toEqual([40, 53])
-    expect(count(wall, 60, { get: () => piece })).toEqual([0, 53])
+    expect(count(wall, 60, { get: () => piece })).toEqual([40, 53])
     expect(count(wall, 400, false)).toEqual([0, 53])
     expect(count(wall, 400, { get: () => null })).toEqual([0, 53])
   })

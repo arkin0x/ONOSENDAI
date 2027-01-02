@@ -140,6 +140,7 @@ import { CursorReadout } from './hud/CursorReadout'
 import { ViewMenu } from './hud/ViewMenu'
 import { MenuButton } from './hud/MenuButton'
 import { Compass3D } from './scene/Compass3D'
+import { useInVehicle, VehicleExit } from './hud/VehicleHud'
 import { RightShipButton } from './hud/RightShipButton'
 import { RecentreButton } from './hud/RecentreButton'
 import { PlaneChip } from './hud/PlaneChip'
@@ -174,6 +175,7 @@ import { startMiningStats } from './store/miningStatsLive'
 import { startInventorySync } from './store/inventorySyncLive'
 import { startStarredChunks } from './store/starredChunksLive'
 import { startPlayerSync } from './store/playerSyncLive'
+import { startDesignsSync } from './store/designsSync'
 import { startSavedMelodies } from './store/savedMelodiesLive'
 import { SavedChunks } from './terrain/SavedChunks'
 import { watchBlockedSpectation } from './lib/spectator'
@@ -227,7 +229,7 @@ export default function App(): JSX.Element {
   useProofListener()
   // The chain drains to the relay from here on, whenever Live is on, and the
   // targets' positions are kept current.
-  useEffect(() => { startVersionGate(); startPublisher(); startTracker(); startPresence(); startLiveState(); startSelfSync(); startMutes(); startHidesSync(); startMiningStats(); startStarredChunks(); startSavedMelodies(); startInventorySync(); startFeats(); watchBlockedSpectation(); startCalibration(); void useCyberspace.getState().initSigner(); useHyperspace.getState().startSync(); watchMyAvatar(); void useSecrets.getState().load(); void useInventory.getState().load(); void useBlueprints.getState().load(); void import('./lib/blueprint/smashRun').then((m) => m.startSmashes(), () => { /* asked again when the app next opens */ }); startCompilerGrant(); startLadder(); startSpriteWatch(); startCodexFinds(); startPlayerSync(); void useShardFolders.getState().load(); void useFound.getState().load(); watchComeBack(); startPersonalLists(); watchFocus(); watchNearbyReturn(); watchDoorReturn(); watchNearbyOpen() }, [])
+  useEffect(() => { startVersionGate(); startPublisher(); startTracker(); startPresence(); startLiveState(); startSelfSync(); startMutes(); startHidesSync(); startMiningStats(); startStarredChunks(); startSavedMelodies(); startInventorySync(); startFeats(); watchBlockedSpectation(); startCalibration(); void useCyberspace.getState().initSigner(); useHyperspace.getState().startSync(); watchMyAvatar(); void useSecrets.getState().load(); void useInventory.getState().load(); void useBlueprints.getState().load(); void import('./lib/blueprint/smashRun').then((m) => m.startSmashes(), () => { /* asked again when the app next opens */ }); startCompilerGrant(); startLadder(); startSpriteWatch(); startCodexFinds(); startPlayerSync(); startDesignsSync(); void useShardFolders.getState().load(); void useFound.getState().load(); watchComeBack(); startPersonalLists(); watchFocus(); watchNearbyReturn(); watchDoorReturn(); watchNearbyOpen() }, [])
   // onosendai.tech/C/<hex>: a place or a region to open on, and Back and
   // Forward over the ones the View box opens (store/useCoordRoute.ts).
   useEffect(() => {
@@ -466,7 +468,9 @@ export default function App(): JSX.Element {
   // 2026-10-30: walking stuttered).
   const [offerUp, setOfferUp] = useState(false)
   // The compass and the plane letter on it go out of the way together.
-  const compassHidden = crowded || offerUp || deploying || !shows('compass')
+  // Riding a vehicle (the Cyber Hornet, a hovercraft racer; hud/VehicleHud.tsx): no compass, LOOK stands in its place.
+  const vehicleOn = useInVehicle() && terrainOn
+  const compassHidden = crowded || offerUp || deploying || !shows('compass') || vehicleOn
 
   // Escape closes the menu after any modal and before any chip (arkinox,
   // 2026-10-01: "ESC should exit modals, then exit menu, then close ui
@@ -655,7 +659,7 @@ export default function App(): JSX.Element {
   }
 
   return (
-    <div className={`app${bagOpen ? ' app--bag' : ''}${noHudHides ? ' app--nohud' : ''}${noHudHides && menuShown ? ' app--nohud-shown' : ''}`} data-veil={veiledParts}>
+    <div className={`app${bagOpen ? ' app--bag' : ''}${vehicleOn ? ' app--vehicle' : ''}${noHudHides ? ' app--nohud' : ''}${noHudHides && menuShown ? ' app--nohud-shown' : ''}`} data-veil={veiledParts}>
       <WorldScans />
       <OfferWatch hidden={crowded || secretOpen} onChange={setOfferUp} />
       {/* A 3D view that cannot start (no WebGL 2 context on an old iPad, say)
@@ -689,6 +693,8 @@ export default function App(): JSX.Element {
                 <NoticeLine />
               </>,
             return: <>
+              {/* Out of the vehicle you ride: a chip with the others (hud/VehicleHud.tsx; owner, 2027-01-02). */}
+              {vehicleOn && <VehicleExit />}
               <HyperspaceViewBar />
               <FocusBar />
               {/* Back to the CODEX from what one of its rows showed (hud/CodexBackButton.tsx). */}

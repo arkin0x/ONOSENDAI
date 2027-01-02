@@ -1,0 +1,387 @@
+/**
+ * hover-vehicle-hud-shots.mjs: scripts/vehicle-hud-shots.mjs for a hovercraft racer (CRAFT=undertow, apsis or nocturne;
+ * owner, 2027-01-02: "LOOK sphere replaces 3D compass in cyberbike and hovercrafts. size it down if needed. auto airbrake
+ * can go under throttle. size down throttle if needed"): the same sizes, the same overlap check, the hovercraft's pads
+ * (STEER, DRIVE, AUTO AIRBRAKE under DRIVE, LOOK at the top right) in the Cyber Hornet's places; DRIVE locked at full
+ * (pushed past full by a thumb, Shift with the keys). On the racers' course (?ship=1&undertow=1). Pictures are named
+ * <craft>-<view>-<size>.png. Then
+ *   ride     the lever up (a thumb on a touch screen, W on a desktop), round the course with the lap timer running; a
+ *            picture from the seat and one from behind, each with the overlap check: every HUD element's box against
+ *            every other, none may cross, none may leave the screen; the hotbar, the bottom row and the compass gone
+ *   exit     (SHOT_EXIT sizes) EXIT gets you out and the hotbar comes back; the slot gets you in again; on a desktop the
+ *            slot's number key gets you out and in with the hotbar hidden
+ *   sun      (SHOT_SUN sizes) the black sun behind the deck from the seat: set down where the track stands between the
+ *            eye and the sun, a picture with the seat's depth cleared the old way (before) and the new (after)
+ * In LOCAL with a throwaway key; every socket is answered here, so nothing reaches a relay.
+ * Usage: node scripts/vehicle-hud-shots.mjs [http://localhost:5311/] [out dir]; SHOT_SCREEN=412x915,1440x900 (some
+ *   sizes only), SHOT_EXIT and SHOT_SUN (the sizes those parts run at), RIDE_S (seconds ridden before the pictures).
+ */
+import { chromium } from 'playwright'
+import { mkdirSync, writeFileSync } from 'node:fs'
+import { generateSecretKey, getPublicKey, nip19 } from 'nostr-tools'
+
+const CRAFT = process.env.CRAFT ?? 'undertow'
+const URL = (process.argv[2] ?? 'http://localhost:5311/').replace(/\/?$/, '/')
+const OUT = process.argv[3] ?? '/tmp/vehicle-hud'
+mkdirSync(OUT, { recursive: true })
+const browser = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] })
+let bad = 0, sent = 0
+const check = (screen, what, ok, extra = '') => { if (!ok) bad++; console.log(`[${screen}] ${ok ? 'ok  ' : 'FAIL'} ${what}${extra ? ` ${extra}` : ''}`) }
+const table = []
+
+const phone = (w, h) => ({ name: `${w}x${h}`, viewport: { width: w, height: h }, hasTouch: true, isMobile: true, deviceScaleFactor: 1 })
+const SCREENS = [
+  phone(412, 915), phone(360, 780), phone(915, 412), phone(780, 360),
+  // A foldable opened (upright, then on its side) and a tablet on its side.
+  phone(832, 1000), phone(1000, 832), phone(1280, 800),
+  { name: '1440x900', viewport: { width: 1440, height: 900 }, hasTouch: false, isMobile: false, deviceScaleFactor: 1 },
+]
+const only = (env) => (process.env[env] ?? '').split(',').filter(Boolean)
+const wanted = only('SHOT_SCREEN')
+const EXIT_AT = only('SHOT_EXIT').length ? only('SHOT_EXIT') : ['412x915', '1440x900']
+const SUN_AT = only('SHOT_SUN')
+const RIDE_S = Number(process.env.RIDE_S ?? 6)
+/** How long the black sun's spot is looked for at each size, s. */
+const SUN_S = Number(process.env.SUN_S ?? 150)
+
+/** The HUD elements the check measures, by name: every box visible on the page for each selector. */
+const PARTS = {
+  steer: '.hoverpad.hoversteer',
+  drive: '.hoverpad.hoverdrive',
+  'auto airbrake': '.hover-under',
+  jump: '.walkside .touchpad__key--jump',
+  look: '.racerpad.racerlook',
+  middle: '.racer-middle',
+  exit: '.vehicle-exit',
+  view: '.vehicle-view',
+  // The seat's display as drawn, whichever craft's (terrain/ShipScreenHud.tsx).
+  'speed (seat)': '.ship-screen-hud__box',
+  'speed (behind)': '.ship-speed',
+  lap: '.track-lap',
+  // The chips at the top left: each outermost plate drawn (CHAIN, a notice, NEXT and back, a card).
+  chip: '.instruments .chamfered:not(.vehicle-exit)',
+  // Shown only outside a vehicle's HUD (the check says so below): measured too where they show.
+  hotbar: '.terrain-hotbar', 'bottom row': '.terraindock', compass: '.compassdock .compass-3d',
+  earth: '.target',
+  // A racer's own HUD pieces where a branch has them (UNDERTOW's chevrons, APSIS's and NOCTURNE's).
+  'racer hud': '.undertow-hud, .racer-hud, .apsis-hud, .nocturne-hud',
+}
+/** What must be gone while riding. */
+const GONE = { hotbar: '.terrain-hotbar', 'bottom row': '.terraindock', menu: '.hamburger-menu', chat: '.chatdock, .chatdock__chip', compass: '.compassdock .compass-3d' }
+
+for (const screen of SCREENS.filter((x) => !wanted.length || wanted.includes(x.name))) {
+  const { name, ...opts } = screen
+  const touch = opts.hasTouch
+  const ctx = await browser.newContext(opts)
+  await ctx.route((u) => !/^(https?:\/\/(localhost|127\.0\.0\.1)|data:|blob:)/.test(u.toString()), (r) => r.abort())
+  await ctx.routeWebSocket(/.*/, (ws) => {
+    if (/^wss?:\/\/(localhost|127\.0\.0\.1)(:\d+)?\//.test(ws.url())) { ws.connectToServer(); return }
+    ws.onMessage((raw) => { let m; try { m = JSON.parse(String(raw)) } catch { return } if (m[0] === 'REQ') ws.send(JSON.stringify(['EOSE', m[1]])); else if (m[0] === 'EVENT') { sent++; ws.send(JSON.stringify(['OK', m[1]?.id ?? '', true, ''])) } })
+  })
+  const page = await ctx.newPage()
+  page.setDefaultTimeout(120_000); page.setDefaultNavigationTimeout(120_000)
+  page.on('pageerror', (e) => { bad++; console.log(`[${name}] page error: ${e.message}`) })
+  page.on('console', (m) => { if (m.type() === 'error' && /shader|WebGL|GLSL|program|track/i.test(m.text())) { bad++; console.log(`[${name}] console: ${m.text().slice(0, 900)}`) } })
+  const sk = generateSecretKey(); const pk = getPublicKey(sk); const ns = nip19.nsecEncode(sk)
+  await page.addInitScript(([pk, ns]) => { try { localStorage.setItem('onosendai:live', '0'); localStorage.setItem('onosendai:nsec', ns); localStorage.setItem('onosendai:signer', JSON.stringify({ kind: 'local', pubkey: pk, nsec: ns })) } catch {} }, [pk, ns])
+  await page.goto(`${URL}?ship=1&undertow=1${process.env.EXTRA ?? ''}`)
+  await page.waitForTimeout(3000)
+  // Past the newcomer's first screens and into GO, as a returning player is (setup, not play).
+  await page.evaluate(async () => { (await import('/src/store/useTutorial.ts')).useTutorial.getState().end?.('skipped') }).catch(() => undefined)
+  await page.waitForTimeout(8000)
+  await page.keyboard.press('Escape')
+  await page.evaluate(async () => {
+    const tu = (await import('/src/store/useTutorial.ts')).useTutorial
+    if (tu.getState().active) tu.getState().end('skipped')
+    const nc = (await import('/src/newcomer/useNewcomer.ts')).useNewcomer
+    nc.setState({ record: { ...nc.getState().record, stage: 'graduated', choice: undefined } })
+  })
+  await page.waitForTimeout(800)
+  const entered = await page.evaluate(async (craft) => {
+    ;(await import('/src/store/padMode.ts')).enterTerrainMode({ noFall: true })
+    const t = await import('/src/store/useTerrain.ts')
+    if (!t.useTerrain.getState().active) await t.useTerrain.getState().enter()
+    await t.syncTerrain()
+    await (await import('/src/lib/ships/looks.ts')).SHIP_PARTS[craft].model.load()
+    return t.useTerrain.getState().active && !!t.terrainSession
+  }, CRAFT)
+  if (!entered) { check(name, 'GO opened', false); await ctx.close(); continue }
+  await page.waitForTimeout(4000)
+  const dismiss = () => page.evaluate(() => { for (const b of document.querySelectorAll('button')) if (/^\s*(LATER|GOT IT|OK)\s*$/.test(b.textContent ?? '')) b.click() })
+  await dismiss()
+  const shot = async (what) => { await page.screenshot({ path: `${OUT}/${CRAFT}-${what}-${name}.png`, timeout: 120000 }) }
+  const frames = (n) => page.evaluate((n) => new Promise((r) => { let i = 0; const f = () => (++i >= n ? r() : requestAnimationFrame(f)); requestAnimationFrame(f) }), n)
+
+  /** What the ride says now: read only. */
+  const state = () => page.evaluate(async () => {
+    const { track } = await import('/src/scene/trackRide.ts')
+    const sh = (await import('/src/store/useShip.ts')).useShip.getState()
+    const f = (await import('/src/lib/ships/flight.ts')).shipFlight
+    const w = (await import('/src/store/useWalk.ts')).useWalk.getState()
+    const c = track.course, r = track.rider
+    return { seated: sh.seated?.id ?? null, riding: track.riding, gravity: w.gravity, laid: !!track.laid, walls: track.walls.length, piece: c ? c.placed[r.piece].def.id : null, mode: r.mode, speed: Math.round(f.speed), step: sh.step, lap: track.laps.startedAt === null ? null : Math.round((track.clock - track.laps.startedAt) * 10) / 10 }
+  })
+  const until = async (test, ms) => { const t0 = Date.now(); let s = await state(); while (Date.now() - t0 < ms) { if (test(s)) return s; await page.waitForTimeout(100); s = await state() } return s }
+  const slot = await page.evaluate(async (craft) => {
+    const t = (await import('/src/store/useTerrain.ts')).useTerrain
+    const { SHIP_KINDS } = await import('/src/lib/ships/shipDef.ts')
+    return t.getState().inventory.hotbar.indexOf(SHIP_KINDS.find((k) => k.id === craft).itemId)
+  }, CRAFT)
+  // In as the owner gets in: a tap on the craft's slot (its number key with a mouse).
+  const pressCraft = async () => { if (touch) await page.locator('.terrain-hotbar .terrain-slot').nth(slot).tap(); else await page.keyboard.press(`Digit${slot + 1}`) }
+  const gravityOn = async () => { if (touch) { const b = page.locator('button').filter({ hasText: /GRAVITY/ }).first(); if (await b.isVisible().catch(() => false)) { await b.tap(); return } } await page.keyboard.press('KeyZ') }
+  const s0 = await state()
+  check(name, 'the course is laid', s0.laid && s0.walls > 100, JSON.stringify(s0))
+  if (!s0.gravity) await gravityOn()
+  await page.waitForTimeout(2000)
+  await pressCraft()
+  const s1 = await until((s) => s.riding, 8000)
+  check(name, `in ${CRAFT} on the deck (its slot tapped)`, s1.seated === CRAFT && s1.riding, JSON.stringify(s1))
+  await dismiss()
+  const outside = () => page.evaluate(async () => (await import('/src/store/followView.ts')).useFollowView.getState().outside)
+  // Seat or behind with VIEW (GO in the seat) at the bike's bottom right, tapped as a finger would; V with the keys.
+  // What the button reads before and after is kept, and whether the view changed.
+  const viewTaps = []
+  const view = async (out) => {
+    const was = await outside()
+    if (was !== out) {
+      const b = page.locator('.vehicle-view .terraindock__btn').first()
+      const word = (await b.count()) ? (await b.innerText()).trim().split(/\s+/)[0] : null
+      if (touch && word) await b.tap(); else await page.keyboard.press('KeyV')
+      // The camera pulls out or in over a moment: up to 4 s for it to stand where the button says.
+      let now = await outside()
+      for (let k = 0; k < 20 && now !== out; k++) { await page.waitForTimeout(200); now = await outside() }
+      await page.waitForTimeout(600)
+      const after = (await b.count()) ? (await b.innerText()).trim().split(/\s+/)[0] : null
+      viewTaps.push({ how: touch && word ? `tapped ${word}` : 'V', from: was ? 'behind' : 'seat', to: now ? 'behind' : 'seat', reads: after })
+      check(name, `${touch && word ? `VIEW button (read ${word}) tapped` : 'V pressed'} riding: ${was ? 'behind' : 'seat'} to ${out ? 'behind' : 'seat'}, now reads ${after}`, now === out)
+    } else await page.waitForTimeout(1200)
+    await frames(20)
+  }
+  const box = async (sel) => { const el = page.locator(sel).first(); return (await el.count()) ? await el.boundingBox() : null }
+
+  // DRIVE locked at full: a thumb pushed past full on a touch screen, Shift held with the keys (as the owner rides).
+  const lk = () => page.evaluate(async () => (await import('/src/lib/ships/undertow/pad.ts')).hoverPad.locked)
+  const drv = await box('.hoverpad.hoverdrive')
+  if (touch && drv) {
+    const cdp = await ctx.newCDPSession(page)
+    const t = (type, x, y) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x, y, id: 7, radiusX: 8, radiusY: 8, force: 1 }] })
+    const x0 = drv.x + drv.width / 2, y0 = drv.y + drv.height * 0.6
+    await t('touchStart', x0, y0)
+    for (let k = 1; k <= 12; k++) { await t('touchMove', x0, y0 - 12 * k); await page.waitForTimeout(40) }
+    await page.waitForTimeout(300)
+    await t('touchEnd', x0, y0)
+  } else {
+    await page.keyboard.down('ShiftLeft')
+    for (const t0 = Date.now(); Date.now() - t0 < 6000; ) { await page.waitForTimeout(100); if (await lk()) break }
+    await page.keyboard.up('ShiftLeft')
+  }
+  await page.waitForTimeout(500)
+  check(name, 'DRIVE locked at full', await lk())
+  let st = await state()
+  // Round the course until a lap runs (the gate's line crossed), or RIDE_S at least.
+  const t0 = Date.now()
+  st = await until((s) => s.lap !== null && Date.now() - t0 > RIDE_S * 1000, RIDE_S * 1000 + 4000)
+  if (st.lap === null) {
+    // Set down just before the start gate at speed: the lap starts as it would (setup).
+    await page.evaluate(async () => {
+      const tr = await import('/src/scene/trackRide.ts'), f = await import('/src/lib/track/follow.ts')
+      const c = tr.track.course, r = tr.track.rider
+      const last = c.placed.length - 1
+      f.placeRider(c, r, last, Math.max(0, c.placed[last].L - 30)); r.v = 60
+    })
+    st = await until((s) => s.lap !== null, 15000)
+    console.log(`[${name}]   no lap by riding: set down before the gate (setup); lap ${st.lap}`)
+  }
+  check(name, 'riding at speed with the lap timer running', st.riding && st.speed > 20 && st.lap !== null, JSON.stringify(st))
+
+  /** Every part's boxes and the check: none crosses another, none leaves the screen, the gone parts gone. */
+  const overlapCheck = async (where) => {
+    const measure = () => page.evaluate(([PARTS, GONE]) => {
+      const seen = (e) => {
+        const cs = getComputedStyle(e)
+        if (cs.display === 'none' || cs.visibility === 'hidden') return false
+        let o = 1
+        for (let p = e; p && p instanceof Element; p = p.parentElement) o *= Number(getComputedStyle(p).opacity || 1)
+        return o > 0.05
+      }
+      const boxes = []
+      for (const [part, sel] of Object.entries(PARTS)) {
+        for (const e of document.querySelectorAll(sel)) {
+          if (!seen(e)) continue
+          if (part === 'chip' && e.parentElement?.closest('.instruments .chamfered')) continue
+          let r = e.getBoundingClientRect()
+          // A target marker: the union of what it draws (its ring or arrow, its name and distance).
+          if (part === 'earth') {
+            const kids = [...e.querySelectorAll('.target__ring, .target__arrow, .target__label, .target__dist')].filter((k) => seen(k) && k.getBoundingClientRect().width > 0)
+            if (!kids.length) continue
+            const rs = kids.map((k) => k.getBoundingClientRect())
+            r = { left: Math.min(...rs.map((q) => q.left)), top: Math.min(...rs.map((q) => q.top)), right: Math.max(...rs.map((q) => q.right)), bottom: Math.max(...rs.map((q) => q.bottom)) }
+            r = { ...r, width: r.right - r.left, height: r.bottom - r.top }
+          }
+          if (!(r.width > 0 && r.height > 0)) continue
+          const label = part === 'chip' ? `chip ${(e.className?.baseVal ?? e.className ?? '').toString().split(/\s+/).filter(Boolean).slice(0, 2).join('.') || e.tagName}` : part === 'earth' ? `marker ${(e.querySelector('.target__label')?.textContent ?? '').trim()}` : part
+          // A marker in front of you (its ring on its place, or its chevron at its bearing: hud/Targets.tsx modes 'on' and
+          // 'off') goes where the world puts it and passes under the HUD as you turn: a crossing of it is told, not
+          // failed. One behind you stands on the screen's edge where the HUD leaves room ('back'): that one is checked.
+          const onWorld = part === 'earth' && e.dataset.mode !== 'back'
+          boxes.push({ part: label + (part !== 'earth' ? '' : onWorld ? ` (in front, ${e.dataset.mode})` : ' (behind, on the edge)'), onWorld, x: Math.round(r.left * 10) / 10, y: Math.round(r.top * 10) / 10, w: Math.round(r.width * 10) / 10, h: Math.round(r.height * 10) / 10 })
+        }
+      }
+      const gone = {}
+      for (const [part, sel] of Object.entries(GONE)) gone[part] = [...document.querySelectorAll(sel)].some((e) => seen(e) && e.getBoundingClientRect().width > 0)
+      return { boxes, gone, vw: innerWidth, vh: innerHeight }
+    }, [PARTS, GONE])
+    const cross = (boxes) => {
+      const hits = [], passing = []
+      for (let i = 0; i < boxes.length; i++) for (let j = i + 1; j < boxes.length; j++) {
+        const a = boxes[i], b = boxes[j]
+        if (a.x < b.x + b.w - 0.5 && b.x < a.x + a.w - 0.5 && a.y < b.y + b.h - 0.5 && b.y < a.y + a.h - 0.5) (a.onWorld || b.onWorld ? passing : hits).push(`${a.part} x ${b.part}`)
+      }
+      return { hits, passing }
+    }
+    let got = await measure()
+    let { hits, passing } = cross(got.boxes)
+    // A marker on the edge slides to its place clear of the HUD a moment after it arrives there (hud/Targets.tsx reads
+    // the HUD's boxes only while one stands on the edge): a crossing with one is measured again, once, 0.8 s on.
+    if (hits.some((h) => h.includes('marker '))) {
+      console.log(`[${name}]   ${where}: a marker crossed on arriving, measured again: ${hits.join(', ')}`)
+      await page.waitForTimeout(800)
+      got = await measure()
+      ;({ hits, passing } = cross(got.boxes))
+    }
+    const { boxes, gone, vw, vh } = got
+    if (passing.length) console.log(`[${name}]   ${where}: a marker on its place passes under: ${passing.join(', ')}`)
+    const off = boxes.filter((b) => b.x < -0.5 || b.y < -0.5 || b.x + b.w > vw + 0.5 || b.y + b.h > vh + 0.5).map((b) => b.part)
+    const shown = Object.entries(gone).filter(([, v]) => v).map(([k]) => k)
+    const need = ['steer', 'drive', 'auto airbrake', 'look', 'exit', 'view', 'lap'].filter((p) => !boxes.some((b) => b.part === p))
+    check(name, `${where}: no HUD boxes cross (${boxes.length} boxes)`, hits.length === 0, hits.join(', '))
+    check(name, `${where}: nothing off screen`, off.length === 0, off.join(', '))
+    check(name, `${where}: hotbar, bottom row, menu, chat and compass gone`, shown.length === 0, shown.join(', '))
+    check(name, `${where}: STEER, DRIVE, AUTO AIRBRAKE, LOOK, EXIT, VIEW and the lap timer all shown`, need.length === 0, need.join(', '))
+    const bx = (p) => boxes.find((b) => b.part === p)
+    const d = bx('drive'), u = bx('auto airbrake'), lo = bx('look')
+    check(name, `${where}: AUTO AIRBRAKE right under DRIVE, LOOK at the top right`, !!d && !!u && !!lo && u.y >= d.y + d.h - 0.5 && u.y - (d.y + d.h) < 16 && Math.abs(u.x + u.w - (d.x + d.w)) < 2 && lo.y < vh * 0.25 && lo.x + lo.w > vw * 0.75, JSON.stringify({ d, u, lo }))
+    table.push({ size: name, view: where, boxes: boxes.length, crossings: hits, markerPassing: passing, offScreen: off, stillShown: shown, missing: need })
+    writeFileSync(`${OUT}/${CRAFT}-boxes-${where}-${name}.json`, JSON.stringify(got, null, 1))
+  }
+
+  await view(false)
+  // Measured, then pictured: the picture shows what was measured last.
+  await overlapCheck('seat')
+  await shot('seat')
+  await view(true)
+  await overlapCheck('behind')
+  await shot('behind')
+  await view(false)
+
+  if (EXIT_AT.includes(name)) {
+    const hotbarShown = () => page.evaluate(() => { const e = document.querySelector('.terrain-hotbar'); return !!e && getComputedStyle(e).display !== 'none' && e.getBoundingClientRect().width > 0 })
+    const compassShown = () => page.evaluate(() => { const e = document.querySelector('.compassdock .compass-3d'); return !!e && getComputedStyle(e).visibility !== 'hidden' && e.getBoundingClientRect().width > 0 })
+    check(name, 'riding: the hotbar is gone', !(await hotbarShown()))
+    const ex = page.locator('.vehicle-exit').first()
+    if (touch) await ex.tap(); else await ex.click()
+    const out = await until((s) => s.seated === null, 5000)
+    await page.waitForTimeout(1200)
+    check(name, `EXIT pressed: out of ${CRAFT}`, out.seated === null, JSON.stringify(out))
+    check(name, 'out: the hotbar and the compass are back', (await hotbarShown()) && (await compassShown()))
+    await shot('after-exit')
+    await pressCraft()
+    const back = await until((s) => s.seated === CRAFT, 6000)
+    check(name, 'its slot pressed: in again', back.seated === CRAFT, JSON.stringify(back))
+    if (!touch) {
+      await page.waitForTimeout(800)
+      await page.keyboard.press(`Digit${slot + 1}`)
+      const k1 = await until((s) => s.seated === null, 5000)
+      check(name, `the hotbar hidden, its number key (${slot + 1}) still gets you out`, k1.seated === null, JSON.stringify(k1))
+      await page.waitForTimeout(800)
+      await page.keyboard.press(`Digit${slot + 1}`)
+      const k2 = await until((s) => s.seated === CRAFT, 6000)
+      check(name, `and in again (${slot + 1})`, k2.seated === CRAFT, JSON.stringify(k2))
+    }
+    await page.waitForTimeout(1500)
+  }
+
+  if (SUN_AT.includes(name)) {
+    // Where the track stands between the eye and the black sun, from the seat: each piece tried, the rider stopped on it,
+    // the sun's bearing from the camera cast against the scene.
+    await view(false)
+    await page.evaluate(async () => (await import('/src/store/useShip.ts')).allStop())
+    const THREE = await page.evaluate(async () => !!(await import('/node_modules/.vite/deps/three.js').catch(() => null)))
+    const spots = []
+    if (THREE) {
+      const n = await page.evaluate(async () => (await import('/src/scene/trackRide.ts')).track.course.placed.length)
+      // Round the whole course in big steps first (every 7th piece, then the ones between), within SUN_S seconds.
+      const order = []
+      for (let k = 0; k < 7; k++) for (let i = k; i < n; i += 7) order.push(i)
+      const until = Date.now() + SUN_S * 1000
+      let tried = 0, why = {}
+      for (const i of order) {
+        if (spots.length >= 3 || Date.now() > until) break
+        await page.evaluate(async (i) => {
+          const tr = await import('/src/scene/trackRide.ts'), f = await import('/src/lib/track/follow.ts')
+          const c = tr.track.course, r = tr.track.rider
+          f.placeRider(c, r, i, c.placed[i].L * 0.5); r.v = 0
+        }, i)
+        await frames(12)
+        tried++
+        const at = await page.evaluate(async () => {
+          const T = await import('/node_modules/.vite/deps/three.js')
+          const sc = window.__scene, cam = window.__camera
+          let ring = null
+          sc.traverse((o) => { if (!ring && o.isMesh && o.geometry?.type === 'RingGeometry' && o.material?.transparent && Math.abs(o.material.opacity - 0.9) < 1e-3) ring = o })
+          if (!ring) return { no: 'no sun ring' }
+          const p = new T.Vector3().setFromMatrixPosition(ring.matrixWorld)
+          const dir = p.clone().sub(cam.position).normalize()
+          const fwd = new T.Vector3(); cam.getWorldDirection(fwd)
+          if (dir.dot(fwd) <= 0) return { no: 'behind the eye' }
+          // Projected through the view's turn and lens alone: the sun stands past the far plane, drawn at its bearing.
+          const ndc = cam.position.clone().add(dir.clone().multiplyScalar(10)).project(cam)
+          if (!(Math.abs(ndc.x) < 0.7 && Math.abs(ndc.y) < 0.75)) return { no: 'off the picture' }
+          // Past the bike itself (the nearest few cells), the first thing of the world on the way to the sun.
+          const ray = new T.Raycaster(cam.position.clone(), dir, 3, 3000)
+          const hit = ray.intersectObjects(sc.children, true).find((h) => h.object.visible && h.object.renderOrder < 1e7 && h.object !== ring)
+          return { x: Math.round(ndc.x * 100) / 100, y: Math.round(ndc.y * 100) / 100, d: hit ? Math.round(hit.distance * 10) / 10 : null, what: hit ? (hit.object.name || hit.object.type) : null }
+        })
+        if (at.no) { why[at.no] = (why[at.no] ?? 0) + 1; continue }
+        // A spot with something between the eye and the sun first; else one with the sun in the picture, to look at.
+        if (at.d !== null || spots.length === 0) spots.push({ piece: i, ...at })
+        if (at.d !== null) break
+      }
+      console.log(`[${name}]   the sun looked for at ${tried} pieces; passed over: ${JSON.stringify(why)}`)
+    }
+    const found = spots.find((s) => s.d !== null) ?? spots[0] ?? null
+    console.log(`[${name}]   black sun spot: ${JSON.stringify(found)}`)
+    check(name, 'found a spot where the track stands between the seat and the black sun', !!found && found.d !== null, found ? '' : '(none with the sun in the picture)')
+    if (found) {
+      await page.evaluate(async (i) => {
+        const tr = await import('/src/scene/trackRide.ts'), f = await import('/src/lib/track/follow.ts')
+        const c = tr.track.course, r = tr.track.rider
+        f.placeRider(c, r, i, c.placed[i].L * 0.5); r.v = 0
+      }, found.piece)
+      await frames(30)
+      await shot('sun-after')
+      // The old order, for the same frame: the clear and the parts back in the solid list (as before look/seatDepth.ts).
+      const undone = await page.evaluate(() => {
+        let n = 0
+        window.__scene.traverse((o) => {
+          if (!o.isMesh || o.renderOrder < 1e7 - 1 || o.renderOrder >= 1e7 + 10000 || !o.material || Array.isArray(o.material)) return
+          if (o.material.transparent) { o.material.transparent = false; o.material.needsUpdate = true; n++ }
+        })
+        return n
+      })
+      await frames(30)
+      await shot('sun-before')
+      console.log(`[${name}]   before: ${undone} seat materials put back in the solid list`)
+      await view(true)
+      await frames(30)
+      await shot('sun-behind')
+    }
+  }
+  console.log(`[${name}] events answered at the socket here (none reached a relay): ${sent}`)
+  await ctx.close()
+}
+await browser.close()
+writeFileSync(`${OUT}/${CRAFT}-overlap-table.json`, JSON.stringify(table, null, 1))
+console.log(bad ? `PROBLEMS: ${bad}` : 'ALL GOOD')
+process.exit(bad ? 1 : 0)

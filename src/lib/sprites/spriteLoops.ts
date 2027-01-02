@@ -22,14 +22,19 @@
 import { decodeAudio } from '../decodeAudio'
 
 /**
- * The loudest a sprite sounds, touching it, at its loudest instant (a Seraph's crackle): under the message chime's
- * 0.08 (lib/chime.ts). Held sounds sit far under it (RMS about 0.005).
+ * The loudest a sprite sounds, touching it, at its loudest instant (a Seraph's crackle): about the hammer's clang at
+ * its loudest (0.3 of files that peak near -3 dBFS, lib/sfxFiles.ts), so one beside you is plainly heard at an
+ * ordinary volume and never over the hammer, the mine clink or a ship (owner, 2027-01-01: "I can barely hear them
+ * without cranking my volume"). Held sounds sit far under it (RMS about 0.023, -33.1 LUFS touching).
  */
-export const SPRITE_PEAK = 0.046
+export const SPRITE_PEAK = 0.214
 /** The most any file peaks, of full scale: the Seraph's 0.608 (each file's own is its `peak`, measured decoded). */
 export const MASTER_PEAK = 0.61
-/** The one level for every loop, touching its sprite (times hearGain): MASTER_PEAK x LOOP_GAIN is under SPRITE_PEAK. */
-export const LOOP_GAIN = 0.075
+/**
+ * The one level for every loop, touching its sprite (times hearGain): MASTER_PEAK x LOOP_GAIN is under SPRITE_PEAK.
+ * It was 0.075 (-46.5 LUFS touching, under a footstep): 13.4 dB louder now.
+ */
+export const LOOP_GAIN = 0.35
 /** How far a sprite's loop plays faster or slower than its file, either way: two of a kind side by side differ. */
 export const RATE_SPREAD = 0.02
 /** The Gyre's pan side to side, cycles a second, and how far (of hard left to hard right). */

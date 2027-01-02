@@ -143,8 +143,10 @@ for (const screen of SCREENS.filter((x) => !wanted.length || wanted.includes(x.n
       const b = page.locator('.vehicle-view .terraindock__btn').first()
       const word = (await b.count()) ? (await b.innerText()).trim().split(/\s+/)[0] : null
       if (touch && word) await b.tap(); else await page.keyboard.press('KeyV')
-      await page.waitForTimeout(1200)
-      const now = await outside()
+      // The camera pulls out or in over a moment: up to 4 s for it to stand where the button says.
+      let now = await outside()
+      for (let k = 0; k < 20 && now !== out; k++) { await page.waitForTimeout(200); now = await outside() }
+      await page.waitForTimeout(600)
       const after = (await b.count()) ? (await b.innerText()).trim().split(/\s+/)[0] : null
       viewTaps.push({ how: touch && word ? `tapped ${word}` : 'V', from: was ? 'behind' : 'seat', to: now ? 'behind' : 'seat', reads: after })
       check(name, `${touch && word ? `VIEW button (read ${word}) tapped` : 'V pressed'} riding: ${was ? 'behind' : 'seat'} to ${out ? 'behind' : 'seat'}, now reads ${after}`, now === out)

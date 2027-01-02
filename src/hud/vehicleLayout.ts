@@ -34,8 +34,11 @@ const hits = (a: Box, b: Box, g: number): boolean => a.left < b.right + g && a.r
  */
 export function clearSpot(w: number, h: number, x: number, bottom: number, taken: readonly Box[], screen: Box, g = ROW_GAP, reach = Infinity): { left: number; top: number } | null {
   const inside = (l: number, t: number): boolean => l >= screen.left && l + w <= screen.right && t >= screen.top && t + h <= screen.bottom
+  // Never wider than the screen, nor from a line no number reaches: the search always ends.
+  const far = Math.min(reach, screen.right - screen.left)
+  if (!Number.isFinite(bottom) || !Number.isFinite(x) || !(far >= 0)) return null
   for (let t = bottom - h; t >= screen.top; t -= STEP) {
-    for (let d = 0; d <= reach; d += STEP) {
+    for (let d = 0; d <= far; d += STEP) {
       for (const l of d === 0 ? [x] : [x + d, x - d]) {
         if (!inside(l, t)) continue
         const b = { left: l, top: t, right: l + w, bottom: t + h }

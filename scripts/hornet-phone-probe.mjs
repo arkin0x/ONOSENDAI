@@ -21,8 +21,9 @@ const SCREENS = [
   { name: '411x525', viewport: { width: 411, height: 525 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2.625 },
   { name: '412x915', viewport: { width: 412, height: 915 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2.625 },
   { name: '1440x900', viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1 },
+  { name: '1440x900@2', viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2 },
 ]
-for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name === process.env.SHOT_SCREEN)) {
+for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || process.env.SHOT_SCREEN.split(',').includes(x.name))) {
   const { name, ...opts } = screen
   const touch = opts.hasTouch
   const ctx = await browser.newContext(opts)
@@ -358,6 +359,174 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name ==
     continue
   }
 
+  // CHAIN=1: the split ring and the tag from the saddle over a lean and a landing (owner, 2026-12-31: "disconnect the
+  // keyring from the 'remove' tag so they jingle jangle together at odd angles"): screenshots at the screen's own
+  // resolution while it leans and jumps, and the angle between the ring's length and the tag's at each.
+  if (process.env.CHAIN) {
+    const { mkdirSync } = await import('node:fs')
+    if (await outside()) { await viewKey(); await page.waitForTimeout(1500) }
+    await page.evaluate(async () => { const m = await import('/src/lib/ships/rideLook.ts'); window.__pitch = innerHeight > innerWidth ? -0.62 : -0.42; const keep = () => { if (window.__pitch != null) { m.rideLook.held = true; m.rideLook.pitch = window.__pitch } requestAnimationFrame(keep) }; requestAnimationFrame(keep) })
+    await page.waitForTimeout(3000)
+    const dir = `${OUT}/chain-${name}`; mkdirSync(dir, { recursive: true })
+    await page.evaluate(async () => {
+      const { THREE } = await import('/src/lib/ships/hornet/kit.ts')
+      const c = document.querySelector('canvas'); window.__ch = []; window.__gap = []; const t0 = performance.now()
+      const down = (o) => new THREE.Vector3(0, -1, 0).applyQuaternion(o.getWorldQuaternion(new THREE.Quaternion()))
+      const tick = () => {
+        if (performance.now() - t0 >= window.__ch.length * 200) {
+          window.__ch.push(c.toDataURL('image/jpeg', 0.92))
+          let ring = null, tag = null; window.__scene.traverse((o) => { if (o.name === 'ignTag' && !ring) ring = o; if (o.name === 'ignTagLink' && !tag) tag = o })
+          window.__gap.push(ring && tag ? Math.round((down(ring).angleTo(down(tag)) * 180) / Math.PI) : -1)
+        }
+        if (window.__ch.length < 24) requestAnimationFrame(tick)
+      }
+      requestAnimationFrame(tick)
+    })
+    const shots = (async () => {
+      const t1 = Date.now()
+      while (Date.now() - t1 < 120000 && (await page.evaluate(() => window.__ch.length)) < 24) await page.waitForTimeout(300)
+      const { writeFileSync } = await import('node:fs')
+      const urls = await page.evaluate(() => window.__ch)
+      urls.forEach((u, k) => writeFileSync(`${dir}/${String(k).padStart(2, '0')}.jpg`, Buffer.from(u.split(',')[1], 'base64')))
+      gaps.push(...(await page.evaluate(() => window.__gap)))
+    })()
+    const gaps = []
+    if (touch) {
+      const b = await page.locator('.ship-throttle').first().boundingBox()
+      const cdp = await ctx.newCDPSession(page)
+      const x0 = b.x + b.width / 2, y0 = b.y + b.height * 0.75
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: x0, y: y0, id: 7 }] })
+      for (let i = 1; i <= 10; i++) { await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: x0 + 4.5 * i, y: y0 - 7.5 * i, id: 7 }] }); await page.waitForTimeout(30) }
+      await page.waitForTimeout(1600)
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: x0, y: y0 - 75, id: 7 }] })
+      await page.waitForTimeout(500)
+      const j = page.locator('.walkside .touchpad__key--jump').first()
+      await j.dispatchEvent('pointerdown'); await page.waitForTimeout(200); await j.dispatchEvent('pointerup')
+      await page.waitForTimeout(3000)
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
+    } else {
+      await page.keyboard.down('KeyW'); await page.keyboard.down('KeyD'); await page.waitForTimeout(1600); await page.keyboard.up('KeyD')
+      await page.waitForTimeout(400); await page.keyboard.down('Space'); await page.waitForTimeout(220); await page.keyboard.up('Space'); await page.waitForTimeout(3000); await page.keyboard.up('KeyW')
+    }
+    await shots
+    console.log(`[${name}] chain: ring to tag angle per shot (deg): ${gaps.join(' ')}`)
+    await ctx.close()
+    continue
+  }
+
+  // DASH=1: the dash from the saddle on a desktop (owner, 2026-12-31: "the keyring/tag/button look blurry from first
+  // person"), looking down at it: the canvas at its own size, what lies between the eye and each part, the drawing size.
+  if (process.env.DASH) {
+    const { writeFileSync } = await import('node:fs')
+    if (await outside()) { await viewKey(); await page.waitForTimeout(1500) }
+    await page.evaluate(async () => { const m = await import('/src/lib/ships/rideLook.ts'); window.__pitch = -0.42; const keep = () => { if (window.__pitch != null) { m.rideLook.held = true; m.rideLook.pitch = window.__pitch } requestAnimationFrame(keep) }; requestAnimationFrame(keep) })
+    await page.waitForTimeout(3500)
+    const got = await page.evaluate(async () => {
+      const { THREE } = await import('/src/lib/ships/hornet/kit.ts')
+      const scene = window.__scene, cam = window.__camera, canvas = document.querySelector('canvas')
+      const meshes = []; scene.traverse((o) => { if (o.isMesh && o.visible) meshes.push(o) })
+      const ray = new THREE.Raycaster(), eye = new THREE.Vector3().setFromMatrixPosition(cam.matrixWorld), out = {}
+      for (const nm of ['ignTagStrap', 'ignKey', 'ignGlow']) {
+        const t = meshes.find((m) => m.name === nm) ?? (() => { let f = null; scene.traverse((o) => { if (!f && o.name === nm) f = o }); return f })()
+        if (!t) { out[nm] = 'missing'; continue }
+        const c = new THREE.Vector3(); new THREE.Box3().setFromObject(t).getCenter(c)
+        ray.set(eye, c.clone().sub(eye).normalize()); ray.near = 0; ray.far = eye.distanceTo(c) + 0.5
+        out[nm] = ray.intersectObjects(meshes, false).slice(0, 6).map((h) => `${h.object.name || h.object.material?.type}${h.object.material?.transparent ? '(t)' : ''}@${h.distance.toFixed(3)}`).join(' ')
+      }
+      const tag = (() => { let f = null; scene.traverse((o) => { if (!f && o.name === 'ignTagStrap') f = o }); return f })()
+      const map = tag?.material?.map
+      return { css: [canvas.clientWidth, canvas.clientHeight], px: [canvas.width, canvas.height], dpr: devicePixelRatio, tex: map ? { w: map.image?.width, h: map.image?.height, mip: map.generateMipmaps, aniso: map.anisotropy, min: map.minFilter } : null, hits: out }
+    })
+    console.log(`[${name}] dash: ${JSON.stringify(got)}`)
+    const url = await page.evaluate(() => document.querySelector('canvas').toDataURL('image/png'))
+    writeFileSync(`${OUT}/dash-canvas-${name}.png`, Buffer.from(url.split(',')[1], 'base64'))
+    await page.screenshot({ path: `${OUT}/dash-page-${name}.png` })
+    await ctx.close()
+    continue
+  }
+
+  // SCEN=jump,wheels,loop: the round's checks, each a frame strip (owner, 2026-12-31). jump: at 0, 8, 64 and 128 g/s
+  // from behind, the bike upright through the air; wheels: from the side at 8, 32 and 128 g/s; loop: LOOP-96 at 64 and
+  // 128 g/s, from the saddle and from behind.
+  if (process.env.SCEN) {
+    const { writeFileSync, mkdirSync } = await import('node:fs')
+    const { execFileSync } = await import('node:child_process')
+    const scen = process.env.SCEN.split(',')
+    const setView = async (behind) => { if ((await outside()) !== behind) { await viewKey(); await page.waitForTimeout(1200) } }
+    // Put the bike on a piece at a speed, held there each frame; `side`: a camera beside the wheels.
+    const run = async (opts) => page.evaluate(async (o) => {
+      window.__shipFlight = (await import('/src/lib/ships/flight.ts')).shipFlight
+      const { track } = await import('/src/scene/trackRide.ts')
+      const { placeRider } = await import('/src/lib/track/follow.ts')
+      const c = track.course, pl = c.placed.find((q) => q.def.id === o.piece) ?? c.placed.find((q) => q.def.id.startsWith(o.piece))
+      placeRider(c, track.rider, pl.index, o.at ?? 20)
+      track.rider.v = o.v
+      if (o.span) o.every = Math.max(40, ((pl.L - (o.at ?? 20)) / Math.max(1, o.v)) * 1000 / o.n)
+      const canvas = document.querySelector('canvas'); window.__f = []; window.__log = []
+      const t0 = performance.now()
+      const hold = () => {
+        const r = track.rider
+        if (r.mode === 'road' && performance.now() - t0 < (o.holdMs ?? 1e9)) { r.v = o.v; r.psi = o.psi ?? 0 }
+        if (o.side) {
+          const u = r.up, f = r.fwd, rt = [f[1] * u[2] - f[2] * u[1], f[2] * u[0] - f[0] * u[2], f[0] * u[1] - f[1] * u[0]]
+          const lead = r.v * 0.12; track.shot = { at: [0, 1, 2].map((k) => r.at[k] + rt[k] * o.side + u[k] * 0.9 + f[k] * (lead - 0.2)), look: [0, 1, 2].map((k) => r.at[k] + u[k] * 0.6 + f[k] * lead), up: [...u] }
+        }
+        const t = performance.now() - t0
+        if (t >= (o.wait ?? 600) + window.__f.length * o.every && window.__f.length < o.n) {
+          window.__f.push(canvas.toDataURL('image/jpeg', 0.75))
+          let tyre = null; const tyres = new Set(); window.__scene?.traverse((m) => { if (m.name === 'tyre' && m.material?.map) { tyres.add(m.material); if (!tyre && m.visible && m.parent?.visible !== false) tyre = m.material } })
+          const sf = window.__shipFlight
+          window.__log.push(`${[...tyres].map((t) => `u ${t.map.offset.x.toFixed(2)} ${t.map.image?.width}`).join(',')} sf ${sf ? (sf.forward ?? 0).toFixed(0) + '/' + sf.speed.toFixed(0) : '-'} ${r.mode} v${r.v.toFixed(0)} fwd ${[...r.fwd].map((x) => x.toFixed(2)).join(' ')} up ${[...r.up].map((x) => x.toFixed(2)).join(' ')}`)
+        }
+        if (window.__f.length < o.n && t < 60000) requestAnimationFrame(hold); else track.shot = null
+      }
+      requestAnimationFrame(hold)
+      return pl.def.id
+    }, opts)
+    const collect = async (tag, n) => {
+      const t1 = Date.now()
+      while (Date.now() - t1 < 90000 && (await page.evaluate(() => window.__f.length)) < n) await page.waitForTimeout(200)
+      const urls = await page.evaluate(() => window.__f), log = await page.evaluate(() => window.__log)
+      const dir = `${OUT}/${tag}-${name}`; mkdirSync(dir, { recursive: true })
+      urls.forEach((u, i) => writeFileSync(`${dir}/${String(i).padStart(2, '0')}.jpg`, Buffer.from(u.split(',')[1], 'base64')))
+      try { execFileSync('/data/bin/ffmpeg', ['-loglevel', 'error', '-y', '-i', `${dir}/%02d.jpg`, '-vf', `scale=240:-1,tile=${Math.min(n, 8)}x${Math.ceil(n / 8)}`, '-frames:v', '1', `${OUT}/${tag}-strip-${name}.png`]) } catch (e) { console.log(`[${name}] strip failed: ${e.message}`) }
+      console.log(`[${name}] ${tag}: ${log.join(' | ')}`)
+    }
+    const jumpKey = async () => { if (touch) { const b = page.locator('button').filter({ hasText: /JUMP/ }).first(); await b.tap().catch(() => {}) } else { await page.keyboard.down('Space'); await page.waitForTimeout(220); await page.keyboard.up('Space') } }
+    if (scen.includes('jump')) {
+      await setView(true)
+      for (const v of [0, 8, 64, 128]) {
+        await run({ piece: 'ST', at: 30, v, every: 110, n: 12, wait: 700 })
+        await page.waitForTimeout(650); await jumpKey()
+        await collect(`jump-${v}`, 12)
+      }
+    }
+    if (scen.includes('wheels')) {
+      await setView(true)
+      for (const v of [8, 32, 128]) { await run({ piece: 'ST', at: 20, v, every: 60, n: 8, side: 5, wait: 900 }); await collect(`wheels-${v}`, 8) }
+    }
+    if (scen.includes('glass')) {
+      // The owner's symptom (2026-12-31): from the saddle, round the Barrel, the Barrel Bend, the Bore, the Braid and
+      // LOOP-96, each piece end to end at 64 g/s.
+      await setView(false)
+      for (const pc of ['BARREL', 'BARREL-BEND', 'BORE', 'BRAID', 'LOOP-96']) { await run({ piece: pc, at: 1, v: 64, psi: /BARREL|BORE/.test(pc) ? 0.6 : 0, span: true, n: 16, wait: 0 }); await collect(`glass-1p-${pc}`, 16) }
+    }
+    if (scen.includes('rolls')) {
+      for (const behind of [false, true]) {
+        await setView(behind)
+        for (const v of [64, 128]) { await run({ piece: 'BORE', at: 1, v, psi: 0.6, span: true, n: 24, wait: 0 }); await collect(`bore-${behind ? '3p' : '1p'}-${v}`, 24) }
+      }
+    }
+    if (scen.includes('loop')) {
+      for (const behind of [false, true]) {
+        await setView(behind)
+        for (const v of [64, 128]) { await run({ piece: 'LOOP-96', at: 1, span: true, v, every: v === 64 ? 160 : 90, n: 16, wait: 0 }); await collect(`loop-${behind ? '3p' : '1p'}-${v}`, 16) }
+      }
+    }
+    await ctx.close()
+    continue
+  }
+
   // TRAILSW=1: the trail through view switches (owner, 2026-12-31: "when i stop and go into 3rd person, my light trail
   // veers off in this odd direction"): ridden from behind, then from the saddle with a turn, stopped, back behind, LOOK
   // dragged, the view switched twice more; the trail must stay where it was ridden and the bike where it stopped.
@@ -370,8 +539,11 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name ==
     await until((x) => x.v >= 30, 30000)
     await page.waitForTimeout(2500)
     await shot('trail-a-riding-behind')
+    console.log(`[${name}] where: end of riding behind ${await where()}`)
     await viewKey(); await page.waitForTimeout(800)
+    console.log(`[${name}] where: just in the saddle ${await where()}`)
     await thumb(60, 40, 2500)
+    console.log(`[${name}] where: after the saddle ride ${await where()}`)
     // stopped: the throttle all the way down
     await page.waitForTimeout(300); await thumb(-75)
     if ((await state()).v > 5) await page.locator('.ship-throttle').first().dblclick().catch(() => page.evaluate(async () => (await import('/src/store/useShip.ts')).allStop()))
@@ -380,6 +552,7 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name ==
     await page.waitForTimeout(1000)
     const stopped = await where()
     await viewKey(); await page.waitForTimeout(2000)
+    console.log(`[${name}] where: back behind ${await where()}`)
     await shot('trail-b-stopped-behind')
     // The trail as drawn: every lit stretch between two points laid, its length (render units); a beam joining where it
     // was left to the bike would be one stretch many times longer than the rest.
@@ -393,11 +566,50 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name ==
         const L = []
         for (let i = 1; i < n; i++) if (on(i) && on(i - 1)) L.push(Math.hypot(pos.getX(i * 3) - pos.getX(i * 3 - 3), pos.getY(i * 3) - pos.getY(i * 3 - 3), pos.getZ(i * 3) - pos.getZ(i * 3 - 3)))
         L.sort((x, y) => x - y)
-        out.push({ points: n, lit: L.length, median: L[Math.floor(L.length / 2)] ?? 0, longest: L[L.length - 1] ?? 0 })
+        const P = (i) => [pos.getX(i * 3), pos.getY(i * 3), pos.getZ(i * 3)].map((v) => Math.round(v * 100) / 100)
+        const litIdx = []; for (let i = 0; i < n; i++) if (on(i)) litIdx.push(i)
+        out.push({ points: n, lit: L.length, median: L[Math.floor(L.length / 2)] ?? 0, longest: L[L.length - 1] ?? 0, head: P(0), p1: P(1), p5: P(Math.min(5, n - 1)), lastLit: litIdx.length ? P(litIdx[litIdx.length - 1]) : null, firstLit: litIdx.length ? litIdx[0] : null, cam: window.__camera ? [window.__camera.position.x, window.__camera.position.y, window.__camera.position.z].map((v) => Math.round(v * 100) / 100) : null })
       })
       return out
     })
     console.log(`[${name}] trail stretches when back behind, stopped: ${JSON.stringify(lit)}`)
+    // What is drawn at a few points of the screen under the bike (the owner's "veers off" wedge): every mesh the ray from
+    // the camera meets there, nearest first.
+    const picks = await page.evaluate(() => {
+      const cam = window.__camera, sc = window.__scene, V = cam.position.constructor
+      const res = []
+      for (const [cx, cy] of [[0.5, 0.85], [0.4, 0.9], [0.3, 0.75], [0.6, 0.8]]) {
+        const o = new V().setFromMatrixPosition(cam.matrixWorld)
+        const d = new V(cx * 2 - 1, -(cy * 2 - 1), 0.5).unproject(cam).sub(o).normalize()
+        const hits = []
+        const a = new V(), b = new V(), c = new V(), e1 = new V(), e2 = new V(), pv = new V(), tv = new V(), qv = new V()
+        sc.traverseVisible((m) => {
+          if (!(m.isMesh || m.isPoints || m.isLine) || !m.geometry?.getAttribute('position')) return
+          const g = m.geometry, pos = g.getAttribute('position'), idx = g.index
+          const total = idx ? idx.count : pos.count
+          const end = Math.min(total, Number.isFinite(g.drawRange.count) ? g.drawRange.start + g.drawRange.count : total)
+          if (end > 900000 || !m.isMesh) { if (!m.isMesh) hits.push({ t: -1, kind: m.type, path: m.name || m.parent?.name || '' }); return }
+          let best = Infinity
+          for (let i = g.drawRange.start || 0; i + 2 < end; i += 3) {
+            const ia = idx ? idx.getX(i) : i, ib = idx ? idx.getX(i + 1) : i + 1, ic = idx ? idx.getX(i + 2) : i + 2
+            a.fromBufferAttribute(pos, ia).applyMatrix4(m.matrixWorld); b.fromBufferAttribute(pos, ib).applyMatrix4(m.matrixWorld); c.fromBufferAttribute(pos, ic).applyMatrix4(m.matrixWorld)
+            e1.subVectors(b, a); e2.subVectors(c, a); pv.crossVectors(d, e2)
+            const det = e1.dot(pv); if (Math.abs(det) < 1e-14) continue
+            tv.subVectors(o, a); const u = tv.dot(pv) / det; if (u < 0 || u > 1) continue
+            qv.crossVectors(tv, e1); const v = d.dot(qv) / det; if (v < 0 || u + v > 1) continue
+            const t = e2.dot(qv) / det; if (t > 0 && t < best) best = t
+          }
+          if (best < Infinity) {
+            const chain = []; let p = m; while (p && chain.length < 6) { chain.push(p.name || p.type); p = p.parent }
+            hits.push({ t: Math.round(best * 1000) / 1000, path: chain.join('<'), mat: m.material?.type, blend: m.material?.blending, color: m.material?.color?.getHexString?.(), vc: !!m.material?.vertexColors, ro: m.renderOrder, tris: Math.round(end / 3), inst: !!m.isInstancedMesh })
+          }
+        })
+        hits.sort((x, y) => x.t - y.t)
+        res.push({ at: [cx, cy], hits: hits.filter((h) => h.t >= 0).slice(0, 6) })
+      }
+      return res
+    })
+    console.log(`[${name}] picked: ${JSON.stringify(picks)}`)
     const tr = lit.find((t) => t.lit > 3)
     check(name, 'no lit stretch of the trail is a beam (longest under 6x the median)', !!tr && tr.longest < 6 * Math.max(tr.median, 1e-6), JSON.stringify(lit))
     const b = await page.locator('.walklook').first().boundingBox().catch(() => null)

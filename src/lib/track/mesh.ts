@@ -330,8 +330,11 @@ function gates(b: Build, pl: Placed): void {
     const inner = pts.map((pp) => { const o = [pp[0] - c[0], pp[1] - c[1], pp[2] - c[2]], l = Math.hypot(o[0], o[1], o[2]) || 1; return [pp[0] - (o[0] / l) * 0.9, pp[1] - (o[1] / l) * 0.9, pp[2] - (o[2] / l) * 0.9] })
     blade(b, inner, 0.28, 0.5, c, KIND.glowCyan, true)
   }
-  if (pl.def.gate === 'start') { arch(pl.rev ? pl.L - 58 : 58, 15.5, 22, KIND.glowWhite); arch(pl.rev ? pl.L - 66 : 66, 17, 25, KIND.glowYellow) }
-  if (pl.def.gate === 'check') ring(pl.L / 2, 17.5, 4)
+  // Sized to the road: the Hornet kit's 24 wide road as drawn; a wider one with deep walls (the hovercraft kit,
+  // lib/track/hoverKit.ts) gets arches standing over its walls and a ring round its whole channel.
+  const k = pl.sec[0] > 12 ? 2.6 : 1
+  if (pl.def.gate === 'start') { arch(pl.rev ? pl.L - 58 : 58, 15.5 * k, 22 * k, KIND.glowWhite); arch(pl.rev ? pl.L - 66 : 66, 17 * k, 25 * k, KIND.glowYellow) }
+  if (pl.def.gate === 'check') ring(pl.L / 2, k > 1 ? 44 : 17.5, k > 1 ? 20 : 4)
 }
 
 /** One laid piece's road (not its glass) at a level, from `s0` to `s1` along it. */
@@ -485,6 +488,17 @@ void main() {
       float uu = marks > 9.5 ? -u : u;
       float w = band(uu, -17.7, -17.3) + band(uu, -10.7, -10.3) + band(uu, 10.3, 10.7) + band(uu, 17.3, 17.7) + band(uu, 24.3, 24.7) + band(uu, 31.3, 31.7);
       col = mix(col, cDash * 0.85, min(w, 1.0) * dashes(s - 1.6, 3.2, 6.4) * band(u, -aL + 1.4, aR - 0.4));
+    }
+    // Inside a tube (a tunnel, the hovercraft's pipe): the walls darken to the hull's dark metal as they curl round
+    // over you, so the floor stays the light way on and the tube reads as a tube, not one wash of deck (owner's frames,
+    // 2027-01-01); a lit rib round the wall every 32 g, cyan on your left and amber on your right, as the glass has.
+    if (marks > 6.5 && marks < 7.5) {
+      float rl = clamp((-u - aL) / max(lL, 1.0), 0.0, 1.0), rr = clamp((u - aR) / max(lR, 1.0), 0.0, 1.0);
+      float round = max(rl, rr);
+      // Flat, not lit: seen edge on from inside, a lit wall's sky sheen was the wash itself.
+      col = mix(col, cHull * 1.6, smoothstep(0.04, 0.45, round) * 0.94);
+      float rib = band(mod(s + 16.0, 32.0), 15.75, 16.25) * smoothstep(0.02, 0.08, round);
+      col = mix(col, (u < 0.0 ? cLeft : cRight) * 1.25, rib);
     }
     // A tunnel's roof seam.
     if (marks > 6.5 && marks < 7.5 && lL > ${(TUNNEL_CURL * 0.97).toFixed(2)}) col = mix(col, cWhite * 1.2, band(u, eL + 0.9, eL + 1.4) * dashes(s, 12.0, 32.0));
@@ -699,31 +713,88 @@ function stretchSphere(pl: Placed, s0: number, s1: number): { centre: [number, n
  * Every course's meshes in one group (course space): each piece, or each stretch of a long one, its levels built once.
  * The road is one material for the whole kit, the glass another (glassMaterial), the far lines a third.
  */
+/** The kit's three materials: the road, the far lines and the glass. */
+export interface TrackMaterials { mat: ShaderMaterial; far: ShaderMaterial; glass: ShaderMaterial }
+
+export function trackMaterials(shared: TrackUniforms): TrackMaterials {
+  return { mat: trackMaterial(shared), far: farMaterial(shared), glass: glassMaterial(shared) }
+}
+
+/** One laid piece's stretches, each its levels built (hidden until setLevels shows one), added to `group`. */
+export function pieceViews(pl: Placed, m: TrackMaterials, group: Group): PieceView[] {
+  const out: PieceView[] = []
+  const k = pl.L > STRETCH_FROM ? Math.ceil(pl.L / STRETCH_G) : 1
+  for (let j = 0; j < k; j++) {
+    const s0 = (pl.L * j) / k, s1 = (pl.L * (j + 1)) / k
+    const near = new Mesh(pieceGeometry(pl, 'near', s0, s1), m.mat)
+    const mid = new Mesh(pieceGeometry(pl, 'mid', s0, s1), m.mat)
+    const fl = new Mesh(farGeometry(pl, s0, s1), m.far)
+    const gn = glassGeometry(pl, 'near', s0, s1), gm = glassGeometry(pl, 'mid', s0, s1)
+    const glassNear = gn ? new Mesh(gn, m.glass) : null, glassMid = gm ? new Mesh(gm, m.glass) : null
+    for (const x of [near, mid, fl, glassNear, glassMid]) { if (!x) continue; x.visible = false; x.matrixAutoUpdate = false; group.add(x) }
+    fl.renderOrder = 1
+    if (glassNear) glassNear.renderOrder = 3
+    if (glassMid) glassMid.renderOrder = 3
+    out.push({ pl, s0, s1, ...stretchSphere(pl, s0, s1), near, mid, far: fl, glassNear, glassMid, level: null })
+  }
+  return out
+}
+
+/** A piece's stretches taken out of their group and their geometry freed (the materials are shared and stay). */
+export function dropPieceViews(views: readonly PieceView[]): void {
+  for (const v of views) for (const x of [v.near, v.mid, v.far, v.glassNear, v.glassMid]) { if (!x) continue; x.removeFromParent(); x.geometry.dispose() }
+}
+
 export function buildCourseView(course: { placed: readonly Placed[] }, shared: TrackUniforms): { group: Group; pieces: PieceView[]; dispose: () => void } {
   const group = new Group()
   group.name = 'track-course'
-  const mat = trackMaterial(shared), far = farMaterial(shared), glass = glassMaterial(shared)
+  const m = trackMaterials(shared)
   const pieces: PieceView[] = []
-  for (const pl of course.placed) {
-    const k = pl.L > STRETCH_FROM ? Math.ceil(pl.L / STRETCH_G) : 1
-    for (let j = 0; j < k; j++) {
-      const s0 = (pl.L * j) / k, s1 = (pl.L * (j + 1)) / k
-      const near = new Mesh(pieceGeometry(pl, 'near', s0, s1), mat)
-      const mid = new Mesh(pieceGeometry(pl, 'mid', s0, s1), mat)
-      const fl = new Mesh(farGeometry(pl, s0, s1), far)
-      const gn = glassGeometry(pl, 'near', s0, s1), gm = glassGeometry(pl, 'mid', s0, s1)
-      const glassNear = gn ? new Mesh(gn, glass) : null, glassMid = gm ? new Mesh(gm, glass) : null
-      for (const m of [near, mid, fl, glassNear, glassMid]) { if (!m) continue; m.visible = false; m.matrixAutoUpdate = false; group.add(m) }
-      fl.renderOrder = 1
-      if (glassNear) glassNear.renderOrder = 3
-      if (glassMid) glassMid.renderOrder = 3
-      pieces.push({ pl, s0, s1, ...stretchSphere(pl, s0, s1), near, mid, far: fl, glassNear, glassMid, level: null })
-    }
-  }
+  for (const pl of course.placed) pieces.push(...pieceViews(pl, m, group))
   return {
     group, pieces,
-    dispose: () => { for (const v of pieces) for (const m of [v.near, v.mid, v.far, v.glassNear, v.glassMid]) m?.geometry.dispose(); mat.dispose(); far.dispose(); glass.dispose() },
+    dispose: () => { for (const v of pieces) for (const x of [v.near, v.mid, v.far, v.glassNear, v.glassMid]) x?.geometry.dispose(); m.mat.dispose(); m.far.dispose(); m.glass.dispose() },
   }
+}
+
+/**
+ * The track builder's ghost (lib/track/builder/): the kit's own road drawn see-through and lit in `tint`, one draw,
+ * premultiplied. `uGhost` is how strongly it shows (the builder breathes it), 0 to 1.
+ */
+export function ghostMaterial(shared: TrackUniforms, tint: string): ShaderMaterial {
+  const frag = FRAG.replace(
+    '  gl_FragColor = vec4(col, 1.0);\n  #include <colorspace_fragment>',
+    `  float ga = clamp(uGhost, 0.0, 1.0);
+  vec3 gc = clamp(mix(col, uTint, 0.55) * (0.7 + 0.6 * ga), 0.0, 64.0);
+  float a = 0.28 + 0.34 * ga;
+  gl_FragColor = vec4(gc * a, a);
+  #include <colorspace_fragment>`,
+  ).replace('uniform vec3 uCam;', 'uniform vec3 uCam;\nuniform vec3 uTint;\nuniform float uGhost;')
+  return new ShaderMaterial({
+    vertexShader: VERT, fragmentShader: frag, uniforms: { ...colourUniforms(), uCam: shared.uCam, uTint: { value: lin(tint) }, uGhost: { value: 0.5 } }, side: DoubleSide, toneMapped: false,
+    transparent: true, depthWrite: false, blending: CustomBlending, blendSrc: OneFactor, blendDst: OneMinusSrcAlphaFactor,
+  })
+}
+
+/**
+ * The ghost of a piece's glass (a tube, the Pane, the Drop): the glass's own marks, lit in `tint` and breathing with
+ * `uGhost` as the road's ghost is, with a floor of tint so a clear sheet still shows before it is laid. One draw,
+ * premultiplied, as the glass is.
+ */
+export function ghostGlassMaterial(shared: TrackUniforms, tint: string): ShaderMaterial {
+  const frag = GLASS_FRAG.replace('  float nv = abs(dot(n, V));', '  float nv = clamp(abs(dot(n, V)), 0.0, 1.0);').replace(
+    '  gl_FragColor = vec4(add, clamp(a, 0.0, 0.95));\n  #include <colorspace_fragment>',
+    `  float ga = clamp(uGhost, 0.0, 1.0);
+  float ea = clamp(a, 0.0, 0.95);
+  float ta = 0.16 + 0.14 * ga;
+  vec3 gc = clamp(add * (0.8 + 0.5 * ga) + uTint * ta * (0.45 + 0.55 * (1.0 - nv)), 0.0, 64.0);
+  gl_FragColor = vec4(gc, clamp(max(ea, ta), 0.0, 0.95));
+  #include <colorspace_fragment>`,
+  ).replace('uniform vec3 uCam;', 'uniform vec3 uCam;\nuniform vec3 uTint;\nuniform float uGhost;')
+  return new ShaderMaterial({
+    vertexShader: VERT, fragmentShader: frag, uniforms: { ...colourUniforms(), uCam: shared.uCam, uTint: { value: lin(tint) }, uGhost: { value: 0.5 } }, side: DoubleSide, toneMapped: false,
+    transparent: true, depthWrite: false, blending: CustomBlending, blendSrc: OneFactor, blendDst: OneMinusSrcAlphaFactor,
+  })
 }
 
 /** Each stretch's level for a camera at `cam` (course space): near, mid or far by its distance (TRACK-KIT section 8). */

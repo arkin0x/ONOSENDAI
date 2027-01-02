@@ -87,6 +87,7 @@ const TOUCHED = [
   'terrain/SavedChunks.tsx',
   'terrain/TerrainView.tsx',
   'terrain/CrewPanel.tsx',
+  'terrain/TrackBuilderHud.tsx',
   'hud/ActionModal.tsx',
   'hud/AgentTalk.tsx',
   'hud/AvatarsPanel.tsx',

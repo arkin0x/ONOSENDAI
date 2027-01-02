@@ -9,7 +9,7 @@
 import type { Object3D } from 'three'
 import { FOLLOW_DISTANCE, FOLLOW_DISTANCE_PER_CELL } from '../followSettings'
 import { shipFlight } from './flight'
-import { BRAWLER, HORNET_KINDS, SAILFIN, SKIFF } from './shipDef'
+import { BRAWLER, HORNET_KINDS, SAILFIN, SKIFF, UNDERTOW } from './shipDef'
 import { hornetColourOf } from './hornet/colour'
 import { BRAWLER_ENGINE, BRAWLER_GLOWS, BRAWLER_REACH, BRAWLER_SCALE, BRAWLER_SPAN, BRAWLER_TIPS } from './brawler/model'
 import type { GlowLight } from './shipGlow'
@@ -20,6 +20,8 @@ import { SAILFIN_ENGINE, SAILFIN_REACH, SAILFIN_SPAN, SAILFIN_TIPS } from './sai
 import { buildSailfinOutside } from './sailfin/sailfinOutside'
 import { SKIFF_REACH } from './skiff/model'
 import { buildSkiffOutside } from './skiff/skiffOutside'
+import { buildUndertowOutside } from './undertow/undertowOutside'
+import { UNDERTOW_ENGINE, UNDERTOW_GLOWS, UNDERTOW_REACH, UNDERTOW_SCALE, UNDERTOW_SPAN, UNDERTOW_TIPS } from './undertow/look'
 import './looks'
 
 export interface ShipOutsideLook {
@@ -98,6 +100,18 @@ const LOOKS: Record<string, ShipOutsideLook> = {
     glowLights: hornetGlows(hornetColourOf(k.paint)),
     rides: true,
   } satisfies ShipOutsideLook])),
+  // UNDERTOW (undertow/undertowOutside.ts): a hovercraft floating over the track under you, its airbrakes, its engines'
+  // light and the violet antigrav light under its hull its own (they read undertow/state.ts themselves).
+  [UNDERTOW.id]: {
+    scale: UNDERTOW_SCALE,
+    reach: UNDERTOW_REACH,
+    engine: { at: UNDERTOW_ENGINE, size: 0 },
+    span: UNDERTOW_SPAN,
+    tips: UNDERTOW_TIPS,
+    build: (lite) => buildUndertowOutside({ lite }),
+    glowLights: UNDERTOW_GLOWS,
+    rides: true,
+  },
 }
 
 export function shipOutside(id: string): ShipOutsideLook | null {

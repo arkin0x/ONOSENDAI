@@ -11,18 +11,25 @@ import { useCyberspace } from '../store/useCyberspace'
 import { useFollowView } from '../store/followView'
 import { useShip } from '../store/useShip'
 import { seatHudRoll } from '../lib/ships/rideLook'
+import { speedSpan } from '../lib/ships/undertow/hud'
 import { useCover } from '../hooks/useCover'
 
 /** How often it is drawn, ms. */
 const EVERY_MS = 50
 
 /**
- * The highest top of a racer's pad standing under the speed's digits (hud/RacerPads.tsx; a narrow phone's JUMP over
- * LOOK), px: only one the digits' own width crosses, so the lever and STEER beside them never lift them.
+ * The highest top of a control standing under the number, px: a narrow phone's LOOK of a hovercraft (hud/HoverPads.tsx),
+ * only one the number's own width crosses, so DRIVE beside it never lifts it off the dash; or a racer's pad under the
+ * speed's digits (hud/RacerPads.tsx; a narrow phone's JUMP over LOOK), so the lever and STEER beside them never lift them.
  */
-function middleControlTop(w: number): number | undefined {
-  const half = Math.min(110, w * 0.2)
+function middleControlTop(w: number, h: number): number | undefined {
+  const [left, right] = speedSpan(w, h)
   let top: number | undefined
+  for (const el of document.querySelectorAll('.hoverpad')) {
+    const r = el.getBoundingClientRect()
+    if (r.width > 0 && r.left < right && r.right > left) top = Math.min(top ?? Infinity, r.top)
+  }
+  const half = Math.min(110, w * 0.2)
   // A vehicle's lever and EXIT too (hud/VehicleHud.tsx): the lever on a narrow phone reaches under the digits.
   for (const el of document.querySelectorAll('.racerpad, .walkside--racer .touchpad__key, .racer-speed .ship-throttle, .vehicle-view')) {
     const r = el.getBoundingClientRect()
@@ -60,7 +67,7 @@ export function ShipScreenHud(): JSX.Element | null {
       if (!el) return
       const w = window.innerWidth, h = window.innerHeight
       const speed = Math.round(Math.abs(shipFlight.speed) * 2) / 2
-      const keepAbove = middleControlTop(w)
+      const keepAbove = middleControlTop(w, h)
       const key = `${w}x${h}:${speed}:${shipFlight.top}:${keepAbove ?? ''}`
       if (key === was) return
       was = key

@@ -21,7 +21,7 @@
  */
 
 import { registerShipLook, shipFlight, type ShipFlight, type ShipLook } from './flight'
-import { BRAWLER, HORNET_KINDS, SAILFIN, SHIP_KINDS, SKIFF, type ShipKind } from './shipDef'
+import { BRAWLER, HORNET_KINDS, SAILFIN, SHIP_KINDS, SKIFF, UNDERTOW, type ShipKind } from './shipDef'
 import { buildBrawlerCockpit } from './brawler/brawlerCockpit'
 import { brawlerData, loadBrawler } from './brawler/data'
 import { brawlerLaunch, brawlerSeat } from './brawler/launch'
@@ -41,6 +41,12 @@ import hornetIcon from './hornet/hornet.png'
 /** Each colorway's hotbar picture, taken in the ship bay (scripts/ship-icon.mjs, INTO=src/lib/ships/hornet/paint), by its kind's id. */
 const HORNET_PAINT_ICONS: Readonly<Record<string, string>> = Object.fromEntries(Object.entries(import.meta.glob<string>('./hornet/paint/*.png', { eager: true, import: 'default' })).map(([path, url]) => [path.replace(/^.*\/(\w+)\.png$/, '$1'), url]))
 import { hornetSound } from './hornet/hornetVoice'
+import { buildUndertowCockpit } from './undertow/undertowCockpit'
+import { loadUndertow, undertowModule } from './undertow/data'
+import { speedSvg } from './undertow/hud'
+import { undertowToyGeometry } from './undertow/item'
+import undertowIcon from './undertow/undertow.png'
+import { undertowSound } from './undertow/undertowVoice'
 import { buildSailfinCockpit } from './sailfin/sailfinCockpit'
 import { sailfinToyGeometry } from './sailfin/sailfinItem'
 import sailfinIcon from './sailfin/sailfin.png'
@@ -97,6 +103,14 @@ export const SHIP_PARTS: Record<string, ShipParts> = {
   // the owner's pick of 2026-12-29, "Turbine"), and its display is the Chevron, on the screen (hornet/hud.ts).
   // Each colorway (shipDef.ts HORNET_KINDS) the same bike in its own color, its own picture from the bay (hornet/paint/).
   ...Object.fromEntries(HORNET_KINDS.map((k) => [k.id, hornetParts(k.paint)])),
+  // UNDERTOW, the 256 class hovercraft (a preview: a kind only where shipDef.ts SHIP_KINDS has it): its body comes in a
+  // chunk of its own (undertow/data.ts). On the screen from the seat only the speed's number (undertow/hud.ts; owner,
+  // 2026-12-31: no speed lights on the HUD, "the nose be the speed indicator", "the numbers should still show").
+  [UNDERTOW.id]: {
+    sound: undertowSound, cockpit: buildUndertowCockpit, icon: undertowIcon, geometry: undertowToyGeometry,
+    model: { load: loadUndertow, loaded: () => undertowModule() !== null },
+    screenHud: (o) => speedSvg(o),
+  },
 }
 
 /** The Cyber Hornet's parts in the color of `paint` (none: the yellow one's, hornet/colour.ts hornetColourOf). */

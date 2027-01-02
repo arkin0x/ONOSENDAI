@@ -74,6 +74,8 @@ import { holdEnd, holdReleaseAll, holdStart, setRunKey } from '../store/walkHold
 import { addWalkInputCloser, setWalkMenuCovering, walkInputOpen, walkMenuCovering } from '../store/walkInput'
 import { allStop, gravityChoice, holdAccel, holdBurn, holdReverse, useShip, shipParked, shipKeysReleased, throttleDown, throttleHeld, throttleUp, throttleUpLet } from '../store/useShip'
 import { refuel, useFuelPlate } from '../store/shipFuel'
+import { hoverKeys } from '../lib/ships/undertow/hover'
+import { UNDERTOW_TUNE } from '../lib/ships/undertow/tune'
 import { canFly, stopFlyHere, useViewFly, type FlyDir } from '../lib/viewFly'
 import { useRegion } from '../store/useRegion'
 import { buildToScan, currentPadMode, hotkeyMode, inRing, leaveWalk, MODE_HOTKEYS, viewToAvatar } from '../store/padMode'
@@ -226,6 +228,24 @@ export function walkKeyDown(event: Pick<KeyboardEvent, 'code' | 'ctrlKey' | 'shi
     if (useShip.getState().seated?.ground) {
       if (isShift(event.code) || event.code === 'KeyC') { event.preventDefault(); if (!event.repeat && walkInputOpen(true)) holdAccel(true); return true }
       if (event.code === 'KeyZ') { event.preventDefault(); return true }
+      // A hovercraft has no JUMP (UNDERTOW_TUNE.jump): Space does nothing in its seat, never the walk's own jump.
+      if (event.code === 'Space' && useShip.getState().seated?.ground?.hover && !UNDERTOW_TUNE.jump) { event.preventDefault(); return true }
+      // A hovercraft (UNDERTOW, lib/ships/undertow/hover.ts): Q and E are its left and right airbrakes while held, both the
+      // full brake; S (or the down arrow) is both at once, the full brake, as DRIVE pulled down on a phone (owner,
+      // 2027-01-01: "S on WASD does not deploy double air brake"). Never back thrust here.
+      // W (or the up arrow) is its drive, held: as DRIVE pushed all the way up, no stages; let go, it coasts (owner,
+      // 2027-01-01: "I guess the undertow does have stages on desktop... maybe it shouldn't though").
+      const hoverKey = event.code === 'KeyQ' || event.code === 'KeyE' || event.code === 'KeyS' || event.code === 'ArrowDown' || event.code === 'KeyW' || event.code === 'ArrowUp'
+      if (useShip.getState().seated?.ground?.hover && hoverKey) {
+        event.preventDefault()
+        if (walkInputOpen(true)) {
+          if (event.code === 'KeyQ') hoverKeys.left = true
+          else if (event.code === 'KeyE') hoverKeys.right = true
+          else if (event.code === 'KeyW' || event.code === 'ArrowUp') hoverKeys.up = true
+          else hoverKeys.both = true
+        }
+        return true
+      }
     }
     if (isShift(event.code)) { event.preventDefault(); if (!event.repeat && walkInputOpen(true)) holdBurn(true); return true }
     const up = event.code === 'KeyW' || event.code === 'ArrowUp', down = event.code === 'KeyS' || event.code === 'ArrowDown'
@@ -292,6 +312,10 @@ export function walkKeyDown(event: Pick<KeyboardEvent, 'code' | 'ctrlKey' | 'shi
  * ends the run.
  */
 export function walkKeyUp(code: string, shiftKey = false): void {
+  if (code === 'KeyQ') hoverKeys.left = false
+  if (code === 'KeyE') hoverKeys.right = false
+  if (code === 'KeyS' || code === 'ArrowDown') hoverKeys.both = false
+  if (code === 'KeyW' || code === 'ArrowUp') hoverKeys.up = false
   if (useShip.getState().seated) {
     if (isShift(code)) holdBurn(false)
     if (isShift(code) || code === 'KeyC') holdAccel(false)

@@ -54,6 +54,8 @@ import { WalkEyeRig } from './walkEyeRig'
 import { eyePoint, followCam, FreeGlide } from './followCam'
 import { trackFrame, trackRestore } from './trackRide'
 import { TrackCourse } from './TrackCourse'
+import { TrackBuilderScene } from './TrackBuilderScene'
+import { trackBuilderOn } from '../lib/track/builder/flag'
 import { trackOn } from '../lib/track/switch'
 import { rideLookAbout, rideLookFrame, rideLookRestore } from '../lib/ships/rideLook'
 import { FollowRoom } from './followRoom'
@@ -427,6 +429,8 @@ export function World(): JSX.Element {
       <GravityWells axes={axes} />
       {/* The test course, on a preview's ?track=1 only, drawn on this device and never published (TrackCourse.tsx). */}
       {trackOn() && <TrackCourse />}
+      {/* The track builder's ghost and thumbnails, on a preview's ?trackbuilder=1 only (TrackBuilderScene.tsx). */}
+      {trackBuilderOn() && <TrackBuilderScene />}
       {/* Wild gravity wells, moving through space (WildWells.tsx): for everyone unless turned off (lib/wildWells/switch.ts). */}
       {wildWellsOn() && <WildWells axes={axes} />}
       {/* The parking tube round a gravity well, on unless the orbit switch says off (OrbitTube.tsx; store/shipOrbit.ts). */}

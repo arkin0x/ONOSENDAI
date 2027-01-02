@@ -18,8 +18,12 @@
  */
 
 import { Matrix4 } from 'three'
-import { GAUNTLET, GLASSWORKS, GLASSWORKS_IN, MERIDIAN, layCourse, shiftPlaced, type Course, type Placed } from './course'
+import { GAUNTLET, GLASSWORKS, GLASSWORKS_IN, MERIDIAN, layCourse, shiftPlaced, type Course, type CourseDef, type Placed } from './course'
 import { sectionOf, sectionPoint, edgeL, edgeR, type Section } from './pieces'
+import { TIDEWAY } from './hoverKit'
+import { undertowOn } from '../ships/undertow/flag'
+import { buildCourseDef } from './builder/build'
+import { READY_MADE, importTrack } from './builder/share'
 
 /** The least clear space between two levels, gibsons (owner: room to hop or fly between them). */
 export const CLEAR_G = 128
@@ -80,6 +84,13 @@ let stackIn: Stack | null = null
 export function trackStack(insideBraid = false): Stack {
   const got = insideBraid ? stackIn : stack
   if (got) return got
+  // UNDERTOW's preview (lib/ships/undertow/flag.ts): THE TIDEWAY (lib/track/hoverKit.ts) with WRACKLINE over it.
+  if (undertowOn()) {
+    const out = hoverStack()
+    if (insideBraid) stackIn = out
+    else stack = out
+    return out
+  }
   const mer = layCourse(MERIDIAN)
   const mb = courseBox(mer)
   const gwDef = insideBraid ? GLASSWORKS_IN : GLASSWORKS
@@ -98,6 +109,37 @@ export function trackStack(insideBraid = false): Stack {
   if (insideBraid) stackIn = out
   else stack = out
   return out
+}
+
+/** The clear air between THE TIDEWAY and WRACKLINE over it, gibsons: CLEAR_G and a hovercraft's jump and fall on top. */
+export const HOVER_CLEAR_G = CLEAR_G + 64
+
+/** WRACKLINE, the track builder's ready-made hard course (lib/track/builder/share.ts READY_MADE), as a course of its own: `wrackline`. */
+export function wracklineDef(): CourseDef {
+  const r = importTrack(READY_MADE.find((q) => q.name === 'WRACKLINE')!.text)
+  if (!r.ok) throw new Error(`WRACKLINE: ${r.error}`)
+  return { ...buildCourseDef(r.build).def, id: 'wrackline', name: 'WRACKLINE' }
+}
+
+/**
+ * UNDERTOW's stack (owner, 2027-01-01: "put it above the current hover course"): WRACKLINE's start gate straight over
+ * THE TIDEWAY's, the same way, its lowest point (the fallaway's foot, every wall) at least HOVER_CLEAR_G over THE
+ * TIDEWAY's highest (the corkscrew's top, the gate's arch), on a whole 32 g. Each keeps its own gate, laps and best.
+ * `&course=wrackline` starts you on it; otherwise THE TIDEWAY, and WRACKLINE's gate is straight over your head.
+ */
+export function hoverStack(): Stack {
+  const tw = layCourse(TIDEWAY)
+  const wDef = wracklineDef()
+  const tb = courseBox(tw), wb = courseBox(layCourse(wDef))
+  const wY = up32(Math.max(tb.hi[1], GATE_ARCH_G) + HOVER_CLEAR_G - wb.lo[1])
+  const wr = layCourse(wDef, new Matrix4().makeTranslation(0, wY, 0))
+  const courses = [wr, tw]
+  const placed: Placed[] = [], offset: Record<string, number> = {}
+  for (const c of courses) {
+    offset[c.def.id] = placed.length
+    for (const pl of c.placed) placed.push(shiftPlaced(pl, offset[c.def.id]))
+  }
+  return { courses, placed, offset, minY: Math.min(...courses.map((c) => c.minY)), maxY: Math.max(...courses.map((c) => c.maxY)) }
 }
 
 /** The course a piece of the stack is on. */

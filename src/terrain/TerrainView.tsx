@@ -112,6 +112,8 @@ import { useShip, useShipAccel } from '../store/useShip'
 import { ShipSpeed } from './ShipSpeed'
 import { ShipScreenHud } from './ShipScreenHud'
 import { TrackLapHud } from './TrackLapHud'
+import { TrackBuilderHud } from './TrackBuilderHud'
+import { useTrackBuilder } from '../store/trackBuilder'
 import { ShipRefuel } from '../hud/ShipRefuel'
 import { aurorasFree, useAuroras } from '../store/useAuroras'
 import { useMarkers } from '../store/useMarkers'
@@ -361,8 +363,8 @@ export function ShipKeysChip(): JSX.Element | null {
   const padOut = useWorkPad((s) => !!kind && s.placed?.kind === kind.id)
   // W or S pressed meanwhile: a short pulse, as on the plate in the throttle's place (hud/ShipThrottle.tsx).
   const pulse = useStowPulse(padOut)
-  // A racer prints its keys on its own pads (hud/RacerPads.tsx; owner, 2027-01-01): no strip.
-  if (!kind || kind.racerPads) return null
+  // A hovercraft (hud/HoverPads.tsx) or a racer (hud/RacerPads.tsx; owner, 2027-01-01) prints its keys on its own pads: no strip.
+  if (!kind || kind.ground?.hover || kind.racerPads) return null
   const keys = kind.keys ?? SHIP_KEYS
   // Four controls or more (the Cyber Hornet's THROTTLE, STEER, ACCEL and JUMP) do not fit a row beside the hotbar in the
   // room a ship's three take: each name then stands over its keys, so the chip is no wider than a ship's (styles.css).
@@ -978,7 +980,8 @@ export { canLockMouse, escFreedMouse, mouseLocked } from '../hooks/useMouseLock'
  * the scene's drag. The bag is not here: it keeps the mouse captured, worked by the triangle (terrainMouseLock).
  */
 export function terrainMouseBusy(): boolean {
-  return mainPlacing() || inMainHistory() || voidsirenPlaying()
+  // The track builder open (?trackbuilder=1): its pieces and palette are clicked with the real pointer.
+  return mainPlacing() || inMainHistory() || voidsirenPlaying() || useTrackBuilder.getState().open
 }
 
 export function terrainMouseLock(): () => void {
@@ -1544,6 +1547,8 @@ export function terrainKeys(on: EventTarget): () => void {
       // A card or the report up: ULTRASURVEY's key closes it, as G closes the card on foot, and charges nothing.
       if (surveyCardUp() && seatHoldOfKey(seated, e.code) === 'ultrasurvey') { take(); if (!e.repeat) closeAndRecapture(closeSurveyCard); return }
       if (pressSeatKey(e.code, e.repeat)) { take(); return }
+      // A hovercraft's airbrakes are Q and E, and APSIS's float sinks on F (hooks/useKeyboard.ts walkKeyDown): left to it.
+      if (seated.ground?.hover && (e.code === 'KeyQ' || e.code === 'KeyE' || e.code === 'KeyF')) return
       if (e.code === 'KeyF' || e.code === 'KeyQ' || e.code === 'KeyG' || e.code === 'KeyE') { take(); return }
     }
     // Behind you in VIEW the tools' keys rest; the arrows and Q are VIEW's own, on a cursor and a zoom that leave you.
@@ -2096,6 +2101,8 @@ export function TerrainScreen({ covered }: { covered: boolean }): JSX.Element {
         <ShipScreenHud />
         {/* The test course's lap timer, on a preview's ?track=1 only (TrackLapHud.tsx). */}
         <TrackLapHud />
+        {/* The track builder, on a preview's ?trackbuilder=1 only (TrackBuilderHud.tsx). */}
+        <TrackBuilderHud />
         {/* PLACE with Singularity cores in hand: the gravity well's card (WellPlaceCard.tsx; DECK-0010 §8.12.3). */}
         <WellPlaceCard />
         {/* PLACE with a Region Marker in hand: its card, for the name (hud/MarkerChip.tsx; DECK-0010 §8.19.3). */}

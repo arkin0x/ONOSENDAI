@@ -6,6 +6,8 @@
  */
 
 import { previewHost } from '../blueprint/devGrant'
+import { undertowOn } from '../ships/undertow/flag'
+import { trackBuilderOn } from './builder/flag'
 
 let on = false
 let braidIn = false
@@ -17,7 +19,9 @@ export const trackAsked = (value: string | null): boolean => value === '1' || va
 if (typeof window !== 'undefined') {
   try {
     const q = new URLSearchParams(location.search)
-    on = previewHost() && trackAsked(q.get('track'))
+    // UNDERTOW's preview (`?undertow=1`) lays its own course, THE TIDEWAY (lib/track/hoverKit.ts), with or without `track`.
+    // The track builder's (`?trackbuilder=1`, lib/track/builder/flag.ts): the track you build is the course.
+    on = previewHost() && (trackAsked(q.get('track')) || undertowOn() || trackBuilderOn())
     braidIn = q.get('braid') === 'in'
     startOn = q.get('course')
   } catch { on = false }
@@ -31,8 +35,10 @@ export function trackBraidInside(): boolean {
 /**
  * Which course of the stack starts under you: `&course=glassworks` (the level above THE MERIDIAN) or `&course=gauntlet`
  * (the level below); anything else, THE MERIDIAN. Only where the stack is laid: all three are there either way.
+ * UNDERTOW's preview: `&course=wrackline` (the level over THE TIDEWAY), otherwise THE TIDEWAY.
  */
 export function trackStartCourse(): string {
+  if (undertowOn()) return startOn === 'wrackline' ? 'wrackline' : 'tideway'
   return startOn === 'glassworks' || startOn === 'gauntlet' ? startOn : 'meridian'
 }
 

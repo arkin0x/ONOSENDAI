@@ -17,7 +17,7 @@
  * Island), are in lib/track/showoff.ts. The split and the ring pieces are not ported.
  */
 
-import { Vector3 } from 'three'
+import { Matrix4, Quaternion, Vector3 } from 'three'
 
 export const DEG = Math.PI / 180
 /** One frame every this many gibsons along a path. */
@@ -205,6 +205,132 @@ function funcPath(f: (t: number) => readonly [number, number, number], upFn?: (t
   return raw
 }
 
+/** A frame at a piece's end: a point, the way the line runs there (T) and its up (U), piece space. */
+export interface EndFrame { p: Vector3; T: Vector3; U: Vector3 }
+
+/**
+ * Where a piece's path ends, worked out in closed form rather than read from its sampled frames (the track builder's
+ * sockets, lib/track/builder/: owner, 2027-01-01, "lining up the pieces is the hardest part"): a turtle's arcs exactly
+ * (radius len / angle: left turn, or pitch up), a function's point at t = 1 and its way there by a central difference.
+ * Before the shift and the bank. Null for a turtle step that both turns and pitches (no piece has one).
+ */
+function exactPathEnd(path: PathSpec): EndFrame | null {
+  if (path.kind === 'func') {
+    const P = (t: number): Vector3 => { const [x, y, z] = path.f(t); return new Vector3(x, y, -z) }
+    const h = 1e-5, p = P(1)
+    const T = P(1 + h).sub(P(1 - h))
+    // A function clamped at t = 1 (a smoothstep) has no slope past it: one side alone then.
+    if (T.lengthSq() < 1e-24) T.copy(p).sub(P(1 - h))
+    T.normalize()
+    const up = path.up ? path.up(1, p.clone()) : new Vector3(0, 1, 0)
+    const U = up.clone().addScaledVector(T, -up.dot(T)).normalize()
+    return { p, T, U }
+  }
+  const p = new Vector3(), T = new Vector3(0, 0, -1), U = new Vector3(0, 1, 0), R = new Vector3(), tmp = new Vector3()
+  for (const sg of path.segs) {
+    const yaw = (sg.yaw ?? 0) * DEG, pitch = (sg.pitch ?? 0) * DEG
+    if (yaw && pitch) return null
+    R.crossVectors(T, U).normalize()
+    if (!yaw && !pitch) { p.addScaledVector(T, sg.len); continue }
+    const a = yaw || pitch, r = sg.len / a
+    // Round an arc of radius r: forward r sin a, and toward the turn (left for a yaw, up for a pitch) r (1 - cos a).
+    const toward = yaw ? tmp.copy(R).negate() : tmp.copy(U)
+    p.addScaledVector(T, r * Math.sin(a)).addScaledVector(toward, r * (1 - Math.cos(a)))
+    if (yaw) T.applyAxisAngle(U, a)
+    else { T.applyAxisAngle(R, a); U.applyAxisAngle(R, a) }
+    T.normalize(); U.normalize()
+  }
+  return { p, T, U }
+}
+
+/**
+ * A piece's two ends in closed form (its sockets), piece space: the entry, and the exit with its shift and bank, or
+ * null where the path has no closed form. `L` is the path's own length.
+ */
+export function exactEnds(def: PieceDef, L: number): { entry: EndFrame; exit: EndFrame } | null {
+  const end = exactPathEnd(def.path)
+  if (!end) return null
+  const frame = (f: EndFrame, s: number): EndFrame => {
+    const p = f.p.clone(), T = f.T.clone(), U = f.U.clone()
+    if (def.shift) p.x += def.shift(s, L)
+    const bank = def.bank ? def.bank(s, L) * DEG : 0
+    if (bank) { const R = new Vector3().crossVectors(T, U).normalize(); U.multiplyScalar(Math.cos(bank)).addScaledVector(R, -Math.sin(bank)).normalize() }
+    return { p: tidyPoint(p), T: tidyWay(T), U: tidyWay(U) }
+  }
+  let entry: EndFrame = { p: new Vector3(), T: new Vector3(0, 0, -1), U: new Vector3(0, 1, 0) }
+  if (def.path.kind === 'func') {
+    // A function's entry: its point at t = 0 and its way there (a landing's mouth may start sloped).
+    const f = def.path.f
+    const P = (t: number): Vector3 => { const [x, y, z] = f(t); return new Vector3(x, y, -z) }
+    const p0 = P(0), T0 = P(1e-5).sub(P(-1e-5))
+    if (T0.lengthSq() < 1e-24) T0.copy(P(1e-5)).sub(p0)
+    T0.normalize()
+    const up = def.path.up ? def.path.up(0, p0.clone()) : new Vector3(0, 1, 0)
+    entry = { p: p0, T: T0, U: up.clone().addScaledVector(T0, -up.dot(T0)).normalize() }
+  }
+  return { entry: frame(entry, 0), exit: frame(end, L) }
+}
+
+/** A socket's point on the kit's grid where it is within rounding of it (1/1024 g): CURVE 128 ends at 128, not 127.99999999999999. */
+const GRID = 1024
+const tidyPoint = (p: Vector3): Vector3 => p.set(...(p.toArray().map((v) => { const g = Math.round(v * GRID) / GRID; return Math.abs(v - g) < 1e-7 ? g + 0 : v }) as [number, number, number]))
+/** A socket's way or up with rounding taken off the parts that are 0, 1 or the half-diagonal (a 45 degree turn). */
+const WAYS = [0, 1, -1, Math.SQRT1_2, -Math.SQRT1_2, 0.5, -0.5]
+const tidyWay = (v: Vector3): Vector3 => v.set(...(v.toArray().map((c) => WAYS.find((w) => Math.abs(c - w) < 1e-9) ?? c).map((c) => c + 0) as [number, number, number])).normalize()
+
+/** The most a sampled end may be off its closed form and still be pulled onto it, gibsons and radians. */
+const SNAP_G = 0.05
+const SNAP_RAD = 1e-3
+const qa = new Quaternion(), qb = new Quaternion(), qd = new Quaternion(), qi = new Quaternion(), mb = new Matrix4()
+const basisQ = (T: Vector3, U: Vector3, out: Quaternion): Quaternion => {
+  const R = new Vector3().crossVectors(T, U).normalize(), Uo = new Vector3().crossVectors(R, T).normalize()
+  return out.setFromRotationMatrix(mb.makeBasis(R, Uo, T.clone().negate()))
+}
+
+/**
+ * The sampled frames pulled onto a piece's closed-form ends (exactEnds), so its connectors are exact and any two
+ * pieces join with no gap at all: the end's small miss (the turtle's half-step arcs run a hair wide, under 0.001 g)
+ * spread along the piece, nothing at the other end. Only a miss under SNAP_G and SNAP_RAD is pulled; anything larger
+ * is a bug in the closed form and is left as sampled (lib/track/builder/__tests__ checks every piece).
+ */
+function snapEnds(def: PieceDef, out: PieceFrames): void {
+  const ex = exactEnds(def, out.L)
+  if (!ex) return
+  const n = out.n
+  const ends: Array<{ i: number; f: EndFrame; on: boolean }> = [
+    { i: 0, f: ex.entry, on: def.ends !== 'exit' },
+    { i: n - 1, f: ex.exit, on: def.ends !== 'entry' },
+  ]
+  const fix: Array<{ d: Vector3; q: Quaternion } | null> = ends.map(({ i, f, on }) => {
+    if (!on) return null
+    const p = new Vector3().fromArray(out.p, i * 3), T = new Vector3().fromArray(out.T, i * 3), U = new Vector3().fromArray(out.U, i * 3)
+    const d = f.p.clone().sub(p)
+    basisQ(f.T, f.U, qa); basisQ(T, U, qb)
+    const q = qa.clone().multiply(qb.clone().invert())
+    const ang = 2 * Math.acos(Math.min(1, Math.abs(q.w)))
+    if (d.length() > SNAP_G || ang > SNAP_RAD) return null
+    return { d, q }
+  })
+  if (!fix[0] && !fix[1]) return
+  const v = new Vector3(), t = new Vector3(), u = new Vector3(), r = new Vector3()
+  for (let i = 0; i < n; i++) {
+    const w1 = n > 1 ? i / (n - 1) : 1, w0 = 1 - w1
+    v.fromArray(out.p, i * 3); t.fromArray(out.T, i * 3); u.fromArray(out.U, i * 3)
+    for (const [k, w] of [[0, w0], [1, w1]] as const) {
+      const fx = fix[k]
+      if (!fx || w <= 0) continue
+      v.addScaledVector(fx.d, w)
+      qd.copy(qi.identity()).slerp(fx.q, w)
+      t.applyQuaternion(qd); u.applyQuaternion(qd)
+    }
+    // The ends themselves exactly as worked out (no slerp rounding left at a connector).
+    if (i === 0 && fix[0]) { v.copy(ends[0].f.p); t.copy(ends[0].f.T); u.copy(ends[0].f.U) }
+    if (i === n - 1 && fix[1]) { v.copy(ends[1].f.p); t.copy(ends[1].f.T); u.copy(ends[1].f.U) }
+    t.normalize(); u.addScaledVector(t, -u.dot(t)).normalize(); r.crossVectors(t, u).normalize()
+    v.toArray(out.p, i * 3); t.toArray(out.T, i * 3); u.toArray(out.U, i * 3); r.toArray(out.R, i * 3)
+  }
+}
+
 /**
  * A piece made ready: its frames every FRAME_STEP gibsons (flat arrays, 3 numbers a vector), and its section at each.
  * `dir` is the true way the line runs (a shift moves the line without turning the frame).
@@ -223,9 +349,14 @@ export interface PieceFrames {
 
 const ready = new Map<string, PieceFrames>()
 
-/** A piece's frames, worked out once. */
-export function pieceFrames(def: PieceDef): PieceFrames {
-  const got = ready.get(def.id)
+/**
+ * A piece's frames, worked out once. `exact` (the default): its two ends snapped onto their exact frames (snapEnds), so
+ * the track builder's pieces meet and close to the hundred-thousandth; false: as drawn, for the courses recorded on v2
+ * (CourseDef asDrawn), so a ride on them is number for number what it was there.
+ */
+export function pieceFrames(def: PieceDef, exact = true): PieceFrames {
+  const key = exact ? def.id : `${def.id}|drawn`
+  const got = ready.get(key)
   if (got) return got
   const raw = def.path.kind === 'turtle' ? turtle(def.path.segs) : funcPath(def.path.f, def.path.up)
   const acc = [0]
@@ -249,12 +380,13 @@ export function pieceFrames(def: PieceDef): PieceFrames {
     const sec = { ...SECTION, ...(def.sec ? def.sec(s, L, pp) : {}) }
     for (let q = 0; q < SEC_N; q++) out.sec[i * SEC_N + q] = sec[SEC_KEYS[q]]
   }
+  if (exact) snapEnds(def, out)
   for (let i = 0; i < n; i++) {
     const a = Math.max(0, i - 1), b = Math.min(n - 1, i + 1)
     TT.set(out.p[b * 3] - out.p[a * 3], out.p[b * 3 + 1] - out.p[a * 3 + 1], out.p[b * 3 + 2] - out.p[a * 3 + 2]).normalize()
     TT.toArray(out.dir, i * 3)
   }
-  ready.set(def.id, out)
+  ready.set(key, out)
   return out
 }
 

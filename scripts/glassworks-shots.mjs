@@ -10,6 +10,8 @@
  *   SHOT_SET=braidin     THE BRAID (INSIDE) swapped in (&braid=in): its chase views
  *   SHOT_SET=gauntlet    chase views round the Gauntlet, a Spire climb and crest, the corkscrew and the Drill Spire
  *   SHOT_SET=stack       the three levels from afar
+ *   SHOT_SET=steer       first person, steered hard across in every tube (the Bore, Barrel, Barrel Bend, the Braid's
+ *                        tubes), both ways, at 32, 64 and 128: a strip each; SHOT_COURSE=glassworks-in for the inside Braid
  *   SHOT_SET=lap         SHOT_COURSE's whole lap ridden in play, ACCEL held, hands off: its time on the HUD
  *
  * In LOCAL with a throwaway key; every socket is answered here, so nothing reaches a relay.
@@ -57,7 +59,7 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name ==
   // through a load gives that page two copies of React), then the load the pictures come from.
   await page.goto(`${URL}?ship=1&track=1`)
   await page.waitForTimeout(20000)
-  await page.goto(`${URL}?ship=1&track=1&course=${COURSE}${SET === 'braidin' ? '&braid=in' : ''}`)
+  await page.goto(`${URL}?ship=1&track=1&course=${COURSE.replace(/-in$/, '')}${SET === 'braidin' || COURSE.endsWith('-in') ? '&braid=in' : ''}`)
   await page.waitForTimeout(3000)
   // Past the newcomer's first screens and into GO, as a returning player is (setup, not play).
   await page.evaluate(async () => { (await import('/src/store/useTutorial.ts')).useTutorial.getState().end?.('skipped') }).catch(() => undefined)
@@ -120,7 +122,8 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name ==
   if (!s1.riding) { console.log(`[${name}] not riding (course laid before: ${ready}): no pictures`); await ctx.close(); continue }
   await dismiss()
   const out = await page.evaluate(async () => (await import('/src/store/followView.ts')).useFollowView.getState().outside)
-  if (!out) await page.keyboard.press('KeyV')
+  // The chase view, or (SHOT_SET=steer) the rider's own.
+  if (out !== (SET !== 'steer')) await page.keyboard.press('KeyV')
   await page.waitForTimeout(1500)
 
   if (SET === 'lap') {
@@ -150,6 +153,7 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name ==
   const put = (spec) => page.evaluate(async (spec) => {
     const tr = await import('/src/scene/trackRide.ts'), f = await import('/src/lib/track/follow.ts'), sf = await import('/src/lib/track/surface.ts')
     const { HORNET } = await import('/src/lib/ships/shipDef.ts')
+    const { steerRate } = await import('/src/lib/ships/ground/ride.ts')
     const t = tr.track, c = t.course, r = t.rider, g = HORNET.ground
     t.paused = true
     if (!spec.cont) {
@@ -159,7 +163,8 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name ==
       r.w = spec.w ?? 0; r.psi = spec.psi ?? 0; r.v = spec.v ?? 128
     }
     const lane = spec.lane ?? true
-    for (let i = 0; i < Math.max(1, spec.steps ?? 1); i++) f.stepRider(c, t.index, r, 1 / 30, { target: r.v, accel: 40, decel: 64, yawRate: 0, push: 0, laneOn: lane, laneStrength: g.lane.strength, top: 128, rail: g.lane.rail, jump: spec.jumpAt === i ? 25.8 : 0, airRight: g.airRight })
+    const push = spec.push ?? 0
+    for (let i = 0; i < Math.max(1, spec.steps ?? 1); i++) f.stepRider(c, t.index, r, 1 / 30, { target: r.v, accel: 40, decel: 64, yawRate: r.mode === 'road' ? steerRate(push, r.v, g) : 0, push, laneOn: lane, laneStrength: g.lane.strength, top: 128, rail: g.lane.rail, jump: spec.jumpAt === i ? 25.8 : 0, airRight: g.airRight })
     t.shot = null
     if (spec.under) {
       // A second rider on the piece's underside, a little behind: its seat, looking up through the glass at the bike.
@@ -194,7 +199,7 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name ==
     if (!wanted(what)) return []
     const seen = []
     seen.push(await frame(`${what}-0`, first, 2000))
-    for (let k = 1; k < n; k++) seen.push(await frame(`${what}-${k}`, { cont: true, steps: every, lane: first.lane }, 1400))
+    for (let k = 1; k < n; k++) seen.push(await frame(`${what}-${k}`, { cont: true, steps: every, lane: first.lane, push: first.push }, 1400))
     return seen
   }
 
@@ -220,6 +225,14 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name ==
     // Off the Drop from underneath: the lip, the fall righting itself, the catch road.
     const dx = await strip('drop-under', { id: 'DROP/0', s: 150, w: 0.97 * Math.PI * 24, steps: 18 }, 9, 7)
     if (dx.length) check(name, 'off the Drop from underneath: through the air onto the catch road', dx.some((x) => x.mode === 'air') && dx[dx.length - 1].piece === 'DROP/1' && dx[dx.length - 1].mode === 'road', JSON.stringify(dx.map((x) => `${x.piece}:${x.mode}:${x.face}`)))
+  } else if (SET === 'steer') {
+    // Steered hard across, first person: on the face you are on all the way round, never through to the outside.
+    const tubes = COURSE.endsWith('-in') ? [['BRAID-IN/0', 120], ['BRAID-IN/1', 300], ['BRAID-IN/2', 600]] : [['BORE', 120], ['BARREL', 200], ['BARREL-BEND', 200], ['BRAID/0', 120], ['BRAID/1', 300], ['BRAID/2', 600]]
+    for (const [id, s0] of tubes) for (const v of [32, 64, 128]) for (const push of [1, -1]) {
+      const what = `steer-${id.replace('/', '')}-${v}-${push > 0 ? 'right' : 'left'}`
+      const seen = await strip(what, { course: COURSE, id, s: s0, v, push }, 8, 6)
+      if (seen.length) check(name, `${what}: on the top face, on the road, every frame`, seen.every((x) => x.mode !== 'road' || x.face === 'top'), JSON.stringify(seen.map((x) => `${x.piece}:${x.mode}:${x.face}:${x.w}`)))
+    }
   } else if (SET === 'braidin') {
     const I = { course: 'glassworks-in' }
     await frame('braidin-in', { ...I, id: 'BRAID-IN/0', s: 150 })

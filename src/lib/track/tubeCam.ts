@@ -4,7 +4,7 @@
  * clear of the glass, so the view is never through the tube's own wall from the wrong side. Plain numbers, nothing drawn.
  */
 
-import { edgeR, sectionPoint } from './pieces'
+import { edgeL, edgeR, sectionPoint } from './pieces'
 import { frameAt, freshFrame, type Face, type V3 } from './surface'
 import { sectionClosed } from './laneData'
 import type { Placed } from './course'
@@ -13,19 +13,26 @@ import type { Placed } from './course'
 export const TUBE_CAM_CLEAR = 1.5
 
 const fr = freshFrame(), fr2 = freshFrame()
-const sp = new Float64Array(6)
+const sp = new Float64Array(6), spL = new Float64Array(6)
 
 /** A closed glass ring at a spot along a piece: its axis point and way, its inner and outer radius, which face is inside. */
 export interface Ring { c: V3; T: V3; U: V3; rIn: number; rOut: number; innerTop: boolean }
 
 /**
  * The closed ring of `pl` at `s` (course space) into `out`, or null where the section there is open or not a ring. The
- * top face is the ring's inside where it curls up, its outer skin where it curls down.
+ * top face is the ring's inside where it curls up, its outer skin where it curls down. With `slot`, a ring with a slot
+ * in it no wider than its radius counts too (the drain's opening): the side that curls all the way round is its top.
  */
-export function ringAt(pl: Placed, s: number, out: Ring): Ring | null {
+export function ringAt(pl: Placed, s: number, out: Ring, slot = false): Ring | null {
   const f = frameAt(pl, Math.max(0, Math.min(pl.L, s)), fr2)
-  if (!sectionClosed(f.sec)) return null
   sectionPoint(f.sec, edgeR(f.sec), sp)
+  if (!sectionClosed(f.sec)) {
+    if (!slot || f.sec.lL < 1 || f.sec.lR < 1) return null
+    sectionPoint(f.sec, edgeL(f.sec), spL)
+    const gap = Math.hypot(sp[0] - spL[0], sp[1] - spL[1])
+    if (Math.abs(spL[1]) > Math.abs(sp[1])) { sp[0] = spL[0]; sp[1] = spL[1] }
+    if (gap > Math.abs(sp[1]) / 2) return null
+  }
   const yTop = sp[1]
   if (Math.abs(sp[0]) > 1 || Math.abs(yTop) < 4) return null
   const rt = Math.abs(yTop) / 2, th = f.sec.th

@@ -5,8 +5,8 @@
  *
  * | riding | what is drawn quiet |
  * |---|---|
- * | the inside of a ring | every stretch of glass but your own stretch of road: the pieces from DIM_BEHIND behind you to DIM_AHEAD ahead along your path |
- * | the outer skin | the stretches of glass seen through your ring from the camera: each stretch's line sampled, the share of its samples whose sight line from the camera passes through your ring's axis within its outer radius |
+ * | the inside of a ring (a drain's slotted ring too) | every stretch of glass but your own stretch of road: the pieces from DIM_BEHIND behind you to DIM_AHEAD ahead along your path |
+ * | the outer skin | the stretches of glass seen through your ring from the camera: each stretch's line sampled, the share of it (as it looks on screen) whose sight line from the camera passes through your ring's axis within its outer radius |
  * | anything else (open road, a channel, the builder's overview) | nothing |
  *
  * One test per stretch a frame, on the CPU, in course space: a handful of segment distances, no extra pass and nothing
@@ -64,7 +64,7 @@ function ownAxis(): void {
   for (const sp of spans) {
     const k = Math.max(1, Math.ceil((sp.b - sp.a) / AXIS_STEP))
     for (let i = 0; i <= k; i++) {
-      const g = ringAt(sp.pl, sp.a + ((sp.b - sp.a) * i) / k, ring)
+      const g = ringAt(sp.pl, sp.a + ((sp.b - sp.a) * i) / k, ring, true)
       if (g) { axis.push(g.c[0], g.c[1], g.c[2]); rOut = Math.max(rOut, g.rOut) } else if (axis.length && !Number.isNaN(axis[axis.length - 1])) axis.push(NaN, NaN, NaN)
     }
     if (axis.length && !Number.isNaN(axis[axis.length - 1])) axis.push(NaN, NaN, NaN)
@@ -107,19 +107,29 @@ function throughRing(cam: V3): boolean {
   return false
 }
 
-/** How much of a stretch is seen through your ring from `cam`: its line sampled, the share behind your ring. */
+/**
+ * How much of a stretch, as it looks on screen, is seen through your ring from `cam`: its line sampled, each sample
+ * weighted by how big it looks (one over its distance), so the far end of a long stretch bunched by perspective behind
+ * your ring does not quiet the near end in plain view.
+ */
 function shareBehind(v: DimStretch, cam: V3): number {
   const pl = v.pl
   const k = Math.min(MAX_SAMPLES, Math.max(2, Math.ceil((v.s1 - v.s0) / SAMPLE_G)))
-  let hit = 0
+  let hit = 0, all = 0
   for (let j = 0; j < k; j++) {
     const s = v.s0 + ((v.s1 - v.s0) * (j + 0.5)) / k
     const i = Math.min(pl.n - 1, Math.max(0, Math.round(s / pl.step)))
     P[0] = pl.p[i * 3]; P[1] = pl.p[i * 3 + 1]; P[2] = pl.p[i * 3 + 2]
-    if (throughRing(cam)) hit++
+    const w = 1 / Math.max(1, Math.hypot(P[0] - cam[0], P[1] - cam[1], P[2] - cam[2]))
+    all += w
+    if (throughRing(cam)) hit += w
   }
-  return hit / k
+  return all > 0 ? hit / all : 0
 }
+
+/** Quiet from a share of SHARE_FROM seen through your ring, fully quiet from SHARE_FULL. */
+const SHARE_FROM = 0.3
+const SHARE_FULL = 0.7
 
 /**
  * How quiet each stretch's glass should be now, 0 (full) to 1 (quiet), into `out` (one per stretch): for a rider on
@@ -130,7 +140,7 @@ export function dimTargets(placed: readonly Placed[], rider: DimRider | null, ca
   if (!rider || (rider.face !== 'top' && rider.face !== 'under')) return
   const pl = placed[rider.piece]
   if (!pl) return
-  const g = ringAt(pl, rider.s, ring)
+  const g = ringAt(pl, rider.s, ring, true)
   if (!g) return
   const inside = (rider.face === 'top') === g.innerTop
   ownRoad(placed, rider)
@@ -141,7 +151,7 @@ export function dimTargets(placed: readonly Placed[], rider: DimRider | null, ca
     if (onOwnRoad(v)) continue
     // A stretch not showing its glass keeps what it had outside (no test spent on it); inside, all glass is quiet.
     if (inside) out[i] = 1
-    else out[i] = v.level === 'near' || v.level === 'mid' ? Math.min(1, shareBehind(v, cam) * 2) : v.dim
+    else out[i] = v.level === 'near' || v.level === 'mid' ? Math.min(1, Math.max(0, (shareBehind(v, cam) - SHARE_FROM) / (SHARE_FULL - SHARE_FROM))) : v.dim
   }
 }
 

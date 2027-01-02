@@ -25688,6 +25688,8 @@ body:has(.terrainview.is-behind) :is(.terrain-held, .terrain-compiler, .terrain-
    column; DRIVE drawn shorter where the column has no room under LOOK (HoverPads driveHeight). */
 .app.app--vehicle .hoverdrive { right: var(--v-edge-r); bottom: calc(var(--v-bottom) + var(--v-under-h) + var(--v-gap)); translate: none; }
 .app.app--vehicle .hover-under { position: fixed; right: var(--v-edge-r); bottom: var(--v-bottom); z-index: 103; width: var(--v-lever-w); pointer-events: auto; translate: none; }
+/* The seat's color on AUTO AIRBRAKE (its slot carries it, hud/HoverPads.tsx tone): .hoverpad's own violet would win. */
+.hover-under[style] .hoverpad { --stick-rgb: inherit; }
 /* The speed from behind (terrain/ShipSpeed.tsx) at the bike's bottom left, EXIT in the middle and VIEW at its bottom
    right (hud/vehicleLayout.ts writes their places). As narrow as its digits. */
 .app.app--vehicle .ship-speed.ship-speed--edge { right: auto; bottom: auto; translate: none; width: max-content; }

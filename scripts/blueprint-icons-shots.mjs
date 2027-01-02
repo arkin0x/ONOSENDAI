@@ -203,11 +203,11 @@ for (const name of (process.env.SIZES ?? '412x915,1440x900').split(',')) {
       t.useTerrain.setState({})
       q.useQuarry.setState({ drops: [], version: q.useQuarry.getState().version + 1 })
       const o = s.world.origin, now = Date.now(), ids = kinds.filter((k) => B.blockKind(k))
-      // 'close': two rows across the look, 3 and 4 cells out at your height, inside the reach, so they are big on
+      // 'close': two rows across the look, 2 and 3 cells out at your height, inside the reach, so they are big on
       // screen and set off for you at once. Otherwise a row across, f0 cells out along the look's axis.
       const made = ids.map((k, i) => {
         const c = [at[0], at[1], at[2]]
-        if (u === 'close') { c[ax] += sg * (3 + (i % 2)); c[side] += (i >> 1) - 2 } else { c[ax] += sg * (f0 + (i % 2)); c[side] += i - (ids.length >> 1) }
+        if (u === 'close') { c[ax] += sg * (2 + (i % 2)); c[side] += (i >> 1) - 2 } else { c[ax] += sg * (f0 + (i % 2)); c[side] += i - (ids.length >> 1) }
         return Q.makeDrop(o.x + BigInt(c[0]), o.y + BigInt(c[1]), o.z + BigInt(c[2]), s.plane, k, now)
       })
       q.useQuarry.getState().addLoose(s.owner, made)
@@ -222,7 +222,7 @@ for (const name of (process.env.SIZES ?? '412x915,1440x900').split(',')) {
     await page.screenshot({ path: `${OUT}/${LABEL}-${name}-drops-near.png`, timeout: 90_000 })
     await zoom(`${OUT}/${LABEL}-${name}-drops-near-zoom.png`, 4)
     check(name, 'drops floating near', near.ids.length >= 7, near.ids.join(' '))
-    // Close, 3 and 4 cells out, inside the reach: they set off for you at once, a burst of pictures as they come.
+    // Close, 2 and 3 cells out, inside the reach: they set off for you at once, a burst of pictures as they come.
     const fly = await scene(3, 'close')
     console.log(`[${name}] in flight from ${fly.where}`)
     for (let n = 0; n < 6; n++) await zoom(`${OUT}/${LABEL}-${name}-drops-fly-${n}.png`, 2)

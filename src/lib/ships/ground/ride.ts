@@ -208,6 +208,26 @@ export function steerRate(push: number, speed: number, ride: GroundRide): number
   return Math.sign(p) * Math.pow(Math.abs(p), ride.steer.power ?? 2) * ((ride.steer.degS * Math.PI) / 180) * steerShare(speed, ride)
 }
 
+/** Below this speed, gibsons a second, a ground vehicle's full turn on a well eases over from the flat one (wellSteerRate). */
+export const WELL_SLOW = 16
+
+/**
+ * steerRate on a gravity well's core of radius `coreRadius` gibsons (store/groundWell.ts; owner, 2027-01-01, on riding
+ * round a well at speed: "no matter how much I turn left or right I am unable to leave that axis"). The flat turn at
+ * speed has a radius of tens to hundreds of gibsons, and on a ball of 8 or 32 that only tilts the circle you ride a
+ * few degrees. Here full lock turns as tight as the core itself (a radius of `coreRadius`: the circle that passes over
+ * the pole from the equator), at any speed, and a part of full lock that part of it (half: a radius twice the core's,
+ * over half way to the pole). Slower than WELL_SLOW the flat turn still stands, eased out by it, so the ride can turn
+ * on the spot. The push is shaped as steerRate's.
+ */
+export function wellSteerRate(push: number, speed: number, ride: GroundRide, coreRadius: number): number {
+  if (!(coreRadius > 0)) return steerRate(push, speed, ride)
+  const p = Math.max(-1, Math.min(1, finite(push)))
+  const v = Math.abs(finite(speed))
+  const flat = ((ride.steer.degS * Math.PI) / 180) * steerShare(v, ride) * Math.max(0, 1 - v / WELL_SLOW)
+  return Math.sign(p) * Math.pow(Math.abs(p), ride.steer.power ?? 2) * Math.max(v / coreRadius, flat)
+}
+
 /**
  * The lean a turn asks, radians, positive leaning right: a real bike's atan(v^2 / (r g)) = atan(v w / g) for a speed
  * `speed` and a turn `yawRate` (radians a second, positive to the right), held to `maxDeg` either way.

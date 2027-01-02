@@ -46,6 +46,12 @@ export const shipDrive = {
   sideTop: 0,
   /** The seat's weapons aim from the ship seen from outside (VIEW behind you): its launchers at their own place, no seat dip. */
   outsideAim: false,
+  /**
+   * A ground vehicle's turn asked this frame, radians a second, positive to the right (store/useShip.ts groundFrame). On
+   * a gravity well's core the walk turns its speed by it too (store/walkFluid.ts wellWalk), so the path curves with the
+   * heading (store/groundWell.ts). 0 for every other seat.
+   */
+  turn: 0,
   /** Gibsons a second per second. */
   accel: 0,
   decel: 0,
@@ -93,6 +99,7 @@ export function resetShipDrive(): void {
   shipDrive.outsideAim = false
   shipDrive.accel = 0
   shipDrive.decel = 0
+  shipDrive.turn = 0
   shipDrive.cap = Infinity
   shipDrive.ahead = Infinity
   shipDrive.asking = 0

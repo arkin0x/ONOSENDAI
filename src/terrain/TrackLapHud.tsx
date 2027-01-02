@@ -58,7 +58,7 @@ export function placeLap(w0: number, h0: number, vw: number, vh: number, clear: 
   // Else still in the middle, just under the chips' rows (an upright phone), before it would leave the middle for the
   // map's side: a little smaller, then a little closer, where that is what it takes.
   if (chips.length) {
-    for (const gap of [ROOM, GAP]) for (const scale of [1, 0.9, 0.8, 0.72]) {
+    for (const gap of [ROOM, GAP]) for (const scale of [1, 0.9, 0.8, 0.72, 0.64]) {
       const w = w0 * scale, h = h0 * scale, y = Math.max(...chips.map((b) => b.b)) + gap + 2, t = { left: mid(y, w, h, gap), top: y }
       if (free({ l: t.left, t: t.top, r: t.left + w, b: t.top + h }, gap)) return { ...t, scale }
     }
@@ -69,9 +69,12 @@ export function placeLap(w0: number, h0: number, vw: number, vh: number, clear: 
     if (map) tries.push({ left: map.r - w, top: map.b + ROOM + 2 })
     for (const t of tries) if (free({ l: t.left, t: t.top, r: t.left + w, b: t.top + h }, ROOM)) return { ...t, scale }
   }
-  for (let y = top; y + h0 < vh; y += 6) {
-    const t = { left: mid(y, w0, h0, GAP), top: y }
-    if (free({ l: t.left, t: t.top, r: t.left + w0, b: t.top + h0 }, GAP)) return { ...t, scale: 1 }
+  // Else as high as it finds room, a little smaller before it goes lower.
+  for (let y = top; y + h0 * 0.64 < vh; y += 6) {
+    for (const scale of [1, 0.9, 0.8, 0.72, 0.64]) {
+      const w = w0 * scale, h = h0 * scale, t = { left: mid(y, w, h, GAP), top: y }
+      if (y + h < vh && free({ l: t.left, t: t.top, r: t.left + w, b: t.top + h }, GAP)) return { ...t, scale }
+    }
   }
   return { left: (vw - w0) / 2, top, scale: 1 }
 }

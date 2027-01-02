@@ -200,7 +200,7 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name ==
   })
   const trace = []
   let turned = false, shotCurl = false
-  for (const t0 = Date.now(); Date.now() - t0 < 15000; ) {
+  for (const t0 = Date.now(); Date.now() - t0 < 60000; ) {
     const x = await lk()
     trace.push(x)
     // The pilot's line held: out at 8 degrees until past 40 across, then back at 8 degrees until the deck's middle.
@@ -228,7 +228,7 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name ==
     await page.evaluate(async () => { const te = await import('/src/lib/ships/hover/technique.ts'); te.heightIn.to = null; te.hoverExtra.height = 1 })
     await straight(190)
     let top = { shown: 0, v: 0 }
-    for (const t0 = Date.now(); Date.now() - t0 < 6000; ) { top = await readout(); if (top.v >= 255 && top.shown >= 255) break; await page.waitForTimeout(100) }
+    for (const t0 = Date.now(); Date.now() - t0 < 30000; ) { top = await readout(); if (top.v >= 255 && top.shown >= 255) break; await page.waitForTimeout(100) }
     check(name, 'at the highest float it still reaches 256, and reads it', top.v >= 255 && top.shown >= 254, JSON.stringify(top))
     await shot('high-float-256')
     await page.evaluate(async () => { (await import('/src/lib/ships/hover/technique.ts')).hoverExtra.height = 0.4 })

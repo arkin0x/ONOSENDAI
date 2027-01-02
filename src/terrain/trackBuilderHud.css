@@ -170,10 +170,10 @@ body.track-building .walkstick *, body.track-building .chipfold *, body.track-bu
 .tb-group.is-on { --border-c: #8ff7ff; --fill: linear-gradient(rgba(143, 247, 255, 0.16), rgba(143, 247, 255, 0.16)), rgba(5, 6, 8, 0.88); color: #fff; }
 .tb-group--close { color: #5dffa0; --border-c: rgba(93, 255, 160, 0.5); }
 .tb-group--close.is-on { --border-c: #5dffa0; --fill: linear-gradient(rgba(93, 255, 160, 0.16), rgba(93, 255, 160, 0.16)), rgba(5, 6, 8, 0.88); }
-/* Legible over any ghost: a glass tube's ghost pointing down the screen glows right behind the tabs, and through the
-   old thin fill it washed their words out. The tabs darken and soften what is behind them, and their words carry a
-   black edge. */
-.tb-group {
+/* Legible over any ghost: a glass tube's ghost pointing down the screen glows right behind the dock, and through the
+   old thin fills it washed the words out. The tabs, the pictures and the actions darken and soften what is behind
+   them, and their words carry a black edge. */
+.tb-group, .tb-thumb, .tb-act {
   backdrop-filter: blur(6px) brightness(0.45);
   -webkit-backdrop-filter: blur(6px) brightness(0.45);
   text-shadow: 0 0 2px #000, 0 0 4px #000, 0 1px 3px #000;
@@ -223,7 +223,7 @@ body.track-building .walkstick *, body.track-building .chipfold *, body.track-bu
 .tb-act {
   --chamfer: 7px;
   --border-c: rgba(255, 255, 255, 0.3);
-  --fill: rgba(5, 6, 8, 0.66);
+  --fill: rgba(5, 6, 8, 0.84);
   position: relative;
   height: 52px;
   padding: 0;
@@ -238,8 +238,8 @@ body.track-building .walkstick *, body.track-building .chipfold *, body.track-bu
 }
 .tb-act__icon { display: flex; }
 .tb-act__label { font-size: 8.5px; font-weight: 700; letter-spacing: 0.06em; white-space: nowrap; }
-.tb-act.is-on { --border-c: #8ff7ff; --fill: rgba(143, 247, 255, 0.16); }
-.tb-act--primary { --border-c: #8ff7ff; --border-w: 2px; --fill: rgba(143, 247, 255, 0.18); }
+.tb-act.is-on { --border-c: #8ff7ff; --fill: linear-gradient(rgba(143, 247, 255, 0.16), rgba(143, 247, 255, 0.16)), rgba(5, 6, 8, 0.86); }
+.tb-act--primary { --border-c: #8ff7ff; --border-w: 2px; --fill: linear-gradient(rgba(143, 247, 255, 0.18), rgba(143, 247, 255, 0.18)), rgba(5, 6, 8, 0.86); }
 .tb-act:disabled { opacity: 0.35; cursor: default; }
 .tb-act:not(:disabled):hover { --border-c: #fff; }
 

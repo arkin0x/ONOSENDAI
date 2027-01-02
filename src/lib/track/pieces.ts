@@ -90,12 +90,21 @@ export interface PieceDef {
   lipRing?: boolean
   /** A dark glass column the road winds round (the Pillar Wrap): its axis this far forward, its radius and its top. */
   column?: { z: number; r: number; top: number }
+  /**
+   * A piece of the GLASS TUBES set (lib/track/glassTubes.ts): all glass, both faces drawn, its ends the set's one ring
+   * connector. `entry` and `exit` say which side of the glass each end lays its line on ('in' the floor, left out;
+   * 'out' the crown; 'road' the Hornet's road, the adapter's narrow end), `faces` which faces are ridden (the lane's
+   * dashes drawn there).
+   */
+  glassTube?: { faces: 'in' | 'out' | 'both' | 'switch'; entry?: 'in' | 'out' | 'road'; exit?: 'in' | 'out' | 'road' }
+  /** Over a glass piece's thick lip you wrap onto its other face (the set's open pieces), instead of flying off. */
+  wrap?: boolean
 }
 
 /** A glass piece's road turns to glass once it is this far open into a barrel (round2b.js GLASS_FROM). */
 export const GLASS_FROM = 0.3
 /** Whether a piece's road is glass at `s`. */
-export const glassAt = (def: PieceDef, s: number, L: number): boolean => !!def.glassAll || (def.open ? def.open(s, L) > GLASS_FROM : false)
+export const glassAt = (def: PieceDef, s: number, L: number): boolean => !!def.glassAll || (def.open ? def.open(s, L) > GLASS_FROM : !!def.glassTube)
 
 export const bankEase = (deg: number, frac = 0.25) => (s: number, L: number): number => deg * sm2(Math.min(s / (L * frac), (L - s) / (L * frac)))
 export const grow = (len: number) => (s: number, L: number): number => sm2(Math.min(s / len, (L - s) / len))

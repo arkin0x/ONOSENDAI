@@ -14,7 +14,7 @@
 
 import { Matrix4, Quaternion, Vector3 } from 'three'
 import { addPieces, hasPiece, type PieceDef } from '../pieces'
-import { layCourse, type Course, type CourseDef, type CourseStep } from '../course'
+import { layCourse, ringRoll, type Course, type CourseDef, type CourseStep } from '../course'
 import { builderKit, itemConn, itemKit, itemSteps, paletteItem, type KitId, type PaletteItem } from './kits'
 
 /** One step of a built track: a palette item's id (or FIT), laid turned round and or mirrored. */
@@ -22,6 +22,8 @@ export interface BuildStep {
   id: string
   flip?: boolean
   mirror?: boolean
+  /** A glass tube laid rolled round the ring's axis, degrees to the right (kits.ts ROLLS). */
+  roll?: number
   /** FIT only: how far it moves right, up and forward, gibsons (its exit in its own entry's frame). */
   fit?: [number, number, number]
 }
@@ -55,6 +57,7 @@ export function fitPiece(kit: KitId, fit: readonly [number, number, number]): Pi
       path: { kind: 'func', f: (t) => [x * sm2(t), y * sm2(t), z * t] },
       ...(k.sec ? { sec: k.sec } : {}),
       ...(k.wallLines ? { wallLines: k.wallLines } : {}),
+      ...(k.glassTube ? { glassTube: k.glassTube } : {}),
     }
     addPieces([def])
   }
@@ -83,7 +86,7 @@ export function stepCourseSteps(kit: KitId, st: BuildStep): CourseStep[] {
   }
   const item = paletteItem(kit, st.id)
   if (!item) throw new Error(`${st.id} is not in the ${kit} kit`)
-  return itemSteps(item, !!st.flip, !!st.mirror)
+  return itemSteps(item, !!st.flip, !!st.mirror, st.roll ?? 0)
 }
 
 /** A built track as a course: the start piece, then each step's pieces; `shardStep[k]` is the build step course shard k was laid for (-1: the start piece). */
@@ -103,7 +106,7 @@ export function buildCourseDef(b: TrackBuild): { def: CourseDef; shardStep: numb
 /** A short, stable hash of a track's kit and steps: its own best lap, a new one when it changes. */
 export function hashSteps(b: Pick<TrackBuild, 'kit' | 'steps'>): string {
   let h = 5381
-  const s = b.kit + JSON.stringify(b.steps.map((q) => [q.id, q.flip ? 1 : 0, q.mirror ? 1 : 0, q.fit ?? 0]))
+  const s = b.kit + JSON.stringify(b.steps.map((q) => (q.roll ? [q.id, q.flip ? 1 : 0, q.mirror ? 1 : 0, q.fit ?? 0, q.roll] : [q.id, q.flip ? 1 : 0, q.mirror ? 1 : 0, q.fit ?? 0])))
   for (let i = 0; i < s.length; i++) h = ((h * 33) ^ s.charCodeAt(i)) >>> 0
   return h.toString(36)
 }
@@ -127,7 +130,7 @@ export function layBuild(b: TrackBuild): Laid {
 const moves = new Map<string, Matrix4>()
 /** The rigid move from a step's entry socket to its exit socket (course steps laid from the origin). */
 export function stepMove(kit: KitId, st: BuildStep): Matrix4 {
-  const key = `${kit}|${st.id}|${st.flip ? 1 : 0}|${st.mirror ? 1 : 0}|${st.fit ?? ''}`
+  const key = `${kit}|${st.id}|${st.flip ? 1 : 0}|${st.mirror ? 1 : 0}|${st.fit ?? ''}|${st.roll ?? 0}`
   let m = moves.get(key)
   if (!m) {
     m = layCourse({ id: 'move', name: 'move', startS: 0, steps: stepCourseSteps(kit, st) }).end.clone()
@@ -136,14 +139,18 @@ export function stepMove(kit: KitId, st: BuildStep): Matrix4 {
   return m
 }
 
-/** Every different way a closer can be laid: each item forward and turned round, each hand, twins that move alike counted once. */
+/** The rolls a close tries a glass tube at: its own way, and turned a quarter, a half and three quarters round the ring. */
+const CLOSE_ROLLS = [0, 90, 180, 270]
+
+/** Every different way a closer can be laid: each item forward and turned round, each hand (and, for glass, each quarter roll), twins that move alike counted once. */
 export function closerSteps(kit: KitId): BuildStep[] {
   const out: BuildStep[] = []
   const seen: Matrix4[] = []
+  const rolls = builderKit(kit).ring ? CLOSE_ROLLS : [0]
   for (const item of builderKit(kit).items) {
     if (!item.closer) continue
-    for (const flip of item.flip ? [false, true] : [false]) for (const mirror of item.mirror ? [false, true] : [false]) {
-      const st: BuildStep = { id: item.id, ...(flip ? { flip } : {}), ...(mirror ? { mirror } : {}) }
+    for (const flip of item.flip ? [false, true] : [false]) for (const mirror of item.mirror ? [false, true] : [false]) for (const roll of item.roll ? rolls : [0]) {
+      const st: BuildStep = { id: item.id, ...(flip ? { flip } : {}), ...(mirror ? { mirror } : {}), ...(roll ? { roll } : {}) }
       const m = stepMove(kit, st)
       // A straight turned round, a curve's two ways to turn right, a bank that moves as its flat curve: tried once.
       if (seen.some((q) => sameMove(q, m))) continue
@@ -171,6 +178,22 @@ export function gapOf(end: Matrix4, start: Matrix4 = new Matrix4()): { g: number
   const d = end.clone().invert().multiply(start)
   const e = d.elements
   return { g: Math.hypot(e[12], e[13], e[14]), deg: (moveAngle(d) * 180) / Math.PI, d }
+}
+
+/**
+ * The start socket turned round the glass ring's axis to the roll of `end` (both course space): a glass tube meets the
+ * start at any roll (lib/track/course.ts ringClose), so what is left to close is only what that roll does not take up.
+ */
+export function rollToMeet(end: Matrix4, start: Matrix4 = new Matrix4()): Matrix4 {
+  // The end's up seen from the start, and the roll round the start's way that brings the start's up onto it.
+  const rel = start.clone().invert().multiply(end).elements
+  const deg = (Math.atan2(-rel[4], rel[5]) * 180) / Math.PI
+  return start.clone().multiply(ringRoll(deg))
+}
+
+/** gapOf for a kit: a glass kit's close met at the end's roll (rollToMeet). */
+export function kitGap(kit: KitId, end: Matrix4): { g: number; deg: number; d: Matrix4 } {
+  return builderKit(kit).ring ? gapOf(end, rollToMeet(end)) : gapOf(end)
 }
 
 /** Under this a gap is none at all, gibsons and radians. */
@@ -209,7 +232,7 @@ export const MAX_OPTIONS = 4
  */
 export function closeTrack(kit: KitId, end: Matrix4, count: number, anywhere = false): CloseReport {
   const k = builderKit(kit)
-  const here = gapOf(end)
+  const here = kitGap(kit, end)
   const closed = count > 0 && here.g < 1e-4 && here.deg < 1e-3
   const report: CloseReport = { g: here.g, deg: here.deg, closed, near: count > 0 && here.g <= k.near, options: [], nearest: null }
   // Searched only near the start (it is only offered there), unless asked: a long track's every PLACE stays quick.
@@ -219,7 +242,7 @@ export function closeTrack(kit: KitId, end: Matrix4, count: number, anywhere = f
   let best: { steps: BuildStep[]; g: number; deg: number; score: number } | null = null
   const E2 = new Matrix4()
   const tryOne = (seq: BuildStep[], E: Matrix4): void => {
-    const { g, deg, d } = gapOf(E)
+    const { g, deg, d } = kitGap(kit, E)
     const rad = (deg * Math.PI) / 180
     if (seq.length) {
       const score = g + deg * 4
@@ -243,7 +266,7 @@ export function closeTrack(kit: KitId, end: Matrix4, count: number, anywhere = f
   found.sort((p, q) => p.score - q.score)
   const seen = new Set<string>()
   for (const f of found) {
-    const sig = JSON.stringify(f.o.steps.map((q) => [q.id, !!q.flip, !!q.mirror, q.fit?.map((v) => Math.round(v * 1000))]))
+    const sig = JSON.stringify(f.o.steps.map((q) => [q.id, !!q.flip, !!q.mirror, q.roll ?? 0, q.fit?.map((v) => Math.round(v * 1000))]))
     if (seen.has(sig)) continue
     seen.add(sig)
     report.options.push(f.o)
@@ -279,15 +302,16 @@ export function dropStep(b: TrackBuild, at: number | null = null): TrackBuild {
   return { ...b, steps }
 }
 
-/** A palette item laid as a step. */
-export const itemStep = (item: PaletteItem, flip: boolean, mirror: boolean): BuildStep => ({
-  id: item.id, ...(flip && item.flip ? { flip: true } : {}), ...(mirror && item.mirror ? { mirror: true } : {}),
+/** A palette item laid as a step (rolled round the glass ring, `roll` degrees, where it may be). */
+export const itemStep = (item: PaletteItem, flip: boolean, mirror: boolean, roll = 0): BuildStep => ({
+  id: item.id, ...(flip && item.flip ? { flip: true } : {}), ...(mirror && item.mirror ? { mirror: true } : {}), ...(roll && item.roll ? { roll } : {}),
 })
 
 /** What a step is called in the builder. */
 export function stepName(kit: KitId, st: BuildStep): string {
   if (st.id === FIT) return `FIT ${fmtG(st.fit?.[2] ?? 0)}`
-  return paletteItem(kit, st.id)?.name ?? st.id
+  const name = paletteItem(kit, st.id)?.name ?? st.id
+  return st.roll ? `${name} · ROLL ${st.roll}` : name
 }
 
 // ---------------------------------------------------------------- sockets along a track

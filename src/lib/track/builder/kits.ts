@@ -7,6 +7,7 @@
  * |---|---|---|
  * | hornet | the Cyber Hornet's kit (lib/track/pieces.ts, a 24 wide road) and its single-part show-off pieces (showoff.ts) | START / FINISH GATE |
  * | hover | UNDERTOW's channels (lib/track/hoverKit.ts, a 48 wide floor with walls 32 high) | START / FINISH GATE 48 |
+ * | glass | the GLASS TUBES set for the Cyber Hornet (lib/track/glassTubes.ts): one glass ring 40 across, ridden inside, outside or both, every piece laid at any roll round the ring's axis (ROLL) | GLASS GATE |
  *
  * Every piece meets the next at its kit's one connector, so the palette lists every piece of a kit. A few basic ones
  * the kits lacked are added here for the builder (builder-only, never in a course of their own): a flat SWEEPER 256,
@@ -20,16 +21,19 @@ import { HV_CANYON, HV_GROW, HV_HALF, HV_WALL } from '../hoverKit'
 import type { CourseStep } from '../course'
 import '../showoff'
 import './hoverPieces'
+import { GT_R, ringSec } from '../glassTubes'
 
-export type KitId = 'hornet' | 'hover'
-export type GroupId = 'road' | 'turns' | 'hills' | 'stunts' | 'walls' | 'marks' | 'short'
+export type KitId = 'hornet' | 'hover' | 'glass'
+export type GroupId = 'road' | 'turns' | 'updown' | 'hills' | 'stunts' | 'open' | 'walls' | 'marks' | 'short'
 
 /** The groups in palette order, and the word each shows. */
 export const GROUPS: ReadonlyArray<{ id: GroupId; name: string }> = [
   { id: 'road', name: 'ROAD' },
   { id: 'turns', name: 'TURNS' },
+  { id: 'updown', name: 'UP/DOWN' },
   { id: 'hills', name: 'HILLS' },
   { id: 'stunts', name: 'STUNTS' },
+  { id: 'open', name: 'OPEN' },
   { id: 'walls', name: 'WALLS' },
   { id: 'marks', name: 'MARKS' },
   { id: 'short', name: 'SHORT' },
@@ -92,6 +96,8 @@ export interface PaletteItem {
   conn?: { in: KitId; out: KitId }
   /** Nothing follows it: its far end is not a connector (the on-ramp's blade). */
   end?: boolean
+  /** It may be laid rolled round the glass ring's axis (ROLL): a glass tube meeting a glass tube. */
+  roll?: boolean
 }
 
 /** Which kit's connector an item meets at its entry and leaves at its exit, laid turned round or not, in kit `kit`'s palette. */
@@ -108,7 +114,9 @@ export interface BuilderKit {
   /** Where you stand on the start piece when the track is laid, gibsons along it. */
   startS: number
   /** FIT's section (its connector) and its limits: the shortest, and how far across and up it may move per gibson along. */
-  fit: { sec?: () => Partial<Section>; wallLines?: PieceDef['wallLines']; min: number; max: number; across: number; up: number }
+  fit: { sec?: () => Partial<Section>; wallLines?: PieceDef['wallLines']; glassTube?: PieceDef['glassTube']; min: number; max: number; across: number; up: number }
+  /** Its connector is the glass ring (GT_R round the axis over the floor): it meets the start at any roll, so a close ignores the roll. */
+  ring?: number
   /** How near the start the open end must come for the builder to show whether it closes, gibsons. */
   near: number
   /** The road's half width, for the builder's marks. */
@@ -135,7 +143,9 @@ function itemsOf(rows: readonly Row[]): PaletteItem[] {
   return rows.map(([id, group, closer]) => {
     const def = pieceDef(id)
     const bothEnds = def.ends === undefined
-    return { id, name: def.name, group, parts: [{ id }], flip: bothEnds, mirror: !mirrorSymmetric(def), closer: !!closer && bothEnds }
+    const item: PaletteItem = { id, name: def.name, group, parts: [{ id }], flip: bothEnds, mirror: !mirrorSymmetric(def), closer: !!closer && bothEnds }
+    if (def.glassTube) item.roll = true
+    return item
   })
 }
 
@@ -178,6 +188,29 @@ const TO_HORNET: PaletteItem = { id: 'ADAPT-48-24', name: 'ADAPTER 48 TO 24', gr
 /** The end of a track that is not a loop: down to the ground, wide, thinned to a blade. */
 const ON_RAMP: PaletteItem = { id: 'HV-ONRAMP', name: 'ON-RAMP', group: 'marks', parts: [{ id: 'HV-ONRAMP' }], flip: false, mirror: false, closer: false, end: true }
 
+/**
+ * THE GLASS TUBES (lib/track/glassTubes.ts), in palette order. The closers are the straights, the turns, the pitch bends
+ * and the steps; the stunts, the open pieces and INSIDE OUT are laid by hand.
+ */
+const GLASS_ROWS: readonly Row[] = [
+  ['GT-ST-64', 'road', true], ['GT-ST-128', 'road', true], ['GT-ST-256', 'road', true], ['GT-ST-512', 'road', true],
+  ['GT-CV-64-90', 'turns', true], ['GT-CV-128-45', 'turns', true], ['GT-CV-128-90', 'turns', true], ['GT-CV-256-90', 'turns', true], ['GT-HP-64', 'turns', true], ['GT-S-48', 'turns', true],
+  ['GT-UP-64-90', 'updown', true], ['GT-UP-128-45', 'updown', true], ['GT-UP-128-90', 'updown', true], ['GT-DN-64-90', 'updown', true], ['GT-DN-128-45', 'updown', true], ['GT-DN-128-90', 'updown', true], ['GT-RISE-48', 'updown', true],
+  ['GT-DRAIN', 'stunts'], ['GT-LOOP-96', 'stunts'], ['GT-HELIX', 'stunts'], ['GT-CORK', 'stunts'], ['GT-TWIST-90', 'stunts'], ['GT-TWIST-180', 'stunts'], ['GT-TWIST-360', 'stunts'],
+  ['GT-INOUT', 'open'], ['GT-OPEN', 'open'], ['GT-CH-128', 'open'], ['GT-CH-CV-128', 'open'], ['GT-KEEL', 'open'], ['GT-ARCH-128', 'open'],
+  ['GT-BOOST', 'marks'], ['GT-CHECK', 'marks'],
+  ['GT-ST-8', 'short', true], ['GT-ST-16', 'short', true], ['GT-ST-32', 'short', true], ['GT-JOG-8', 'short', true], ['GT-RISE-8', 'short', true],
+]
+/** The Hornet's road and the glass ring, joined by ROAD TO TUBE each way. */
+const TO_GLASS: PaletteItem = { id: 'ADAPT-ROAD-TUBE', name: 'ROAD TO TUBE', group: 'marks', parts: [{ id: 'GT-ADAPT' }], flip: false, mirror: false, closer: false, conn: { in: 'hornet', out: 'glass' } }
+const FROM_GLASS: PaletteItem = { id: 'ADAPT-TUBE-ROAD', name: 'TUBE TO ROAD', group: 'marks', parts: [{ id: 'GT-ADAPT', rev: true }], flip: false, mirror: false, closer: false, conn: { in: 'glass', out: 'hornet' }, roll: true }
+
+const glassItems = (): PaletteItem[] => {
+  const items = itemsOf(GLASS_ROWS)
+  items.splice(items.findIndex((q) => q.id === 'GT-CHECK') + 1, 0, FROM_GLASS)
+  return items
+}
+
 const hoverItems = (): PaletteItem[] => {
   const items = itemsOf(HOVER_ROWS)
   items.splice(items.findIndex((q) => q.id === 'HV-FALL-512') + 1, 0, ...HOVER_JUMPS)
@@ -188,12 +221,12 @@ const hoverItems = (): PaletteItem[] => {
 const hornetItems = (): PaletteItem[] => {
   const items = itemsOf(HORNET_ROWS)
   items.splice(items.findIndex((q) => q.id === 'DIP-384') + 1, 0, HORNET_JUMP)
-  items.splice(items.findIndex((q) => q.id === 'CHECK') + 1, 0, TO_HOVER)
+  items.splice(items.findIndex((q) => q.id === 'CHECK') + 1, 0, TO_HOVER, TO_GLASS)
   return items
 }
 
 let kits: Record<KitId, BuilderKit> | null = null
-/** The two kits, made once (each piece's frames are worked out to tell a twin from its own image). */
+/** The kits, made once (each piece's frames are worked out to tell a twin from its own image). */
 export function builderKits(): Record<KitId, BuilderKit> {
   return (kits ??= {
     hornet: {
@@ -206,21 +239,33 @@ export function builderKits(): Record<KitId, BuilderKit> {
       fit: { sec: channel, wallLines: 'LR', min: 64, max: 4096, across: 0.5, up: 0.25 },
       items: hoverItems(),
     },
+    glass: {
+      id: 'glass', name: 'GLASS TUBES', start: 'GT-GATE', startS: 40, near: 768, half: 20, ring: GT_R,
+      fit: { sec: ringSec, glassTube: { faces: 'both' }, min: 16, max: 2048, across: 0.5, up: 0.25 },
+      items: glassItems(),
+    },
   })
 }
 
-export const builderKit = (id: KitId): BuilderKit => builderKits()[id]
-export const isKit = (v: unknown): v is KitId => v === 'hornet' || v === 'hover'
+/** Every kit's id, in the order the builder offers them. */
+export const KIT_IDS: readonly KitId[] = ['hornet', 'hover', 'glass']
 
-/** A palette item of a kit by its id, or of the other kit (laid past an adapter), or undefined. */
+export const builderKit = (id: KitId): BuilderKit => builderKits()[id]
+export const isKit = (v: unknown): v is KitId => v === 'hornet' || v === 'hover' || v === 'glass'
+
+/** A palette item of a kit by its id, or of another kit (laid past an adapter), or undefined. */
 export function paletteItem(kit: KitId, id: string): PaletteItem | undefined {
-  return builderKit(kit).items.find((q) => q.id === id) ?? builderKit(kit === 'hornet' ? 'hover' : 'hornet').items.find((q) => q.id === id)
+  for (const k of [kit, ...KIT_IDS.filter((q) => q !== kit)]) { const it = builderKit(k).items.find((q) => q.id === id); if (it) return it }
+  return undefined
 }
 /** The kit whose palette an item is in (its own kit's first). */
-export const itemKit = (kit: KitId, id: string): KitId => (builderKit(kit).items.some((q) => q.id === id) ? kit : kit === 'hornet' ? 'hover' : 'hornet')
+export const itemKit = (kit: KitId, id: string): KitId => [kit, ...KIT_IDS.filter((q) => q !== kit)].find((k) => builderKit(k).items.some((q) => q.id === id)) ?? kit
 
-/** What an item lays, turned round (`flip`) and or mirrored (`mirror`), as course steps. */
-export function itemSteps(item: PaletteItem, flip: boolean, mirror: boolean): CourseStep[] {
-  const f = flip && item.flip, m = mirror && item.mirror
-  return item.parts.map((q) => ('gap' in q ? q : { id: q.id, ...(f !== !!q.rev ? { rev: true } : {}), ...(m ? { m: true } : {}) }))
+/** The rolls ROLL steps through, degrees to the right. */
+export const ROLLS: readonly number[] = [0, 45, 90, 135, 180, 225, 270, 315]
+
+/** What an item lays, turned round (`flip`), mirrored (`mirror`) and rolled round the glass ring (`roll` degrees), as course steps. */
+export function itemSteps(item: PaletteItem, flip: boolean, mirror: boolean, roll = 0): CourseStep[] {
+  const f = flip && item.flip, m = mirror && item.mirror, r = item.roll && roll ? roll : 0
+  return item.parts.map((q, i) => ('gap' in q ? q : { id: q.id, ...(f !== !!q.rev ? { rev: true } : {}), ...(m ? { m: true } : {}), ...(r && i === 0 ? { roll: r } : {}) }))
 }

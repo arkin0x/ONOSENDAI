@@ -96,3 +96,32 @@ describe('the ghost', () => {
     expect(m.fragmentShader).not.toContain('gl_FragColor = vec4(col, 1.0);')
   })
 })
+
+describe('the glass tubes', () => {
+  beforeEach(() => resetTrackBuilderForTest())
+
+  it('starts at the glass gate, and ROLL turns a tube round its ring a step at a time', () => {
+    trackBuilder.newTrack('glass')
+    expect(S().laid?.course.placed[0].def.id).toBe('GT-GATE')
+    trackBuilder.pickGroup('turns')
+    trackBuilder.pickItem('GT-CV-128-90')
+    trackBuilder.stepRoll()
+    trackBuilder.stepRoll()
+    expect(ghostSteps()).toEqual([{ id: 'GT-CV-128-90', roll: 90 }])
+    trackBuilder.stepRoll(-1)
+    expect(S().roll).toBe(45)
+    trackBuilder.place()
+    expect(S().build?.steps).toEqual([{ id: 'GT-CV-128-90', roll: 45 }])
+    // A new pick starts unrolled.
+    trackBuilder.pickItem('GT-CV-64-90')
+    expect(S().roll).toBe(0)
+  })
+
+  it('has no roll on the Hornet\'s road', () => {
+    trackBuilder.newTrack('hornet')
+    trackBuilder.pickItem('ST-512')
+    trackBuilder.stepRoll()
+    expect(S().roll).toBe(0)
+    expect(ghostSteps()).toEqual([{ id: 'ST-512' }])
+  })
+})

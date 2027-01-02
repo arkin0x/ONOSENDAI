@@ -8,6 +8,8 @@
  * it changes: each laid piece is kept by what it is and where it lies (trackRide.ts placedKey), so a change builds only
  * the pieces it moved, and a piece the builder has picked is hidden (the builder draws it lit instead). The levels are
  * chosen from the builder's camera while it is up.
+ *
+ * Riding a closed glass ring, the other glass is drawn quiet so your own tube reads clearly (lib/track/tubeDim.ts).
  */
 
 import { useEffect, useMemo, useRef } from 'react'
@@ -22,8 +24,27 @@ import { useTrackBuilder } from '../store/trackBuilder'
 import { placeCourse, placedKey, track } from './trackRide'
 import { builderCamAt, builderCamOn } from './trackBuilderCam'
 import { touchScreen } from './renderBudget'
+import { dimTargets, easeDims, type DimRider } from '../lib/track/tubeDim'
+import type { Placed } from '../lib/track/course'
 
 const camLocal = new Vector3()
+const camV: [number, number, number] = [0, 0, 0]
+let dimOut = new Float32Array(64)
+const riderNow: DimRider = { piece: 0, s: 0, face: 'top' }
+
+/**
+ * The other glass drawn quiet while you ride a closed glass ring (lib/track/tubeDim.ts), in the seat and behind; never
+ * with the track builder's overview up, nor off the course. After setLevels, so it tests only the glass that shows.
+ */
+function quietOtherGlass(placed: readonly Placed[], views: PieceView[], dt: number): void {
+  const r = track.rider
+  const b = useTrackBuilder.getState()
+  const rider = track.riding && r.mode === 'road' && !b.open && !builderCamOn() ? Object.assign(riderNow, { piece: r.piece, s: r.s, face: r.face }) : null
+  if (dimOut.length < views.length) dimOut = new Float32Array(views.length * 2)
+  camV[0] = camLocal.x; camV[1] = camLocal.y; camV[2] = camLocal.z
+  dimTargets(placed, rider, camV, views, dimOut)
+  easeDims(views, dimOut, dt)
+}
 
 export function TrackCourse(): JSX.Element | null {
   return trackBuilderOn() ? <BuiltCourse /> : <TestCourses />
@@ -32,7 +53,8 @@ export function TrackCourse(): JSX.Element | null {
 function TestCourses(): JSX.Element | null {
   const shared = useMemo(() => trackUniforms(), [])
   // Every course at once, stacked (lib/track/stack.ts): The Glassworks above, The Meridian, The Gauntlet below.
-  const view = useMemo(() => buildCourseView(trackStack(trackBraidInside()), shared), [shared])
+  const stack = useMemo(() => trackStack(trackBraidInside()), [])
+  const view = useMemo(() => buildCourseView(stack, shared), [stack, shared])
   // The LIFT between two stacked courses (UNDERTOW's: lib/track/lift.ts), drawn with them.
   const lifts = useMemo(() => { const l = liftView(trackStack(trackBraidInside())); if (l) view.group.add(l.group); return l }, [view])
   useEffect(() => () => view.dispose(), [view])
@@ -42,7 +64,7 @@ function TestCourses(): JSX.Element | null {
     view.group.visible = false
     for (const m of view.group.children) m.raycast = () => undefined
   }, [view])
-  useFrame((state) => {
+  useFrame((state, dt) => {
     const g = view.group
     if (!placeCourse()) { g.visible = false; return }
     g.visible = true
@@ -59,6 +81,7 @@ function TestCourses(): JSX.Element | null {
     const held = track.shot?.level
     if (held) for (const v of view.pieces) showLevel(v, held)
     else setLevels(view.pieces, camLocal, touchScreen() ? NEAR_G / 2 : NEAR_G)
+    quietOtherGlass(stack.placed, view.pieces, dt)
   })
   return <primitive object={view.group} />
 }
@@ -77,7 +100,7 @@ function BuiltCourse(): JSX.Element | null {
     kept.current.clear()
     mats.mat.dispose(); mats.far.dispose(); mats.glass.dispose()
   }, [mats])
-  useFrame((state) => {
+  useFrame((state, dt) => {
     if (!placeCourse()) { group.visible = false; return }
     const c = track.course
     if (!c) { group.visible = false; return }
@@ -114,6 +137,7 @@ function BuiltCourse(): JSX.Element | null {
     const held = track.shot?.level
     if (held) for (const v of list.current) showLevel(v, held)
     else setLevels(list.current, camLocal, touchScreen() ? NEAR_G / 2 : NEAR_G)
+    quietOtherGlass(c.placed, list.current, dt)
     // The piece the builder has picked is drawn by the builder, lit (scene/TrackBuilderScene.tsx).
     const s = useTrackBuilder.getState()
     if (s.open && s.cursor !== null && s.laid) {

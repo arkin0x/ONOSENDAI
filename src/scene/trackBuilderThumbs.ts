@@ -30,18 +30,22 @@ const box = new Box3(), c = new Vector3(), sz = new Vector3(), dir = new Vector3
 let canvas: HTMLCanvasElement | null = null
 
 /** What is still to be made for a kit: its start piece, then its palette in order. */
-function todo(kit: KitId): Array<{ id: string; steps: ReturnType<typeof itemSteps> }> {
+function todo(kit: KitId, startOnly = false): Array<{ id: string; steps: ReturnType<typeof itemSteps> }> {
   const k = builderKit(kit)
   const have = useBuilderThumbs.getState()
   const out: Array<{ id: string; steps: ReturnType<typeof itemSteps> }> = []
   if (!have[thumbKey(kit, k.start)]) out.push({ id: k.start, steps: [{ id: k.start }] })
+  if (startOnly) return out
   for (const item of k.items) if (!have[thumbKey(kit, item.id)]) out.push({ id: item.id, steps: itemSteps(item, false, false) })
   return out
 }
 
-/** A few more of a kit's thumbnails, this frame (none once all are made). */
-export function renderThumbs(gl: WebGLRenderer, kit: KitId): void {
-  const list = todo(kit)
+/** Whether a kit has thumbnails still to make (`startOnly`: its start piece's, the kit sheet's picture). */
+export const thumbsLeft = (kit: KitId, startOnly = false): boolean => todo(kit, startOnly).length > 0
+
+/** A few more of a kit's thumbnails, this frame (none once all are made); `startOnly`: its start piece's alone. */
+export function renderThumbs(gl: WebGLRenderer, kit: KitId, startOnly = false): void {
+  const list = todo(kit, startOnly)
   if (!list.length || typeof document === 'undefined') return
   target ??= new WebGLRenderTarget(THUMB_PX, THUMB_PX, { samples: 4 })
   target.texture.colorSpace = SRGBColorSpace

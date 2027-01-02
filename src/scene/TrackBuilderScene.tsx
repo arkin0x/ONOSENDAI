@@ -15,7 +15,8 @@ import { ghostPiece } from './trackBuilderGhost'
 import { ghostSteps, openSocket, useTrackBuilder } from '../store/trackBuilder'
 import { placeCourse, track } from './trackRide'
 import { builderCamAt } from './trackBuilderCam'
-import { renderThumbs } from './trackBuilderThumbs'
+import { renderThumbs, thumbsLeft } from './trackBuilderThumbs'
+import { KIT_IDS } from '../lib/track/builder/kits'
 
 /** The ghost's light: the next piece, a close, the piece picked to replace. */
 const TINT = { next: '#8ff7ff', close: '#5dffa0', picked: '#ffd23a' }
@@ -37,9 +38,12 @@ export function TrackBuilderScene(): JSX.Element | null {
   useEffect(() => () => { for (const m of [...Object.values(mats), ...Object.values(glass)]) m.dispose(); clear(group) }, [mats, glass, group])
   useFrame((state) => {
     const s = useTrackBuilder.getState()
-    // The palette's pictures: the kit being built first; before a track, both kits' start pieces (the kit sheet's).
-    // The kit being built first, then the other (its palette shows past an adapter, and on the kit sheet).
-    if (s.open) { const own = s.build?.kit ?? 'hornet'; renderThumbs(gl, own); renderThumbs(gl, own === 'hornet' ? 'hover' : 'hornet') }
+    // Every kit's start piece first (the kit sheet's pictures), then the kit being built, then the next with pictures to make.
+    if (s.open) {
+      const starts = KIT_IDS.filter((k) => thumbsLeft(k, true))
+      if (starts.length) for (const k of starts) renderThumbs(gl, k, true)
+      else { const own = s.build?.kit ?? 'hornet'; renderThumbs(gl, own); const next = KIT_IDS.find((k) => k !== own && thumbsLeft(k)); if (next) renderThumbs(gl, next) }
+    }
     if (!s.open || !s.build || !placeCourse()) { group.visible = false; return }
     // What to draw, as a key: rebuilt only when it changes.
     const at = openSocket(s)

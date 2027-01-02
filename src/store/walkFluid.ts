@@ -35,7 +35,7 @@ import { walkEyeLead, walkFacing, walkFall, walkFallUp, walkGlide, walkFrac, wal
 import { WORLD_DOWN, heightOf, raised, sameDir, upOf } from '../lib/walkDown'
 import { useCyberspace } from './useCyberspace'
 import { fluidCross, fallState, setWalkerMoving, clearOver, standsAlong, useWalk, walkDown, walkPressed, wellsLetGo, wellsTakeHold } from './useWalk'
-import { NOW, UP_TAU_S, W_OUT, easeUp, vec3 } from '../lib/gravityWell/wellField'
+import { NOW, UP_TAU_S, W_OUT, easeUp, vec3, type V3 } from '../lib/gravityWell/wellField'
 import { UP_HOLD } from '../lib/gravityWell/wellRules'
 import { GRIP_STATIC, wellDoubleJump, wellJump, wellScratch, wellStandOn, wellStep, wishAcross, type WellStepEnv, type WishInput } from '../lib/gravityWell/wellWalk'
 import { wellField, wellHold, wellView, wellWalker } from './wellHold'
@@ -1645,6 +1645,23 @@ function wellHome(g: AxisDirection, dt: number): void {
   wellView.up.set(up)
 }
 
+/**
+ * A ground vehicle's turn on a well's core (store/groundWell.ts): its speed `v` turned by `a` radians about the up `n`,
+ * positive to the right (right = forward x up), as the heading turns by it (lib/walkLook.ts walkSteerBy). On a flat
+ * floor the speed follows the heading through the grip; on a small core at speed the grip could follow no turn
+ * tighter than a few degrees of tilt of the circle ridden (lib/ships/ground/ride.ts wellSteerRate), so there it turns
+ * with it. Rodrigues, in place.
+ */
+function carveOnCore(v: V3, n: Readonly<V3>, a: number): void {
+  const c = Math.cos(a), s = Math.sin(a)
+  // v x n is the right of the way v goes.
+  const rx = v[1] * n[2] - v[2] * n[1], ry = v[2] * n[0] - v[0] * n[2], rz = v[0] * n[1] - v[1] * n[0]
+  const d = (v[0] * n[0] + v[1] * n[1] + v[2] * n[2]) * (1 - c)
+  v[0] = v[0] * c + rx * s + n[0] * d
+  v[1] = v[1] * c + ry * s + n[1] * d
+  v[2] = v[2] * c + rz * s + n[2] * d
+}
+
 /** The frame held by the wells: the wish, the steps, the up. */
 function wellWalk(dt: number, now: number, length: bigint, plane: number): void {
   const k = Number(length)
@@ -1665,6 +1682,7 @@ function wellWalk(dt: number, now: number, length: bigint, plane: number): void 
   subIo[SUB_NOW] = now
   subIo[SUB_K] = k
   bodyFromWalk(k)
+  if (ride && b.onCore && b.grounded && shipDrive.turn !== 0) carveOnCore(b.v, b.up, shipDrive.turn * dt)
   // Its speed down along its up coming in: whether coming to stand on a core is a landing, and how hard (store/wellSounds.ts).
   const down = -(b.v[0] * b.up[0] + b.v[1] * b.up[1] + b.v[2] * b.up[2])
   carryOn(dt)

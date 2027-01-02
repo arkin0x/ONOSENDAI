@@ -6,7 +6,7 @@
  * |---|---|
  * | walls | a wall two blocks high, then a tall shard wall, straight ahead on the well's top, a side and its underside: W held for ten seconds into each (and aslant on the top); the walker's middle against them measured every tenth of a second: how near, and whether it is ever inside. A frame strip each |
  * | beside | standing pressed against a wall of blocks a quarter of the way off a face's middle (top, side, underside), as in the owner's clip: VIEW behind you (3p) and MAIN (1p) frames; where the avatar is drawn against the eye and the walker, and whether the camera is inside a block |
- * | nudge | a tall crystal in hand on the top: PLACE lines it up, the cards' NUDGE, the pad's down arrow tapped six times (it stops where the crystal would no longer come out of the ground), the cards' main button places it; the page reloaded, the same view. In 1p and in 3p |
+ * | nudge | a tall crystal in hand on the top, in MAIN: PLACE lines it up, the cards' NUDGE, the pad's down arrow tapped six times (it stops where the crystal would no longer come out of the ground), the cards' main button places it; the page reloaded, the same view |
  *
  * Every build is set straight into this device's storage, as the sandbox keeps them; every placing step is a real tap
  * or key. LOCAL: a fresh key, every socket answered here, every other host blocked; nothing is sent (counted anyway).
@@ -145,7 +145,8 @@ for (const S of SIZES.length ? SIZES : ['412x915', '1440x900']) {
       const L = Math.hypot(...d), u = d.map((x) => x / L)
       const flat = (v) => { const k = v[0] * u[0] + v[1] * u[1] + v[2] * u[2]; const q = [v[0] - k * u[0], v[1] - k * u[1], v[2] - k * u[2]]; const l = Math.hypot(...q) || 1; return q.map((x) => x / l) }
       const f = flat([walkFacing.forward.x, walkFacing.forward.y, walkFacing.forward.z])
-      const rt = [f[1] * u[2] - f[2] * u[1], f[2] * u[0] - f[0] * u[2], f[0] * u[1] - f[1] * u[0]]
+      // Right of the way you look, as D walks (cyberspace axes: up cross forward).
+      const rt = [u[1] * f[2] - u[2] * f[1], u[2] * f[0] - u[0] * f[2], u[0] * f[1] - u[1] * f[0]]
       return { d, u, f, rt, over: +(L - w.grid.r).toFixed(3), cell: g.cellOf(w.grid, d[0], d[1], d[2]), held: wellHold.active, grounded: wellWalker.grounded }
     })
     /** Builds set into the well now (cells by key), kept in this device's storage as the sandbox keeps them, drawn at once. */
@@ -361,7 +362,8 @@ for (const S of SIZES.length ? SIZES : ['412x915', '1440x900']) {
     }
 
     if (ONLY.includes('nudge')) {
-      for (const view of ['1p', '3p']) {
+      // In MAIN (first person), where a player builds; VIEW is for looking.
+      for (const view of ['1p']) {
         await setUp('top')
         const at = await here()
         if (!at || !at.held) { fail(S, 'nudge: not on the well', at); continue }

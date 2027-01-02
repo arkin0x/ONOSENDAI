@@ -106,14 +106,21 @@ for (const screen of SCREENS) {
   let open = await page.evaluate(async () => (await import('/src/store/useTerrain.ts')).useTerrain.getState().sheet)
   check(name, `the bag opened by hand (${clicked.join(' > ')})`, open)
   if (!open) { await page.evaluate(async () => (await import('/src/terrain/openBag.ts')).openBagOn('blueprints')); await page.waitForTimeout(1200) }
-  const tab = page.locator('.terrain-sheet__tabs [role=tab], .terrain-sheet__tabs button', { hasText: /^\s*BLUEPRINTS\s*$/ }).first()
-  if (await tab.count()) { await tab.click(); clicked.push('BLUEPRINTS tab'); await page.waitForTimeout(1000) }
+  await shot('0-bag-open')
+  const sheet = await page.evaluate(() => ({ sheets: document.querySelectorAll('.terrain-sheet').length, tabs: [...document.querySelectorAll('.terrain-sheet__tab')].map((b) => `${b.getAttribute('data-tab')}:${(b.textContent ?? '').trim()}:${b.getAttribute('aria-selected')}`) }))
+  console.log(`[${name}] bag: ${JSON.stringify(sheet)}`)
+  const tab = page.locator('.terrain-sheet__tab[data-tab=blueprints]').first()
+  if (await tab.count()) {
+    await tab.click({ timeout: 15_000 }).then(() => clicked.push('BLUEPRINTS tab'), (e) => console.log(`[${name}] BLUEPRINTS tab not clicked: ${e.message.split('\n').slice(0, 4).join(' | ')}`))
+    await page.waitForTimeout(1000)
+  }
   const words = await page.evaluate(() => [...document.querySelectorAll('.terrain-sheet button')].map((b) => (b.textContent ?? '').trim()).filter((t) => /^(TOOLS|VEHICLES|MATERIALS|SHARDS|OBTAINED|MY DESIGNS|BUILT|ARCHIVED) \d+$/.test(t)))
   console.log(`[${name}] list tabs: ${JSON.stringify(words)}`)
   const mineTab = page.locator('.terrain-sheet button', { hasText: /^\s*MY DESIGNS \d+\s*$/ }).first()
   const mineWords = ((await mineTab.textContent().catch(() => '')) ?? '').trim()
   check(name, 'MY DESIGNS counts both, once each', mineWords === 'MY DESIGNS 2', mineWords)
-  await mineTab.click(); clicked.push(mineWords)
+  if (!mineWords) { check(name, 'MY DESIGNS tab found', false); await shot('1-my-designs'); await ctx.close(); continue }
+  await mineTab.click({ timeout: 15_000 }); clicked.push(mineWords)
   await page.waitForTimeout(1500)
   const rows = await page.evaluate(() => [...document.querySelectorAll('.bp-row')].filter((li) => li.offsetParent !== null).map((li) => ({ name: li.querySelector('.item__name')?.textContent, by: li.querySelector('.held__src')?.textContent })))
   console.log(`[${name}] MY DESIGNS rows: ${JSON.stringify(rows)}`)

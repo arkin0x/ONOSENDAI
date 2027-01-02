@@ -5,12 +5,13 @@
  * second, and only when what it shows has changed, never through React. Display only: it takes no touch.
  */
 
-import { useEffect, useRef } from 'react'
+import { useCallback, useEffect, useRef } from 'react'
 import { shipFlight, shipLook } from '../lib/ships/flight'
 import { useCyberspace } from '../store/useCyberspace'
 import { useFollowView } from '../store/followView'
 import { useShip } from '../store/useShip'
 import { seatHudRoll } from '../lib/ships/rideLook'
+import { useCover } from '../hooks/useCover'
 
 /** How often it is drawn, ms. */
 const EVERY_MS = 50
@@ -45,6 +46,11 @@ export function ShipScreenHud(): JSX.Element | null {
   const outside = useFollowView((s) => s.outside)
   const draw = kind ? shipLook(kind).screenHud : undefined
   const svg = useRef<SVGSVGElement>(null)
+  // What it draws, as a box on the page (hud/VehicleHud.tsx): the lap timer keeps clear of it, a target marker stops short
+  // of it and a scene label gives way to it (hooks/useCover.ts), whichever craft's display it is.
+  const drawn = useRef<HTMLDivElement | null>(null)
+  const cover = useCover('bottom', true, { guard: true })
+  const holdDrawn = useCallback((el: HTMLDivElement | null) => { drawn.current = el; cover(el) }, [cover])
   const on = !!draw && inside && !outside
   useEffect(() => {
     if (!on || !draw) return
@@ -61,7 +67,12 @@ export function ShipScreenHud(): JSX.Element | null {
       el.setAttribute('viewBox', `0 0 ${w} ${h}`)
       el.innerHTML = draw({ w, h, speed, top: shipFlight.top, clearBottom: bottomShare(), keepAbove })
       // It turns about its own middle (what it draws), as if mounted there.
-      try { const b = el.getBBox(); if (b.width > 0) el.style.transformOrigin = `${Math.round(b.x + b.width / 2)}px ${Math.round(b.y + b.height / 2)}px` } catch { /* upright */ }
+      try {
+        const b = el.getBBox()
+        if (b.width > 0) el.style.transformOrigin = `${Math.round(b.x + b.width / 2)}px ${Math.round(b.y + b.height / 2)}px`
+        const d = drawn.current
+        if (d) { d.style.left = `${Math.floor(b.x)}px`; d.style.top = `${Math.floor(b.y)}px`; d.style.width = `${Math.ceil(b.width)}px`; d.style.height = `${Math.ceil(b.height)}px` }
+      } catch { /* upright */ }
     }
     write()
     const id = setInterval(write, EVERY_MS)
@@ -77,5 +88,5 @@ export function ShipScreenHud(): JSX.Element | null {
     return () => { clearInterval(id); cancelAnimationFrame(frame) }
   }, [on, draw])
   if (!on) return null
-  return <svg ref={svg} className="ship-screen-hud" aria-hidden="true" />
+  return <><svg ref={svg} className="ship-screen-hud" aria-hidden="true" /><div ref={holdDrawn} className="ship-screen-hud__box" aria-hidden="true" /></>
 }

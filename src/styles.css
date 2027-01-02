@@ -25395,6 +25395,8 @@ body:has(.terrainview.is-behind) :is(.terrain-held, .terrain-compiler, .terrain-
 
 /* A ship's own display on the screen from the seat (terrain/ShipScreenHud.tsx): over the scene, under the controls, never touched. */
 .ship-screen-hud { position: fixed; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 1; }
+/* What the display draws, as a box the page can keep clear of (terrain/ShipScreenHud.tsx): nothing drawn, no touch. */
+.ship-screen-hud__box { position: fixed; pointer-events: none; visibility: visible; }
 
 /* A ground vehicle's seat: DOWN is ACCEL (hud/TouchControls.tsx walkPad), the same round button in the same place; lit in
    the bike's yellow while held. */
@@ -25580,7 +25582,7 @@ body:has(.terrainview.is-behind) :is(.terrain-held, .terrain-compiler, .terrain-
 .app.app--vehicle .racer-middle { top: calc(var(--v-top) + var(--v-look) + var(--v-gap)); right: var(--v-edge-r); bottom: auto; width: var(--v-look); translate: none; }
 /* The speed from behind (terrain/ShipSpeed.tsx placeByExit) beside EXIT, or over it: its place is written on it. As
    narrow as its digits. */
-.app.app--vehicle .ship-speed.ship-speed--edge { right: auto; bottom: auto; translate: none; width: max-content; min-width: 76px; }
+.app.app--vehicle .ship-speed.ship-speed--edge { right: auto; bottom: auto; translate: none; width: 80px; }
 /* EXIT: small, the pads' chamfered plate and color, white word, its slot's key printed for a keyboard. */
 .vehicle-exit {
   --racer-rgb: 255, 196, 0;

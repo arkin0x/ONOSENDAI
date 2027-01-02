@@ -7,11 +7,12 @@
  * (ShipKind seatButtons), with no plate.
  */
 
-import { useEffect, useRef, type CSSProperties } from 'react'
+import { useCallback, useEffect, useRef, type CSSProperties } from 'react'
 import { shipFlight } from '../lib/ships/flight'
 import { useFollowView } from '../store/followView'
 import { useShip } from '../store/useShip'
 import { speedDigits } from '../lib/ships/speedDigits'
+import { useCover } from '../hooks/useCover'
 
 /** How often the number is written, ms. */
 const EVERY_MS = 100
@@ -39,7 +40,7 @@ function alignRight(box: HTMLDivElement): void {
 }
 
 /** The room kept round the readout in a vehicle's HUD, px. */
-const BY_EXIT_GAP = 6
+const BY_EXIT_GAP = 4
 
 /**
  * Where it stands in a vehicle's HUD (hud/VehicleHud.tsx): beside EXIT on its right, their feet on one line, off the
@@ -95,7 +96,11 @@ export function ShipSpeed(): JSX.Element | null {
   const edge = useShip((s) => !!s.seated?.ground)
   const behind = useFollowView((s) => s.on && s.outside)
   const n = useRef<HTMLSpanElement>(null)
-  const box = useRef<HTMLDivElement>(null)
+  const box = useRef<HTMLDivElement | null>(null)
+  // A vehicle's digits: a target marker stops short of them and a scene label gives way (hooks/useCover.ts), as for the
+  // pads round them (hud/VehicleHud.tsx).
+  const cover = useCover('bottom', edge, { guard: true })
+  const hold = useCallback((el: HTMLDivElement | null) => { box.current = el; cover(el) }, [cover])
   const pips = useRef<HTMLSpanElement>(null)
   const tone = useShip((s) => s.seated?.seatButtons?.main)
   useEffect(() => {
@@ -125,7 +130,7 @@ export function ShipSpeed(): JSX.Element | null {
   if (!shown || !behind) return null
   if (edge) {
     return (
-      <div ref={box} className="ship-speed ship-speed--edge ship-speed--digits" style={tone ? ({ '--speed-tone': tone } as CSSProperties) : undefined} role="status" aria-label="Speed, gibsons a second" aria-live="off">
+      <div ref={hold} className="ship-speed ship-speed--edge ship-speed--digits" style={tone ? ({ '--speed-tone': tone } as CSSProperties) : undefined} role="status" aria-label="Speed, gibsons a second" aria-live="off">
         <span ref={n} className="ship-speed__n"><span className="ship-speed__dim">00</span><span>0</span></span><span className="ship-speed__u">G/S</span>
         <span ref={pips} className="ship-speed__pips" aria-hidden><i /><i /><i /><i /></span>
       </div>

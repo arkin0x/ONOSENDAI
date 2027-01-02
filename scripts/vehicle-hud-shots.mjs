@@ -37,6 +37,8 @@ const wanted = only('SHOT_SCREEN')
 const EXIT_AT = only('SHOT_EXIT').length ? only('SHOT_EXIT') : ['412x915', '1440x900']
 const SUN_AT = only('SHOT_SUN').length ? only('SHOT_SUN') : ['412x915', '1440x900']
 const RIDE_S = Number(process.env.RIDE_S ?? 6)
+/** How long the black sun's spot is looked for at each size, s. */
+const SUN_S = Number(process.env.SUN_S ?? 150)
 
 /** The HUD elements the check measures, by name: every box visible on the page for each selector. */
 const PARTS = {
@@ -46,7 +48,8 @@ const PARTS = {
   look: '.racerpad.racerlook',
   middle: '.racer-middle',
   exit: '.vehicle-exit',
-  'speed (seat)': '.ship-screen-hud .hud-readout',
+  // The seat's display as drawn, whichever craft's (terrain/ShipScreenHud.tsx).
+  'speed (seat)': '.ship-screen-hud__box',
   'speed (behind)': '.ship-speed',
   lap: '.track-lap',
   // The chips at the top left: each outermost plate drawn (CHAIN, a notice, NEXT and back, a card).
@@ -188,7 +191,10 @@ for (const screen of SCREENS.filter((x) => !wanted.length || wanted.includes(x.n
           }
           if (!(r.width > 0 && r.height > 0)) continue
           const label = part === 'chip' ? `chip ${(e.className?.baseVal ?? e.className ?? '').toString().split(/\s+/).filter(Boolean).slice(0, 2).join('.') || e.tagName}` : part === 'earth' ? `marker ${(e.querySelector('.target__label')?.textContent ?? '').trim()}` : part
-          boxes.push({ part: label, x: Math.round(r.left * 10) / 10, y: Math.round(r.top * 10) / 10, w: Math.round(r.width * 10) / 10, h: Math.round(r.height * 10) / 10 })
+          // A marker standing on its target's own place on the screen (not on the edge, not behind you) goes where the
+          // world puts it: it passes under the HUD as you turn, so a crossing of it is told, not failed.
+          const onWorld = part === 'earth' && e.dataset.mode === 'on'
+          boxes.push({ part: label + (onWorld ? ' (on its place)' : ''), onWorld, x: Math.round(r.left * 10) / 10, y: Math.round(r.top * 10) / 10, w: Math.round(r.width * 10) / 10, h: Math.round(r.height * 10) / 10 })
         }
       }
       const gone = {}
@@ -196,11 +202,12 @@ for (const screen of SCREENS.filter((x) => !wanted.length || wanted.includes(x.n
       return { boxes, gone, vw: innerWidth, vh: innerHeight }
     }, [PARTS, GONE])
     const { boxes, gone, vw, vh } = got
-    const hits = []
+    const hits = [], passing = []
     for (let i = 0; i < boxes.length; i++) for (let j = i + 1; j < boxes.length; j++) {
       const a = boxes[i], b = boxes[j]
-      if (a.x < b.x + b.w - 0.5 && b.x < a.x + a.w - 0.5 && a.y < b.y + b.h - 0.5 && b.y < a.y + a.h - 0.5) hits.push(`${a.part} x ${b.part}`)
+      if (a.x < b.x + b.w - 0.5 && b.x < a.x + a.w - 0.5 && a.y < b.y + b.h - 0.5 && b.y < a.y + a.h - 0.5) (a.onWorld || b.onWorld ? passing : hits).push(`${a.part} x ${b.part}`)
     }
+    if (passing.length) console.log(`[${name}]   ${where}: a marker on its place passes under: ${passing.join(', ')}`)
     const off = boxes.filter((b) => b.x < -0.5 || b.y < -0.5 || b.x + b.w > vw + 0.5 || b.y + b.h > vh + 0.5).map((b) => b.part)
     const shown = Object.entries(gone).filter(([, v]) => v).map(([k]) => k)
     const need = ['steer', 'throttle', 'jump', 'look', 'exit', 'lap'].filter((p) => !boxes.some((b) => b.part === p))
@@ -208,7 +215,7 @@ for (const screen of SCREENS.filter((x) => !wanted.length || wanted.includes(x.n
     check(name, `${where}: nothing off screen`, off.length === 0, off.join(', '))
     check(name, `${where}: hotbar, bottom row, menu, chat and compass gone`, shown.length === 0, shown.join(', '))
     check(name, `${where}: STEER, THROTTLE, JUMP, LOOK, EXIT and the lap timer all shown`, need.length === 0, need.join(', '))
-    table.push({ size: name, view: where, boxes: boxes.length, crossings: hits, offScreen: off, stillShown: shown, missing: need })
+    table.push({ size: name, view: where, boxes: boxes.length, crossings: hits, markerPassing: passing, offScreen: off, stillShown: shown, missing: need })
     writeFileSync(`${OUT}/boxes-${where}-${name}.json`, JSON.stringify(got, null, 1))
   }
 
@@ -256,8 +263,13 @@ for (const screen of SCREENS.filter((x) => !wanted.length || wanted.includes(x.n
     let found = null
     if (THREE) {
       const n = await page.evaluate(async () => (await import('/src/scene/trackRide.ts')).track.course.placed.length)
-      for (let i = 0; i < n && !found; i++) {
-        for (const frac of [0.3, 0.7]) {
+      // Round the whole course in big steps first (every 7th piece, then the ones between), within SUN_S seconds.
+      const order = []
+      for (let k = 0; k < 7; k++) for (let i = k; i < n; i += 7) order.push(i)
+      const until = Date.now() + SUN_S * 1000
+      for (const i of order) {
+        if (found || Date.now() > until) break
+        for (const frac of [0.5]) {
           await page.evaluate(async ([i, frac]) => {
             const tr = await import('/src/scene/trackRide.ts'), f = await import('/src/lib/track/follow.ts')
             const c = tr.track.course, r = tr.track.rider
@@ -273,7 +285,7 @@ for (const screen of SCREENS.filter((x) => !wanted.length || wanted.includes(x.n
             const p = new T.Vector3().setFromMatrixPosition(ring.matrixWorld)
             const dir = p.clone().sub(cam.position).normalize()
             const ndc = p.clone().project(cam)
-            if (!(Math.abs(ndc.x) < 0.5 && ndc.y < -0.15 && ndc.y > -0.7 && ndc.z < 1)) return null
+            if (!(Math.abs(ndc.x) < 0.6 && ndc.y < 0.35 && ndc.y > -0.7 && ndc.z < 1)) return null
             // Past the bike itself (the nearest few cells), the first solid thing of the world on the way to the sun.
             const ray = new T.Raycaster(cam.position.clone(), dir, 3, 3000)
             const hit = ray.intersectObjects(sc.children, true).find((h) => h.object.isMesh && h.object.visible && h.object.renderOrder < 1e7)

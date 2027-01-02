@@ -23,7 +23,8 @@ const NEW_MS = 2500
 /** What it must never sit over (owner, 2026-12-31: no overlaps): the chips, the map, the throttle, LOOK, the pad, the
  *  speed, the bar. */
 // A vehicle's too (hud/VehicleHud.tsx): LOOK at the top right, STEER, EXIT, and the seat's speed drawn on the screen.
-const KEEP_CLEAR = ['.instruments > :not(.instruments__group)', '.instruments__group > *', '.hudplate', '.compassdock', '.ship-throttle', '.orbsquare.walklook', '.walkside', '.touchpad', '.ship-speed', '.terrain-hotbar', '.chatdock__chip', '.hamburger-menu', '.racerpad', '.vslot-steer', '.vslot-lever', '.vslot-under', '.vslot-look', '.vslot-middle', '.vehicle-exit', '.vehicle-view', '.ship-screen-hud__box']
+// The compass as drawn, not its dock: a vehicle hides the compass and leaves the dock's empty box at the top right.
+const KEEP_CLEAR = ['.instruments > :not(.instruments__group)', '.instruments__group > *', '.hudplate', '.compassdock .compass-3d', '.ship-throttle', '.orbsquare.walklook', '.walkside', '.touchpad', '.ship-speed', '.terrain-hotbar', '.chatdock__chip', '.hamburger-menu', '.racerpad', '.vslot-steer', '.vslot-lever', '.vslot-under', '.vslot-look', '.vslot-middle', '.vehicle-exit', '.vehicle-view', '.ship-screen-hud__box']
 const GAP = 8
 
 type Box = { l: number; t: number; r: number; b: number }

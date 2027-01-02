@@ -17,6 +17,7 @@ import { aheadCap } from '../lib/ships/ground/ride'
 import { walkFacing } from '../lib/walkEye'
 import { ahead } from '../terrain/ahead'
 import { walkDown } from './useWalk'
+import { groundWellUp } from './groundWell'
 import { fluidMotion } from './walkFluid'
 
 type V3 = [number, number, number]
@@ -47,7 +48,12 @@ function way(): { dir: V3; down: V3; speed: number } | null {
   const v = m.velocity
   const speed = Math.hypot(v.x, v.y, v.z) * m.stepGibsons
   const raw: V3 = speed > 1 ? [v.x, v.y, v.z] : walkFacing.valid ? [walkFacing.forward.x, walkFacing.forward.y, walkFacing.forward.z] : [0, 0, 0]
-  raw[AXIS[g.axis]] = 0
+  // On a gravity well (store/groundWell.ts): laid flat across the well's up where it rides, its down the well's.
+  const wu = groundWellUp()
+  if (wu) {
+    const d = raw[0] * wu[0] + raw[1] * wu[1] + raw[2] * wu[2]
+    for (let i = 0; i < 3; i++) { raw[i] -= d * wu[i]; down[i] = -wu[i] }
+  } else raw[AXIS[g.axis]] = 0
   const n = Math.hypot(raw[0], raw[1], raw[2])
   if (!(n > 1e-6)) return null
   return { dir: [raw[0] / n, raw[1] / n, raw[2] / n], down, speed }

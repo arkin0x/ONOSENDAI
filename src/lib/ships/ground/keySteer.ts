@@ -18,6 +18,25 @@
 
 export interface KeySteer { rise: number; fall: number; reverse: number; gamma: number }
 
+/** The lap rate round a well's core, radians a second, above which the keys wind up faster (wellKeySteer). */
+export const WELL_KEY_RATE = 4
+
+const wellKeys: KeySteer = { rise: 0, fall: 0, reverse: 0, gamma: 1 }
+
+/**
+ * `k` on a gravity well's core of radius `coreRadius` at `speed` (store/groundWell.ts): lapping it faster than
+ * WELL_KEY_RATE, the wind-up's times shorten in proportion, so a wind-up spans no more of the lap than it does at that
+ * rate. Held the usual 0.28 s lapping an 8-core well at 128 g/s (16 radians a second) the bike had gone most of a lap
+ * on a looser turn before full lock, and the circle it then held came to 61 degrees off the one it rode, not over its
+ * pole. The same object each call (live: read it at once).
+ */
+export function wellKeySteer(k: KeySteer, speed: number, coreRadius: number): KeySteer {
+  const lap = coreRadius > 0 ? Math.abs(speed) / coreRadius : 0
+  const f = lap > WELL_KEY_RATE ? WELL_KEY_RATE / lap : 1
+  wellKeys.rise = k.rise * f; wellKeys.fall = k.fall * f; wellKeys.reverse = k.reverse * f; wellKeys.gamma = k.gamma
+  return wellKeys
+}
+
 /** The wind-up, -1 to 1, and the steer it gives. */
 export interface KeySteerState { wind: number }
 

@@ -36,7 +36,7 @@ const only = (env) => (process.env[env] ?? '').split(',').filter(Boolean)
 const wanted = only('SHOT_SCREEN')
 const EXIT_AT = only('SHOT_EXIT').length ? only('SHOT_EXIT') : ['412x915', '1440x900']
 const SUN_AT = only('SHOT_SUN').length ? only('SHOT_SUN') : ['412x915', '1440x900']
-const RIDE_S = Number(process.env.RIDE_S ?? 8)
+const RIDE_S = Number(process.env.RIDE_S ?? 6)
 
 /** The HUD elements the check measures, by name: every box visible on the page for each selector. */
 const PARTS = {
@@ -49,13 +49,16 @@ const PARTS = {
   'speed (seat)': '.ship-screen-hud .hud-readout',
   'speed (behind)': '.ship-speed',
   lap: '.track-lap',
-  chip: '.instruments .instruments__group > *',
+  // The chips at the top left: each outermost plate drawn (CHAIN, a notice, NEXT and back, a card).
+  chip: '.instruments .chamfered',
+  // Shown only outside a vehicle's HUD (the check says so below): measured too where they show.
+  hotbar: '.terrain-hotbar', 'bottom row': '.terraindock', compass: '.compassdock .compass-3d',
   earth: '.target',
   // A racer's own HUD pieces where a branch has them (UNDERTOW's chevrons, APSIS's and NOCTURNE's).
   'racer hud': '.undertow-hud, .racer-hud, .apsis-hud, .nocturne-hud',
 }
 /** What must be gone while riding. */
-const GONE = { hotbar: '.terrain-hotbar', 'bottom row': '.terraindock', menu: '.hamburger-menu', chat: '.chatdock', compass: '.compassdock .compass-3d' }
+const GONE = { hotbar: '.terrain-hotbar', 'bottom row': '.terraindock', menu: '.hamburger-menu', chat: '.chatdock, .chatdock__chip', compass: '.compassdock .compass-3d' }
 
 for (const screen of SCREENS.filter((x) => !wanted.length || wanted.includes(x.name))) {
   const { name, ...opts } = screen
@@ -116,7 +119,7 @@ for (const screen of SCREENS.filter((x) => !wanted.length || wanted.includes(x.n
     return t.getState().inventory.hotbar.indexOf(HORNET.itemId)
   })
   // In as the owner gets in: a tap on the Hornet's slot (its number key with a mouse).
-  const pressHornet = async () => { if (touch) await page.locator('.terrain-slot').nth(slot).tap(); else await page.keyboard.press(`Digit${slot + 1}`) }
+  const pressHornet = async () => { if (touch) await page.locator('.terrain-hotbar .terrain-slot').nth(slot).tap(); else await page.keyboard.press(`Digit${slot + 1}`) }
   const gravityOn = async () => { if (touch) { const b = page.locator('button').filter({ hasText: /GRAVITY/ }).first(); if (await b.isVisible().catch(() => false)) { await b.tap(); return } } await page.keyboard.press('KeyZ') }
   const s0 = await state()
   check(name, 'the course is laid', s0.laid && s0.walls > 100, JSON.stringify(s0))
@@ -145,7 +148,7 @@ for (const screen of SCREENS.filter((x) => !wanted.length || wanted.includes(x.n
   if (st.step < 2) { await page.evaluate(async () => (await import('/src/store/useShip.ts')).setThrottle(3)); console.log(`[${name}]   the lever stood at ${st.step}: set to 3 (setup)`) }
   // Round the course until a lap runs (the gate's line crossed), or RIDE_S at least.
   const t0 = Date.now()
-  st = await until((s) => s.lap !== null && Date.now() - t0 > RIDE_S * 1000, Math.max(RIDE_S * 1000, 40000))
+  st = await until((s) => s.lap !== null && Date.now() - t0 > RIDE_S * 1000, RIDE_S * 1000 + 4000)
   if (st.lap === null) {
     // Set down just before the start gate at speed: the lap starts as it would (setup).
     await page.evaluate(async () => {
@@ -173,6 +176,7 @@ for (const screen of SCREENS.filter((x) => !wanted.length || wanted.includes(x.n
       for (const [part, sel] of Object.entries(PARTS)) {
         for (const e of document.querySelectorAll(sel)) {
           if (!seen(e)) continue
+          if (part === 'chip' && e.parentElement?.closest('.instruments .chamfered')) continue
           let r = e.getBoundingClientRect()
           // A target marker: the union of what it draws (its ring or arrow, its name and distance).
           if (part === 'earth') {
@@ -269,9 +273,10 @@ for (const screen of SCREENS.filter((x) => !wanted.length || wanted.includes(x.n
             const p = new T.Vector3().setFromMatrixPosition(ring.matrixWorld)
             const dir = p.clone().sub(cam.position).normalize()
             const ndc = p.clone().project(cam)
-            if (!(Math.abs(ndc.x) < 0.6 && ndc.y < 0.1 && ndc.y > -0.75 && ndc.z < 1)) return null
-            const ray = new T.Raycaster(cam.position.clone(), dir, 0.05, 3000)
-            const hit = ray.intersectObjects(sc.children, true).find((h) => h.object.isMesh && h.object.visible && h.object.renderOrder < 1e7 && !h.object.material?.transparent)
+            if (!(Math.abs(ndc.x) < 0.5 && ndc.y < -0.15 && ndc.y > -0.7 && ndc.z < 1)) return null
+            // Past the bike itself (the nearest few cells), the first solid thing of the world on the way to the sun.
+            const ray = new T.Raycaster(cam.position.clone(), dir, 3, 3000)
+            const hit = ray.intersectObjects(sc.children, true).find((h) => h.object.isMesh && h.object.visible && h.object.renderOrder < 1e7)
             return hit ? { x: Math.round(ndc.x * 100) / 100, y: Math.round(ndc.y * 100) / 100, d: Math.round(hit.distance * 10) / 10, what: hit.object.name || hit.object.type } : null
           })
           if (at) { found = { piece: i, frac, ...at }; break }

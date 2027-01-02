@@ -25560,24 +25560,27 @@ body:has(.terrainview.is-behind) :is(.terrain-held, .terrain-compiler, .terrain-
   .app.app--vehicle { --v-look: 112px; --v-jump: 64px; }
 }
 /* Gone while you ride: kept on the page (their keys, and the rules that ask whether they are there), drawn nowhere. */
-.app.app--vehicle :is(.terrain-hotbar, .terraindock, .hamburger-menu, .chatdock) { display: none !important; }
+.app.app--vehicle :is(.terrain-hotbar, .terraindock, .hamburger-menu, .chatdock, .chatdock__chip) { display: none !important; }
 /* STEER at the bottom left. */
 .app.app--vehicle .touchpad--mode-walk:has(.racersteer) { left: var(--v-edge-l); right: auto; bottom: var(--v-bottom); translate: none; transform: none; }
 /* The lever on the right, over JUMP. */
 .app.app--vehicle .racer-speed { right: var(--v-edge-r); bottom: calc(var(--v-bottom) + var(--v-jump) + var(--v-gap)); translate: none; }
 /* JUMP right under the lever, in the middle of its column. */
 .app.app--vehicle .walkside.walkside--racer {
-  --jump-size: var(--v-jump);
   right: calc(var(--v-edge-r) + (var(--v-lever-w) - var(--v-jump)) / 2);
   bottom: var(--v-bottom);
+  width: var(--v-jump);
+  height: var(--v-jump);
   translate: none;
 }
+.app.app--vehicle .walkside.walkside--racer .touchpad__key--jump { width: var(--v-jump); height: var(--v-jump); }
 /* LOOK where the compass stands. */
 .app.app--vehicle .racerpad.racerlook { top: var(--v-top); right: var(--v-edge-r); bottom: auto; width: var(--v-look); height: var(--v-look); translate: none; }
 /* A craft's own middle control (RACER_MIDDLE) under LOOK, as wide. */
 .app.app--vehicle .racer-middle { top: calc(var(--v-top) + var(--v-look) + var(--v-gap)); right: var(--v-edge-r); bottom: auto; width: var(--v-look); translate: none; }
-/* The speed from behind (terrain/ShipSpeed.tsx) over EXIT in the middle. */
-.app.app--vehicle .ship-speed.ship-speed--edge { left: 50%; right: auto; translate: -50% 0; bottom: calc(var(--v-bottom) + var(--v-exit-h) + var(--v-gap)); }
+/* The speed from behind (terrain/ShipSpeed.tsx placeByExit) beside EXIT, or over it: its place is written on it. As
+   narrow as its digits. */
+.app.app--vehicle .ship-speed.ship-speed--edge { right: auto; bottom: auto; translate: none; width: max-content; min-width: 76px; }
 /* EXIT: small, the pads' chamfered plate and color, white word, its slot's key printed for a keyboard. */
 .vehicle-exit {
   --racer-rgb: 255, 196, 0;

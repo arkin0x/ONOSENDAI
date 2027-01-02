@@ -23,6 +23,7 @@ import { tapSlot } from '../terrain/Hotbar'
 import { Key } from '../terrain/TerrainKey'
 import { noCallout } from '../hooks/useRepeatable'
 import { useCover } from '../hooks/useCover'
+import { useFingerInput } from '../hooks/useFingerInput'
 
 /** Whether the seat is a vehicle's (a ground ride: the Cyber Hornet, the hovercraft racers), not a ship's. */
 export const inVehicle = (s: Pick<ShipState, 'seated'>): boolean => !!s.seated?.ground
@@ -50,12 +51,14 @@ export function exitVehicle(): void {
   if (inVehicle(useShip.getState())) exitShip()
 }
 
-/** EXIT: small, at the bottom's middle, its slot's number printed for a keyboard. */
+/** EXIT: small, at the bottom's middle, its slot's number printed for a keyboard and mouse. */
 export function VehicleExit({ rgb }: { rgb?: string }): JSX.Element | null {
   const slot = useTerrain((s) => {
     const item = useShip.getState().seated?.itemId
     return item === undefined ? -1 : s.inventory.hotbar.indexOf(item)
   })
+  // Its key printed only for a keyboard and mouse; a finger has no keys (hooks/useFingerInput.ts).
+  const finger = useFingerInput()
   // A target marker stops short of it, and a scene label gives way to it (hooks/useCover.ts).
   const cover = useCover('bottom', true, { guard: true })
   return (
@@ -73,7 +76,7 @@ export function VehicleExit({ rgb }: { rgb?: string }): JSX.Element | null {
     >
       <LogOut size={13} strokeWidth={2.25} aria-hidden />
       <span className="vehicle-exit__word">EXIT</span>
-      {slot >= 0 && <Key desktop>{slot + 1}</Key>}
+      {slot >= 0 && !finger && <Key>{slot + 1}</Key>}
     </button>
   )
 }

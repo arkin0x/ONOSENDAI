@@ -20,7 +20,7 @@
  * No hint text.
  */
 
-import { useEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
+import { useEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
 import { pushSide, shipThumb, useShip } from '../store/useShip'
 import { shipFlight } from '../lib/ships/flight'
 import { curvedSide, thumbCurve, type SideCurve } from '../lib/ships/throttleDrag'
@@ -115,6 +115,17 @@ export function steerShare(dx: number, curve: SideCurve | undefined): number {
 export interface RacerPadProps { finger?: boolean; rgb?: string }
 
 const SW = 150, SH = 104
+/**
+ * STEER as wide as the lever's box (hud/ShipThrottle.tsx W) on a narrow screen, where a vehicle's EXIT stands between the
+ * two at the bottom (hud/VehicleHud.tsx): the thumb's slide is the same (STEER_CURVE), only the drawn travel is shorter.
+ */
+export const SW_NARROW = 122
+/** Under this window width STEER is drawn narrow, px. */
+export const NARROW_UNDER = 400
+const narrowNow = (): boolean => typeof window !== 'undefined' && window.innerWidth < NARROW_UNDER
+function useNarrow(): boolean {
+  return useSyncExternalStore((on) => { window.addEventListener('resize', on); return () => window.removeEventListener('resize', on) }, narrowNow, () => false)
+}
 /** The left pad: the steering, analog. With the keys (A and D) its handle shows the steer as it winds up. */
 export function RacerSteerPad({ finger = true, rgb }: RacerPadProps): JSX.Element {
   const [thumb, setSteer] = useState(0)
@@ -128,13 +139,14 @@ export function RacerSteerPad({ finger = true, rgb }: RacerPadProps): JSX.Elemen
   // Held, the thumb's slide; else the steer as it is (A and D winding up, or nothing).
   const keyed = useFrameValue(() => shipFlight.strafe, !t.held)
   const steer = t.held ? thumb : Math.max(-1, Math.min(1, keyed))
-  const mid = SW / 2, y = SH / 2 - 6, reach = mid - 34
+  const sw = useNarrow() ? SW_NARROW : SW
+  const mid = sw / 2, y = SH / 2 - 6, reach = mid - 34
   const hx = mid + steer * reach
   return (
-    <div ref={cover} className={`racerpad racersteer${t.held ? ' is-held' : ''}`} style={{ width: SW, height: SH, ...racerTone(rgb) }} role="slider" aria-orientation="horizontal" aria-label="Steer"
+    <div ref={cover} className={`racerpad racersteer${t.held ? ' is-held' : ''}`} style={{ width: sw, height: SH, ...racerTone(rgb) }} role="slider" aria-orientation="horizontal" aria-label="Steer"
       aria-valuemin={-100} aria-valuemax={100} aria-valuenow={Math.round(steer * 100)} {...noCallout} onPointerDown={t.down} onPointerMove={t.move}>
-      <svg className="racerpad__face" viewBox={`0 0 ${SW} ${SH}`} aria-hidden>
-        <polygon className="racerpad__plate" points={plate(SW, SH)} />
+      <svg className="racerpad__face" viewBox={`0 0 ${sw} ${SH}`} aria-hidden>
+        <polygon className="racerpad__plate" points={plate(sw, SH)} />
         <line className="racerpad__track" x1={mid - reach} y1={y} x2={mid + reach} y2={y} />
         <line className="racerpad__zero" x1={mid} y1={y - 9} x2={mid} y2={y + 9} />
         {steer !== 0 && <line className="racerpad__fill" x1={mid} y1={y} x2={hx} y2={y} />}

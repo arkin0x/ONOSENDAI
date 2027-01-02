@@ -24,11 +24,11 @@ const EVERY_MS = 100
 function alignRight(box: HTMLDivElement): void {
   const bar = document.querySelector('.terrain-hotbar')
   const at = bar?.getBoundingClientRect()
-  // Riding a vehicle the hotbar is gone (hud/VehicleHud.tsx): the plate stands over EXIT in the middle (styles.css), and
-  // nothing steps up for it.
+  // Riding a vehicle the hotbar is gone (hud/VehicleHud.tsx): it stands by EXIT instead, and nothing steps up for it.
   if (!at || at.width === 0) {
-    box.classList.add('is-placed')
     document.documentElement.style.removeProperty('--speed-lift')
+    placeByExit(box)
+    box.classList.add('is-placed')
     return
   }
   const right = Math.round(window.innerWidth - at.right)
@@ -36,6 +36,32 @@ function alignRight(box: HTMLDivElement): void {
   if (was !== `${right}px`) box.style.setProperty('--speed-right', `${right}px`)
   box.classList.add('is-placed')
   liftPad(box)
+}
+
+/** The room kept round the readout in a vehicle's HUD, px. */
+const BY_EXIT_GAP = 6
+
+/**
+ * Where it stands in a vehicle's HUD (hud/VehicleHud.tsx): beside EXIT on its right, their feet on one line, off the
+ * back tyre from behind (owner, 2026-12-30: "i dont like that the G/S overlay in 3rd person is right on top of the back
+ * tire"); where the right thumb's column leaves no room there (an upright phone), over EXIT in the middle, and higher
+ * only as far as a pad under it asks. Read off the page as the number is written, so it follows the pads.
+ */
+function placeByExit(box: HTMLDivElement): void {
+  const exit = document.querySelector('.vehicle-exit')?.getBoundingClientRect()
+  if (!exit || exit.width === 0) return
+  const pads = [...document.querySelectorAll('.racerpad, .racer-speed .ship-throttle, .walkside--racer .touchpad__key')].map((e) => e.getBoundingClientRect()).filter((r) => r.width > 0)
+  const w = box.offsetWidth, h = box.offsetHeight, g = BY_EXIT_GAP
+  const hit = (l: number, t: number): boolean => pads.some((p) => l < p.right + g && l + w > p.left - g && t < p.bottom + g && t + h > p.top - g)
+  let l = exit.right + g * 2, t = exit.bottom - h
+  if (l + w > window.innerWidth - g || hit(l, t)) {
+    l = exit.left + exit.width / 2 - w / 2
+    t = exit.top - g - h
+    for (let i = 0; i < 300 && t > 0 && hit(l, t); i++) t -= 2
+  }
+  const left = `${Math.round(l)}px`, top = `${Math.round(t)}px`
+  if (box.style.left !== left) box.style.left = left
+  if (box.style.top !== top) box.style.top = top
 }
 
 /** The gap kept between the readout's top and the touch pad (JUMP, ACCEL) over it, px. */

@@ -33,6 +33,12 @@ export interface CourseDef {
   steps: readonly CourseStep[]
   /** Where the rider is put to start: on the first piece, this far along, mounted and still. */
   startS: number
+  /**
+   * Laid from its pieces as drawn, their ends not snapped (lib/track/pieces.ts pieceFrames): the courses recorded on
+   * v2 (THE MERIDIAN, THE GLASSWORKS, THE GAUNTLET), so a ride on them is number for number v2's
+   * (store/__tests__/hornetSurfacesSame.test.ts). The track builder's courses snap, to meet and close exactly.
+   */
+  asDrawn?: boolean
 }
 
 /**
@@ -70,6 +76,7 @@ export const MERIDIAN: CourseDef = {
   id: 'meridian',
   name: 'THE MERIDIAN',
   startS: 40,
+  asDrawn: true,
   steps: [
     p('GATE'), p('BOOST'), p('ST-512'), p('ST-512'), p('ST-512'), p('ST-512'),
     p('BK-256-90'), p('CHECK'), p('SB-96'), p('TUN'), p('SB-32'), p('PACE'),
@@ -92,6 +99,7 @@ export const GLASSWORKS: CourseDef = {
   id: 'glassworks',
   name: 'THE GLASSWORKS',
   startS: 40,
+  asDrawn: true,
   steps: [
     p('GATE'), p('RAMP-32'), p('RAMP-32'), p('RAMP-32'), p('DROP'), p('BARREL'), p('BARREL-BEND'), p('BK-256-90'),
     p('PANE'), p('BORE'), p('BRAID'), p('ST-128'), p('SAUCER'),
@@ -109,6 +117,7 @@ export const GAUNTLET: CourseDef = {
   id: 'gauntlet',
   name: 'THE GAUNTLET',
   startS: 40,
+  asDrawn: true,
   steps: [
     p('GATE'), p('ST-128'), p('TWIST-360'), p('ST-64'), p('SPIRE-256'), p('ST-128'), p('BK-256-90'),
     p('ST-128'), p('BRINK'), p('ST-64'), p('BRINK'), p('ST-64'), p('BRINK'), p('ST-64'), p('BRINK'), p('ST-128'), p('CORK'), p('ST-256'), p('BK-128-90'),
@@ -195,8 +204,8 @@ const S = new Matrix4().makeScale(-1, 1, 1)
 const Y180 = new Matrix4().makeRotationY(Math.PI)
 
 /** A piece's exit connector in its own space: its path's end, moved down to the floor line at a glass tube's crown end. */
-function exitMatrix(def: PieceDef): Matrix4 {
-  const f = pieceFrames(def), i = (f.n - 1) * 3
+function exitMatrix(def: PieceDef, exact = true): Matrix4 {
+  const f = pieceFrames(def, exact), i = (f.n - 1) * 3
   const R = new Vector3().fromArray(f.R, i), U = new Vector3().fromArray(f.U, i), T = new Vector3().fromArray(f.T, i)
   const m = new Matrix4().makeBasis(R, U, T.negate()).setPosition(new Vector3().fromArray(f.p, i))
   const drop = connectorDrop(glassSide(def, 'exit'))
@@ -222,15 +231,15 @@ export const CLOSE_G = 0.05
 
 /** Each piece's own lane (pieceLane), worked out once: a piece is the same shape wherever it is laid (the track builder lays again on every change). */
 const lanes = new Map<string, Lane>()
-const ownLane = (def: PieceDef, under = false): Lane => {
-  const k = `${def.id}|${under ? 1 : 0}`
+const ownLane = (def: PieceDef, under = false, exact = true): Lane => {
+  const k = `${def.id}|${under ? 1 : 0}|${exact ? 1 : 0}`
   let l = lanes.get(k)
-  if (!l) lanes.set(k, (l = pieceLane(def, under)))
+  if (!l) lanes.set(k, (l = pieceLane(def, under, exact)))
   return l
 }
 
-function bake(index: number, def: PieceDef, M: Matrix4, rev: boolean, mirror: boolean, course: string, shard: number, part: number): Placed {
-  const f = pieceFrames(def), n = f.n
+function bake(index: number, def: PieceDef, M: Matrix4, rev: boolean, mirror: boolean, course: string, shard: number, part: number, exact = true): Placed {
+  const f = pieceFrames(def, exact), n = f.n
   const out = { p: new Float64Array(n * 3), T: new Float64Array(n * 3), U: new Float64Array(n * 3), R: new Float64Array(n * 3), dir: new Float64Array(n * 3), sec: new Float64Array(n * SEC_N) }
   const v = new Vector3(), t = new Vector3(), u = new Vector3(), r = new Vector3()
   const flip = rev !== mirror
@@ -262,13 +271,13 @@ function bake(index: number, def: PieceDef, M: Matrix4, rev: boolean, mirror: bo
     index, def, rev, mirror, L: f.L, step: f.step, n, ...out,
     next: null, prev: null, endTo: null, startTo: null, course, shard, part,
     ringStart: glassSide(def, rev ? 'exit' : 'entry'), ringEnd: glassSide(def, rev ? 'entry' : 'exit'), roll: 0,
-    laneUnder: def.twoFace ? placeLane(ownLane(def, true), M, rev, mirror) : null,
+    laneUnder: def.twoFace ? placeLane(ownLane(def, true, exact), M, rev, mirror) : null,
     openEnd: rev ? def.ends === 'exit' : def.ends === 'entry',
     openStart: rev ? def.ends === 'entry' : def.ends === 'exit',
     // Room for the widest section and its walls round the line.
     centre, radius: radius + 28,
     line, M: M.clone(),
-    lane: placeLane(ownLane(def), M, rev, mirror),
+    lane: placeLane(ownLane(def, false, exact), M, rev, mirror),
   }
 }
 
@@ -338,6 +347,7 @@ function ringClose(start: Matrix4, end: Matrix4): number | null {
 
 /** Lay a course out (TRACK-KIT's sandbox courses.js layout, one road with no branches), from `start` (course space; the origin heading -Z if left out). */
 export function layCourse(def: CourseDef, start: Matrix4 = new Matrix4()): Course {
+  const exact = !def.asDrawn
   const placed: Placed[] = []
   const shards: Array<{ id: string; parts: number[]; entry: number[]; exit: number[]; joins: RoundJoin[]; mirror: boolean; len: number; gapAfter: boolean; gapBefore: boolean; roll: number }> = []
   let M = start.clone()
@@ -369,13 +379,13 @@ export function layCourse(def: CourseDef, start: Matrix4 = new Matrix4()): Cours
     if (st.rev && st.m) {
       // The right-hand twin turned round (the track builder's FLIP and MIRROR together): the twin's exit (S E S) met
       // turned round, its shape drawn through the mirror.
-      const P = M.clone().multiply(S.clone().multiply(exitMatrix(exitDef)).multiply(S).multiply(Y180).invert())
+      const P = M.clone().multiply(S.clone().multiply(exitMatrix(exitDef, exact)).multiply(S).multiply(Y180).invert())
       at = P.clone().multiply(S); M = P.multiply(E).multiply(Y180)
-    } else if (st.rev) { at = M.clone().multiply(exitMatrix(exitDef).multiply(Y180).invert()); M = at.clone().multiply(E).multiply(Y180) }
-    else if (st.m) { at = M.clone().multiply(S).multiply(Ei); M = at.clone().multiply(exitMatrix(exitDef)).multiply(S) }
-    else { at = M.clone().multiply(Ei); M = at.clone().multiply(exitMatrix(exitDef)) }
+    } else if (st.rev) { at = M.clone().multiply(exitMatrix(exitDef, exact).multiply(Y180).invert()); M = at.clone().multiply(E).multiply(Y180) }
+    else if (st.m) { at = M.clone().multiply(S).multiply(Ei); M = at.clone().multiply(exitMatrix(exitDef, exact)).multiply(S) }
+    else { at = M.clone().multiply(Ei); M = at.clone().multiply(exitMatrix(exitDef, exact)) }
     const ids: number[] = []
-    parts.forEach((pd, k) => { const pl = bake(placed.length, pd, at, !!st.rev, !!st.m, def.id, shards.length, k); pl.roll = (roll * Math.PI) / 180; placed.push(pl); ids.push(pl.index) })
+    parts.forEach((pd, k) => { const pl = bake(placed.length, pd, at, !!st.rev, !!st.m, def.id, shards.length, k, exact); pl.roll = (roll * Math.PI) / 180; placed.push(pl); ids.push(pl.index) })
     const len = kit.len ?? placed[ids[0]].L
     shards.push({ id: st.id, parts: ids, entry: kit.entry.map((k) => ids[k]), exit: kit.exit.map((k) => ids[k]), joins: kit.joins, mirror: !!st.m, len, gapAfter: false, gapBefore, roll: (roll * Math.PI) / 180 })
     for (const k of kit.entry) if (gapBefore) placed[ids[k]].openStart = true

@@ -266,8 +266,8 @@ const tick = (g: number): number => { const t = Math.round(g * TICKS); return t 
  * side has none (lane.open), its strength the piece's own if it has one. `under`: the lane of its underside (a sheet
  * with two faces, the Pane): the same line on the other face, its up turned over, so its left is the top's right.
  */
-export function pieceLane(def: PieceDef, under = false): Lane {
-  const f = pieceFrames(def)
+export function pieceLane(def: PieceDef, under = false, exact = true): Lane {
+  const f = pieceFrames(def, exact)
   const lane: Lane = { points: [], up: [], halfWidths: [] }
   const openL = def.lane?.open === 'L' || def.lane?.open === 'LR', openR = def.lane?.open === 'R' || def.lane?.open === 'LR'
   for (let i = 0; i < f.n; i++) {

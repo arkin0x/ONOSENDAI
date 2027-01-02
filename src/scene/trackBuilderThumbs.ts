@@ -1,9 +1,7 @@
 /**
  * trackBuilderThumbs.ts - the track builder's palette thumbnails, rendered from the real pieces (the kit's own road and
- * its marks, lib/track/mesh.ts) by the scene's own renderer into a small target, a few a frame, once per kit for the
- * page. Each is a picture (a data URL) the palette shows in its 80 px chamfered frame. A piece's glass (the glass
- * tubes, the Barrel, the Bore) is drawn too, lit as the ghost's glass is, so a clear tube shows on the dark plate.
- * Nothing is stored or sent.
+ * its marks, and a tube's glass lit as the ghost lights it, lib/track/mesh.ts) by the scene's own renderer into a small target, a few a frame, once per kit for the
+ * page. Each is a picture (a data URL) the palette shows in its 80 px chamfered frame. Nothing is stored or sent.
  */
 
 import { create } from 'zustand'
@@ -25,6 +23,7 @@ export const thumbKey = (kit: KitId, id: string): string => `${kit}:${id}`
 let target: WebGLRenderTarget | null = null
 const shared = trackUniforms()
 let mat: ReturnType<typeof trackMaterial> | null = null
+/** A piece's glass (the tubes, the Pane, the Drop), lit in the builder's light, full: as dark as the course draws it, it read as an empty frame. */
 let glassMat: ReturnType<typeof ghostGlassMaterial> | null = null
 const cam = new PerspectiveCamera(32, 1, 1, 20000)
 const box = new Box3(), c = new Vector3(), sz = new Vector3(), dir = new Vector3()
@@ -47,7 +46,7 @@ export function renderThumbs(gl: WebGLRenderer, kit: KitId): void {
   target ??= new WebGLRenderTarget(THUMB_PX, THUMB_PX, { samples: 4 })
   target.texture.colorSpace = SRGBColorSpace
   mat ??= trackMaterial(shared)
-  if (!glassMat) { glassMat = ghostGlassMaterial(shared, '#8ff7ff'); glassMat.uniforms.uGhost.value = 0.75 }
+  if (!glassMat) { glassMat = ghostGlassMaterial(shared, '#8ff7ff'); glassMat.uniforms.uGhost.value = 1 }
   canvas ??= document.createElement('canvas')
   canvas.width = canvas.height = THUMB_PX
   const ctx = canvas.getContext('2d')
@@ -63,16 +62,15 @@ export function renderThumbs(gl: WebGLRenderer, kit: KitId): void {
     for (const pl of course.placed) {
       const g = pieceGeometry(pl, 'near')
       g.computeBoundingBox()
-      if (g.boundingBox && g.getAttribute('position').count) box.union(g.boundingBox)
+      if (g.boundingBox) box.union(g.boundingBox)
       scene.add(new Mesh(g, mat))
       const gg = glassGeometry(pl, 'near')
-      if (gg) {
-        gg.computeBoundingBox()
-        if (gg.boundingBox) box.union(gg.boundingBox)
-        const m = new Mesh(gg, glassMat)
-        m.renderOrder = 3
-        scene.add(m)
-      }
+      if (!gg) continue
+      gg.computeBoundingBox()
+      if (gg.boundingBox) box.union(gg.boundingBox)
+      const sheet = new Mesh(gg, glassMat)
+      sheet.renderOrder = 1
+      scene.add(sheet)
     }
     box.getCenter(c); box.getSize(sz)
     const r = Math.max(8, sz.length() / 2)
@@ -91,12 +89,11 @@ export function renderThumbs(gl: WebGLRenderer, kit: KitId): void {
     gl.clear(true, true, true)
     gl.render(scene, cam)
     gl.readRenderTargetPixels(target, 0, 0, THUMB_PX, THUMB_PX, px)
+    // The glass is drawn premultiplied; a picture's pixels are not (an opaque road's are the same either way).
+    for (let i = 0; i < px.length; i += 4) { const a = px[i + 3]; if (a > 0 && a < 255) for (let k = 0; k < 3; k++) px[i + k] = Math.min(255, Math.round((px[i + k] * 255) / a)) }
     const img = ctx.createImageData(THUMB_PX, THUMB_PX)
     // The target's rows run bottom up.
     for (let y = 0; y < THUMB_PX; y++) img.data.set(px.subarray((THUMB_PX - 1 - y) * THUMB_PX * 4, (THUMB_PX - y) * THUMB_PX * 4), y * THUMB_PX * 4)
-    // The glass is drawn premultiplied: its see-through pixels back to plain colour for the picture.
-    const pix = img.data
-    for (let i = 0; i < pix.length; i += 4) { const a = pix[i + 3]; if (a > 0 && a < 255) { const k = 255 / a; pix[i] = Math.min(255, pix[i] * k); pix[i + 1] = Math.min(255, pix[i + 1] * k); pix[i + 2] = Math.min(255, pix[i + 2] * k) } }
     ctx.putImageData(img, 0, 0)
     made[thumbKey(kit, job.id)] = canvas.toDataURL('image/png')
     for (const m of scene.children) (m as Mesh).geometry.dispose()

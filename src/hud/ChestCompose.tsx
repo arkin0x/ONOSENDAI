@@ -41,6 +41,7 @@
  * on this device only (useShards cardsStayLocal), and the modal says so.
  */
 
+import { isOwnDesign } from '../lib/blueprint/blueprintDb'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { CardSpin } from '../scene/CardSpin'
 import { readContents } from '../lib/chests'
@@ -593,7 +594,7 @@ export function ChestCompose({ onDone, target = { mode: 'place' } }: { onDone: (
                   <button className="objpick__row" disabled={there} onClick={() => add({ kind: 'blueprint', card })} title={there ? 'Already in this chest' : 'Seal a copy in the chest'}>
                     <ItemIcon className="chest__glyph chest__glyph--blueprint" type="blueprint" />
                     <span className="objpick__name">{cardTitle(card)}</span>
-                    <span className="objpick__meta">{there ? 'IN CHEST' : card.source === 'made' ? 'MADE' : 'FOUND'}</span>
+                    <span className="objpick__meta">{there ? 'IN CHEST' : isOwnDesign(card) ? 'MADE' : 'FOUND'}</span>
                   </button>
                 </li>
               )

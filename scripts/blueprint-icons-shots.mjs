@@ -8,7 +8,7 @@
  *   <LABEL>-<size>-row-<card>.png             each card's row in the list (its thumbnail, its words)
  *   <LABEL>-<size>-ex-<card>-<panel>.png      its EXAMINE sheet: parts (the materials list), iso, views, layers, cut, prize
  *   <LABEL>-<size>-tabs.png                   the category buttons (and <LABEL>-360x800-tabs.png on the phone run)
- *   <LABEL>-<size>-drops-near.png (and -zoom), -drops-fly-<n>.png: blocks taken floating near you, and flying in from close by:
+ *   <LABEL>-<size>-drops-near.png (and -zoom), -drops-close.png, -drops-fly-<n>.png: blocks taken floating near you, close by, and flying in:
  *                                             Gridstone, Glowcore, a rare band, and placed materials
  *
  * The owner's way there, clicked as he would: the BAG button in the bottom row, the BLUEPRINTS tab, a category
@@ -210,6 +210,9 @@ for (const name of (process.env.SIZES ?? '412x915,1440x900').split(',')) {
         if (u === 'close') { c[ax] += sg * (2 + (i % 2)); c[side] += (i >> 1) - 2 } else { c[ax] += sg * (f0 + (i % 2)); c[side] += i - (ids.length >> 1) }
         return Q.makeDrop(o.x + BigInt(c[0]), o.y + BigInt(c[1]), o.z + BigInt(c[2]), s.plane, k, now)
       })
+      // Held while a picture is taken close up: homing waits while pickups wait for storage (store/quarryHoming.ts),
+      // so one stand-in drop far off "landing" keeps them floating where they are until it is let go.
+      if (u === 'close') q.useQuarry.setState({ landing: [Q.makeDrop(o.x + BigInt(at[0]), o.y + BigInt(at[1] + 200), o.z + BigInt(at[2]), s.plane, 1, now)] })
       q.useQuarry.getState().addLoose(s.owner, made)
       return { ids, where: made.map((d) => [d.x, d.y, d.z].map(String).join(',')).join(' ') }
     }, { base, f0, u, kinds: KINDS })
@@ -222,9 +225,13 @@ for (const name of (process.env.SIZES ?? '412x915,1440x900').split(',')) {
     await page.screenshot({ path: `${OUT}/${LABEL}-${name}-drops-near.png`, timeout: 90_000 })
     await zoom(`${OUT}/${LABEL}-${name}-drops-near-zoom.png`, 4)
     check(name, 'drops floating near', near.ids.length >= 7, near.ids.join(' '))
-    // Close, 2 and 3 cells out, inside the reach: they set off for you at once, a burst of pictures as they come.
+    // Close, 2 and 3 cells out, inside the reach, held a moment so their shapes show; then let go, they set off for
+    // you, a burst of pictures as they come (each sets off after a short wait of its own, the nearer first).
     const fly = await scene(3, 'close')
-    console.log(`[${name}] in flight from ${fly.where}`)
+    console.log(`[${name}] close, then in flight, from ${fly.where}`)
+    await page.waitForTimeout(2500)
+    await zoom(`${OUT}/${LABEL}-${name}-drops-close.png`, 2)
+    await page.evaluate(async () => { const q = await import('/src/store/useQuarry.ts'); q.useQuarry.setState({ landing: [], version: q.useQuarry.getState().version + 1 }) })
     for (let n = 0; n < 6; n++) await zoom(`${OUT}/${LABEL}-${name}-drops-fly-${n}.png`, 2)
   }
   await ctx.close()

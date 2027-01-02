@@ -23,7 +23,8 @@ const NEW_MS = 2500
 /** What it must never sit over (owner, 2026-12-31: no overlaps): the chips, the map, the throttle, LOOK, the pad, the
  *  speed, the bar. */
 // A vehicle's too (hud/VehicleHud.tsx): LOOK at the top right, STEER, EXIT, and the seat's speed drawn on the screen.
-const KEEP_CLEAR = ['.instruments', '.hudplate', '.compassdock', '.ship-throttle', '.orbsquare.walklook', '.walkside', '.touchpad', '.ship-speed', '.terrain-hotbar', '.chatdock__chip', '.hamburger-menu', '.racerpad', '.vehicle-exit', '.vehicle-view', '.ship-screen-hud__box']
+// The compass as drawn, not its dock: a vehicle hides the compass and leaves the dock's empty box at the top right.
+const KEEP_CLEAR = ['.instruments > :not(.instruments__group)', '.instruments__group > *', '.hudplate', '.compassdock .compass-3d', '.ship-throttle', '.orbsquare.walklook', '.walkside', '.touchpad', '.ship-speed', '.terrain-hotbar', '.chatdock__chip', '.hamburger-menu', '.racerpad', '.vslot-steer', '.vslot-lever', '.vslot-under', '.vslot-look', '.vslot-middle', '.vehicle-exit', '.vehicle-view', '.ship-screen-hud__box']
 const GAP = 8
 
 type Box = { l: number; t: number; r: number; b: number }
@@ -32,12 +33,38 @@ const hits = (a: Box, b: Box, gap = GAP): boolean => a.l < b.r + gap && a.r > b.
 const ROOM = 14
 
 /**
- * Where it goes: top center if that is clear (a wide screen), else under the map at the right, else centered under the
+ * Where it goes: top center if that is clear (a wide screen; a little smaller between CHAIN and LOOK on an upright
+ * phone), else under the map at the right, else centered under the
  * chips, each with room round it; where none of those fits at its size, the same spots a little smaller (a short phone
  * screen: his 1078 x 1376, between the throttle and LOOK); only then the first clear spot down the middle. Measured from
  * the page, so it holds at every size and in either view. `scale` is how much smaller it's drawn (1: as it is).
  */
-export function placeLap(w0: number, h0: number, vw: number, vh: number, clear: Box[], top = 12): { left: number; top: number; scale: number } {
+/** Drawn at no opacity (itself or what holds it): on the page, seen nowhere (a toast's slot between notes, a faded chip). */
+function faded(e: Element): boolean {
+  let o = 1
+  for (let p: Element | null = e; p; p = p.parentElement) { o *= Number(getComputedStyle(p).opacity || 1); if (o < 0.05) return true }
+  return false
+}
+
+/** Where the timer is its compact self, pinned on the top line (trackLapHud.css, the same query): an upright phone. */
+const COMPACT = '(orientation: portrait) and (max-width: 599px)'
+
+/**
+ * The room on the top line between the chips (the top-left stack's plates in the timer's band) and LOOK's plate, px
+ * across; null without LOOK (not riding a vehicle's HUD).
+ */
+function pinRoom(top: number, h: number): { l: number; r: number } | null {
+  const look = document.querySelector('.vslot-look .vslot-plate, .vslot-look')?.getBoundingClientRect()
+  if (!look || !look.width) return null
+  let l = 0
+  for (const e of document.querySelectorAll('.instruments .chamfered')) {
+    const b = e.getBoundingClientRect()
+    if (b.width && b.height && b.top < top + h && b.bottom > top && b.left < look.left) l = Math.max(l, b.right)
+  }
+  return { l, r: look.left }
+}
+
+export function placeLap(w0: number, h0: number, vw: number, vh: number, clear: Box[], top = 12, pin: { l: number; r: number } | null = null): { left: number; top: number; scale: number } {
   const map = clear.find((b) => b.r > vw * 0.6 && b.t < vh * 0.25)
   const chips = clear.filter((b) => b.r < vw * 0.6 && b.t < vh * 0.25)
   const free = (me: Box, gap: number): boolean => me.l >= 0 && me.r <= vw && !clear.some((b) => hits(me, b, gap))
@@ -48,16 +75,43 @@ export function placeLap(w0: number, h0: number, vw: number, vh: number, clear: 
     const R = Math.min(vw, ...band.filter((b) => b.r > vw / 2).map((b) => b.l - gap))
     return R > L ? (L + R - w) / 2 : (vw - w) / 2
   }
+  // Pinned (the compact timer on an upright phone, trackLapHud.css): on the top line, in the middle of the room between
+  // what stands at the left (the chips) and at the right (LOOK), as it is, never touching either (design review,
+  // 2027-01-02); the usual places only if that room is too small.
+  // `pin` is that room across (the chips' right edge on the top line, LOOK's plate's left edge).
+  if (pin && pin.r - pin.l > w0) {
+    const t = { left: (pin.l + pin.r - w0) / 2, top }
+    if (free({ l: t.left, t: t.top, r: t.left + w0, b: t.top + h0 }, 0)) return { ...t, scale: 1 }
+  }
+  // Top center first, a little smaller where that is what it takes (an upright phone between CHAIN and LOOK): the
+  // middle of the top edge line is its place (owner, 2027-01-02: one layout, centered and symmetric).
+  for (const scale of [1, 0.9, 0.8]) {
+    const w = w0 * scale, h = h0 * scale, t = { left: (vw - w) / 2, top }
+    if (free({ l: t.left, t: t.top, r: t.left + w, b: t.top + h }, ROOM)) return { ...t, scale }
+  }
+  // Else still in the middle, just under the chips' rows (an upright phone), before it would leave the middle for the
+  // map's side: a little smaller, then a little closer, where that is what it takes.
+  if (chips.length) {
+    for (const gap of [ROOM, GAP]) for (const scale of [1, 0.9, 0.8, 0.72, 0.64]) {
+      const w = w0 * scale, h = h0 * scale, y = Math.max(...chips.map((b) => b.b)) + gap + 2, t = { left: mid(y, w, h, gap), top: y }
+      if (free({ l: t.left, t: t.top, r: t.left + w, b: t.top + h }, gap)) return { ...t, scale }
+    }
+  }
   for (const scale of [1, 0.9, 0.8, 0.72]) {
     const w = w0 * scale, h = h0 * scale
-    const tries: Array<{ left: number; top: number }> = [{ left: (vw - w) / 2, top }]
+    const tries: Array<{ left: number; top: number }> = []
     if (map) tries.push({ left: map.r - w, top: map.b + ROOM + 2 })
-    if (chips.length) { const y = Math.max(...chips.map((b) => b.b)) + ROOM + 2; tries.push({ left: mid(y, w, h, ROOM), top: y }) }
     for (const t of tries) if (free({ l: t.left, t: t.top, r: t.left + w, b: t.top + h }, ROOM)) return { ...t, scale }
   }
-  for (let y = top; y + h0 < vh; y += 6) {
-    const t = { left: mid(y, w0, h0, GAP), top: y }
-    if (free({ l: t.left, t: t.top, r: t.left + w0, b: t.top + h0 }, GAP)) return { ...t, scale: 1 }
+  // Else as high as it finds room, a little smaller before it goes lower.
+  for (let y = top; y + h0 * 0.64 < vh; y += 6) {
+    for (const scale of [1, 0.9, 0.8, 0.72, 0.64]) {
+      const w = w0 * scale, h = h0 * scale
+      // The screen's middle first, else the middle of the gap it stands in.
+      for (const left of [(vw - w) / 2, mid(y, w, h, GAP)]) {
+        if (y + h < vh && free({ l: left, t: y, r: left + w, b: y + h }, GAP)) return { left, top: y, scale }
+      }
+    }
   }
   return { left: (vw - w0) / 2, top, scale: 1 }
 }
@@ -80,10 +134,12 @@ export function TrackLapHud(): JSX.Element | null {
       const clear: Box[] = []
       for (const q of KEEP_CLEAR) for (const e of document.querySelectorAll(q)) {
         const b = e.getBoundingClientRect()
-        if (b.width && b.height && getComputedStyle(e).visibility !== 'hidden') clear.push({ l: b.left, t: b.top, r: b.right, b: b.bottom })
+        if (b.width && b.height && getComputedStyle(e).visibility !== 'hidden' && !faded(e)) clear.push({ l: b.left, t: b.top, r: b.right, b: b.bottom })
       }
-      const top = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--sat') || '0') + 12
-      const at = placeLap(el.offsetWidth, el.offsetHeight, innerWidth, innerHeight, clear, top)
+      // On the top edge line the chips and LOOK stand on (styles.css .app--vehicle --v-edge-t, the stack's top).
+      const stack = document.querySelector('.app--vehicle .instruments')
+      const top = stack ? stack.getBoundingClientRect().top : parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--sat') || '0') + 12
+      const at = placeLap(el.offsetWidth, el.offsetHeight, innerWidth, innerHeight, clear, top, matchMedia(COMPACT).matches ? pinRoom(top, el.offsetHeight) : null)
       el.style.left = `${Math.round(at.left)}px`; el.style.top = `${Math.round(at.top)}px`
       el.style.right = 'auto'; el.style.translate = 'none'
       el.style.transformOrigin = '0 0'; el.style.scale = at.scale === 1 ? '' : String(at.scale)

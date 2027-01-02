@@ -1021,7 +1021,7 @@ export function TouchControls(): JSX.Element {
       {/* A vehicle's way out at the bottom's middle, with the hotbar gone (hud/VehicleHud.tsx). */}
       {walking && atHead && groundSeat && <VehicleRow />}
       {walking && (
-        <div ref={sideGuard} className={`walkside${racerSeat ? ' walkside--racer' : ''}`} data-ship-keys={keyStyle ? '' : undefined} style={keyStyle as CSSProperties | undefined} role="group" aria-label="Jump and down">
+        <div ref={sideGuard} className={`walkside${racerSeat ? ' walkside--racer vslot-under' : ''}`} data-ship-keys={keyStyle ? '' : undefined} style={keyStyle as CSSProperties | undefined} role="group" aria-label="Jump and down">
           {sideKeys.map(padKey)}
         </div>
       )}

@@ -52,7 +52,7 @@ function liftPad(box: HTMLDivElement): void {
   const root = document.documentElement
   const was = parseFloat(root.style.getPropertyValue('--speed-lift')) || 0
   // A racer's throttle lever and LOOK (hud/RacerPads.tsx) stand there in JUMP's and ACCEL's place, and step up the same.
-  const keys = [...document.querySelectorAll('.walkside > .touchpad__key, .racer-speed .ship-throttle, .racerlook')].map((k) => k.getBoundingClientRect()).filter((r) => r.width > 0)
+  const keys = [...document.querySelectorAll('.walkside > .touchpad__key, .racer-speed .ship-throttle, .racerlook, .vslot-lever, .vslot-under, .vslot-look')].map((k) => k.getBoundingClientRect()).filter((r) => r.width > 0)
   let lift = 0
   if (keys.length) {
     const p = { left: Math.min(...keys.map((r) => r.left)), right: Math.max(...keys.map((r) => r.right)), bottom: Math.max(...keys.map((r) => r.bottom)) }

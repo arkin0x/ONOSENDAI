@@ -4,7 +4,8 @@
  *     card while VIEW has it in the compass's columns (hud/DemoCoach.tsx keepCoachOffsets, run on the page as it is);
  *   - in a ship the toast (WALL, and the longest ones) is clear of the throttle, the row, a notice, the fuel, the card
  *     and the compass (hud/ToastChip.tsx placeToast, run on the page as it is), a target marker heading up through its
- *     place stops short of it, and it stands in the stack as ever on a phone held upright, on foot and on a desktop.
+ *     place stops short of it, and it stands in the stack as ever on a phone held upright, on foot and on a desktop
+ *     (beside the row where the stack has room across, else under it).
  * Skipped, saying so, where Playwright's Chromium is not installed.
  */
 import { existsSync, readFileSync } from 'node:fs'
@@ -117,10 +118,12 @@ describe.skipIf(!HAVE_CHROMIUM)('the top corners of a phone on its side', () => 
   // there (hud/ToastChip.tsx useCover), so the chevron and its name stop short of it (lib/markerClear edgePlace).
   const MARKER: Reach = { left: -10, top: -12, right: 130, bottom: 12 }
   const CHEVRON: Reach = { left: -10, top: -10, right: 10, bottom: 10 }
-  for (const [w, h] of [[915, 320], [915, 412]] as const) {
+  // At 915x412 the stack, running across (owner, 2027-01-02), leaves the toast its own place under the row and the notice,
+  // clear of the throttle: it stays in the stack, a cover there as well.
+  for (const [w, h, where] of [[915, 320, 'top'], [915, 412, 'stack']] as const) {
     it(`at ${w}x${h} a target marker heading up through the toast's place stops short of it`, async () => {
       const at = await place(w, h, true, { row: 149, notice: true, seated: true, lever: Math.min(188, h - 92 - 60) })
-      expect(at.where).toBe('top')
+      expect(at.where).toBe(where)
       const [l, t, r, b] = at['.hyperbar--toast']!
       const toast = { left: l, top: t, right: r, bottom: b }
       const cx = w / 2, cy = h / 2
@@ -132,13 +135,15 @@ describe.skipIf(!HAVE_CHROMIUM)('the top corners of a phone on its side', () => 
         const p = edgePlace(w, h, cx, cy, far.x, far.y, 26, [toast], MARKER, CHEVRON)
         expect(boxesOverlap(markerBox(p.x, p.y, MARKER), toast), `heading for ${x}: ${JSON.stringify(p)}`).toBe(false)
       }
-      expect(met, 'without the cover some would land on it').toBeGreaterThan(0)
+      if (where === 'top') expect(met, 'without the cover some would land on it').toBeGreaterThan(0)
     }, 60_000)
   }
-  it.each([[412, 915, true, true], [390, 844, true, true], [1440, 900, false, true], [915, 320, true, false], [915, 412, true, false]])('at %ix%i (touch %s, in a ship %s) it stands in the stack as ever, under the row', async (w, h, touch, seated) => {
+  it.each([[412, 915, true, true], [390, 844, true, true], [1440, 900, false, true], [915, 320, true, false], [915, 412, true, false]])('at %ix%i (touch %s, in a ship %s) it stands in the stack as ever: beside the row where that has room, else under it', async (w, h, touch, seated) => {
     const at = await place(w, h, touch, { row: 149, seated: seated && touch })
     expect(at.where).toBe('stack')
     const row = at['.statusrow']!, toast = at['.hyperbar--toast']!
-    expect([toast[0], toast[1]]).toEqual([row[0], row[3] + 8])
+    // The stack runs across (owner, 2027-01-02): side by side, the stack's 6px between, or on the next row, 8px under.
+    if (toast[1] < row[3]) expect([toast[0], toast[1]]).toEqual([row[2] + 6, row[1]])
+    else expect([toast[0], toast[1]]).toEqual([row[0], row[3] + 8])
   }, 60_000)
 })

@@ -105,7 +105,7 @@ describe('what No HUD hides and what it leaves', () => {
     expect(APP).toMatch(/<div className="hudpad" hidden=\{modalUp \|\| wellPlacing\}>\s*\{showPad && !offerUp && <TouchControls \/>\}/)
     // The stick zone and JUMP and DOWN are TouchControls' own; DOWN's other face is GRAVITY, the phone's one gravity control.
     expect(TOUCH).toContain('<WalkStickZone terrain={terrainOn}')
-    expect(TOUCH).toContain("<div ref={sideGuard} className={`walkside${racerSeat ? ' walkside--racer' : ''}`}")
+    expect(TOUCH).toContain("<div ref={sideGuard} className={`walkside${racerSeat ? ' walkside--racer vslot-under' : ''}`}")
     expect(TOUCH).toContain("sub: 'GRAVITY'")
     // VIEW's fly forward and back are App's, in the same box: how VIEW moves, so live too (owner: "you can still move").
     expect(APP).toMatch(/<div className="hudpad" hidden=\{modalUp \|\| wellPlacing\}>[\s\S]*?<ViewFlyButtons \/>[\s\S]*?<\/div>/)

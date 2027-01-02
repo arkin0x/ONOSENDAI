@@ -89,7 +89,7 @@ export function ToastChip(): JSX.Element | null {
 
 /**
  * Where the toast `el` stands: in the stack as ever, or, in a ship on a phone on its side where the stack's place meets
- * the throttle or what stands by it, on the top line right after the status row, as wide as the room up to the coach's
+ * the throttle or what stands by it, on the top line right after the status row and what stands beside it, as wide as the room up to the coach's
  * card or the compass, its words on one line if two would still meet something. Left in the stack where neither fits.
  * Self-contained: a test runs it on a page as it is.
  */
@@ -110,7 +110,12 @@ export function placeToast(el: HTMLElement): 'stack' | 'top' {
   if (!meets(el.getBoundingClientRect())) return 'stack'
   const row = box(stack.querySelector('.statusrow'))
   if (!row) return 'stack'
-  const left = row.right + 8
+  // After the row and whatever stands beside it on its line (the stack runs across: a notice, a chip).
+  let left = row.right + 8
+  for (const o of stack.querySelectorAll(':scope > :not(.instruments__group), :scope > .instruments__group > *')) {
+    const b = o === el || o.contains(el) ? null : box(o)
+    if (b && b.top < row.bottom && b.bottom > row.top) left = Math.max(left, b.right + 8)
+  }
   let end = window.innerWidth - 8
   for (const sel of ['.demo', '.compass-3d']) {
     const o = box(document.querySelector(sel))

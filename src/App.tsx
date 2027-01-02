@@ -808,7 +808,8 @@ export default function App(): JSX.Element {
         <PlaneChip hidden={compassHidden || noHudHides} />
       </div>
       {/* Back to the default view while a pan holds it off the cursor: under the compass, in the view menu's place (hud/RecentreButton). */}
-      {!crowded && !offerUp && !modalUp && !viewMenuOpen && <RecentreButton high={compassHidden} />}
+      {/* Not riding a vehicle: its camera is the seat's or behind, no pan to undo, and LOOK stands where the compass was. */}
+      {!crowded && !offerUp && !modalUp && !viewMenuOpen && !vehicleOn && <RecentreButton high={compassHidden} />}
       {/* RIGHT SHIP / LOCK UPRIGHT: in a ship, at the controls only (never the cursor's free VIEW), under the compass, faded in and
           out in place; RECENTER above goes under it should both ever be up (hud/RightShipButton, hud/CompassChip). */}
       <RightShipButton hidden={crowded || offerUp || modalUp || viewMenuOpen || compassHidden || noHudHides} />

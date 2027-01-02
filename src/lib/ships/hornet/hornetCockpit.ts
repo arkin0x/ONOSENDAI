@@ -8,11 +8,12 @@
  * The model must have come (data.ts loadHornet): until then it is empty.
  */
 
-import { BufferGeometry, Float32BufferAttribute, Group, Matrix4, Mesh, MeshBasicMaterial, Vector3, type Camera, type MeshStandardMaterial, type WebGLRenderer } from 'three'
-import { COCKPIT_ORDER, type Cockpit } from '../look/cockpit'
+import { Group, Matrix4, type Mesh, type MeshBasicMaterial, Vector3, type Camera, type MeshStandardMaterial, type WebGLRenderer } from 'three'
+import type { Cockpit } from '../look/cockpit'
+import { seatDepthClear, seatPartOrder } from '../look/seatDepth'
 import type { ShipFlightState } from '../look/shipFlightState'
 import { shipFlight } from '../flight'
-import { rideLookAbout } from '../rideLook'
+import { rideLook, rideLookAbout } from '../rideLook'
 import { HORNET } from '../shipDef'
 import { hornetColourNow } from './colour'
 import type { HornetColour } from './palette'
@@ -49,11 +50,13 @@ export function buildHornetCockpit(colour: HornetColour = hornetColourNow()): Co
   const camFwd = new Vector3()
   let drawnFrame = -1, pitchStep = 0, pitchFresh = true
   let order = 0
+  const partOrder = seatPartOrder()
   const wire = (m: Mesh): void => {
     if (eyeOf.has(m)) return
     eyeOf.set(m, new Matrix4())
     m.frustumCulled = false
-    m.renderOrder = COCKPIT_ORDER + (m.material && (m.material as { transparent?: boolean }).transparent ? 50 : 0) + order++
+    // After the world's see-through things, so the black sun and the labels stay behind the deck (look/seatDepth.ts).
+    m.renderOrder = partOrder(m, order++)
     m.onBeforeRender = (r: WebGLRenderer, _s, camera: Camera) => {
       if (r.info.render.frame !== drawnFrame) { drawnFrame = r.info.render.frame; ownPitch(camera) }
       m.matrixWorld.multiplyMatrices(camera.matrixWorld, eyeOf.get(m)!)
@@ -80,15 +83,9 @@ export function buildHornetCockpit(colour: HornetColour = hornetColourNow()): Co
       eyeOf.get(m)!.copy(m.matrixWorld)
     })
   }
-  // Drawn over the world whatever is near the eye: the depth so far is forgotten before the first part (a point that
-  // draws nothing, first in the cockpit's order). The mask is opened first, as look/cockpit.ts does.
-  const clearG = new BufferGeometry()
-  clearG.setAttribute('position', new Float32BufferAttribute([0, 0, 0, 0, 0, 0, 0, 0, 0], 3))
-  const clearM = new MeshBasicMaterial({ colorWrite: false, depthWrite: false, depthTest: false })
-  const clear = new Mesh(clearG, clearM)
-  clear.frustumCulled = false
-  clear.renderOrder = COCKPIT_ORDER - 1
-  clear.onBeforeRender = (renderer: WebGLRenderer) => { renderer.state.buffers.depth.setMask(true); renderer.clearDepth() }
+  // Drawn over the world whatever is near the eye: the depth so far is forgotten before the first part, after the
+  // world's see-through things (look/seatDepth.ts).
+  const clear = seatDepthClear()
   group.add(clear)
   group.add(root)
   // Kept out of the scene's own update: the parts' places are worked out here, from the eye.
@@ -121,6 +118,9 @@ export function buildHornetCockpit(colour: HornetColour = hornetColourNow()): Co
     // Level: the look's pitch taken back out; lowered under the eye so the cowl clears the road ahead and the horizon
     // (owner, 2026-12-30: "the horizon is obscured by the bike's front"); leaned by the share the camera does not take.
     pose.multiply(turn.makeRotationX(-pitch))
+    // LOOK's turn undone on the bike (owner, 2027-01-01: LOOK in the seat turns only the head, never the bike; as
+    // UNDERTOW's): the camera turns round the head, the bike stays pointed down the road.
+    if (Number.isFinite(rideLook.yaw) && rideLook.yaw !== 0) pose.multiply(turn.makeRotationY(rideLook.yaw))
     if (drop > 0) pose.multiply(turn.makeTranslation(0, -drop * HORNET_SCALE, 0))
     pose.multiply(turn.makeRotationZ(-lean * (1 - (ride.seat?.roll ?? 0))))
     pose.multiply(size)
@@ -167,6 +167,6 @@ export function buildHornetCockpit(colour: HornetColour = hornetColourNow()): Co
       for (const m of eyeOf.keys()) if (m.visible) { const g = m.geometry; triangles += (g.index ? g.index.count : g.getAttribute('position').count) / 3 }
       return { draws: [...eyeOf.keys()].filter((m) => m.visible).length, triangles }
     },
-    dispose() { body.dispose(); clearG.dispose(); clearM.dispose(); group.clear() },
+    dispose() { body.dispose(); clear.geometry.dispose(); (clear.material as MeshBasicMaterial).dispose(); group.clear() },
   }
 }

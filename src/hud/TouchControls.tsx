@@ -137,8 +137,10 @@ import { stepCursor } from '../store/cursorStep'
 import { pressNearestKey } from './padGap'
 import { WalkStickHome, WalkStickZone } from './WalkStick'
 import { ShipThrottle } from './ShipThrottle'
-import { HoverDrivePad, HoverLook, HoverSteerPad, RacerMiddle } from './HoverPads'
+import { HoverDrivePad, HoverLook, HoverSteerPad, RacerMiddle as HoverMiddle } from './HoverPads'
 import { UNDERTOW_TUNE } from '../lib/ships/undertow/tune'
+import { RacerLook, RacerMiddle, RacerSpeedSlot, RacerSteerPad } from './RacerPads'
+import { VehicleRow } from './VehicleHud'
 import { ShipRefuel } from './ShipRefuel'
 import { holdAccel, useShip, useShipAccel } from '../store/useShip'
 import { padKeyStyle, rgbOf } from '../lib/ships/padKeys'
@@ -483,8 +485,10 @@ export function TouchControls(): JSX.Element {
   // The seat's own colours on JUMP and ACCEL (lib/ships/padKeys.ts), asked as the seat changes; on foot, the controls' own.
   const shipKeys = useShip((st) => st.seated?.padKeys)
   const keyStyle = padKeyStyle(shipKeys?.())
-  // A racer's pads in the seat's own colours (shipDef.ts padKeys accent: UNDERTOW's violet, each entrant its own).
-  const racerRgb = hoverSeat ? rgbOf(shipKeys?.().accent ?? '') ?? undefined : undefined
+  // A racer's seat (ShipKind racerPads, the Cyber Hornet): the shared pads (hud/RacerPads.tsx). Either's pads in the seat's
+  // own colours (shipDef.ts padKeys accent: UNDERTOW's violet, each entrant its own).
+  const racerSeat = useShip((st) => !!st.seated?.racerPads)
+  const racerRgb = hoverSeat || racerSeat ? rgbOf(shipKeys?.().accent ?? '') ?? undefined : undefined
   const seatKind = useShip((st) => st.seated?.id ?? null)
   const building = useBuilder((s) => s.active)
   // A placing session past the tour (store/placeSession.ts): the Builder works under the cards, but the pad is VIEW's.
@@ -628,7 +632,8 @@ export function TouchControls(): JSX.Element {
   const padHint = (letter: string, arrow: string): string => (arrowKeys ? arrow : letter)
   // The six arrows are the MOVE card's too (hud/cursorMoves.tsx): one list, one step (store/cursorStep.ts stepCursor).
   const six = Object.fromEntries(cursorMoveKeys(padHint, arrowKeys ? VIEW_PAD_KEYS : {}).map((k) => [k.cell, { ...k, act: move(k.cell) }])) as Record<MoveName, PadKey>
-  const pad: PadKey[] = walking ? walkPad(gravity, move, customModesApply(), caught, groundSeat) : [
+  // A racer's seat has no ACCEL button: its throttle lever is its speed (hud/RacerPads.tsx). JUMP stays.
+  const pad: PadKey[] = walking ? walkPad(gravity, move, customModesApply(), caught, groundSeat).filter((k) => !(racerSeat && k.cell === 'down')) : [
     six.away,
     six.up,
     six.toward,
@@ -989,7 +994,7 @@ export function TouchControls(): JSX.Element {
           </>
         )}
         {/* WALK's left: the stick's resting place, or W A S D with a mouse or keys (hud/WalkStick.tsx). */}
-        {walking && atHead && <span className={`walkstick-slot${veil('pad.arrows')}`}>{seated ? (hoverSeat ? <HoverSteerPad finger={finger} rgb={racerRgb} /> : <><ShipThrottle finger={finger} terrain={terrainOn} />{finger && <ShipRefuel />}</>) : <WalkStickHome finger={finger} held={stickHeld} terrain={terrainOn} />}</span>}
+        {walking && atHead && <span className={`walkstick-slot${veil('pad.arrows')}`}>{seated ? (hoverSeat ? <HoverSteerPad finger={finger} rgb={racerRgb} /> : racerSeat ? <RacerSteerPad finger={finger} rgb={racerRgb} /> : <><ShipThrottle finger={finger} terrain={terrainOn} />{finger && <ShipRefuel />}</>) : <WalkStickHome finger={finger} held={stickHeld} terrain={terrainOn} />}</span>}
         {!walking && pad.map(padKey)}
         {/* The hub doubles as the scale readout and its reset: a tap returns
             to 2^0, the finest scale. Hiding the pad lives on the canvas tap,
@@ -1016,11 +1021,18 @@ export function TouchControls(): JSX.Element {
       {/* UNDERTOW's cluster on every device (hud/HoverPads.tsx): DRIVE, and LOOK inboard of it. */}
       {walking && atHead && hoverSeat && <HoverDrivePad finger={finger} rgb={racerRgb} />}
       {walking && atHead && hoverSeat && <HoverLook rgb={racerRgb} />}
-      {/* A racer's own middle control over LOOK, if its kind has one (hud/HoverPads.tsx RACER_MIDDLE). */}
-      {walking && atHead && hoverSeat && <RacerMiddle kind={seatKind} rgb={racerRgb} />}
+      {/* A hovercraft's own middle control over LOOK, if its kind has one (hud/HoverPads.tsx RACER_MIDDLE). */}
+      {walking && atHead && hoverSeat && <HoverMiddle kind={seatKind} rgb={racerRgb} />}
+      {/* A racer's cluster on every device (hud/RacerPads.tsx): its own throttle lever on the right, LOOK inboard of it, a
+          craft's own middle control over LOOK; JUMP (the walkside's) inboard of LOOK. */}
+      {walking && atHead && racerSeat && <RacerSpeedSlot rgb={racerRgb}><ShipThrottle finger={finger} terrain={terrainOn} racer /></RacerSpeedSlot>}
+      {walking && atHead && racerSeat && <RacerLook rgb={racerRgb} />}
+      {walking && atHead && racerSeat && <RacerMiddle kind={seatKind} rgb={racerRgb} />}
+      {/* A vehicle's way out at the bottom's middle, with the hotbar gone (hud/VehicleHud.tsx). */}
+      {walking && atHead && groundSeat && <VehicleRow />}
       {/* No JUMP in a hovercraft's seat (lib/ships/undertow/tune.ts jump), nor ACCEL: DRIVE is both. */}
       {walking && !(hoverSeat && !UNDERTOW_TUNE.jump) && (
-        <div ref={sideGuard} className="walkside" data-ship-keys={keyStyle ? '' : undefined} style={keyStyle as CSSProperties | undefined} role="group" aria-label="Jump and down">
+        <div ref={sideGuard} className={`walkside${racerSeat ? ' walkside--racer' : ''}`} data-ship-keys={keyStyle ? '' : undefined} style={keyStyle as CSSProperties | undefined} role="group" aria-label="Jump and down">
           {sideKeys.map(padKey)}
         </div>
       )}

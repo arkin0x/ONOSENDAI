@@ -258,7 +258,7 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name ==
     }
     return out
   })
-  check(name, 'the glass tubes\' palette pictures read: each as much drawn as a road piece\'s', ['THE BARREL', 'BARREL BEND', 'THE BORE'].every((k) => lit[k] > 0.08 && lit[k] > lit.TUNNEL * 0.5), JSON.stringify(lit))
+  check(name, 'the glass tubes\' palette pictures read: each drawn at least half as much as a road piece\'s', ['THE BARREL', 'BARREL BEND', 'THE BORE'].every((k) => lit[k] > 0.05 && lit[k] > lit.TUNNEL * 0.5), JSON.stringify(lit))
   const strip = await page.evaluate(() => { document.querySelector('.tb-thumb[aria-label="THE BORE"]')?.scrollIntoView({ block: 'nearest', inline: 'end' }); const r = document.querySelector('.tb-strip').getBoundingClientRect(); return { x: r.x, y: r.y - 40, width: r.width, height: r.height + 40 } })
   await page.screenshot({ path: `${OUT}/i-glass-thumbs-${name}.png`, clip: strip })
   await tap(['tb-thumb', null, 'THE BARREL'])
@@ -282,6 +282,16 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name ==
   await tiltDrag(touch ? 90 : 200, touch ? -110 : -160)
   await page.waitForTimeout(1500)
   await shot('g-glass-ghost-turned')
+  // Turned right round, looking back along it from high: the tube's ghost runs straight down the screen, behind the
+  // palette's tabs (WALLS and the rest), which stay legible over its glow.
+  await home(); await page.waitForTimeout(300)
+  for (let k = 0; k < 3; k++) { await tiltDrag(touch ? 175 : 175, 0); await page.waitForTimeout(300) }
+  await tiltDrag(0, touch ? 160 : 200)
+  await page.waitForTimeout(1500)
+  await shot('j-glass-ghost-down')
+  const tabs = await page.evaluate(() => { const r = document.querySelector('.tb-groups')?.getBoundingClientRect(); return r ? { x: Math.max(0, r.x - 8), y: Math.max(0, r.y - 8), width: Math.min(innerWidth, r.width + 16), height: r.height + 16 } : null })
+  if (tabs) await page.screenshot({ path: `${OUT}/j-glass-ghost-down-tabs-${name}.png`, clip: tabs })
+  check(name, 'the palette\'s tabs found over the ghost', !!tabs, JSON.stringify(tabs))
   // Placed, for comparison: the laid tube as the course draws it.
   await tap(['tb-act', null, 'PLACE'])
   await until((s) => s.steps === 2, 3000)

@@ -83,6 +83,8 @@ export function WalkLookSphere(): JSX.Element | null {
   const riding = useShip((s) => !!s.seated?.ground)
   // A hovercraft's seat has its own LOOK, a plate of its controls' cluster (hud/HoverPads.tsx HoverLook).
   const hoverSeat = useShip((s) => !!s.seated?.ground?.hover)
+  // A racer's seat has its own LOOK, a plate of its pads' cluster (hud/RacerPads.tsx RacerLook).
+  const racer = useShip((s) => !!s.seated?.racerPads)
   const tag = under ? ' is-under' : ''
   if (hoverSeat && walking) return null
   if (resting && (on || (rideBehind && finger)) && padOpen) {
@@ -90,7 +92,7 @@ export function WalkLookSphere(): JSX.Element | null {
     return under ? <>{ball}<LookBallPicture riding /></> : ball
   }
   // Riding, on a touch screen, LOOK is always there, in the saddle as behind (owner, 2026-12-31).
-  if (!walking || !(on || ((behind || riding) && finger)) || !padOpen) return null
+  if (!walking || (racer && !mainBack) || !(on || ((behind || riding) && finger)) || !padOpen) return null
   const ball = (
     <OrbitSphere
       className={`walklook${tag}`}

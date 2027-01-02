@@ -345,7 +345,8 @@ export function SlotCount({ id, n }: { id: number; n: number | null }): JSX.Elem
  * at the bottom left where a thumb would have it, beside the key strip; a touch screen has it in its pad already.
  */
 function DeskThrottle(): JSX.Element | null {
-  const desk = useShip((s) => !!s.seated?.deskThrottle)
+  // A racer's lever stands in its pads' cluster on the right on every device (hud/RacerPads.tsx): none here.
+  const desk = useShip((s) => !!s.seated?.deskThrottle && !s.seated.racerPads)
   if (!desk) return null
   return <span className="ship-throttle-desk"><ShipThrottle finger terrain /></span>
 }
@@ -362,8 +363,8 @@ export function ShipKeysChip(): JSX.Element | null {
   const padOut = useWorkPad((s) => !!kind && s.placed?.kind === kind.id)
   // W or S pressed meanwhile: a short pulse, as on the plate in the throttle's place (hud/ShipThrottle.tsx).
   const pulse = useStowPulse(padOut)
-  // A hovercraft prints its keys on its own pads (hud/HoverPads.tsx; owner, 2027-01-01): no strip.
-  if (!kind || kind.ground?.hover) return null
+  // A hovercraft (hud/HoverPads.tsx) or a racer (hud/RacerPads.tsx; owner, 2027-01-01) prints its keys on its own pads: no strip.
+  if (!kind || kind.ground?.hover || kind.racerPads) return null
   const keys = kind.keys ?? SHIP_KEYS
   // Four controls or more (the Cyber Hornet's THROTTLE, STEER, ACCEL and JUMP) do not fit a row beside the hotbar in the
   // room a ship's three take: each name then stands over its keys, so the chip is no wider than a ship's (styles.css).

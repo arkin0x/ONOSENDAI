@@ -9,6 +9,15 @@ import { useSyncExternalStore } from 'react'
 import { fingerInput, onFingerInputChange } from '../hooks/useFingerInput'
 
 const KEY = 'onosendai:autoAirbrake'
+
+/**
+ * The keyboard's AUTO AIRBRAKE switch in a hovercraft's seat (owner, 2027-01-02: "we need a keyboard toggle for auto
+ * airbrake"): H, which nothing else does there (WASD, Q and E, Space and C, Shift, X, Z, R, the hotbar's numbers and
+ * MAIN's letters are all taken; H is only the Brawler's ULTRASURVEY report, a seat of its own).
+ */
+export const AUTO_AIRBRAKE_CODE = 'KeyH'
+/** Its cap as printed. */
+export const AUTO_AIRBRAKE_CAP = 'H'
 const listeners = new Set<() => void>()
 
 function read(): boolean | null {
@@ -30,6 +39,11 @@ export function setAutoAirbrake(on: boolean): void {
   chosen = on
   try { localStorage.setItem(KEY, on ? '1' : '0') } catch { /* private mode: for this page only */ }
   for (const l of listeners) l()
+}
+
+/** The switch flipped (H in the seat, or a click on it). */
+export function toggleAutoAirbrake(): void {
+  setAutoAirbrake(!autoAirbrakeOn())
 }
 
 /** For tests: forget the choice (the device's default again). */

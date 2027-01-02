@@ -8,8 +8,10 @@
 
 import type { HoverTune } from '../hover/profile'
 import { UNDERTOW_TUNE } from '../undertow/tune'
+import { HANDLING, withHandling } from '../hover/handling'
 
-export const APSIS_TUNE: HoverTune = {
+/** APSIS's first tune, its steering and airbrake at full strength (hover/handling.ts scales them: APSIS_TUNE). */
+const APSIS_BASE: HoverTune = {
   ...UNDERTOW_TUNE,
   top: 256,
   steps: [0, 64, 128, 192, 256],
@@ -21,7 +23,7 @@ export const APSIS_TUNE: HoverTune = {
   /** ARC LAG: the path follows the nose closest of the three. */
   arcLag: 0.08,
   noseLeadDeg: 8,
-  /** STEERING CAP: the quickest, about 77 deg/s at 256. */
+  /** STEERING CAP: the quickest at first, about 77 deg/s at 256 (before the handling line: hover/handling.ts). */
   steer: { degS: 100, halfAt: 96, floor: 0.74 },
   /**
    * TURN (hover/profile.ts): held softly under 66 degrees a second and eased in (90% in 0.28 s), so a full stick at 256 gives
@@ -73,3 +75,6 @@ export const APSIS_TUNE: HoverTune = {
   pads: { steerPx: 52, drivePx: 70, dead: 3, lockPx: 16, lockS: 0.6 },
   seat: { horizon: 1 / 3, crown: 0.62, back: 0, down: 0 },
 }
+
+/** APSIS's knobs as ridden: its handling line applied (hover/handling.ts). */
+export const APSIS_TUNE: HoverTune = withHandling(APSIS_BASE, HANDLING.apsis)

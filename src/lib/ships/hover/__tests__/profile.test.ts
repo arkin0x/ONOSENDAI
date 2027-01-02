@@ -2,6 +2,7 @@
  * The 256 class's three craft on the one hover ride (owner, 2027-01-01: "get all 3 hovercraft live so we can test ...
  * and feel out their handling"): each a profile of UNDERTOW's knobs, the ride reading the seated craft's live.
  */
+import { HANDLING, withHandling } from '../handling'
 import { afterEach, describe, expect, it } from 'vitest'
 import { HOVER, hoverTuneOf, pickHoverTune, setHoverTuneForTest, type HoverTune } from '../profile'
 import { hoverFrame, hoverReset } from '../../undertow/hover'
@@ -65,7 +66,6 @@ describe('the profiles', () => {
     expect(APSIS_TUNE.float.height).toBeLessThan(UNDERTOW_TUNE.float.height)
     expect(NOCTURNE_TUNE.float.height).toBeGreaterThan(UNDERTOW_TUNE.float.height)
     expect(APSIS_TUNE.steer.degS * APSIS_TUNE.steer.floor).toBeGreaterThan(UNDERTOW_TUNE.steer.degS * UNDERTOW_TUNE.steer.floor)
-    expect(NOCTURNE_TUNE.steer.degS * NOCTURNE_TUNE.steer.floor).toBeLessThan(UNDERTOW_TUNE.steer.degS * UNDERTOW_TUNE.steer.floor)
     expect(NOCTURNE_TUNE.airbrakeBiteDeg).toBeGreaterThan(UNDERTOW_TUNE.airbrakeBiteDeg)
     expect(NOCTURNE_TUNE.arcLag).toBeGreaterThan(APSIS_TUNE.arcLag)
     expect(NOCTURNE_TUNE.coast.decel).toBeLessThan(APSIS_TUNE.coast.decel)
@@ -149,4 +149,24 @@ describe('UNDERTOW round 4 on APSIS and NOCTURNE', () => {
       expect('high' in HOVER.scrape).toBe(false)
     })
   }
+})
+
+describe('the handling lines (hover/handling.ts; owner, 2027-01-02)', () => {
+  it('UNDERTOW and APSIS steer 20% weaker than their first tune, NOCTURNE exactly as it was; no airbrake changed', () => {
+    expect(HANDLING).toEqual({ undertow: { steer: 0.8, airbrake: 1 }, apsis: { steer: 0.8, airbrake: 1 }, nocturne: { steer: 1, airbrake: 1 } })
+    expect(UNDERTOW_TUNE.steer.degS).toBeCloseTo(72)
+    expect(APSIS_TUNE.steer.degS).toBeCloseTo(80)
+    expect(APSIS_TUNE.turn!.mostDeg).toBeCloseTo(52.8)
+    expect(NOCTURNE_TUNE.steer.degS).toBe(80)
+    expect(NOCTURNE_TUNE.turn!.mostDeg).toBe(64)
+    expect([UNDERTOW_TUNE.airbrakeBiteDeg, APSIS_TUNE.airbrakeBiteDeg, NOCTURNE_TUNE.airbrakeBiteDeg]).toEqual([30, 14, 40])
+  })
+  it('a line scales the whole full-lock turn and the bite, and leaves everything else', () => {
+    const t = withHandling(APSIS_TUNE, { steer: 0.5, airbrake: 2 })
+    expect(t.steer.degS).toBeCloseTo(APSIS_TUNE.steer.degS / 2)
+    expect(t.turn!.mostDeg).toBeCloseTo(APSIS_TUNE.turn!.mostDeg / 2)
+    expect(t.airbrakeBiteDeg).toBeCloseTo(APSIS_TUNE.airbrakeBiteDeg * 2)
+    expect({ ...t, steer: null, turn: null, airbrakeBiteDeg: null }).toEqual({ ...APSIS_TUNE, steer: null, turn: null, airbrakeBiteDeg: null })
+    expect(t.steer.floor).toBe(APSIS_TUNE.steer.floor)
+  })
 })

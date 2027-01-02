@@ -77,6 +77,7 @@ import { refuel, useFuelPlate } from '../store/shipFuel'
 import { hoverKeys } from '../lib/ships/undertow/hover'
 import { heightIn, hoverJumps } from '../lib/ships/hover/technique'
 import { HOVER } from '../lib/ships/hover/profile'
+import { AUTO_AIRBRAKE_CODE, toggleAutoAirbrake } from '../store/autoAirbrake'
 import { canFly, stopFlyHere, useViewFly, type FlyDir } from '../lib/viewFly'
 import { useRegion } from '../store/useRegion'
 import { buildToScan, currentPadMode, hotkeyMode, inRing, leaveWalk, MODE_HOTKEYS, viewToAvatar } from '../store/padMode'
@@ -236,6 +237,12 @@ export function walkKeyDown(event: Pick<KeyboardEvent, 'code' | 'ctrlKey' | 'shi
       }
       if (isShift(event.code) || event.code === 'KeyC') { event.preventDefault(); if (!event.repeat && walkInputOpen(true)) holdAccel(true); return true }
       if (event.code === 'KeyZ') { event.preventDefault(); return true }
+      // AUTO AIRBRAKE's switch (store/autoAirbrake.ts AUTO_AIRBRAKE_CODE): H flips it, as a click on it does, kept the same.
+      if (event.code === AUTO_AIRBRAKE_CODE && useShip.getState().seated?.ground?.hover) {
+        event.preventDefault()
+        if (!event.repeat && walkInputOpen(true)) toggleAutoAirbrake()
+        return true
+      }
       // A hovercraft has no JUMP (its profile's jump, lib/ships/hover/technique.ts hoverJumps): Space does nothing in its seat, never the walk's own jump.
       if (event.code === 'Space' && useShip.getState().seated?.ground?.hover && !hoverJumps()) { event.preventDefault(); return true }
       // A hovercraft (UNDERTOW, lib/ships/undertow/hover.ts): Q and E are its left and right airbrakes while held, both the

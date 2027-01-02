@@ -32,7 +32,8 @@ import { heightIn, hoverExtra } from '../lib/ships/hover/technique'
 // The seated craft's knobs (UNDERTOW's, APSIS's or NOCTURNE's: lib/ships/hover/profile.ts), read live.
 import { HOVER as T } from '../lib/ships/hover/profile'
 import { noCallout } from '../hooks/useRepeatable'
-import { setAutoAirbrake, useAutoAirbrake } from '../store/autoAirbrake'
+import { AUTO_AIRBRAKE_CAP, toggleAutoAirbrake, useAutoAirbrake } from '../store/autoAirbrake'
+import { useFingerInput } from '../hooks/useFingerInput'
 import { useCover } from '../hooks/useCover'
 
 const plate = (w: number, h: number): string => `26,2 ${w - 26},2 ${w - 14},14 ${w - 14},${h - 14} ${w - 26},${h - 2} 26,${h - 2} 14,${h - 14} 14,14`
@@ -246,16 +247,20 @@ export function HoverDrivePad({ finger = true, rgb }: RacerPadProps): JSX.Elemen
  */
 function AutoAirbrakeSwitch(): JSX.Element {
   const on = useAutoAirbrake()
+  // Its key printed with a keyboard and mouse (H: store/autoAirbrake.ts), as the pads print theirs; under a finger none.
+  const finger = useFingerInput()
   return (
     <button type="button" className={`hoverpad autobrake${on ? ' is-on' : ''}`} role="switch" aria-checked={on} aria-label="Auto airbrake"
+      aria-keyshortcuts={finger ? undefined : AUTO_AIRBRAKE_CAP}
       /* Never keeps the focus (a focused button takes Space and Enter: APSIS's float up would switch it instead). */
-      onClick={(e) => { setAutoAirbrake(!on); e.currentTarget.blur() }} onPointerDown={(e) => e.stopPropagation()} onMouseDown={(e) => e.preventDefault()}>
+      onClick={(e) => { toggleAutoAirbrake(); e.currentTarget.blur() }} onPointerDown={(e) => e.stopPropagation()} onMouseDown={(e) => e.preventDefault()}>
       <svg className="hoverpad__face" viewBox="0 0 104 36" preserveAspectRatio="none" aria-hidden>
         <polygon className="hoverpad__plate autobrake__plate" points="8,1.5 96,1.5 102.5,8 102.5,28 96,34.5 8,34.5 1.5,28 1.5,8" />
       </svg>
       <span className="autobrake__lamp" aria-hidden />
       <span className="autobrake__word">AUTO<br />AIRBRAKE</span>
       <span className="autobrake__state" aria-hidden>{on ? 'ON' : 'OFF'}</span>
+      {!finger && <span className="hoverpad__cap autobrake__cap" aria-hidden><Key>{AUTO_AIRBRAKE_CAP}</Key></span>}
     </button>
   )
 }

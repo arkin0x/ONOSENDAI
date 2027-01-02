@@ -8,8 +8,10 @@
 
 import type { HoverTune } from '../hover/profile'
 import { UNDERTOW_TUNE } from '../undertow/tune'
+import { HANDLING, withHandling } from '../hover/handling'
 
-export const NOCTURNE_TUNE: HoverTune = {
+/** NOCTURNE's first tune, its steering and airbrake at full strength (hover/handling.ts scales them: NOCTURNE_TUNE). */
+const NOCTURNE_BASE: HoverTune = {
   ...UNDERTOW_TUNE,
   top: 256,
   steps: [0, 64, 128, 192, 256],
@@ -21,7 +23,7 @@ export const NOCTURNE_TUNE: HoverTune = {
   /** ARC LAG: the path follows furthest behind, the tail swinging wide. */
   arcLag: 0.16,
   noseLeadDeg: 11,
-  /** STEERING CAP: the slowest, about 56 deg/s at 256: the corners are the airbrakes'. */
+  /** STEERING CAP: about 53 deg/s at 256 before the soft ceiling: the corners are the airbrakes'. */
   steer: { degS: 80, halfAt: 96, floor: 0.66 },
   /** AIRBRAKES: the strongest bite, the cheapest, a slower panel. */
   airbrakeBiteDeg: 40,
@@ -71,3 +73,6 @@ export const NOCTURNE_TUNE: HoverTune = {
   pads: { steerPx: 60, drivePx: 70, dead: 3, lockPx: 16, lockS: 0.6 },
   seat: { horizon: 1 / 3, crown: 0.62, back: 0, down: 0 },
 }
+
+/** NOCTURNE's knobs as ridden: its handling line applied (hover/handling.ts). */
+export const NOCTURNE_TUNE: HoverTune = withHandling(NOCTURNE_BASE, HANDLING.nocturne)

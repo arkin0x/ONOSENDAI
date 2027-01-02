@@ -4,7 +4,10 @@
  * Speeds in gibsons a second, rates in gibsons a second per second, angles in degrees, times in seconds.
  */
 
-export const UNDERTOW_TUNE = {
+import { HANDLING, withHandling } from '../hover/handling'
+
+/** UNDERTOW's first tune, its steering and airbrake at full strength (hover/handling.ts scales them: UNDERTOW_TUNE). */
+const UNDERTOW_BASE = {
   /** Top speed (class ruled 2026-12-31: 256) and the throttle's four stages under it. */
   top: 256,
   steps: [0, 64, 128, 192, 256] as const,
@@ -130,5 +133,8 @@ export const UNDERTOW_TUNE = {
    */
   seat: { horizon: 1 / 3, crown: 0.62, back: 0.33, down: 0 },
 } as const
+
+/** UNDERTOW's knobs as ridden: its handling line applied (hover/handling.ts). */
+export const UNDERTOW_TUNE = withHandling(UNDERTOW_BASE, HANDLING.undertow)
 
 export type UndertowTune = typeof UNDERTOW_TUNE

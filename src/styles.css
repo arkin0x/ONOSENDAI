@@ -22430,6 +22430,8 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 .autobrake__word { position: relative; flex: 1; font-size: 8px; font-weight: 700; letter-spacing: 0.14em; line-height: 1.25; text-align: left; text-shadow: 0 0 3px #000, 0 1px 3px #000; }
 .autobrake__state { position: relative; flex: none; font-size: 8px; font-weight: 700; letter-spacing: 0.12em; color: rgba(255, 255, 255, 0.5); text-shadow: 0 0 3px #000; }
 .autobrake.is-on .autobrake__state { color: rgb(var(--stick-rgb)); }
+/* Its key (H) after ON or OFF with a keyboard and mouse, printed as the pads print theirs. */
+.hoverpad__cap.autobrake__cap { position: relative; flex: none; }
 .autobrake:focus-visible .autobrake__plate { stroke: #fff; }
 /* The speed from behind at the hotbar's right end lifts the cluster, LOOK and DRIVE together (ShipSpeed liftPad). */
 .app:has(.ship-speed--edge) .hoverdrive,

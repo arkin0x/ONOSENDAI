@@ -474,6 +474,8 @@ export const UNDERTOW: ShipKind = {
     { label: 'STEER', keys: ['A', 'D'] },
     { label: 'AIRBRAKE', keys: ['Q', 'E'] },
     { label: 'BRAKE', keys: ['S'] },
+    // AUTO AIRBRAKE's switch (store/autoAirbrake.ts AUTO_AIRBRAKE_CODE).
+    { label: 'AUTO AIRBRAKE', keys: ['H'] },
   ],
 }
 

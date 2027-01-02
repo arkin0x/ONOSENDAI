@@ -68,8 +68,11 @@ describe('APSIS through the corkscrew at its lowest float', () => {
       expect(got.minFloat).toBeGreaterThanOrEqual(heightFloat(0, hoverTuneOf('apsis')!) * 0.5)
     })
   }
-  it('at its highest float too, and NOCTURNE, held on', () => {
-    for (const [id, h] of [['apsis', 1], ['nocturne', 0.5]] as const) {
+  // High too (80%), and NOCTURNE. At the very top (100%) APSIS leaves the corkscrew even ridden straight, as it leaves
+  // THE TIDEWAY's crests (grip goes at about 71%: floatSweep.test.ts); weaving half the deck it held there only by
+  // chance, and with the steering 20% weaker (hover/handling.ts, 2027-01-02) it no longer does.
+  it('high float too, and NOCTURNE, held on', () => {
+    for (const [id, h] of [['apsis', 0.8], ['nocturne', 0.5]] as const) {
       const got = corkscrew(id, h, 256, 0.5)
       expect(got.events, id).not.toContain('air')
       expect(got.minUp, id).toBeLessThan(-0.9)

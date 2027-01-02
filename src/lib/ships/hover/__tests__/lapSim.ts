@@ -45,6 +45,9 @@ export interface Lap {
   launches?: number; airS?: number; mostCrest?: number; mostCrestAt?: string; mostRise?: number
 }
 
+/** One frame of a lap, for a trace (lapSim's `onFrame`): where, how fast, the full brake, the airbrakes, off the floor. */
+export interface LapFrame { piece: string; index: number; s: number; v: number; brake: number; brakeL: number; brakeR: number; w: number; air: boolean; want: number; grip: number }
+
 const dot = (a: readonly number[], b: readonly number[]) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 
 /** `dist` gibsons on along the course from (piece, s); null past an open course's end. */
@@ -70,7 +73,7 @@ function roadTurn(c: Course, probe: Rider, piece: number, s: number, dist: numbe
 }
 
 /** One lap (or the open course's length) for the craft `id`, the driver as described above. */
-export function lapSim(id: string, def: CourseDef, opts: { top?: number; most?: number; technique?: boolean; float?: number; airbrake?: 'auto' | 'keys' } = {}): Lap {
+export function lapSim(id: string, def: CourseDef, opts: { top?: number; most?: number; technique?: boolean; float?: number; airbrake?: 'auto' | 'keys'; onFrame?: (f: LapFrame) => void } = {}): Lap {
   const t: HoverTune = hoverTuneOf(id)!
   const c = layCourse(def)
   const index = new CourseIndex(c.placed)
@@ -149,6 +152,7 @@ export function lapSim(id: string, def: CourseDef, opts: { top?: number; most?: 
       push: steer, laneOn: false, laneStrength: 1, jump: opts.technique ? hoverLaunch.next : 0, top, hover,
     }, time)
     if (hv.scrub > 0) r.v *= 1 - hv.scrub
+    opts.onFrame?.({ piece: c.placed[r.piece].def.id, index: r.piece, s: r.s, v: r.v, brake, brakeL: undertowLive.brakeL, brakeR: undertowLive.brakeR, w: r.w, air: r.mode !== 'road', want: Math.abs(yawCmd), grip: gripAt(v) })
     if (opts.technique) {
       if (hoverLaunch.next > 0 && r.mode !== 'road') launches++
       if (opts.float !== undefined) hoverExtra.height = opts.float

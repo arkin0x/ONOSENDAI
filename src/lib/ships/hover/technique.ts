@@ -162,6 +162,8 @@ export interface RiderNow {
   v: number
   up: readonly number[]
   fwd: readonly number[]
+  /** The heading off the road's own way, radians, positive right (lib/track/follow.ts Rider psi); 0 if not given. */
+  psi?: number
 }
 
 const upWas = [0, 1, 0]
@@ -182,11 +184,22 @@ export function hoverAfter(dt: number, r: RiderNow): { keep: number; launch: num
   const d = clamp(dt, 0, 0.25)
   let keep = 1, launch = 0
   const road = r.mode === 'road'
-  // The surface's curve: how far its up turned against the way along, over the distance gone.
+  // The surface's curve: how far its up turned against the road's own way, over the distance gone along it. Only the
+  // track's dips and crests: a wall's curl (the up turning across, as you ride onto it or off it) and a roll (the
+  // corkscrew's twist) turn the up about the road's way and are never a squeeze (owner, 2027-01-02, APSIS: "when I go
+  // off the main road (but still on the track, should be just fine), my full throttle is disengaged automatically": the
+  // curl crossed at an angle was read along the heading as a dip, and bottomed it out at 60% of the speed a second).
   let curve = 0
   if (road && had && d > 0 && v0(r.v) > 1) {
-    const du = (r.up[0] - upWas[0]) * r.fwd[0] + (r.up[1] - upWas[1]) * r.fwd[1] + (r.up[2] - upWas[2]) * r.fwd[2]
-    curve = clamp(-du / (v0(r.v) * d), -0.05, 0.05)
+    const psi = Number.isFinite(r.psi) ? (r.psi as number) : 0
+    const c = Math.cos(psi), sn = Math.sin(psi)
+    // The heading's right (the heading across the up), and the road's way: the heading turned back by psi.
+    const rx = r.fwd[1] * r.up[2] - r.fwd[2] * r.up[1], ry = r.fwd[2] * r.up[0] - r.fwd[0] * r.up[2], rz = r.fwd[0] * r.up[1] - r.fwd[1] * r.up[0]
+    const ax = r.fwd[0] * c - rx * sn, ay = r.fwd[1] * c - ry * sn, az = r.fwd[2] * c - rz * sn
+    const du = (r.up[0] - upWas[0]) * ax + (r.up[1] - upWas[1]) * ay + (r.up[2] - upWas[2]) * az
+    // Along the road's way: the speed's share along it (never under a tenth: a craft sideways gains no squeeze by it).
+    const along = v0(r.v) * Math.max(0.1, Math.abs(c)) * d
+    curve = clamp(-du / along, -0.05, 0.05)
   }
   for (let k = 0; k < 3; k++) upWas[k] = Number.isFinite(r.up[k]) ? r.up[k] : upWas[k]
   had = road

@@ -24,6 +24,7 @@ import { padMode, type PadMode } from '../store/padMode'
 import { useFollowView } from '../store/followView'
 import { useTerrain } from '../store/useTerrain'
 import { useScan } from '../store/useScan'
+import { useShip } from '../store/useShip'
 import { useShards } from '../store/useShards'
 import { shortHex } from '../lib/time'
 import { ProfilePic, ProfileTap } from './ProfileBadge'
@@ -778,6 +779,19 @@ const BEHIND_ROWS: { title: string; rows: Array<[string, string]>; hint: string 
   hint: 'VIEW from behind you: the same walk as GO, every step on your chain. Mining, placing, SMASH and SURVEY work in GO. V goes back.',
 }
 
+/**
+ * A hovercraft's seat (UNDERTOW, APSIS, NOCTURNE: lib/ships/shipDef.ts keys): its own keys in the list, in the kind's
+ * order, each said here; MAIN's walking keys are not what they do there.
+ */
+const HOVER_KEY_SAYS: Record<string, string> = {
+  THROTTLE: 'drive; held at full a moment, it locks at full',
+  STEER: 'steer left / right',
+  AIRBRAKE: 'left / right airbrake',
+  BRAKE: 'both airbrakes, the full brake; lets a locked drive go',
+  FLOAT: 'float height up / down',
+  'AUTO AIRBRAKE': 'AUTO AIRBRAKE on / off',
+}
+
 export function Controls(): JSX.Element {
   const walking = useCyberspace((s) => s.walking)
   const viewing = useCyberspace((s) => s.viewing())
@@ -802,12 +816,16 @@ export function Controls(): JSX.Element {
   const ringRows = mode === 'walk' && walkInRing ? modeRows.map((r): [string, string] => (r[0] === 'X' ? ['X', 'stop the walk'] : r)) : modeRows
   // Past the tour C is down in MAIN, a quick double C switching gravity (owner, 2026-12-15: "C should be down"; the double
   // press was F's from 2026-12-12).
-  const rows = pastTour && mode === 'terrain' && !behind ? ringRows.map((r): [string, string] => (r[0] === 'C' ? ['C', 'down, with gravity off; a quick double press switches gravity'] : r)) : ringRows
+  const mainRows = pastTour && mode === 'terrain' && !behind ? ringRows.map((r): [string, string] => (r[0] === 'C' ? ['C', 'down, with gravity off; a quick double press switches gravity'] : r)) : ringRows
+  // In a hovercraft's seat its own keys (HOVER_KEY_SAYS), under its name.
+  const hoverSeat = useShip((s) => (s.seated?.ground?.hover ? s.seated : null))
+  const rows = hoverSeat ? (hoverSeat.keys ?? []).map((k): [string, string] => [k.keys.join(' / '), HOVER_KEY_SAYS[k.label] ?? k.label.toLowerCase()]) : mainRows
+  const heading = hoverSeat ? hoverSeat.name : title
 
   return (
     <section className="panel panel--controls">
       <header className="panel__head">
-        <h2>{title}</h2>
+        <h2>{heading}</h2>
       </header>
       <dl className="keys">
         {/* Keyed by place: a mode's own row and the shared one may name the same key (N in VIEW), and a list keyed by it

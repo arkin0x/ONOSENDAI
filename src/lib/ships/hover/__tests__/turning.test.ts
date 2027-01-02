@@ -10,18 +10,25 @@ import { hoverTuneOf } from '../profile'
 import { holdTurn } from './turnSim'
 import { lapSim, TIDEWAY_DEF, WRACKLINE_TURNS } from './lapSim'
 
-/** WRACKLINE's 256 corner at 256 g/s, degrees a second (its 128 hairpin at 128 asks the same). */
-const WRACK_DEG = (256 / 256) * (180 / Math.PI)
+/** WRACKLINE's 256 corner at `v` g/s, degrees a second. */
+const wrackDeg = (v: number): number => (v / 256) * (180 / Math.PI)
+/**
+ * The speed each takes that corner at: NOCTURNE flat out; APSIS, its steering 20% weaker since 2027-01-02 (hover/
+ * handling.ts), lifts to about 210 with AUTO AIRBRAKE full out (lapSim.ts: 256 before, at 254 with the same airbrake).
+ */
+const CORNER_V: Record<string, number> = { apsis: 208, nocturne: 256 }
 
 describe('the turn of APSIS and NOCTURNE', () => {
   for (const id of ['apsis', 'nocturne']) {
     const most = hoverTuneOf(id)!.turn!.mostDeg
-    it(`${id}: never sharper than its most, yet enough for WRACKLINE's tightest corner at speed`, () => {
+    it(`${id}: never sharper than its most, yet enough for WRACKLINE's tightest corner at the speed it takes it`, () => {
       for (const v of [128, 256]) for (const input of ['keys', 'thumb'] as const) {
         const r = holdTurn(id, input, 1, v)
-        const end = Math.abs(r.yaw[r.yaw.length - 1])
         expect(Math.max(...r.yaw.map(Math.abs)), `${input} ${v}`).toBeLessThanOrEqual(most + 1e-6)
-        expect(end, `${input} ${v}`).toBeGreaterThan(0.9 * WRACK_DEG)
+      }
+      for (const v of [128, CORNER_V[id]]) for (const input of ['keys', 'thumb'] as const) {
+        const end = Math.abs(holdTurn(id, input, 1, v).yaw.at(-1)!)
+        expect(end, `${input} ${v}`).toBeGreaterThan(0.9 * wrackDeg(v))
       }
     })
     it(`${id}: turns in smoothly and never hooks: it only grows, never past where it settles, and never jumps`, () => {

@@ -1,0 +1,308 @@
+/**
+ * vehicle-hud-shots.mjs: a vehicle's HUD (hud/VehicleHud.tsx; owner, 2027-01-02) on the test course (?ship=1&track=1),
+ * through the real input path, at every size the owner tests: the boilerplate of scripts/hornet-pads-shots.mjs (fresh
+ * load, GO, GRAVITY, the Hornet's slot), then
+ *   ride     the lever up (a thumb on a touch screen, W on a desktop), round the course with the lap timer running; a
+ *            picture from the seat and one from behind, each with the overlap check: every HUD element's box against
+ *            every other, none may cross, none may leave the screen; the hotbar, the bottom row and the compass gone
+ *   exit     (SHOT_EXIT sizes) EXIT gets you out and the hotbar comes back; the slot gets you in again; on a desktop the
+ *            slot's number key gets you out and in with the hotbar hidden
+ *   sun      (SHOT_SUN sizes) the black sun behind the deck from the seat: set down where the track stands between the
+ *            eye and the sun, a picture with the seat's depth cleared the old way (before) and the new (after)
+ * In LOCAL with a throwaway key; every socket is answered here, so nothing reaches a relay.
+ * Usage: node scripts/vehicle-hud-shots.mjs [http://localhost:5311/] [out dir]; SHOT_SCREEN=412x915,1440x900 (some
+ *   sizes only), SHOT_EXIT and SHOT_SUN (the sizes those parts run at), RIDE_S (seconds ridden before the pictures).
+ */
+import { chromium } from 'playwright'
+import { mkdirSync, writeFileSync } from 'node:fs'
+import { generateSecretKey, getPublicKey, nip19 } from 'nostr-tools'
+
+const URL = (process.argv[2] ?? 'http://localhost:5311/').replace(/\/?$/, '/')
+const OUT = process.argv[3] ?? '/tmp/vehicle-hud'
+mkdirSync(OUT, { recursive: true })
+const browser = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] })
+let bad = 0, sent = 0
+const check = (screen, what, ok, extra = '') => { if (!ok) bad++; console.log(`[${screen}] ${ok ? 'ok  ' : 'FAIL'} ${what}${extra ? ` ${extra}` : ''}`) }
+const table = []
+
+const phone = (w, h) => ({ name: `${w}x${h}`, viewport: { width: w, height: h }, hasTouch: true, isMobile: true, deviceScaleFactor: 1 })
+const SCREENS = [
+  phone(412, 915), phone(360, 780), phone(915, 412), phone(780, 360),
+  // A foldable opened (upright, then on its side) and a tablet on its side.
+  phone(832, 1000), phone(1000, 832), phone(1280, 800),
+  { name: '1440x900', viewport: { width: 1440, height: 900 }, hasTouch: false, isMobile: false, deviceScaleFactor: 1 },
+]
+const only = (env) => (process.env[env] ?? '').split(',').filter(Boolean)
+const wanted = only('SHOT_SCREEN')
+const EXIT_AT = only('SHOT_EXIT').length ? only('SHOT_EXIT') : ['412x915', '1440x900']
+const SUN_AT = only('SHOT_SUN').length ? only('SHOT_SUN') : ['412x915', '1440x900']
+const RIDE_S = Number(process.env.RIDE_S ?? 8)
+
+/** The HUD elements the check measures, by name: every box visible on the page for each selector. */
+const PARTS = {
+  steer: '.racerpad.racersteer',
+  throttle: '.racer-speed .ship-throttle',
+  jump: '.walkside--racer .touchpad__key--jump',
+  look: '.racerpad.racerlook',
+  middle: '.racer-middle',
+  exit: '.vehicle-exit',
+  'speed (seat)': '.ship-screen-hud .hud-readout',
+  'speed (behind)': '.ship-speed',
+  lap: '.track-lap',
+  chip: '.instruments .instruments__group > *',
+  earth: '.target',
+  // A racer's own HUD pieces where a branch has them (UNDERTOW's chevrons, APSIS's and NOCTURNE's).
+  'racer hud': '.undertow-hud, .racer-hud, .apsis-hud, .nocturne-hud',
+}
+/** What must be gone while riding. */
+const GONE = { hotbar: '.terrain-hotbar', 'bottom row': '.terraindock', menu: '.hamburger-menu', chat: '.chatdock', compass: '.compassdock .compass-3d' }
+
+for (const screen of SCREENS.filter((x) => !wanted.length || wanted.includes(x.name))) {
+  const { name, ...opts } = screen
+  const touch = opts.hasTouch
+  const ctx = await browser.newContext(opts)
+  await ctx.route((u) => !/^(https?:\/\/(localhost|127\.0\.0\.1)|data:|blob:)/.test(u.toString()), (r) => r.abort())
+  await ctx.routeWebSocket(/.*/, (ws) => {
+    if (/^wss?:\/\/(localhost|127\.0\.0\.1)(:\d+)?\//.test(ws.url())) { ws.connectToServer(); return }
+    ws.onMessage((raw) => { let m; try { m = JSON.parse(String(raw)) } catch { return } if (m[0] === 'REQ') ws.send(JSON.stringify(['EOSE', m[1]])); else if (m[0] === 'EVENT') { sent++; ws.send(JSON.stringify(['OK', m[1]?.id ?? '', true, ''])) } })
+  })
+  const page = await ctx.newPage()
+  page.setDefaultTimeout(120_000); page.setDefaultNavigationTimeout(120_000)
+  page.on('pageerror', (e) => { bad++; console.log(`[${name}] page error: ${e.message}`) })
+  page.on('console', (m) => { if (m.type() === 'error' && /shader|WebGL|GLSL|program|track/i.test(m.text())) { bad++; console.log(`[${name}] console: ${m.text().slice(0, 900)}`) } })
+  const sk = generateSecretKey(); const pk = getPublicKey(sk); const ns = nip19.nsecEncode(sk)
+  await page.addInitScript(([pk, ns]) => { try { localStorage.setItem('onosendai:live', '0'); localStorage.setItem('onosendai:nsec', ns); localStorage.setItem('onosendai:signer', JSON.stringify({ kind: 'local', pubkey: pk, nsec: ns })) } catch {} }, [pk, ns])
+  await page.goto(`${URL}?ship=1&track=1${process.env.EXTRA ?? ''}`)
+  await page.waitForTimeout(3000)
+  // Past the newcomer's first screens and into GO, as a returning player is (setup, not play).
+  await page.evaluate(async () => { (await import('/src/store/useTutorial.ts')).useTutorial.getState().end?.('skipped') }).catch(() => undefined)
+  await page.waitForTimeout(8000)
+  await page.keyboard.press('Escape')
+  await page.evaluate(async () => {
+    const tu = (await import('/src/store/useTutorial.ts')).useTutorial
+    if (tu.getState().active) tu.getState().end('skipped')
+    const nc = (await import('/src/newcomer/useNewcomer.ts')).useNewcomer
+    nc.setState({ record: { ...nc.getState().record, stage: 'graduated', choice: undefined } })
+  })
+  await page.waitForTimeout(800)
+  const entered = await page.evaluate(async () => {
+    ;(await import('/src/store/padMode.ts')).enterTerrainMode({ noFall: true })
+    const t = await import('/src/store/useTerrain.ts')
+    if (!t.useTerrain.getState().active) await t.useTerrain.getState().enter()
+    await t.syncTerrain()
+    await (await import('/src/lib/ships/hornet/data.ts')).loadHornet()
+    return t.useTerrain.getState().active && !!t.terrainSession
+  })
+  if (!entered) { check(name, 'GO opened', false); await ctx.close(); continue }
+  await page.waitForTimeout(4000)
+  const dismiss = () => page.evaluate(() => { for (const b of document.querySelectorAll('button')) if (/^\s*(LATER|GOT IT|OK)\s*$/.test(b.textContent ?? '')) b.click() })
+  await dismiss()
+  const shot = async (what) => { await page.screenshot({ path: `${OUT}/${what}-${name}.png`, timeout: 120000 }) }
+  const frames = (n) => page.evaluate((n) => new Promise((r) => { let i = 0; const f = () => (++i >= n ? r() : requestAnimationFrame(f)); requestAnimationFrame(f) }), n)
+
+  /** What the ride says now: read only. */
+  const state = () => page.evaluate(async () => {
+    const { track } = await import('/src/scene/trackRide.ts')
+    const sh = (await import('/src/store/useShip.ts')).useShip.getState()
+    const f = (await import('/src/lib/ships/flight.ts')).shipFlight
+    const w = (await import('/src/store/useWalk.ts')).useWalk.getState()
+    const c = track.course, r = track.rider
+    return { seated: sh.seated?.id ?? null, riding: track.riding, gravity: w.gravity, laid: !!track.laid, walls: track.walls.length, piece: c ? c.placed[r.piece].def.id : null, mode: r.mode, speed: Math.round(f.speed), step: sh.step, lap: track.laps.startedAt === null ? null : Math.round((track.clock - track.laps.startedAt) * 10) / 10 }
+  })
+  const until = async (test, ms) => { const t0 = Date.now(); let s = await state(); while (Date.now() - t0 < ms) { if (test(s)) return s; await page.waitForTimeout(100); s = await state() } return s }
+  const slot = await page.evaluate(async () => {
+    const t = (await import('/src/store/useTerrain.ts')).useTerrain
+    const { HORNET } = await import('/src/lib/ships/shipDef.ts')
+    return t.getState().inventory.hotbar.indexOf(HORNET.itemId)
+  })
+  // In as the owner gets in: a tap on the Hornet's slot (its number key with a mouse).
+  const pressHornet = async () => { if (touch) await page.locator('.terrain-slot').nth(slot).tap(); else await page.keyboard.press(`Digit${slot + 1}`) }
+  const gravityOn = async () => { if (touch) { const b = page.locator('button').filter({ hasText: /GRAVITY/ }).first(); if (await b.isVisible().catch(() => false)) { await b.tap(); return } } await page.keyboard.press('KeyZ') }
+  const s0 = await state()
+  check(name, 'the course is laid', s0.laid && s0.walls > 100, JSON.stringify(s0))
+  if (!s0.gravity) await gravityOn()
+  await page.waitForTimeout(2000)
+  await pressHornet()
+  const s1 = await until((s) => s.riding, 8000)
+  check(name, 'in the Hornet on the deck (its slot tapped)', s1.seated === 'hornet' && s1.riding, JSON.stringify(s1))
+  await dismiss()
+  const outside = () => page.evaluate(async () => (await import('/src/store/followView.ts')).useFollowView.getState().outside)
+  const view = async (out) => { if ((await outside()) !== out) await page.keyboard.press('KeyV'); await page.waitForTimeout(1200); await frames(20) }
+  const box = async (sel) => { const el = page.locator(sel).first(); return (await el.count()) ? await el.boundingBox() : null }
+
+  // The lever up to the second or third stage: a thumb's slide on a touch screen, W held with the keys.
+  const lever = await box('.racer-speed .ship-throttle')
+  if (touch && lever) {
+    const cdp = await ctx.newCDPSession(page)
+    const t = (type, x, y) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x, y, id: 7, radiusX: 8, radiusY: 8, force: 1 }] })
+    const lx = lever.x + lever.width / 2, ly = lever.y + lever.height - 40
+    await t('touchStart', lx, ly)
+    for (let k = 1; k <= 12; k++) { await t('touchMove', lx, ly - 10 * k); await page.waitForTimeout(40) }
+    await t('touchEnd', lx, ly)
+  } else { await page.keyboard.down('KeyW'); await frames(120); await page.keyboard.up('KeyW') }
+  await page.waitForTimeout(500)
+  let st = await state()
+  if (st.step < 2) { await page.evaluate(async () => (await import('/src/store/useShip.ts')).setThrottle(3)); console.log(`[${name}]   the lever stood at ${st.step}: set to 3 (setup)`) }
+  // Round the course until a lap runs (the gate's line crossed), or RIDE_S at least.
+  const t0 = Date.now()
+  st = await until((s) => s.lap !== null && Date.now() - t0 > RIDE_S * 1000, Math.max(RIDE_S * 1000, 40000))
+  if (st.lap === null) {
+    // Set down just before the start gate at speed: the lap starts as it would (setup).
+    await page.evaluate(async () => {
+      const tr = await import('/src/scene/trackRide.ts'), f = await import('/src/lib/track/follow.ts')
+      const c = tr.track.course, r = tr.track.rider
+      const last = c.placed.length - 1
+      f.placeRider(c, r, last, Math.max(0, c.placed[last].L - 30)); r.v = 60
+    })
+    st = await until((s) => s.lap !== null, 15000)
+    console.log(`[${name}]   no lap by riding: set down before the gate (setup); lap ${st.lap}`)
+  }
+  check(name, 'riding at speed with the lap timer running', st.riding && st.speed > 20 && st.lap !== null, JSON.stringify(st))
+
+  /** Every part's boxes and the check: none crosses another, none leaves the screen, the gone parts gone. */
+  const overlapCheck = async (where) => {
+    const got = await page.evaluate(([PARTS, GONE]) => {
+      const seen = (e) => {
+        const cs = getComputedStyle(e)
+        if (cs.display === 'none' || cs.visibility === 'hidden') return false
+        let o = 1
+        for (let p = e; p && p instanceof Element; p = p.parentElement) o *= Number(getComputedStyle(p).opacity || 1)
+        return o > 0.05
+      }
+      const boxes = []
+      for (const [part, sel] of Object.entries(PARTS)) {
+        for (const e of document.querySelectorAll(sel)) {
+          if (!seen(e)) continue
+          let r = e.getBoundingClientRect()
+          // A target marker: the union of what it draws (its ring or arrow, its name and distance).
+          if (part === 'earth') {
+            const kids = [...e.querySelectorAll('.target__ring, .target__arrow, .target__label, .target__dist')].filter((k) => seen(k) && k.getBoundingClientRect().width > 0)
+            if (!kids.length) continue
+            const rs = kids.map((k) => k.getBoundingClientRect())
+            r = { left: Math.min(...rs.map((q) => q.left)), top: Math.min(...rs.map((q) => q.top)), right: Math.max(...rs.map((q) => q.right)), bottom: Math.max(...rs.map((q) => q.bottom)) }
+            r = { ...r, width: r.right - r.left, height: r.bottom - r.top }
+          }
+          if (!(r.width > 0 && r.height > 0)) continue
+          const label = part === 'chip' ? `chip ${(e.className?.baseVal ?? e.className ?? '').toString().split(/\s+/).filter(Boolean).slice(0, 2).join('.') || e.tagName}` : part === 'earth' ? `marker ${(e.querySelector('.target__label')?.textContent ?? '').trim()}` : part
+          boxes.push({ part: label, x: Math.round(r.left * 10) / 10, y: Math.round(r.top * 10) / 10, w: Math.round(r.width * 10) / 10, h: Math.round(r.height * 10) / 10 })
+        }
+      }
+      const gone = {}
+      for (const [part, sel] of Object.entries(GONE)) gone[part] = [...document.querySelectorAll(sel)].some((e) => seen(e) && e.getBoundingClientRect().width > 0)
+      return { boxes, gone, vw: innerWidth, vh: innerHeight }
+    }, [PARTS, GONE])
+    const { boxes, gone, vw, vh } = got
+    const hits = []
+    for (let i = 0; i < boxes.length; i++) for (let j = i + 1; j < boxes.length; j++) {
+      const a = boxes[i], b = boxes[j]
+      if (a.x < b.x + b.w - 0.5 && b.x < a.x + a.w - 0.5 && a.y < b.y + b.h - 0.5 && b.y < a.y + a.h - 0.5) hits.push(`${a.part} x ${b.part}`)
+    }
+    const off = boxes.filter((b) => b.x < -0.5 || b.y < -0.5 || b.x + b.w > vw + 0.5 || b.y + b.h > vh + 0.5).map((b) => b.part)
+    const shown = Object.entries(gone).filter(([, v]) => v).map(([k]) => k)
+    const need = ['steer', 'throttle', 'jump', 'look', 'exit', 'lap'].filter((p) => !boxes.some((b) => b.part === p))
+    check(name, `${where}: no HUD boxes cross (${boxes.length} boxes)`, hits.length === 0, hits.join(', '))
+    check(name, `${where}: nothing off screen`, off.length === 0, off.join(', '))
+    check(name, `${where}: hotbar, bottom row, menu, chat and compass gone`, shown.length === 0, shown.join(', '))
+    check(name, `${where}: STEER, THROTTLE, JUMP, LOOK, EXIT and the lap timer all shown`, need.length === 0, need.join(', '))
+    table.push({ size: name, view: where, boxes: boxes.length, crossings: hits, offScreen: off, stillShown: shown, missing: need })
+    writeFileSync(`${OUT}/boxes-${where}-${name}.json`, JSON.stringify(got, null, 1))
+  }
+
+  await view(false)
+  await shot('seat')
+  await overlapCheck('seat')
+  await view(true)
+  await shot('behind')
+  await overlapCheck('behind')
+  await view(false)
+
+  if (EXIT_AT.includes(name)) {
+    const hotbarShown = () => page.evaluate(() => { const e = document.querySelector('.terrain-hotbar'); return !!e && getComputedStyle(e).display !== 'none' && e.getBoundingClientRect().width > 0 })
+    const compassShown = () => page.evaluate(() => { const e = document.querySelector('.compassdock .compass-3d'); return !!e && getComputedStyle(e).visibility !== 'hidden' && e.getBoundingClientRect().width > 0 })
+    check(name, 'riding: the hotbar is gone', !(await hotbarShown()))
+    const ex = page.locator('.vehicle-exit').first()
+    if (touch) await ex.tap(); else await ex.click()
+    const out = await until((s) => s.seated === null, 5000)
+    await page.waitForTimeout(1200)
+    check(name, 'EXIT pressed: out of the Hornet', out.seated === null, JSON.stringify(out))
+    check(name, 'out: the hotbar and the compass are back', (await hotbarShown()) && (await compassShown()))
+    await shot('after-exit')
+    await pressHornet()
+    const back = await until((s) => s.seated === 'hornet', 6000)
+    check(name, 'its slot pressed: in again', back.seated === 'hornet', JSON.stringify(back))
+    if (!touch) {
+      await page.waitForTimeout(800)
+      await page.keyboard.press(`Digit${slot + 1}`)
+      const k1 = await until((s) => s.seated === null, 5000)
+      check(name, `the hotbar hidden, its number key (${slot + 1}) still gets you out`, k1.seated === null, JSON.stringify(k1))
+      await page.waitForTimeout(800)
+      await page.keyboard.press(`Digit${slot + 1}`)
+      const k2 = await until((s) => s.seated === 'hornet', 6000)
+      check(name, `and in again (${slot + 1})`, k2.seated === 'hornet', JSON.stringify(k2))
+    }
+    await page.waitForTimeout(1500)
+  }
+
+  if (SUN_AT.includes(name)) {
+    // Where the track stands between the eye and the black sun, from the seat: each piece tried, the rider stopped on it,
+    // the sun's bearing from the camera cast against the scene.
+    await view(false)
+    await page.evaluate(async () => (await import('/src/store/useShip.ts')).allStop())
+    const THREE = await page.evaluate(async () => !!(await import('/node_modules/.vite/deps/three.js').catch(() => null)))
+    let found = null
+    if (THREE) {
+      const n = await page.evaluate(async () => (await import('/src/scene/trackRide.ts')).track.course.placed.length)
+      for (let i = 0; i < n && !found; i++) {
+        for (const frac of [0.3, 0.7]) {
+          await page.evaluate(async ([i, frac]) => {
+            const tr = await import('/src/scene/trackRide.ts'), f = await import('/src/lib/track/follow.ts')
+            const c = tr.track.course, r = tr.track.rider
+            f.placeRider(c, r, i, c.placed[i].L * frac); r.v = 0
+          }, [i, frac])
+          await frames(6)
+          const at = await page.evaluate(async () => {
+            const T = await import('/node_modules/.vite/deps/three.js')
+            const sc = window.__scene, cam = window.__camera
+            let ring = null
+            sc.traverse((o) => { if (!ring && o.isMesh && o.geometry?.type === 'RingGeometry' && o.material?.transparent && Math.abs(o.material.opacity - 0.9) < 1e-3) ring = o })
+            if (!ring) return null
+            const p = new T.Vector3().setFromMatrixPosition(ring.matrixWorld)
+            const dir = p.clone().sub(cam.position).normalize()
+            const ndc = p.clone().project(cam)
+            if (!(Math.abs(ndc.x) < 0.6 && ndc.y < 0.1 && ndc.y > -0.75 && ndc.z < 1)) return null
+            const ray = new T.Raycaster(cam.position.clone(), dir, 0.05, 3000)
+            const hit = ray.intersectObjects(sc.children, true).find((h) => h.object.isMesh && h.object.visible && h.object.renderOrder < 1e7 && !h.object.material?.transparent)
+            return hit ? { x: Math.round(ndc.x * 100) / 100, y: Math.round(ndc.y * 100) / 100, d: Math.round(hit.distance * 10) / 10, what: hit.object.name || hit.object.type } : null
+          })
+          if (at) { found = { piece: i, frac, ...at }; break }
+        }
+      }
+    }
+    console.log(`[${name}]   black sun behind the track: ${JSON.stringify(found)}`)
+    check(name, 'found a spot where the track stands between the seat and the black sun', !!found)
+    if (found) {
+      await frames(30)
+      await shot('sun-after')
+      // The old order, for the same frame: the clear and the parts back in the solid list (as before look/seatDepth.ts).
+      const undone = await page.evaluate(() => {
+        let n = 0
+        window.__scene.traverse((o) => {
+          if (!o.isMesh || o.renderOrder < 1e7 - 1 || o.renderOrder >= 1e7 + 10000 || !o.material || Array.isArray(o.material)) return
+          if (o.material.transparent) { o.material.transparent = false; o.material.needsUpdate = true; n++ }
+        })
+        return n
+      })
+      await frames(30)
+      await shot('sun-before')
+      console.log(`[${name}]   before: ${undone} seat materials put back in the solid list`)
+      await view(true)
+      await shot('sun-behind')
+    }
+  }
+  console.log(`[${name}] events answered at the socket here (none reached a relay): ${sent}`)
+  await ctx.close()
+}
+await browser.close()
+writeFileSync(`${OUT}/overlap-table.json`, JSON.stringify(table, null, 1))
+console.log(bad ? `PROBLEMS: ${bad}` : 'ALL GOOD')
+process.exit(bad ? 1 : 0)

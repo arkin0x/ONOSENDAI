@@ -657,6 +657,7 @@ void main() {
  */
 const GLASS_FRAG = /* glsl */ `
 uniform vec3 uCam;
+uniform float uDim;
 uniform vec3 cLeft, cRight, cDash, cWarn, cWhite;
 varying vec4 vSU;
 varying vec4 vEdge;
@@ -684,11 +685,15 @@ void main() {
   marks -= ${TUBE_MARK.toFixed(1)} * tube;
   vec3 add;
   float a;
+  // The plain glass before its lines, for when it is drawn quiet (uDim).
+  vec3 baseAdd;
+  float baseA;
   if (vKind > 7.5 && vKind < 8.5) {
     // The column: dark glass, a rim where it turns away, four lit rings up it (s is the height here).
     float fr = pow(1.0 - nv, 3.0);
     a = 0.42 + 0.4 * fr;
     add = vec3(0.03, 0.045, 0.07) * a + vec3(0.55, 0.75, 1.0) * fr * 0.35;
+    baseAdd = add; baseA = a;
     float h = s - 50.0, ring = 0.0;
     for (int i = 0; i < 4; i++) ring += band(h, float(i) * 95.33 - 0.25, float(i) * 95.33 + 0.25);
     add += cWhite * ring * 0.9;
@@ -702,6 +707,7 @@ void main() {
     vec3 tint = vec3(0.34, 0.78, 0.88);
     a = 0.04 + 0.12 * fr;
     add = tint * (0.012 + 0.035 * fr);
+    baseAdd = add; baseA = a;
     // The ribs: where the road has opened into a barrel (its curls more than 8 across).
     if (-eL - aL > 8.0 || eR - aR > 8.0) {
       float rib = band(mod(s + 16.0, 32.0), 15.66, 16.34);
@@ -737,6 +743,14 @@ void main() {
     a = max(a, max(le, re) * 0.9);
     if (marks > 10.5) { float lip = band(toEnd, 0.0, 1.4); add += cWarn * lip * 1.6; a = max(a, lip); }
   }
+  // Drawn quiet while you ride a closed ring and this glass is not yours (lib/track/tubeDim.ts): grey, faint, its lines
+  // all but gone, so your own tube reads clearly.
+  float dm = clamp(uDim, 0.0, 1.0);
+  vec3 lum = vec3(0.2126, 0.7152, 0.0722);
+  float lines = max(dot(add - baseAdd, lum), 0.0), lineA = max(a - baseA, 0.0);
+  add = mix(add, vec3(dot(baseAdd, lum) * 0.45 + lines * 0.06), dm);
+  a = mix(a, baseA * 0.45 + lineA * 0.06, dm);
+  add = clamp(add, 0.0, 64.0);
   gl_FragColor = vec4(add, clamp(a, 0.0, 0.95));
   #include <colorspace_fragment>
 }`
@@ -777,7 +791,7 @@ export function trackMaterial(shared: TrackUniforms): ShaderMaterial {
 
 export function glassMaterial(shared: TrackUniforms): ShaderMaterial {
   return new ShaderMaterial({
-    vertexShader: VERT, fragmentShader: GLASS_FRAG, uniforms: { ...colourUniforms(), uCam: shared.uCam }, side: DoubleSide, toneMapped: false,
+    vertexShader: VERT, fragmentShader: GLASS_FRAG, uniforms: { ...colourUniforms(), uCam: shared.uCam, uDim: { value: 0 } }, side: DoubleSide, toneMapped: false,
     transparent: true, depthWrite: false, blending: CustomBlending, blendSrc: OneFactor, blendDst: OneMinusSrcAlphaFactor,
   })
 }
@@ -806,6 +820,8 @@ export interface PieceView {
   glassNear: Mesh | null
   glassMid: Mesh | null
   level: 'near' | 'mid' | 'far' | null
+  /** How quiet its glass is drawn, 0 (full) to 1, while you ride a closed ring (lib/track/tubeDim.ts). */
+  dim: number
 }
 
 /** A stretch's level shown: its road and its glass at that level, the far lines past near. */
@@ -860,9 +876,14 @@ export function pieceViews(pl: Placed, m: TrackMaterials, group: Group): PieceVi
     const glassNear = gn ? new Mesh(gn, m.glass) : null, glassMid = gm ? new Mesh(gm, m.glass) : null
     for (const x of [near, mid, fl, glassNear, glassMid]) { if (!x) continue; x.visible = false; x.matrixAutoUpdate = false; group.add(x) }
     fl.renderOrder = 1
-    if (glassNear) glassNear.renderOrder = 3
-    if (glassMid) glassMid.renderOrder = 3
-    out.push({ pl, s0, s1, ...stretchSphere(pl, s0, s1), near, mid, far: fl, glassNear, glassMid, level: null })
+    const v: PieceView = { pl, s0, s1, ...stretchSphere(pl, s0, s1), near, mid, far: fl, glassNear, glassMid, level: null, dim: 0 }
+    // The glass is one material for the kit: each stretch sets its own quiet just before it is drawn (one float).
+    for (const g of [glassNear, glassMid]) {
+      if (!g) continue
+      g.renderOrder = 3
+      g.onBeforeRender = () => { const u = m.glass.uniforms.uDim; if (u.value !== v.dim) { u.value = v.dim; m.glass.uniformsNeedUpdate = true } }
+    }
+    out.push(v)
   }
   return out
 }
@@ -919,7 +940,7 @@ export function ghostGlassMaterial(shared: TrackUniforms, tint: string): ShaderM
   #include <colorspace_fragment>`,
   ).replace('uniform vec3 uCam;', 'uniform vec3 uCam;\nuniform vec3 uTint;\nuniform float uGhost;')
   return new ShaderMaterial({
-    vertexShader: VERT, fragmentShader: frag, uniforms: { ...colourUniforms(), uCam: shared.uCam, uTint: { value: lin(tint) }, uGhost: { value: 0.5 } }, side: DoubleSide, toneMapped: false,
+    vertexShader: VERT, fragmentShader: frag, uniforms: { ...colourUniforms(), uCam: shared.uCam, uTint: { value: lin(tint) }, uGhost: { value: 0.5 }, uDim: { value: 0 } }, side: DoubleSide, toneMapped: false,
     transparent: true, depthWrite: false, blending: CustomBlending, blendSrc: OneFactor, blendDst: OneMinusSrcAlphaFactor,
   })
 }

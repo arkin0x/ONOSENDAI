@@ -14,7 +14,7 @@
  * In LOCAL with a throwaway key; every socket is answered here, so nothing reaches a relay.
  * Usage: node scripts/glass-tubes-shots.mjs [http://localhost:5311/] [out dir]; SHOT_SCREEN=412x915 (or 1440x900);
  * SHOT_PIECES=0 skips the piece by piece frames, SHOT_PIECES=0-18 takes only those (by their place in the palette);
- * SHOT_RIDE=0 skips ROLL, REFRACTOR and the ride.
+ * SHOT_RIDE=0 skips ROLL, REFRACTOR and the ride; SHOT_LAP=0 skips only the whole lap (the posed frames still taken).
  */
 import { chromium } from 'playwright'
 import { mkdirSync } from 'node:fs'
@@ -221,6 +221,7 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name ==
     await shot(tag)
   }
 
+  if (process.env.SHOT_LAP === '0') { console.log(`[${name}] events answered at the socket here (none reached a relay): ${sent}`); await ctx.close(); continue }
   // ---- a whole lap, ACCEL held from the gate
   await page.evaluate(async () => {
     const tr = await import('/src/scene/trackRide.ts')

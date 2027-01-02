@@ -119,7 +119,6 @@ async function installLog(page) {
     const { renderDirection } = await import('/src/lib/space.ts')
     const cs = (await import('/src/store/useCyberspace.ts')).useCyberspace
     const { followCam } = await import('/src/scene/followCam.ts')
-    window.__roomDbg = {}
     const { useFollowView } = await import('/src/store/followView.ts')
     const dot = (a, q) => a[0] * q[0] + a[1] * q[1] + a[2] * q[2]
     const deg = (x) => Math.round((Math.acos(Math.max(-1, Math.min(1, x))) * 180) / Math.PI * 10) / 10

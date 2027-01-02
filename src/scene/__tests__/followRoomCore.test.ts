@@ -3,7 +3,7 @@
  * from your eye stops where it would enter the ball (kept CORE_CLEAR off its surface), so the camera is never inside it.
  */
 import { describe, expect, it } from 'vitest'
-import { ballShare } from '../followRoom'
+import { ballShare, coreClearRadius, CORE_CLEAR } from '../followRoom'
 
 const C = [0, 0, 0]
 
@@ -27,5 +27,15 @@ describe('the camera behind you kept out of a well\'s core', () => {
   it('nothing for a zero arm or no ball', () => {
     expect(ballShare([0, 40, 0], [0, 0, 0], C, 32)).toBe(1)
     expect(ballShare([0, 40, 0], [0, -20, 0], C, 0)).toBe(1)
+  })
+  it('the ball kept: CORE_CLEAR off the surface, or through a start nearer than that, even one a little inside', () => {
+    expect(coreClearRadius(40, 32)).toBe(32 + CORE_CLEAR)
+    expect(coreClearRadius(32.5, 32)).toBeCloseTo(32.49, 6)
+    // The eye drawn 0.1 into the core at speed: the arm back and up from it is whole, never cut to nothing.
+    const r = coreClearRadius(31.9, 32)
+    expect(r).toBeCloseTo(31.89, 6)
+    expect(ballShare([0, 31.9, 0], [0, 2, -8], C, r)).toBe(1)
+    // Down into the core from there: cut at once.
+    expect(ballShare([0, 31.9, 0], [0, -4, -3], C, r)).toBeLessThan(0.05)
   })
 })

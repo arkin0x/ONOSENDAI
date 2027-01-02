@@ -50,6 +50,16 @@ export function ballShare(f: readonly number[], d: readonly number[], c: ArrayLi
   return t >= 0 && t < 1 ? t : 1
 }
 
+/**
+ * The ball round a core of radius `rc` the arm keeps out of, for a sweep starting `away` from its middle: CORE_CLEAR off
+ * its surface, or from a point nearer than that (a low eye, or one drawn a little into the core at speed) the ball
+ * through that point, so the camera never goes deeper than where the sweep starts and a sweep outward is always clear:
+ * at 150 g/s the eye drawn 0.1 into the core had the whole arm cut, and the camera fell into the seat.
+ */
+export function coreClearRadius(away: number, rc: number): number {
+  return Math.min(rc + CORE_CLEAR, away - 0.01)
+}
+
 export class FollowRoom {
   private blocks: ((i: number, j: number, k: number) => boolean) | null = null
   private axes: ViewAxes | null = null
@@ -69,7 +79,6 @@ export class FollowRoom {
   /** How far from `from` along the unit `dir` is open, up to `length` (render cells, which are gibsons in GO). */
   readonly free = (from: Vector3, dir: Vector3, length: number, right: Vector3, up: Vector3): number => {
     let best = length
-    const dbg = (globalThis as { __roomDbg?: Record<string, number> }).__roomDbg
     if (this.blocks) {
       o.copy(from).applyMatrix4(inverse)
       for (let n = 0; n < 5; n++) {
@@ -82,12 +91,9 @@ export class FollowRoom {
     if (this.axes && this.cursor && best > 0) {
       csDirectionInto(sweepFrom, this.axes, from.x - this.gibson.x, from.y - this.gibson.y, from.z - this.gibson.z)
       csDirectionInto(sweepWay, this.axes, dir.x * best, dir.y * best, dir.z * best)
-      if (dbg) dbg.blocks = best / length
       const s = cameraSweep(this.plane, this.cursor, sweepFrom, sweepWay)
       if (s !== null) best *= s
-      const core = this.coreRoom()
-      if (dbg) { dbg.sweep = s ?? 1; dbg.core = core; dbg.away = Math.hypot(sweepFrom[0] - coreAt[0], sweepFrom[1] - coreAt[1], sweepFrom[2] - coreAt[2]); dbg.rc = coreAt[3]; dbg.len = length }
-      best *= core
+      best *= this.coreRoom()
     }
     return best
   }
@@ -99,11 +105,9 @@ export class FollowRoom {
   private coreRoom(): number {
     if (!wellHold.active || wellWalker.core < 0 || !this.cursor) return 1
     if (!wellField.coreFrom(wellWalker.core, this.cursor, this.plane, coreAt)) return 1
-    // From a point nearer the surface than the clearance (a low eye), the ball through that point: the camera never
-    // comes in nearer the core than where the sweep starts, and a sweep away from the core is always clear.
     const away = Math.hypot(sweepFrom[0] - coreAt[0], sweepFrom[1] - coreAt[1], sweepFrom[2] - coreAt[2])
-    const r = Math.max(coreAt[3], Math.min(coreAt[3] + CORE_CLEAR, away - 0.01))
-    return ballShare(sweepFrom, sweepWay, coreAt, r)
+    const r = coreClearRadius(away, coreAt[3])
+    return r > 0 ? ballShare(sweepFrom, sweepWay, coreAt, r) : 1
   }
 
   /** Whether the render point `p` is inside a block. */

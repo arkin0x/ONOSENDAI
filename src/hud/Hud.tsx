@@ -597,7 +597,7 @@ const SHARED_ROWS: Array<[string, string]> = [
 
 const MODE_ROWS: Record<PadMode, { title: string; rows: Array<[string, string]>; hint: string }> = {
   terrain: {
-    title: 'Controls · TERRAIN',
+    title: 'Controls · GO',
     rows: [
       ['W A S D', 'walk: forward, left, back, right'],
       ['Shift', 'run (hold)'],
@@ -618,10 +618,9 @@ const MODE_ROWS: Record<PadMode, { title: string; rows: Array<[string, string]>;
       ['C', 'down, with gravity off'],
       ['V / Tab', 'VIEW'],
       ['G held + Shift', 'DEVELOP instead of SURVEY, where offered'],
-      ['T / Esc', 'back (on the tour); Esc also closes the bag, a card or a dialog'],
       ['Compass', 'click or tap, then ROT: rotate the world 90°'],
     ],
-    hint: 'TERRAIN walks the blocks of the chunks you surveyed: every step goes to your chain, as in WALK. Mine and place within 16 blocks of your avatar.',
+    hint: 'GO walks the blocks of the chunks you surveyed, and every step goes to your chain. Mine and place within 16 blocks of your avatar.',
   },
   hop: {
     title: 'Controls · HOP',

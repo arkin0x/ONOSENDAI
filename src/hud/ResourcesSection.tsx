@@ -51,7 +51,7 @@ export const RESOURCES_LABEL = 'MINING'
 /** The materials' well's name, as the bag's MINING names them (terrain/TerrainView.tsx MINING_MATERIALS). */
 export const MATERIALS_LABEL = 'MATERIALS'
 /** Nothing carried yet. */
-export const NO_RESOURCES = 'No blocks yet. Mine in TERRAIN.'
+export const NO_RESOURCES = 'No blocks yet. Blocks you mine show up here.'
 /** Tiles across the well; blank slots fill out the last row. */
 export const RESOURCE_COLUMNS = 8
 /** How often to look again while the field on screen is not yet this identity's own (it says nothing when it becomes so). */

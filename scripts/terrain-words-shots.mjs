@@ -160,7 +160,7 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || x.name ==
   await page.waitForTimeout(1500)
   // The bag can come up on the tab it was last on: MAKE by its tab.
   if (!await page.locator('[data-make="blueprint"]').count()) {
-    await page.evaluate(() => [...document.querySelectorAll('button, [role=tab]')].find((b) => /^\s*MAKE\s*$/.test(b.textContent ?? ''))?.click())
+    await page.locator('button[data-tab="make"]').first().click()
     await page.waitForTimeout(1200)
   }
   const tile = page.locator('[data-make="blueprint"]')

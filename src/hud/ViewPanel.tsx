@@ -518,13 +518,13 @@ export function ViewPanel(): JSX.Element {
       on: miningSync,
       set: (v) => useMiningStats.getState().setEnabled(v),
     },
-    // Your TERRAIN inventory, saved to the relay encrypted to you, so every
+    // Your block inventory, saved to the relay encrypted to you, so every
     // device signed in as you holds the same (store/inventorySync.ts; owner,
     // 2026-11-28). On by default; off keeps it on this device.
     {
       id: 'view-inventory-sync',
       title: 'Sync inventory',
-      hint: 'Your TERRAIN blocks, Compiler and Quarry Charges on every device signed in as you.',
+      hint: 'Your blocks, Compiler and Quarry Charges on every device signed in as you.',
       on: inventorySync,
       set: (v) => useInventorySync.getState().setEnabled(v),
     },

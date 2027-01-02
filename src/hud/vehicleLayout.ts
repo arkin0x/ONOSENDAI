@@ -60,10 +60,18 @@ const setAt = (el: HTMLElement, left: number, top: number): void => {
   el.classList.add('is-placed')
 }
 
+/** A vehicle's slots (styles.css .app--vehicle, hud/RacerPads.tsx vslot-*), whichever vehicle's pads stand in them. */
+const SLOTS = '.vslot-steer, .vslot-lever, .vslot-under, .vslot-look, .vslot-middle'
+/** A slot as drawn: its plate (vslot-plate) where it marks one, else its box. */
+function slotRect(slot: Element | null): DOMRect | undefined {
+  if (!slot) return undefined
+  const r = (slot.querySelector('.vslot-plate') ?? slot).getBoundingClientRect()
+  return r.width > 0 && r.height > 0 ? r : undefined
+}
+
 /** The pads a vehicle's bottom keeps clear of, as drawn now: each by its plate (what shows), not its box's clear margin. */
 function padBoxes(): Box[] {
-  return [...document.querySelectorAll('.racerpad .racerpad__plate, .racer-speed .ship-throttle__plate, .walkside--racer .touchpad__key, .racer-middle')]
-    .map((e) => e.getBoundingClientRect()).filter((r) => r.width > 0 && r.height > 0).map(boxOf)
+  return [...document.querySelectorAll(SLOTS)].map(slotRect).filter((r): r is DOMRect => !!r).map(boxOf)
 }
 
 /** VIEW and the speed from behind, placed round the bike (this module's table). */
@@ -77,12 +85,12 @@ export function placeVehicleBottom(): void {
   // The bottom line: the pads' feet (STEER and JUMP stand on the safe area's bottom, or 12px up: styles.css).
   const low = pads.filter((p) => p.top > H / 2)
   if (!low.length) return
-  const jumpKey = document.querySelector('.walkside--racer .touchpad__key--jump')?.getBoundingClientRect()
-  const lever = document.querySelector('.racer-speed .ship-throttle__plate')?.getBoundingClientRect()
-  // The bottom line JUMP and STEER's plate stand on, and the system's gap (styles.css .app--vehicle --v-gap): JUMP's top
-  // less the lever's plate foot, as styles.css stands them.
-  const base = jumpKey && jumpKey.height > 0 ? jumpKey.bottom : Math.max(...low.map((p) => p.bottom))
-  const g = jumpKey && lever && lever.height > 0 ? Math.max(4, Math.round(jumpKey.top - lever.bottom)) : ROW_GAP
+  const under = slotRect(document.querySelector('.vslot-under'))
+  const lever = slotRect(document.querySelector('.vslot-lever'))
+  // The bottom line what stands under the lever stands on (the Hornet's JUMP), and the system's gap (styles.css
+  // .app--vehicle --v-gap): its top less the lever's plate foot, as styles.css stands them.
+  const base = under ? under.bottom : Math.max(...low.map((p) => p.bottom))
+  const g = under && lever ? Math.max(4, Math.round(under.top - lever.bottom)) : ROW_GAP
   const mid = W / 2
   const taken: Box[] = [...pads]
   const screen = { left: g, top: g, right: W - g, bottom: H }
@@ -91,8 +99,8 @@ export function placeVehicleBottom(): void {
     // Beside JUMP, on its left, on its line (owner, 2027-01-02: "the view/go button needs to cozy up to the jump button on
     // the right so it doesnt fight the speedometer for space"); higher only where that line has no room.
     const vw = view.offsetWidth, vh = view.offsetHeight
-    const at = jumpKey && jumpKey.width > 0
-      ? clearSpot(vw, vh, jumpKey.left - g - vw, jumpKey.bottom, taken, screen, g, reach)
+    const at = under
+      ? clearSpot(vw, vh, under.left - g - vw, under.bottom, taken, screen, g, reach)
       : clearSpot(vw, vh, mid + g / 2, base, taken, screen, g, reach)
     if (at) { setAt(view, at.left, at.top); taken.push({ left: at.left, top: at.top, right: at.left + vw, bottom: at.top + vh }) }
   }

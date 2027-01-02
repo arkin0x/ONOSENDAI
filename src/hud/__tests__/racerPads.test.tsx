@@ -28,7 +28,7 @@ describe('a racer\'s middle control', () => {
   it('draws the kind\'s own control in the slot, in its colors', () => {
     RACER_MIDDLE.testcraft = () => <span className="float-rocker">FLOAT</span>
     const html = renderToStaticMarkup(<RacerMiddle kind="testcraft" rgb="255, 60, 90" />)
-    expect(html).toContain('class="racer-middle"')
+    expect(html).toContain('class="racer-middle vslot-middle"')
     expect(html).toContain('--racer-rgb:255, 60, 90')
     expect(html).toContain('FLOAT')
   })

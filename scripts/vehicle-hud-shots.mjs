@@ -46,11 +46,13 @@ const SUN_S = Number(process.env.SUN_S ?? 150)
 
 /** The HUD elements the check measures, by name: every box visible on the page for each selector. */
 const PARTS = {
-  steer: '.racerpad.racersteer',
-  throttle: '.racer-speed .ship-throttle',
-  jump: '.walkside--racer .touchpad__key--jump',
-  look: '.racerpad.racerlook',
-  middle: '.racer-middle',
+  // The pads by their plates: what shows (their boxes keep a clear margin round the plate, past the screen's edge).
+  // A vehicle's generic slots (styles.css .app--vehicle), whichever vehicle's pads stand in them.
+  steer: '.vslot-steer .vslot-plate, .vslot-steer:not(:has(.vslot-plate))',
+  throttle: '.vslot-lever .vslot-plate, .vslot-lever:not(:has(.vslot-plate))',
+  jump: '.vslot-under .vslot-plate, .vslot-under:not(:has(.vslot-plate))',
+  look: '.vslot-look .vslot-plate, .vslot-look:not(:has(.vslot-plate))',
+  middle: '.vslot-middle',
   exit: '.vehicle-exit',
   view: '.vehicle-view',
   // The seat's display as drawn, whichever craft's (terrain/ShipScreenHud.tsx).
@@ -236,8 +238,7 @@ for (const screen of SCREENS.filter((x) => !wanted.length || wanted.includes(x.n
       // The edge lines as drawn: each panel by its plate (what shows), for the one spacing system (styles.css .app--vehicle).
       const rect = (q) => { const e = [...document.querySelectorAll(q)].find((x) => seen(x) && x.getBoundingClientRect().width > 0); if (!e) return null; const r = e.getBoundingClientRect(); return { l: r.left, t: r.top, r: r.right, b: r.bottom } }
       const plates = {
-        steer: rect('.racerpad.racersteer .racerpad__plate'), throttle: rect('.racer-speed .ship-throttle__plate'), look: rect('.racerpad.racerlook .racerpad__plate'),
-        jump: rect('.walkside--racer .touchpad__key--jump'), view: rect('.vehicle-view'), chain: rect('.instruments .explorer__toggle, .instruments .statusrow > *'),
+        steer: rect(PARTS.steer), throttle: rect(PARTS.throttle), look: rect(PARTS.look), jump: rect(PARTS.jump), view: rect('.vehicle-view'), chain: rect('.instruments .explorer__toggle, .instruments .statusrow > *'),
         lap: rect('.track-lap'), speed: rect('.ship-speed--edge .ship-speed__digits, .ship-speed--edge'),
       }
       return { boxes, gone, stackChips, plates, vw: innerWidth, vh: innerHeight }
@@ -285,7 +286,8 @@ for (const screen of SCREENS.filter((x) => !wanted.length || wanted.includes(x.n
       const same = (xs) => { const v = xs.filter((x) => x !== null); return v.length < 2 || Math.max(...v) - Math.min(...v) <= 1.5 }
       check(name, `${where}: one side inset (STEER left, THROTTLE right, LOOK right, CHAIN left)`, same([inset.steerL, inset.throttleR, inset.lookR, inset.chainL]), JSON.stringify(inset))
       check(name, `${where}: one top line (LOOK, CHAIN)`, same([inset.lookT, inset.chainT]))
-      check(name, `${where}: one bottom line (STEER, JUMP, VIEW/GO)`, same([inset.steerB, inset.jumpB, inset.viewB]))
+      check(name, `${where}: one bottom line (JUMP, VIEW/GO)`, same([inset.jumpB, inset.viewB]))
+      check(name, `${where}: STEER and the lever on one line, a mirrored pair`, same([inset.steerB, inset.throttleB]))
       check(name, `${where}: VIEW/GO a gap from JUMP, the lever a gap over JUMP`, same([inset.gapViewJump, inset.gapLeverJump]))
       if (where === 'behind') check(name, 'behind: the speed in the middle of the bottom', inset.speedCenterOff !== null && Math.abs(inset.speedCenterOff) <= 12.5, String(inset.speedCenterOff))
     }

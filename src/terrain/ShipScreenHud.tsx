@@ -24,7 +24,7 @@ function middleControlTop(w: number): number | undefined {
   const half = Math.min(110, w * 0.2)
   let top: number | undefined
   // A vehicle's lever and EXIT too (hud/VehicleHud.tsx): the lever on a narrow phone reaches under the digits.
-  for (const el of document.querySelectorAll('.racerpad, .walkside--racer .touchpad__key, .racer-speed .ship-throttle, .vehicle-view')) {
+  for (const el of document.querySelectorAll('.racerpad, .walkside--racer .touchpad__key, .racer-speed .ship-throttle, .vslot-steer, .vslot-lever, .vslot-under, .vslot-look, .vslot-middle, .vehicle-view')) {
     const r = el.getBoundingClientRect()
     // Only one in the lower part of the screen: LOOK at the top right of a vehicle's HUD is over nothing of it.
     if (r.width > 0 && r.top > window.innerHeight * 0.4 && r.left < w / 2 + half && r.right > w / 2 - half) top = Math.min(top ?? Infinity, r.top)

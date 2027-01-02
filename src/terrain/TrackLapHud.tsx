@@ -23,7 +23,7 @@ const NEW_MS = 2500
 /** What it must never sit over (owner, 2026-12-31: no overlaps): the chips, the map, the throttle, LOOK, the pad, the
  *  speed, the bar. */
 // A vehicle's too (hud/VehicleHud.tsx): LOOK at the top right, STEER, EXIT, and the seat's speed drawn on the screen.
-const KEEP_CLEAR = ['.instruments > :not(.instruments__group)', '.instruments__group > *', '.hudplate', '.compassdock', '.ship-throttle', '.orbsquare.walklook', '.walkside', '.touchpad', '.ship-speed', '.terrain-hotbar', '.chatdock__chip', '.hamburger-menu', '.racerpad', '.vehicle-exit', '.vehicle-view', '.ship-screen-hud__box']
+const KEEP_CLEAR = ['.instruments > :not(.instruments__group)', '.instruments__group > *', '.hudplate', '.compassdock', '.ship-throttle', '.orbsquare.walklook', '.walkside', '.touchpad', '.ship-speed', '.terrain-hotbar', '.chatdock__chip', '.hamburger-menu', '.racerpad', '.vslot-steer', '.vslot-lever', '.vslot-under', '.vslot-look', '.vslot-middle', '.vehicle-exit', '.vehicle-view', '.ship-screen-hud__box']
 const GAP = 8
 
 type Box = { l: number; t: number; r: number; b: number }
@@ -55,11 +55,18 @@ export function placeLap(w0: number, h0: number, vw: number, vh: number, clear: 
     const w = w0 * scale, h = h0 * scale, t = { left: (vw - w) / 2, top }
     if (free({ l: t.left, t: t.top, r: t.left + w, b: t.top + h }, ROOM)) return { ...t, scale }
   }
+  // Else still in the middle, just under the chips' rows (an upright phone), before it would leave the middle for the
+  // map's side: a little smaller, then a little closer, where that is what it takes.
+  if (chips.length) {
+    for (const gap of [ROOM, GAP]) for (const scale of [1, 0.9, 0.8, 0.72]) {
+      const w = w0 * scale, h = h0 * scale, y = Math.max(...chips.map((b) => b.b)) + gap + 2, t = { left: mid(y, w, h, gap), top: y }
+      if (free({ l: t.left, t: t.top, r: t.left + w, b: t.top + h }, gap)) return { ...t, scale }
+    }
+  }
   for (const scale of [1, 0.9, 0.8, 0.72]) {
     const w = w0 * scale, h = h0 * scale
-    const tries: Array<{ left: number; top: number }> = [{ left: (vw - w) / 2, top }]
+    const tries: Array<{ left: number; top: number }> = []
     if (map) tries.push({ left: map.r - w, top: map.b + ROOM + 2 })
-    if (chips.length) { const y = Math.max(...chips.map((b) => b.b)) + ROOM + 2; tries.push({ left: mid(y, w, h, ROOM), top: y }) }
     for (const t of tries) if (free({ l: t.left, t: t.top, r: t.left + w, b: t.top + h }, ROOM)) return { ...t, scale }
   }
   for (let y = top; y + h0 < vh; y += 6) {

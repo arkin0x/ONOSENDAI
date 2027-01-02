@@ -69,7 +69,7 @@ export function leverFit(n: number, room: number): LeverFit {
  */
 const CHIPS = '.statusrow, .hudnotices__first'
 /** Riding a vehicle (hud/VehicleHud.tsx), at every height: LOOK at the top right over the lever's column, and what stands under it. */
-const VEHICLE_OVER = '.racerpad.racerlook, .racer-middle'
+const VEHICLE_OVER = '.vslot-look, .vslot-middle'
 /** Kept clear under LOOK in a vehicle's column where nothing says the system's gap, px. */
 const VEHICLE_CLEAR = 8
 
@@ -88,8 +88,8 @@ function roomUnderChips(el: HTMLElement): number {
   if (!vehicle) return me.bottom - lowest - CLEAR
   // In a vehicle the column keeps one gap (styles.css .app--vehicle --v-gap): LOOK's plate to the lever's plate as the
   // lever's plate to JUMP. That gap is read off the page: JUMP's top less the lever's plate foot (2px over its box foot).
-  const jump = document.querySelector('.walkside--racer .touchpad__key--jump')?.getBoundingClientRect()
-  const look = document.querySelector('.racerpad.racerlook')?.getBoundingClientRect()
+  const jump = document.querySelector('.vslot-under')?.getBoundingClientRect()
+  const look = document.querySelector('.vslot-look')?.getBoundingClientRect()
   const gap = jump && jump.height > 0 ? jump.top - (me.bottom - 2) : VEHICLE_CLEAR
   // Plate to plate: LOOK's plate is 2% of its box in from its foot, the lever's 2px in from its top.
   return me.bottom - lowest - Math.max(0, gap - 2 - (look ? look.height * 0.02 : 0))
@@ -203,7 +203,7 @@ export function ShipThrottle({ finger, terrain, racer = false }: { finger: boole
         onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); stowWorkPad() } }}
       >
         <svg className="ship-throttle__face" viewBox={`0 0 ${W} ${H}`} aria-hidden>
-          <polygon className="ship-throttle__plate" points={plate} />
+          <polygon className="ship-throttle__plate vslot-plate" points={plate} />
         </svg>
         <span className="ship-throttle__stow" aria-hidden><span>STOW</span><span>WORKPAD</span><Key>E</Key></span>
       </div>
@@ -248,7 +248,7 @@ export function ShipThrottle({ finger, terrain, racer = false }: { finger: boole
       {...noCallout} onPointerDown={down} onPointerMove={move} onDoubleClick={() => allStop()}
     >
       <svg className="ship-throttle__face" viewBox={`0 0 ${W} ${H}`} aria-hidden>
-        <polygon className="ship-throttle__plate" points={`26,2 ${W - 26},2 ${W - 14},14 ${W - 14},${H - 14} ${W - 26},${H - 2} 26,${H - 2} 14,${H - 14} 14,14`} />
+        <polygon className="ship-throttle__plate vslot-plate" points={`26,2 ${W - 26},2 ${W - 14},14 ${W - 14},${H - 14} ${W - 26},${H - 2} 26,${H - 2} 14,${H - 14} 14,14`} />
         {/* The afterburner's cell: two chevrons, lit while it burns. */}
         <g className="ship-throttle__burn">
           <path d={`M ${W / 2 - 13} ${BURN_Y + 3} L ${W / 2} ${BURN_Y - 7} L ${W / 2 + 13} ${BURN_Y + 3}`} />
